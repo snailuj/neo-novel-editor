@@ -1,6 +1,6 @@
 // The text a person reads, and the writing of it beside the recording without ever
 // overwriting a file.
-import { lstat, open, readFile } from 'node:fs/promises';
+import { lstat, open, readFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { Damage, Span } from './audio.ts';
 import { quietStretches, stuckRuns } from './gaps.ts';
@@ -71,8 +71,14 @@ export function compose({ name, length, damage, modified, segments }: Transcript
   ].join('\n');
 }
 
-/** A file scribe writes beside a recording. `written` is false while the file may be half made. */
-export interface Output { file: string; written: boolean }
+/** A file scribe writes beside a recording. */
+export interface Output {
+  file: string;
+  /** False while the file may be half made. */
+  written: boolean;
+  /** Which file on the disk scribe made under that name, once it has; another file there is someone else's. */
+  made: string | null;
+}
 export type Remember = (output: Output) => Promise<void>;
 
 /** True also for a link that leads nowhere. */
@@ -86,15 +92,23 @@ export async function exists(file: string): Promise<boolean> {
   }
 }
 
-async function put(file: string, flag: 'wx' | 'a', bytes: Buffer): Promise<boolean> {
-  let handle;
+/** Holds for one file from its making to its end, though the disk may give its number to a later one. */
+async function identityOf(handle: FileHandle): Promise<string> {
+  const { ino, birthtimeNs } = await handle.stat({ bigint: true });
+  return `${ino}:${birthtimeNs}`;
+}
+
+/** False when there is a file of that name. `made` hears which file it is before anything is in it. */
+async function create(file: string, bytes: Buffer, made: (identity: string) => Promise<void>): Promise<boolean> {
+  let handle: FileHandle;
   try {
-    handle = await open(file, flag);
+    handle = await open(file, 'wx');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw e;
   }
   try {
+    await made(await identityOf(handle));
     await handle.writeFile(bytes);
     await handle.sync();
   } finally {
@@ -104,41 +118,74 @@ async function put(file: string, flag: 'wx' | 'a', bytes: Buffer): Promise<boole
 }
 
 /**
- * Picks up a write that a crash cut short. Only a file that holds the start of these very
- * bytes is added to, so nothing in it changes; false means it is someone else's.
+ * Picks up a write that a crash cut short. Only the very file scribe made is added to, and
+ * only while it holds the start of these bytes; false means it is, or may be, someone else's.
  */
-async function finish(file: string, bytes: Buffer): Promise<boolean> {
-  let there: Buffer;
+async function finish(file: string, bytes: Buffer, made: string | null): Promise<boolean> {
+  if (!(await lstat(file)).isFile()) return false;
+  const there = await readFile(file);
+  if (there.equals(bytes)) return true;
+  if (made === null || !bytes.subarray(0, there.length).equals(there)) return false;
+  const handle = await open(file, 'r+');
   try {
-    there = await readFile(file);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return put(file, 'wx', bytes);
-    throw e;
+    if (await identityOf(handle) !== made) return false;
+    await handle.write(bytes, there.length, bytes.length - there.length, there.length);
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
-  if (!bytes.subarray(0, there.length).equals(there)) return false;
-  return there.length === bytes.length || put(file, 'a', bytes.subarray(there.length));
+  return true;
+}
+
+/** What a file beside a recording is called after. */
+export interface Title { name: string; mark: '' | '.failed'; id: string }
+
+/** The most bytes a file name may have on Linux. Windows counts letters, which are never more. */
+const LONGEST = 255;
+
+/** `<name>.txt`, with ` (n)` from the second on. A name with no room for that is cut, and the id then tells it apart. */
+function fileFor({ name, mark, id }: Title, n: number): string {
+  const ending = `${mark}${n === 1 ? '' : ` (${n})`}.txt`;
+  if (Buffer.byteLength(name + ending) <= LONGEST) return name + ending;
+  let room = LONGEST - Buffer.byteLength(`~${id}${ending}`);
+  let start = '';
+  for (const letter of name) {
+    room -= Buffer.byteLength(letter);
+    if (room < 0) break;
+    start += letter;
+  }
+  return `${start}~${id}${ending}`;
 }
 
 /**
- * Writes `<stem>.txt`, or the first free `<stem> (n).txt`. The name is remembered before
+ * Writes `<name>.txt`, or the first free `<name> (n).txt`. The name is remembered before
  * the file is made, so that a restart neither writes it twice nor, once it is written,
  * brings back a file the person has deleted.
  */
-export async function writeBeside(dir: string, stem: string, content: string, sofar: Output | null, remember: Remember): Promise<void> {
+export async function writeBeside(dir: string, title: Title, content: string, sofar: Output | null, remember: Remember): Promise<void> {
   if (sofar?.written) return;
   const bytes = Buffer.from(content);
-  if (sofar && await finish(path.join(dir, sofar.file), bytes)) {
-    await remember({ file: sofar.file, written: true });
-    return;
-  }
-  for (let n = 1; n <= 1000; n += 1) {
-    const file = n === 1 ? `${stem}.txt` : `${stem} (${n}).txt`;
-    if (await exists(path.join(dir, file))) continue;
-    await remember({ file, written: false });
-    if (await put(path.join(dir, file), 'wx', bytes)) {
-      await remember({ file, written: true });
+  const make = async (file: string) => {
+    let made: string | null = null;
+    await remember({ file, written: false, made });
+    const created = await create(path.join(dir, file), bytes, (identity) => {
+      made = identity;
+      return remember({ file, written: false, made });
+    });
+    if (created) await remember({ file, written: true, made });
+    return created;
+  };
+  if (sofar) {
+    if (!await exists(path.join(dir, sofar.file))) {
+      if (await make(sofar.file)) return;
+    } else if (await finish(path.join(dir, sofar.file), bytes, sofar.made)) {
+      await remember({ ...sofar, written: true });
       return;
     }
+  }
+  for (let n = 1; n <= 1000; n += 1) {
+    const file = fileFor(title, n);
+    if (!await exists(path.join(dir, file)) && await make(file)) return;
   }
   throw new Error('no free name for the file after 1000 tries');
 }

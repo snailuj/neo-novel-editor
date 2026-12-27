@@ -159,6 +159,7 @@ test('temporary files, links, folders and our own notes are passed over without 
   for (const name of [
     '~$memo.wav', '.tmp.memo.wav', '.TMPfile.mp3', 'desktop.ini', 'Desktop.INI', 'a.tmp', 'memo.wav.part', 'memo.wav.crdownload',
     'memo.wav.txt', 'memo.wav (2).txt', 'Memo.M4A.txt', 'memo.wav.failed.txt', 'memo.wav.failed (3).txt',
+    'shortened~0123456789ab.txt', 'shortened~0123456789ab.failed (2).txt',
   ]) await put(name);
   await mkdir(path.join(dirs.drop, 'folder.wav'));
   await writeFile(path.join(dirs.root, 'outside.wav'), 'outside');

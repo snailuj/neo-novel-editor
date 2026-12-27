@@ -99,7 +99,7 @@ async function copyOut(from: string, to: string, signal?: AbortSignal): Promise<
 const STATES = ['waiting', 'done', 'failed'];
 const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null || test(value);
 const isDamage = (v: unknown) => nullOr((v as Damage | undefined)?.stated, (ms) => typeof ms === 'number');
-const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean';
+const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean' && nullOr((v as Output).made, (made) => typeof made === 'string');
 
 /** Whether a parsed record has what the work relies on. */
 function isItem(value: unknown, sha256: string): value is Item {

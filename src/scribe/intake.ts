@@ -45,8 +45,8 @@ async function factsOf(file: string): Promise<Stats | null> {
 export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, signal: AbortSignal, hash: (file: string, signal?: AbortSignal) => Promise<string> = hashFile): Intake {
   const seen = new Map<string, Seen>();
   const warned = new Set<string>();
-  // The text and failure notes scribe writes beside a recording.
-  const ownNote = new RegExp(`\\.(${suffixes.join('|')})(\\.failed)?( \\(\\d+\\))?\\.txt$`, 'i');
+  // The text and failure notes scribe writes beside a recording, a shortened name among them.
+  const ownNote = new RegExp(`(\\.(${suffixes.join('|')})|~[0-9a-f]{12})(\\.failed)?( \\(\\d+\\))?\\.txt$`, 'i');
 
   function recording(name: string): boolean {
     if (temporary(name) || ownNote.test(name)) return false;

@@ -63,7 +63,7 @@ async function putBeside({ config, log, owed }: Scribe, item: Item, what: 'text'
 async function writeNote(scribe: Scribe, item: Item, name: string): Promise<void> {
   const { config, store } = scribe;
   const body = `Scribe could not make a text of "${name}". ${item.reason} It tried ${item.tries} times and has stopped. To try again, delete this note.\n`;
-  await putBeside(scribe, item, 'note', () => writeBeside(config.drop, `${name}.failed`, body, item.note, async (note) => {
+  await putBeside(scribe, item, 'note', () => writeBeside(config.drop, { name, mark: '.failed', id: shortId(item.sha256) }, body, item.note, async (note) => {
     item.note = note;
     await store.save(item);
   }));
@@ -103,7 +103,7 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
 async function deliver(scribe: Scribe, item: Item, name: string): Promise<boolean> {
   const { config, store, log } = scribe;
   const written = await putBeside(scribe, item, 'text', async () => {
-    await writeBeside(config.drop, name, await store.readText(item.sha256), item.text, async (output) => {
+    await writeBeside(config.drop, { name, mark: '', id: shortId(item.sha256) }, await store.readText(item.sha256), item.text, async (output) => {
       item.text = output;
       await store.save(item);
     });

@@ -297,7 +297,7 @@ test('the store names the text file before that file is made', async () => {
     mock.restoreAll();
     syncBuiltinESMExports();
   }
-  assert.deepEqual(seen, [{ file: 'memo.wav.txt', written: false }]);
+  assert.deepEqual(seen, [{ file: 'memo.wav.txt', written: false, made: null }]);
 });
 
 test('a restart neither writes the text twice nor brings a deleted one back', async () => {
@@ -316,7 +316,7 @@ test('a stop between writing the text and recording it does not write it twice',
   await runOnce();
   const file = path.join(itemDir('len=10'), 'record.json');
   const item = await record('len=10');
-  await writeFile(file, JSON.stringify({ ...item, state: 'waiting', text: { file: 'memo.wav.txt', written: false } }));
+  await writeFile(file, JSON.stringify({ ...item, state: 'waiting', text: { ...item.text, written: false } }));
   await runOnce();
   assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
   assert.equal((await record('len=10')).state, 'done');
@@ -452,6 +452,19 @@ test('tries are counted afresh after each finished piece', async () => {
   await script(dirs.model, [no, no, {}, no, no, no]);
   assert.equal(await runOnce(), 1, 'three on one piece are still three');
   assert.deepEqual([(await record('len=1500')).tries, (await record('len=1500')).finished.length], [3, 1]);
+});
+
+test('a recording with the longest name there can be gets its text, or its note', async () => {
+  const long = (letter: string) => `${letter.repeat(251)}.wav`;
+  await put(long('a'), 'len=10');
+  await put(long('b'), 'unreadable');
+  assert.equal(await runOnce(), 1);
+  const id = (content: string) => sha(content).slice(0, 12);
+  assert.deepEqual((await listing()).filter((name) => name.endsWith('.txt')), [`${'a'.repeat(238)}~${id('len=10')}.txt`, `${'b'.repeat(231)}~${id('unreadable')}.failed.txt`]);
+  await rm(path.join(dirs.drop, `${'b'.repeat(231)}~${id('unreadable')}.failed.txt`));
+  media = [];
+  await runOnce();
+  assert.equal(decodes().length, 3, 'deleting the shortened note starts it afresh');
 });
 
 test('two failures and then a success leave no note', async () => {

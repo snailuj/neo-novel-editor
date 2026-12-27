@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { compose, paragraphs, writeBeside, type Output } from '../../../src/scribe/result.ts';
@@ -68,8 +68,10 @@ const slot = () => {
   const held: { output: Output | null; all: Output[] } = { output: null, all: [] };
   return { held, remember: async (o: Output) => { held.output = o; held.all.push(o); } };
 };
-const write = async (content: string, stem = 'memo.m4a', s = slot()) => {
-  await writeBeside(dirs.drop, stem, content, s.held.output, s.remember);
+const ID = '0123456789ab';
+const text = (name: string) => ({ name, mark: '' as const, id: ID });
+const write = async (content: string, name = 'memo.m4a', s = slot()) => {
+  await writeBeside(dirs.drop, text(name), content, s.held.output, s.remember);
   return s.held.output!;
 };
 const read = (file: string) => readFile(path.join(dirs.drop, file), 'utf8');
@@ -77,7 +79,9 @@ const read = (file: string) => readFile(path.join(dirs.drop, file), 'utf8');
 test('the text goes beside the recording under its full name, and the path is remembered before the file is made', async () => {
   const s = slot();
   await write('words', 'memo.m4a', s);
-  assert.deepEqual(s.held.all, [{ file: 'memo.m4a.txt', written: false }, { file: 'memo.m4a.txt', written: true }]);
+  assert.deepEqual(s.held.all.map(({ file, written, made }) => [file, written, made !== null]), [
+    ['memo.m4a.txt', false, false], ['memo.m4a.txt', false, true], ['memo.m4a.txt', true, true],
+  ]);
   assert.equal(await read('memo.m4a.txt'), 'words');
 });
 
@@ -92,13 +96,13 @@ test('an existing file is never overwritten', async () => {
 
 test('a file that appears between the look and the write is not overwritten either', async () => {
   const s = slot();
-  await writeBeside(dirs.drop, 'memo.m4a', 'ours', null, async (o) => {
-    if (!o.written && o.file === 'memo.m4a.txt') await writeFile(path.join(dirs.drop, o.file), 'raced in');
+  await writeBeside(dirs.drop, text('memo.m4a'), 'ours', null, async (o) => {
+    if (!o.made && o.file === 'memo.m4a.txt') await writeFile(path.join(dirs.drop, o.file), 'raced in');
     await s.remember(o);
   });
   assert.equal(await read('memo.m4a.txt'), 'raced in');
   assert.equal(await read('memo.m4a (2).txt'), 'ours');
-  assert.deepEqual(s.held.output, { file: 'memo.m4a (2).txt', written: true });
+  assert.deepEqual([s.held.output!.file, s.held.output!.written], ['memo.m4a (2).txt', true]);
 });
 
 test('a link with that name is left alone, whatever it points to', async (t) => {
@@ -120,27 +124,83 @@ test('once written it is not written again, also when the person has deleted it'
   assert.deepEqual(await readdir(dirs.drop), []);
 });
 
+/** Stops the write once `left` of the content is in the file, as a crash would, and gives what the store then remembers. */
+async function crashAfter(left: string): Promise<Output> {
+  const s = slot();
+  await assert.rejects(writeBeside(dirs.drop, text('memo.m4a'), 'words and more', null, async (o) => {
+    await s.remember(o);
+    if (o.made) throw new Error('crash');
+  }), /crash/);
+  await appendFile(path.join(dirs.drop, 'memo.m4a.txt'), left);
+  return s.held.output!;
+}
+
 test('a write cut short by a crash is finished, not written a second time', async () => {
-  for (const torn of ['', 'wo', 'words and more']) {
-    await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), torn);
-    await writeBeside(dirs.drop, 'memo.m4a', 'words and more', { file: 'memo.m4a.txt', written: false }, async () => {});
-    assert.deepEqual(await readdir(dirs.drop), ['memo.m4a.txt'], `left as ${JSON.stringify(torn)}`);
+  for (const left of ['', 'wo', 'words and more']) {
+    const held = slot();
+    held.held.output = await crashAfter(left);
+    await write('words and more', 'memo.m4a', held);
+    assert.deepEqual(await readdir(dirs.drop), ['memo.m4a.txt'], `left as ${JSON.stringify(left)}`);
     assert.equal(await read('memo.m4a.txt'), 'words and more');
+    assert.equal(held.held.output!.written, true);
+    await rm(path.join(dirs.drop, 'memo.m4a.txt'));
+  }
+});
+
+test('a whole text whose writing was not recorded is not written again', async () => {
+  await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), 'words');
+  await writeBeside(dirs.drop, text('memo.m4a'), 'words', { file: 'memo.m4a.txt', written: false, made: null }, async () => {});
+  assert.deepEqual(await readdir(dirs.drop), ['memo.m4a.txt']);
+});
+
+test("a file put in the place of one scribe had begun is someone else's", async () => {
+  const s = slot();
+  s.held.output = await crashAfter('wo');
+  // the first is kept, so that the new file cannot be given its number on the disk
+  await rename(path.join(dirs.drop, 'memo.m4a.txt'), path.join(dirs.root, 'moved'));
+  await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), '');
+  await write('words and more', 'memo.m4a', s);
+  assert.equal(await read('memo.m4a.txt'), '');
+  assert.equal(await read('memo.m4a (2).txt'), 'words and more');
+});
+
+test('a folder under the remembered name is left alone', async () => {
+  await mkdir(path.join(dirs.drop, 'memo.m4a.txt'));
+  const s = slot();
+  s.held.output = { file: 'memo.m4a.txt', written: false, made: null };
+  assert.equal((await write('words', 'memo.m4a', s)).file, 'memo.m4a (2).txt');
+});
+
+test('a name too long to add to is shortened, with the short id in it', async () => {
+  const bytes = (name: string) => Buffer.byteLength(name);
+  const fits = `${'n'.repeat(247)}.m4a`;
+  assert.equal((await write('a', fits)).file, `${fits}.txt`, 'as long as a name can be');
+  const second = (await write('b', fits)).file;
+  assert.equal(second, `${'n'.repeat(234)}~${ID} (2).txt`);
+  // three bytes to a letter, so that the cut could fall inside one
+  const wide = `${'\u8a18'.repeat(83)}.m4a`;
+  for (const mark of ['', '.failed'] as const) {
+    const s = slot();
+    await writeBeside(dirs.drop, { name: wide, mark, id: ID }, 'c', null, s.remember);
+    const { file } = s.held.output!;
+    assert.match(file, new RegExp(`^\u8a18+~${ID}${mark.replace('.', '\\.')}\\.txt$`));
+    assert.ok(bytes(file) <= 255 && bytes(file) > 250, `${bytes(file)} bytes`);
+    assert.equal(await read(file), 'c');
   }
 });
 
 test('a crash before the file was made writes it under the remembered name', async () => {
-  await writeBeside(dirs.drop, 'memo.m4a', 'words', { file: 'memo.m4a (4).txt', written: false }, async () => {});
+  await writeBeside(dirs.drop, text('memo.m4a'), 'words', { file: 'memo.m4a (4).txt', written: false, made: null }, async () => {});
   assert.deepEqual(await readdir(dirs.drop), ['memo.m4a (4).txt']);
 });
 
 test("someone else's file under the remembered name is kept, and the text goes beside it", async () => {
-  // longer than ours, as long, shorter, and one that starts the same and then differs
-  for (const theirs of ['other words', 'other', 'ab', 'wx']) {
+  // longer than ours, as long, shorter, one that starts the same and then differs, the start of ours, and an empty one
+  for (const theirs of ['other words', 'other', 'ab', 'wx', 'wo', '']) {
     await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), theirs);
     await rm(path.join(dirs.drop, 'memo.m4a (2).txt'), { force: true });
     const s = slot();
-    s.held.output = { file: 'memo.m4a.txt', written: false };
+    s.held.output = { file: 'memo.m4a.txt', written: false, made: null };
     await write('words', 'memo.m4a', s);
     assert.equal(await read('memo.m4a.txt'), theirs);
     assert.equal(await read('memo.m4a (2).txt'), 'words');
