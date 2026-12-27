@@ -801,6 +801,19 @@ export class PageStore {
     return this.#finished().findLast((r) => r.from === id)?.to;
   }
 
+  /**
+   * The names a page had before its renames, the latest first, as far back as the record goes. A
+   * name that another page has now is that page's.
+   */
+  namesBefore(id: string): string[] {
+    const names: string[] = [];
+    for (const r of this.#finished().toReversed()) if (r.to === (names.at(-1) ?? id)) names.push(r.from);
+    const file = (name: string) => path.join(this.o.library(), ...name.split('/'));
+    // where a folder takes capitals for small letters, the old name still finds the page itself
+    const taken = (name: string) => existsSync(file(name)) && !(existsSync(file(id)) && sameFile(file(name), file(id)));
+    return names.filter((name) => name !== id && !taken(name));
+  }
+
   // Moves a renamed page in the index, if one is built.
   #track(from: string, to: string): void {
     if (!this.#titles) return;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { badDrafts } from '../../support/bad-drafts.ts';
 import { harness } from './support.ts';
 
 // Rules for the library index and the books in it. A library is a folder of plain files
@@ -330,4 +331,143 @@ test('opening a library makes the folder and one shelf when it is new, and chang
   await h.store.open();
   assert.equal(h.read('library.json'), '{"shelves":[]}');
   fs.rmSync(path.dirname(h.dir), { recursive: true, force: true });
+});
+
+// ---- a whole book made elsewhere ------------------------------------------------------------
+
+const draft = () => ({
+  meta: {
+    title: 'The Salt Ledger', author: 'Ada Vane', wordGoal: 90000, madeFrom: 'writing/salt.html', wordCount: 4,
+    chapterOrder: ['ch-b', 'ch-a'], chapterTitles: { 'ch-a': 'Low Water' }, chapterKinds: { 'ch-b': 'part' },
+  },
+  chapters: { 'ch-a': '<p>Nobody came at all.</p>', 'ch-b': '<p>Act the First</p>' },
+  stickies: [{ id: 's-1', chapterId: 'ch-a', text: 'the loft', resolved: false }],
+});
+
+/** Every file and folder under a library, with each file's words. */
+function everything(dir: string, under = ''): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of fs.readdirSync(path.join(dir, under), { withFileTypes: true })) {
+    const rel = under ? `${under}/${e.name}` : e.name;
+    if (e.isDirectory()) Object.assign(out, { [`${rel}/`]: '' }, everything(dir, rel));
+    else out[rel] = fs.readFileSync(path.join(dir, rel), 'utf8');
+  }
+  return out;
+}
+
+test('a made book is saved whole: the files a new book has, its chapters and flags, and its catalog line', async () => {
+  const h = harness();
+  await h.store.readLibrary();
+  const book = await h.store.makeBook(draft());
+  assert.match(book.id, /^book-the-salt-ledger-[0-9a-z]+-[0-9a-z]+$/);
+  const files = everything(h.at(book.id));
+  assert.deepEqual(Object.keys(files).sort(), ['book.json', 'chapters/', 'chapters/ch-a.html', 'chapters/ch-b.html', 'darlings.json', 'notes.html', 'outline.html', 'stickies.json']);
+  assert.equal(files['chapters/ch-a.html'], '<p>Nobody came at all.</p>');
+  assert.equal(files['chapters/ch-b.html'], '<p>Act the First</p>');
+  assert.equal(files['notes.html'], '');
+  assert.equal(files['outline.html'], '');
+  assert.equal(files['darlings.json'], '[]');
+  assert.deepEqual(JSON.parse(files['stickies.json']!), [{ id: 's-1', chapterId: 'ch-a', text: 'the loft', resolved: false }]);
+  const { created, modified, ...meta } = JSON.parse(files['book.json']!);
+  assert.ok(Date.parse(created) && created === modified);
+  assert.deepEqual(meta, {
+    id: book.id, title: 'The Salt Ledger', subtitle: '', series: '', author: 'Ada Vane', wordGoal: 90000,
+    chapterOrder: ['ch-b', 'ch-a'], chapterTitles: { 'ch-a': 'Low Water' }, chapterKinds: { 'ch-b': 'part' },
+    wordCount: 4, madeFrom: 'writing/salt.html', tabNames: { notes: 'Notes', outline: 'Outline' },
+  });
+  assert.deepEqual(book, JSON.parse(files['book.json']!));
+  assert.equal(fs.existsSync(h.at('.making')), false);
+  assert.match(h.read('_catalog.txt'), new RegExp(`The Salt Ledger.*${book.id}`));
+});
+
+test('a made book with no author is by Anonymous, and with no goal has none', async () => {
+  const h = harness({ t: (s) => `<${s}>` });
+  const made = draft();
+  const { author, wordGoal, ...meta } = made.meta;
+  for (const given of [meta, { ...meta, author: '  ' }]) {
+    const book = await h.store.makeBook({ ...made, meta: given });
+    assert.equal(book.author, '<Anonymous>');
+    assert.equal(book.wordGoal, 0);
+  }
+});
+
+const FILES = ['ch-b.html', 'ch-a.html', 'notes.html', 'outline.html', 'darlings.json', 'stickies.json', 'book.json'];
+
+test('a write that fails at any file, or a folder that will not be renamed, leaves no book and no stage', async () => {
+  const h = harness();
+  await h.store.readLibrary();
+  const before = everything(h.dir);
+  const reached: string[] = [];
+  const realOpen = fs.openSync;
+  const realRename = fs.renameSync;
+  const eio = (what: string) => Object.assign(new Error(`EIO: ${what}`), { code: 'EIO' });
+  for (const failing of [...FILES, 'the folder']) {
+    fs.openSync = ((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file).endsWith(`${path.sep}${failing}.tmp`)) { reached.push(failing); throw eio(failing); }
+      return (realOpen as (...a: unknown[]) => number)(file, ...rest);
+    }) as typeof fs.openSync;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (failing === 'the folder' && String(from).includes('.making') && !String(from).endsWith('.tmp')) { reached.push(failing); throw eio(failing); }
+      realRename(from, to);
+    }) as typeof fs.renameSync;
+    try {
+      await assert.rejects(h.store.makeBook(draft()), { code: 'EIO' }, failing);
+    } finally {
+      fs.openSync = realOpen;
+      fs.renameSync = realRename;
+    }
+    assert.deepEqual(everything(h.dir), before, failing);
+  }
+  assert.deepEqual(reached, [...FILES, 'the folder'], 'each write was reached and refused');
+  assert.match(h.logs.join('\n'), /make: EIO: book\.json/);
+});
+
+test('a stage left by a crash is cleared the next time a book is made', async () => {
+  const h = harness();
+  h.write(['.making', 'book-left-behind', 'chapters', 'ch-x.html'], '<p>half</p>');
+  const book = await h.store.makeBook(draft());
+  assert.equal(fs.existsSync(h.at('.making')), false);
+  assert.ok(fs.existsSync(h.at(book.id, 'book.json')));
+});
+
+test('a made book keeps the hub and the tab names it is given, and has the usual ones otherwise', async () => {
+  const h = harness();
+  const made = draft();
+  const book = await h.store.makeBook({ ...made, meta: { ...made.meta, hub: 'projects/salt.html', tabNames: { notes: 'Jottings', outline: 'Plan' } } });
+  const saved = JSON.parse(h.read(book.id, 'book.json'));
+  assert.deepEqual([saved.hub, saved.tabNames], ['projects/salt.html', { notes: 'Jottings', outline: 'Plan' }]);
+  assert.equal('hub' in await h.store.makeBook(made), false);
+});
+
+test('on Windows a folder refused for a moment is renamed all the same, and elsewhere the refusal stands', async () => {
+  for (const platform of ['win32', 'linux']) {
+    const h = harness({ platform });
+    const { renameSync } = fs;
+    let refusals = 0;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(from).includes('.making') && !String(from).endsWith('.tmp') && refusals < 2) {
+        refusals++;
+        throw Object.assign(new Error('EPERM: a scanner has it'), { code: 'EPERM' });
+      }
+      renameSync(from, to);
+    }) as typeof fs.renameSync;
+    try {
+      if (platform === 'linux') await assert.rejects(h.store.makeBook(draft()), { code: 'EPERM' });
+      else assert.equal(JSON.parse(h.read((await h.store.makeBook(draft())).id, 'book.json')).title, 'The Salt Ledger');
+    } finally {
+      fs.renameSync = renameSync;
+    }
+    assert.equal(refusals, platform === 'linux' ? 1 : 2);
+  }
+});
+
+test('a draft that is not a whole book is refused, and nothing is written', async () => {
+  const h = harness();
+  await h.store.readLibrary();
+  h.write(['.making', 'book-left-behind', 'ch.html'], 'half');
+  const before = everything(h.dir);
+  for (const [name, bad] of badDrafts(draft())) {
+    await assert.rejects(h.store.makeBook(bad as ReturnType<typeof draft>), { code: 'unreadable' }, name);
+    assert.deepEqual(everything(h.dir), before, name);
+  }
 });

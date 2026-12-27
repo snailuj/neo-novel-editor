@@ -25,7 +25,9 @@ import { onLeaving } from './leaving.ts';
 import type { TypedLine } from './note-edit.ts';
 import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
-import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
+import { caretForClick, caretForKey, dragWithoutGuards, drawGuards, guardPieces, guardSelection } from './pane-caret.ts';
+import { TAG_SOURCE, TAG_WORDS, tagName } from './pane-inline.ts';
+import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 import type { Place } from './places.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
@@ -78,6 +80,11 @@ const NEVER = /^(?:insertLineBreak|insertOrderedList|insertUnorderedList|insertH
 // what a page that takes suggestions leaves to direct editing
 const REFUSED = /^(?:insertParagraph|insertLineBreak|insertOrderedList|insertUnorderedList|insertHorizontalRule|insertLink|insertFromDrop|deleteByDrag|format)/;
 const ALIAS_ATTR = /\sdata-alias="([^"]*)"/g;
+const OWN_BREAK = new RegExp(`<br\\b[^>]*\\s${CHIP_SOURCE}="([^"]*)"[^>]*>`, 'gi');
+// a break's tag as a paste may bring it into the file: a clipboard can say anything
+const PLAIN_BREAK = /^&lt;br(?: class=&quot;[\w -]*&quot;)? ?\/?&gt;$/i;
+// stands for a break copied from the pane while NEO's cleaner, which makes a paragraph at each <br>, reads the words
+const BREAK_MARK = '\uE001';
 const ID_ATTR = /\sdata-block="([^"]*)"/g;
 
 const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
@@ -90,24 +97,47 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
-/** A line's words, NEO's inline formatting and its locked chips as the page stores them; anything else flattens to its words. */
-function innerHtml(node: Node): string {
+// The opening tag an element's words are written in, or null for the words alone. The
+// engine takes formatting off a tag with attributes by making it a span, which still
+// carries that tag.
+function openingOf(element: Element): string | null {
+  const tag = element.getAttribute(TAG_SOURCE);
+  if (tag === null) return INLINE.has(element.tagName) ? `<${element.localName}>` : null;
+  return element.tagName === 'SPAN' && INLINE.has(tagName(tag).toUpperCase()) ? null : tag;
+}
+
+/** An element's words in the tag it was opened with; those typed before or after all a tag held, where the pane does not show it, stay outside. */
+function inTag(element: Element, open: string): string {
+  const words = element.getAttribute(TAG_WORDS);
+  const text = element.textContent ?? '';
+  const at = words && !element.childElementCount ? text.indexOf(words) : -1;
+  const [inner, before, after] = at === -1 ? [written(element), '', '']
+    : [words!, text.slice(0, at), text.slice(at + words!.length)].map(escapeText);
+  return inner && `${before}${open}${inner}</${tagName(open)}>${after}`;
+}
+
+/** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
+export function written(node: Node): string {
   let out = '';
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
     else if (child instanceof Element) {
-      const source = child.classList.contains(CHIP) ? child.getAttribute(CHIP_SOURCE) : null;
+      const source = child.getAttribute(CHIP_SOURCE);
+      const open = openingOf(child);
+      // a <br> with no source is the engine's placeholder, and an empty line gets its own
+      // when the block is written
       if (source !== null) out += source;
-      else if (child.tagName === 'BR') out += '<br>';
-      else if (INLINE.has(child.tagName)) {
-        const tag = child.tagName.toLowerCase();
-        const inner = innerHtml(child);
-        if (inner) out += `<${tag}>${inner}</${tag}>`;
-      } else out += innerHtml(child);
+      else out += open === null ? written(child) : inTag(child, open);
     }
   }
-  // a break behind words is the engine's placeholder
-  return out !== '<br>' ? out.replace(/<br>$/, '') : out;
+  return out;
+}
+
+/** A line as the writer sees it, without the tags the pane does not show: an edit that leaves this as it was (words cut and put back) leaves the page's bytes. */
+function innerHtml(line: Element): string {
+  const bare = line.cloneNode(true) as Element;
+  for (const element of bare.querySelectorAll(`[${TAG_SOURCE}]`)) element.removeAttribute(TAG_SOURCE);
+  return written(bare);
 }
 
 /** The opening tag of a block the pane made, from what the pane shows of it; its ids are put in when it is written. */
@@ -253,6 +283,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
       if (o.status.textContent === UNTIL_LEFT) o.tell('');
     }
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
+    if (page && !isNote()) guardPieces(body);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
     unanswered = [];
     unfinished = null;
@@ -364,9 +395,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
       // a stored block is written once; a second line holding it is a new block
       if (was && keys.has(was.key) && !claimed.has(was.key)) {
         claimed.add(was.key);
-        return { key: was.key, id, alias, open: '', inner: serials[i]!, touched: was.serial !== serials[i] || was.id !== id || was.alias !== alias };
+        return { key: was.key, id, alias, open: '', inner: written(line), touched: was.serial !== serials[i] || was.id !== id || was.alias !== alias };
       }
-      return { key: null, id, alias, open: was?.open ?? openTag(line), inner: serials[i]!, touched: true };
+      return { key: null, id, alias, open: was?.open ?? openTag(line), inner: written(line), touched: true };
     });
     return { ls, serials, now, same: now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched) };
   }
@@ -386,7 +417,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     // a rename or move under way gives the page its new id first
     await pane.held();
     const page = o.page();
-    // a note has an editor of its own (note-edit.ts), and its lines here are only read
+    // an ordinary note has its own editor, and none of its lines were typed here
     if (!page || isNote()) return;
     fresh = false;
     const at = read();
@@ -478,13 +509,46 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     return live.toString() ? live : null;
   }
 
+  // The engine joins two paragraphs only as far as a <br> it may edit, and takes that one
+  // with it, so the breaks are locked while it makes an edit that reaches across lines.
+  function lockBreaks(edit?: StaticRange) {
+    const across = !!edit && lineOf(edit.startContainer) !== lineOf(edit.endContainer);
+    for (const br of body.querySelectorAll('br')) {
+      if (across) br.contentEditable = 'false';
+      else br.removeAttribute('contenteditable');
+    }
+  }
+
+  for (const kind of ['beforeinput', 'keydown']) body.addEventListener(kind, drawGuards);
+
+  body.addEventListener('keydown', (e) => {
+    // an edit that changed nothing sent no input
+    lockBreaks();
+    if (editable()) caretForKey(body, e);
+  });
+  // on a page that takes suggestions a click selects a link's words, to suggest others
+  body.addEventListener('click', (e) => { if (editable() && !suggesting()) caretForClick(body, e); });
+  // from the window, since words selected from the title on are dragged by it
+  window.addEventListener('dragstart', dragWithoutGuards);
+
+  /** Pasted HTML as the pane takes it, with the breaks copied from the pane. */
+  function pasted(html: string): string {
+    const breaks: string[] = [];
+    const marked = html.replaceAll(BREAK_MARK, '').replace(OWN_BREAK, (_, source: string) => {
+      breaks.push(PLAIN_BREAK.test(source) ? source : '&lt;br&gt;');
+      return BREAK_MARK;
+    });
+    if (breaks.length) guardSelection(body);
+    return allowed(cleanPasteHtml(marked)).replaceAll(BREAK_MARK, () => `<br ${CHIP_SOURCE}="${breaks.shift()!}">`);
+  }
+
   // Pasted HTML comes in through NEO's own cleaner and only the tags the pane keeps; with
   // no HTML, the lines of the plain text are paragraphs.
   function paste(e: InputEvent) {
     const html = e.dataTransfer?.getData('text/html') ?? '';
     const text = e.dataTransfer?.getData('text/plain') ?? e.data ?? '';
     let kept: string;
-    if (html && typeof cleanPasteHtml === 'function') kept = allowed(cleanPasteHtml(html));
+    if (html && typeof cleanPasteHtml === 'function') kept = pasted(html);
     else {
       // the first line joins the words at the caret with its spaces as they are, which the
       // engine would drop at a paragraph's edge; each line after it is a paragraph
@@ -501,10 +565,11 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     if (NEVER.test(e.inputType)) { e.preventDefault(); o.warn(STRUCTURE); return; }
     const sel = getSelection();
     origin = sel?.rangeCount ? lineOf(sel.getRangeAt(0).startContainer) : null;
+    const target = e.getTargetRanges()[0];
+    lockBreaks(target);
     if (e.inputType.startsWith('insertFromPaste')) { e.preventDefault(); paste(e); return; }
     // a triple click selects to the very start of the next block, and typing over that
     // would join the two: the selection is the words alone
-    const target = e.getTargetRanges()[0];
     const range = target ? oneLine(target) : null;
     if (!range || !target || (range.endContainer === target.endContainer && range.endOffset === target.endOffset)) return;
     if (sel) { sel.removeAllRanges(); sel.addRange(range); }
@@ -567,6 +632,16 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
+    lockBreaks();
+    // an input method finds the words it is composing by the nodes beside them
+    if (!(e as InputEvent).isComposing) guardPieces(body);
+    // Enter beside words in a tag leaves an empty copy of it, which the words typed next
+    // would take on with nothing to show it
+    if (kind === 'insertParagraph') {
+      for (const copy of body.querySelectorAll(`span[${TAG_SOURCE}]`)) {
+        if (!copy.textContent && !copy.querySelector(`[${CHIP_SOURCE}]`)) copy.removeAttribute(TAG_SOURCE);
+      }
+    }
     if (!suggesting()) {
       const ls = lines();
       const moved = ls.length !== prev.length || ls.some((line, i) => prev[i]!.line !== line);
@@ -581,6 +656,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   });
+  body.addEventListener('compositionend', () => { guardPieces(body); });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
   onLeaving(() => {

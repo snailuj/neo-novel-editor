@@ -20,7 +20,9 @@ function rangeIn(p: Element, off: number, len: number): Range | null {
   let started = false;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const n = node.textContent?.length ?? 0;
-    if (!started && off <= at + n) { range.setStart(node, off - at); started = true; }
+    // words replaced start in the node that holds them, so a tag or a break before them stays
+    // outside; words added where two nodes meet go to the first
+    if (!started && (off < at + n || (!len && off === at + n))) { range.setStart(node, off - at); started = true; }
     if (started && off + len <= at + n) { range.setEnd(node, off + len - at); return range; }
     at += n;
   }

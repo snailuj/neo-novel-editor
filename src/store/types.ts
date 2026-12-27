@@ -83,6 +83,35 @@ export interface BackupOptions {
   fileMs?: number;
 }
 
+/** A placeholder's note, as stickies.json holds it. */
+export interface Sticky {
+  id: string;
+  chapterId: string;
+  text: string;
+  resolved: boolean;
+}
+
+/** A whole book made elsewhere, to be saved in one step (makeBook). */
+export interface BookDraft {
+  meta: {
+    title: string;
+    author?: string;
+    wordGoal?: number;
+    chapterOrder: string[];
+    chapterTitles: Record<string, string>;
+    /** Only the entries that are no plain chapter. */
+    chapterKinds: Record<string, string>;
+    wordCount: number;
+    /** The page it was made from, as pages.* names it. */
+    madeFrom: string;
+    /** The page of the project it belongs to, named the same way. */
+    hub?: string;
+    tabNames?: { notes: string; outline: string };
+  };
+  chapters: Record<string, string>;
+  stickies: Sticky[];
+}
+
 /** What the window reads and writes of the library. Read failures are StoreErrors. */
 export interface LibraryStore {
   /** Makes the folder and a one-shelf library.json when the library is new, and marks the library open. Throws when the folder cannot be made. */
@@ -101,6 +130,8 @@ export interface LibraryStore {
 
   createBook(meta: { title?: string; author?: string }): Promise<BookMeta>;
   duplicateBook(bookId: string, title?: string): Promise<BookMeta>;
+  /** A whole book in one step: it is there with every file, or not at all. */
+  makeBook(draft: BookDraft): Promise<BookMeta>;
   /** null when the book is there but iCloud has not brought its book.json down. */
   readBookMeta(bookId: string): Promise<BookMeta | null>;
   /** book.json as it is, with no waiting or rebuilding; null when absent or not an object. */

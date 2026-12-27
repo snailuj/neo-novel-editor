@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { TREES } from '../../../../src/hoard/pages/identity.ts';
+import { commitAll } from '../../../../server/history/commit.ts';
 import { ATTRIBUTES, IGNORED, keepHistory } from '../../../../server/history/start.ts';
 import { isolateGitConfig, log, tempLibrary } from './git-support.ts';
 
@@ -17,6 +18,7 @@ test('the first run makes the repository, its ignore and attribute files, and on
   const { library, git, write } = tempLibrary(t);
   write('book-fox-1/snapshots/20261015T101010Z-k-1-2-ab/snapshot.json', '{}');
   write('neo-errors.log', 'an error\n');
+  write('.making/book-new/chapters/ch-1.html', '<p>half a book</p>');
   const result = await keepHistory(git, library, { librarian });
   assert.equal(result.started, true);
   assert.equal(read(library, '.gitignore'), IGNORED.join('\n') + '\n');
@@ -49,6 +51,22 @@ test('the writer\'s own ignore lines are kept and only missing ones are added', 
   assert.equal(lines[0], 'drafts/');
   assert.equal(lines.filter((l) => l === '*.bak').length, 1);
   for (const line of IGNORED) assert.ok(lines.includes(line), line);
+});
+
+test("a book still being made is in no commit, whatever the library's ignore file says, and the file stays the writer's", async (t) => {
+  isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
+  const { library, git, write } = tempLibrary(t);
+  await git.run(library, ['init', '-q']);
+  write('.gitignore', '*.bak\n!.making/\n');
+  const save = () => commitAll(git, library, { who: 'author', reason: 'idle', librarian });
+  await save();
+  write('.making/book-new/chapters/ch-1.html', '<p>half a book</p>');
+  assert.equal(await save(), null, 'a leftover alone is no change');
+  write('Exports/harbour.html', '<p>kept, since this writer ignores no exports</p>');
+  assert.equal((await save())?.files, 1);
+  const { stdout } = await git.run(library, ['ls-files']);
+  assert.deepEqual(stdout.split('\n').filter(Boolean).sort(), ['.gitignore', 'Exports/harbour.html', 'book-fox-1/book.json', 'book-fox-1/chapters/c1.html', 'library.json']);
+  assert.equal(read(library, '.gitignore'), '*.bak\n!.making/\n');
 });
 
 test('a library inside another repository is refused and left alone', async (t) => {

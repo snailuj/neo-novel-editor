@@ -2105,9 +2105,11 @@ async function setEditorFontSize(value) {
   keepReadingPlace(applyFonts);
 }
 
-// A menu command that does nothing now, and says nothing: any but help under the shortcut sheet, and
-// one that acts on a book while the vault's notes show, for then no book is open (notes-screen.js)
-const deafTo = (type) => type !== 'help' && (!!$('#keyboard-shortcuts') || (notesShowing() && !NeoNotes.forWholeApp(type)));
+// A menu command that does nothing now, and says nothing: any under a window that is to be answered
+// alone (data-alone, src/hoard/book/dialog.ts), any but help under the shortcut sheet, and one that
+// acts on a book while the vault's notes show, for then no book is open (notes-screen.js)
+const deafTo = (type) => !!$('.modal-backdrop[data-alone]')
+  || (type !== 'help' && (!!$('#keyboard-shortcuts') || (notesShowing() && !NeoNotes.forWholeApp(type))));
 
 window.neo.onMenu(async (msg) => {
   // full screen and focus mode together hide the bottom bar until hovered
