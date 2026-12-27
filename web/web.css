@@ -15,6 +15,32 @@
 /* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
 #notes-view :is(input, textarea) { font-size: 16px; }
 
+/* The bar at the foot of the list's side, and the plugin's section it can put in the list's place
+   (src/web/notes-sections.ts). The section is the one beside a book, so its colours are the pane's. */
+#notes-list[hidden] { display: none; }
+#notes-section { flex: 1; min-height: 0; overflow-y: auto; padding-block-end: 16px; }
+#notes-section:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+#notes-section .plugin-side { margin-top: 0; padding-inline: 14px; }
+#notes-section .plugin-side-title { margin-inline: 12px 4px; }
+#notes-section .plugin-side-body :is(p, li, h4, button, blockquote, .hoard-who) { font-size: 14px; }
+#notes-section .hoard-search-where { font-size: 12px; }
+#notes-section :is(.hoard-status, .hoard-alert) { margin-inline: 0; }
+#notes-foot { display: flex; flex: none; border-block-start: 1px solid var(--notes-line); }
+#notes-foot button {
+  flex: 1; min-block-size: 48px; min-inline-size: 44px; padding: 0 8px; background: none; border: 0; border-block-start: 2px solid transparent;
+  color: var(--places-ink); font: inherit; font-size: 13px;
+}
+#notes-foot button[aria-current] { border-block-start-color: var(--accent); color: var(--text); font-weight: 600; }
+#notes-foot button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notes-all [data-back][hidden] { display: none; }
+/* there is no packets folder to open here, and a card has no hover to wait for */
+.hoard-ripple-folder { display: none; }
+:is(#side-pane, #notes-section) :is(.hoard-ripple-card, .hoard-mark) :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+:is(#side-pane, #notes-section) .hoard-ripple-run { min-block-size: 44px; padding-inline: 14px; border: 1px solid var(--muted); border-radius: 8px; background: none; color: inherit; }
+.hoard-ripple button[aria-disabled='true'] { opacity: 0.4; }
+#notes-section .hoard-ripple-card .s-actions { display: flex; justify-content: space-between; margin-inline: -4px; }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 4px; color: var(--text); }
+
 /* one side at a time: notes-screen.js says which, by the same width */
 @media (max-width: 699.98px) {
   #notes-view { grid-template-columns: minmax(0, 1fr); }

@@ -103,7 +103,7 @@
     } catch { /* as above */ }
   };
 
-  const listeners = { open: new Set(), close: new Set() };
+  const listeners = { open: new Set(), close: new Set(), list: new Set() };
   let filled = null;
   let books = null;
   let settled = false; // the writer has chosen a place, or a book has opened: where NEO starts is over
@@ -129,7 +129,9 @@
     if (!view.hidden) layout();
     if (told === isOpen()) return;
     told = isOpen();
-    const name = told ? 'open' : 'close';
+    tell(told ? 'open' : 'close');
+  }
+  function tell(name) {
     for (const fn of [...listeners[name]]) {
       try { fn(); } catch (err) { console.error(`NeoNotes ${name} listener failed`, err); }
     }
@@ -274,9 +276,11 @@
       turn(to);
       enter(to, last.get(to) || (to === list ? row() : null));
     },
-    // In a window with room for one side: the note, or the list
+    // In a window with room for one side: the note, or the list, which has something to show ('list')
     showPage() { turn(page); },
-    showList() { turn(list, row()); },
+    showList() { tell('list'); turn(list, row()); },
+    // The way back from the note, to the list's side as it was left
+    back() { turn(list, row()); },
     // Whether the note has the window to itself, so that Back has somewhere to go
     onlyPage: () => isOpen() && oneSide.matches && turned() === page,
     on(name, fn) {
