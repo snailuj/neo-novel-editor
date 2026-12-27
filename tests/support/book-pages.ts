@@ -12,6 +12,9 @@ const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html
 
 export const misreadOf = (body: string): Misreading | null => misread(readPage(note(body), 'x'), parse(note(body)));
 
+/** The title a book starts with, from the page whole. */
+export const titleOf = (html: string): string => readPage(html, new DOMParser().parseFromString(html, 'text/html').title || 'x').title;
+
 /** The page's lists drawn away from NEO's own styles, for the browser to number; resolves with our numbers. */
 export function showLists(body: string): string[] {
   document.getElementById('lists')?.remove();

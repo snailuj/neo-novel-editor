@@ -200,7 +200,7 @@ test('a number that leads to a heading, to nothing with words, or round to itsel
 
 test('parts and untitled chapters are marked as such, and the book takes its title, goal, count and source', () => {
   const page = readPage(note('<p>before the first</p><h2>Book one</h2><p>under it</p><h3>Low water</h3><p>two words <sup><a href="#n">1</a></sup></p><h3 >Ebb</h3><ul><li>x</li></ul><p id="n">noted</p>',
-    '<title>Tin Harbour</title><meta name="wg-word-goal" content="5000">'), 'x');
+    '<title>Tin Harbour</title><meta name="wg-word-goal" content="5000">'), 'Tin Harbour');
   const out = draft(page, 3);
   assert.deepEqual(out.meta, {
     title: 'Tin Harbour', wordGoal: 5000, madeFrom: 'writing/tin.html',
@@ -261,7 +261,7 @@ const longDraft = note(`<h1>The Salt Ledger</h1>
 <p>An earlier opening.</p>`, '<title>The Salt Ledger</title>\n<meta name="wg-word-goal" content="90000">');
 
 test('a long draft with acts, chapters, scene labels and old drafts becomes exactly these files', () => {
-  const page = readPage(longDraft, 'salt');
+  const page = readPage(longDraft, 'The Salt Ledger');
   assert.equal(page.ownHeading, 'The Salt Ledger');
   assert.deepEqual(draft(page, 3), {
     meta: {

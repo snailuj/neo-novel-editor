@@ -13,14 +13,7 @@ test('only a whole HTML note is read: anything else throws a typed error', () =>
   for (const text of ['<p>a chapter of a book</p>', '# Markdown\n\nwords', '']) {
     assert.throws(() => readPage(text, 'x'), (err) => err instanceof PageError && err.code === 'not_a_note', text);
   }
-  assert.equal(read('<p>words</p>').title, 'Tin Harbour');
-});
-
-test('the title is the words of the title element, and the fallback where there are none', () => {
-  assert.equal(read('<p>a</p>', '<title>\n  Salt &amp; Rope\n</title>').title, 'Salt & Rope');
-  assert.equal(read('<p>a</p>', '<title>  </title>').title, 'file name');
-  assert.equal(read('<p>a</p>', '').title, 'file name');
-  assert.equal(read('<svg><title>drawing</title></svg>', '').title, 'file name');
+  assert.equal(readPage(note('<p>words</p>'), 'x').units.length, 1);
 });
 
 test('the word goal is the wg-word-goal property only when it is a positive whole number', () => {

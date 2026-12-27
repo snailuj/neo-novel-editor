@@ -52,6 +52,32 @@ test('a page of ordinary markup is never refused, whatever it holds that a book 
   ]) expect(await misreadOf(body), body).toBeNull();
 });
 
+test("a page is refused where a style of an element's own parts words we join, or hides words we keep", async () => {
+  const styled = (style, tag = 'span') => `<p>one <${tag} style="${style}">The tide</${tag}><span>came in</span></p>`;
+  for (const display of ['block', 'BLOCK !important', 'flow-root', 'flex', 'grid', 'table', 'list-item', 'inherit', 'none', 'inline; color: red; display: block']) {
+    for (const tag of ['span', 'em', 'a', 'code']) {
+      expect(await misreadOf(styled(`display:${display}`, tag)), `${tag} ${display}`).toEqual({ at: 1, shown: 'The tidecame in', read: '' });
+    }
+  }
+  expect(await misreadOf('<p>a</p><div style="display:none"><p>an old draft</p></div>')).toEqual({ at: 1, shown: 'an old draft', read: '' });
+  // it parts words even with none of its own, at the end too
+  expect(await misreadOf('<p>a<b style="display:block"></b></p>')).toEqual({ at: 1, shown: 'a', read: '' });
+  for (const ordinary of [
+    ...['', 'color: red', 'display:inline', 'display:inline-block', 'display:contents', 'display:initial', 'display:nonsense', 'display:block; display:inline', '--display:block', '/* display:block */'].map((style) => styled(style)),
+    '<p title="display:none">a</p><p style="display:block">b</p><div style="display:flex"><p>c</p></div><span style="display:none"> </span>',
+    // its chapter is refused as it is, so the page need not be
+    '<p>a<img src="x" style="display:block">b</p><p>c</p><svg style="display:none"><text>t</text></svg><details style="display:none">d</details>',
+  ]) expect(await misreadOf(ordinary), ordinary).toBeNull();
+});
+
+test("a book's first title is the page's as a browser shows it on a tab", async () => {
+  const titleOf = (html) => fixture.page.evaluate((page) => globalThis.bookPages.titleOf(page), `<!doctype html>\n${html}`);
+  expect(await titleOf('<title>Notes on <The Sea></title><p>a</p>')).toBe('Notes on <The Sea>');
+  expect(await titleOf('<title>\n  Caf&eacute; &amp;\n Rope </title><p>a</p>')).toBe('Caf\u00e9 & Rope');
+  expect(await titleOf('<title> </title><p>a</p>')).toBe('x');
+  expect(await titleOf('<body><svg><title>a drawing</title></svg>')).toBe('x');
+});
+
 test('an item is numbered as the browser numbers it, whatever its list and its own tag say', async () => {
   const cdp = await fixture.page.context().newCDPSession(fixture.page);
   const seen = new Set();

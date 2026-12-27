@@ -1,7 +1,7 @@
 // An HTML note read for making a book of it: its words in order, as headings, paragraph
 // lines, callouts, scene breaks and the things a book cannot hold. Where the sections
 // fall is page.ts's job, and what a chapter's HTML looks like is draft.ts's. Pure.
-import { attr, decode, ENTITIES, markup, textOf, type Markup } from '../../librarian/html-note.ts';
+import { attr, decode, ENTITIES, markup, type Markup } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { itemNumbers } from './numbers.ts';
@@ -303,7 +303,8 @@ function footnoteNumber(w: Walk, m: Markup): boolean {
   return true;
 }
 
-function unfit(tag: string): Refusal | null {
+/** Why no chapter can hold an element of this name; null for one it can. */
+export function unfit(tag: string): Refusal | null {
   if (PICTURES.has(tag)) return { why: 'picture', what: tag };
   if (tag === 'table') return { why: 'table', what: tag };
   return KNOWN.has(tag) ? null : { why: 'unknown', what: tag };
@@ -365,14 +366,4 @@ export function readSource(html: string): Unit[] {
   addMarks(w);
   // stable: things pushed late, a callout when it closes, go back to where they start
   return w.units.sort((a, b) => a.at - b.at);
-}
-
-/** The words of the page's <title>, or '' for none. */
-export function titleOf(html: string): string {
-  for (const m of markup(html)) {
-    // a drawing's <title> names the drawing
-    if (m.tag === 'svg') break;
-    if (m.tag === 'title') return textOf(html.slice(m.at, m.end)).replace(/[ \t\n\r\f]+/g, ' ').trim();
-  }
-  return '';
 }

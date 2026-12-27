@@ -2,7 +2,7 @@
 // the one it would split on, and at a chosen level the parts and chapters with what each
 // holds. Pure.
 import { isHtmlNote, propertyTags } from '../../librarian/html-note.ts';
-import { plain, readSource, titleOf, type Heading, type Line, type Refusal, type Unit } from './source.ts';
+import { plain, readSource, type Heading, type Line, type Refusal, type Unit } from './source.ts';
 
 export type PageErrorCode = 'not_a_note' | 'refused' | 'unknown_row';
 
@@ -120,14 +120,15 @@ function wordGoal(html: string): number | null {
   return /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : null;
 }
 
-export function readPage(html: string, fallbackTitle: string): Page {
+/** `title` is the page's as a browser reads it (document.title), or its file's name where that is empty. */
+export function readPage(html: string, title: string): Page {
   if (!isHtmlNote(html)) throw new PageError('not_a_note', 'Only an HTML note can be made into a book');
   const source = readSource(html);
   const own = ownHeading(source);
   const units = source.filter((u) => u !== own);
   const levels = levelsOf(units);
   return {
-    html, title: titleOf(html) || fallbackTitle, own, ownHeading: own && plain(own.runs),
+    html, title, own, ownHeading: own && plain(own.runs),
     levels, guess: guessLevel(units, levels), wordGoal: wordGoal(html), units,
   };
 }
