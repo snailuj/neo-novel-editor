@@ -28,4 +28,10 @@ export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => 
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
-export const isMissing = (host: NoteHost, href: string): boolean => !isExternal(href) && !host.linkExists(href);
+/** How a link is drawn, wherever it stands: what it leads to is what a press on it opens. */
+export function linkLook(host: NoteHost, to: { href: string } | { name: string }): { class: string; attributes: Record<string, string> } {
+  const named = "name" in to;
+  const missing = named ? !host.nameExists(to.name) : !isExternal(to.href) && !host.linkExists(to.href);
+  const title = named ? to.name : to.href;
+  return { class: missing ? "hne-link hne-link-missing" : "hne-link", attributes: { [named ? "data-name" : "data-href"]: title, title } };
+}

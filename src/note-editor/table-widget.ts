@@ -8,12 +8,13 @@ import { BARRED, lockOf, type Filled } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
 import { linkAt, openDrawn } from './links.ts';
-import type { Elem, Range } from './model.ts';
+import { parseCell, type Elem, type Range } from './model.ts';
 import { dropRest, onPress, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField, revealed } from './state.ts';
 import { showSource } from './widgets.ts';
+import { WIKI } from './wiki.ts';
 
 /** The cell with the caret in it, by the box of its table, and the way into its editor. */
 export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act, byKey: boolean): void }>();
@@ -26,9 +27,30 @@ const cellsIn = (table: Element): HTMLElement[] =>
 
 export const cellsOf = (box: HTMLElement): HTMLElement[] => cellsIn(box.querySelector("table")!);
 
+/** Draws source that is not typed into, with the links typed as [[Name]] in some cells of it. */
+function draw(view: EditorView, source: string, cells: readonly Range[]): DocumentFragment {
+  const names = new Map<number, string>();
+  let [out, at] = ["", 0];
+  const put = (from: number, to: number, tag: string) => {
+    out += source.slice(at, from) + tag;
+    at = to;
+  };
+  for (const cell of cells) {
+    const content = source.slice(cell.from, cell.to);
+    if (!content.includes(WIKI)) continue;
+    for (const link of parseCell(content).elements.filter((e) => e.tag === WIKI)) {
+      put(cell.from + link.from, cell.from + link.openTo, "");
+      names.set(out.length, link.attrs["name"]!);
+      out += "<a>";
+      put(cell.from + link.closeFrom, cell.from + link.to, "</a>");
+    }
+  }
+  return renderInert(view.dom.ownerDocument, out + source.slice(at), view.state.facet(noteHost), names);
+}
+
 /** Puts a cell's words on screen. */
 export const fillCell = (el: HTMLElement, content: string, view: EditorView): void =>
-  el.replaceChildren(renderInert(view.dom.ownerDocument, content, view.state.facet(noteHost)));
+  el.replaceChildren(draw(view, content, [{ from: 0, to: content.length }]));
 
 /** Everything in a table's source but what its cells hold. */
 function frameOf(source: string, { cells }: Grid): string {
@@ -116,8 +138,7 @@ export class TableWidget extends WidgetType {
   private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
 
   private table(view: EditorView): HTMLElement {
-    const drawn = renderInert(view.dom.ownerDocument, this.source, view.state.facet(noteHost));
-    return drawn.querySelector("table")!;
+    return draw(view, this.source, this.grid.cells).querySelector("table")!;
   }
 
   private strip(view: EditorView, box: HTMLElement): HTMLElement {

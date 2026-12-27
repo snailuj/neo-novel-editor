@@ -237,7 +237,7 @@ const escape = inPlace((note, { table }) => {
 /** In a cell that is only read, the link is opened from anywhere in it. */
 const openName = inPlace((note, place) => {
   const box = place.lock && tableBox(note, place.table);
-  const link = box && cellsOf(box)[place.cell.index]!.querySelector("[data-href]");
+  const link = box && cellsOf(box)[place.cell.index]!.querySelector("[data-href], [data-name]");
   return !!link && openDrawn(note, link, false);
 });
 

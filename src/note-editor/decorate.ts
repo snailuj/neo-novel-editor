@@ -6,7 +6,7 @@ import { RangeSet, StateField, type EditorState, type Extension, type Range as R
 import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
 import { filledIn } from './filled.ts';
 import { readGrid } from './grid.ts';
-import { isMissing, noteHost, type NoteHost } from './host.ts';
+import { linkLook, noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
 import { composed, composing, modelField, revealed, showsSource } from './state.ts';
 import { pieces } from './units.ts';
@@ -47,20 +47,13 @@ const MARKS: Record<string, string> = {
 /** Inclusive, or a widget at either end of the words, such as a character reference's, would be drawn outside it. */
 const over = (spec: { class: string; attributes?: Record<string, string> }): Decoration => Decoration.mark({ ...spec, inclusive: true });
 
-const linkMark = (missing: boolean, attributes: Record<string, string>): Decoration =>
-  over({ class: missing ? "hne-link hne-link-missing" : "hne-link", attributes });
-
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
-  if (elem.tag === WIKI) {
-    const typed = elem.attrs["name"]!;
-    return linkMark(!host.nameExists(typed), { "data-name": typed, title: typed });
-  }
+  if (elem.tag === WIKI) return over(linkLook(host, { name: elem.attrs["name"]! }));
   const name = MARKS[elem.tag];
   if (!name) return null;
   if (elem.tag !== "a") return over({ class: name });
   const href = elem.attrs["href"];
-  if (href === undefined) return null;
-  return linkMark(isMissing(host, href), { "data-href": href, title: href });
+  return href === undefined ? null : over(linkLook(host, { href }));
 }
 
 /** The checkbox holding a position, looked up when it is clicked. */
