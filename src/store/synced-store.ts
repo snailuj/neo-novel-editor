@@ -123,6 +123,7 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
 
     createBook: (meta) => everywhere(() => local.createBook(meta)),
     duplicateBook: (bookId, title) => everywhere(() => local.duplicateBook(bookId, title)),
+    makeBook: (draft) => everywhere(() => local.makeBook(draft)),
     // may rebuild a damaged book.json from its .bak or the chapters
     readBookMeta: (bookId) => onBook(bookId, async () => saw(`${libName(bookId)}/book.json`, await local.readBookMeta(bookId))),
     peekBookMeta: (bookId) => local.peekBookMeta(bookId),

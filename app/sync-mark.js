@@ -590,6 +590,10 @@ function syncMarkStart() {
     if (!syncOpen() || syncUi.pop.contains(e.target) || syncUi.marks.some((m) => m.contains(e.target)) || e.target.closest('.modal-backdrop')) return;
     syncPopClose(false);
   }, true);
+  // so does any window but the kept copy taking the keyboard, for the popover would cover it
+  document.addEventListener('focusin', (e) => {
+    if (syncOpen() && e.target.closest('.modal-backdrop:not(.sync-kept-backdrop)')) syncPopClose(false);
+  });
   window.neo.onSyncChanged(syncMarkTake);
   window.neo.syncStatus().then(syncMarkTake, (err) => console.error('sync status', err));
 }
