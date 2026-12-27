@@ -322,7 +322,7 @@ test('words mended on one device while another kept the item are held, shown and
 
 test('nothing to keep is asked for and not sent, and a double tap on Keep makes one note', async () => {
   const server = await tray();
-  const { page, row, title, text, keep, said, wrong, errors } = await device(server.url);
+  const { page, row, title, text, keep, back, said, wrong, errors } = await device(server.url);
   await row('Idea for the harbour story').tap();
   await title.fill('');
   await text.fill('');
@@ -338,8 +338,15 @@ test('nothing to keep is asked for and not sent, and a double tap on Keep makes 
   // a title taken out stays out, and the page says what the note will be called instead
   await expect(page.locator('#title-about')).toHaveText('With no title, the note is named by its date.');
   await keep.evaluate((b) => { b.click(); b.click(); });
-  await expect(said).toHaveText(/^Kept in your inbox as "Note 2026-12-24 [\d.]+"\.$/);
+  await expect(said).toHaveText('Kept in your inbox as "Note 2026-12-24 22.07".');
   expect(server.notes()).toHaveLength(1);
+  // the evening of the 20th where the server's clock is, and the next morning here
+  await back.tap();
+  await row('Ring the chandler').tap();
+  await title.fill('');
+  await keep.tap();
+  await expect(said).toHaveText('Kept in your inbox as "Note 2026-12-21 09.45".');
+  expect(server.note('Note 2026-12-21 09.45.html')).toContain('<meta name="created" content="2026-12-21">');
   expect(errors).toEqual([]);
 });
 

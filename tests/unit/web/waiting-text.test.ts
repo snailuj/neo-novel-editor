@@ -2,7 +2,7 @@
 // marked for checking, and how a length, a date and a refusal are said.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayWords, factsOf, lengthWords, listProblem, marksCount, marksIn, notDone, remarksShown, suggestTitle } from '../../../src/web/waiting-text.ts';
+import { dayWords, factsOf, lengthWords, listProblem, localTime, marksCount, marksIn, notDone, remarksShown, suggestTitle } from '../../../src/web/waiting-text.ts';
 
 test('the suggested title is the first few words of the first sentence that has any', () => {
   const cases: [string, string][] = [
@@ -41,6 +41,18 @@ test('a day is said as people say it, with the year only when it is not this one
   const now = new Date(2026, 11, 27, 9, 0);
   assert.equal(dayWords(new Date(2026, 11, 24, 22, 7).toISOString(), now), '24 December, 22:07');
   assert.equal(dayWords(new Date(2025, 0, 3, 8, 0).toISOString(), now), '3 January 2025, 08:00');
+});
+
+test('a time is given as the device\'s own clock shows it', () => {
+  const zone = process.env.TZ;
+  try {
+    for (const [tz, shown] of [['Pacific/Auckland', '2026-06-04T00:05'], ['America/Los_Angeles', '2026-06-03T05:05'], ['UTC', '2026-06-03T12:05']]) {
+      process.env.TZ = tz;
+      assert.equal(localTime('2026-06-03T12:05:59.000Z'), shown);
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });
 
 test('each refusal says what did not happen, why, and what to do next, and that the words are safe', () => {

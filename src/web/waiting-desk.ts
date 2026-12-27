@@ -2,7 +2,7 @@
 // an item's title or text stays on the device until a note has it: a Keep that does not go
 // through, a reload and a lost connection all leave it there.
 import { newId, type Store } from './capture-store.ts';
-import { keptAs, notDone, suggestTitle, type Ask } from './waiting-text.ts';
+import { keptAs, localTime, notDone, suggestTitle, type Ask } from './waiting-text.ts';
 
 export interface Item {
   id: string;
@@ -181,7 +181,8 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
   async function sendKeep(id: string): Promise<Said> {
     const { title, text } = words(id);
     const sent = { title, text };
-    const { status, code, json } = await call('POST', `/${id}/keep`, { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newId() }, body: JSON.stringify(sent) });
+    const date = find(id)?.date;
+    const { status, code, json } = await call('POST', `/${id}/keep`, { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newId() }, body: JSON.stringify({ ...sent, made: date && localTime(date) }) });
     if (status === 200 && typeof json.path === 'string' && typeof json.yours === 'boolean') {
       const has = release(id, sent, json.yours);
       now(id, { state: 'kept', keptAs: json.path, reason: null });

@@ -11,7 +11,7 @@ import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import { openMarks, type Attempt, type Mark, type Marks } from './waiting-marks.ts';
 import { originalReply } from './waiting-original.ts';
-import { knownProvenance, pageFor, transcriptOf, wordsKey } from './waiting-page.ts';
+import { knownProvenance, madeAt, pageFor, transcriptOf, wordsKey } from './waiting-page.ts';
 import { ID, readScribeStore, type Recorded, type ScribeStore } from './waiting-store.ts';
 
 export interface WaitingOptions {
@@ -131,18 +131,23 @@ async function finish(tray: Tray, id: string, mark: Mark, begun: Attempt, librar
   throw new ApiError('no_free_name', 409, `no free name for the page after ${LAST} tries`);
 }
 
+/** What a Keep is sent. `made`: the item's date by the device's clock, for the note's date and for the name of one with no title. */
+interface Sent { title: string; text: string; made?: string }
+
 /** What a Keep answers: the page, and whether it was made from the words in this very request. */
 interface Kept { path: string; yours: boolean }
 
 /** A Keep once begun is finished with its own words, so one item makes one page, whichever device asks and whatever it sends. */
-async function keep(tray: Tray, item: Recorded, title: string, text: string, library: TrayLibrary): Promise<Kept> {
+async function keep(tray: Tray, item: Recorded, { title, text, made }: Sent, library: TrayLibrary): Promise<Kept> {
+  const date = madeAt(item, made);
+  if (date === null) throw new ApiError('bad_json', 400, 'made must be the item\'s date by the device\'s clock, as 2026-12-24T22:07');
   const words = wordsKey(title, text);
   const mark = await tray.marks.get(item.id);
   if (mark.kept) return { path: mark.kept.path, yours: mark.kept.words === words };
   let attempt = mark.keeping;
   if (!attempt) {
     if (item.text === null) throw new ApiError('not_ready', 409, 'this item has no text yet');
-    attempt = { ...pageFor(item, title, text, await knownProvenance(library.read, tray.log)), n: 1, words };
+    attempt = { ...pageFor(item, date, title, text, await knownProvenance(library.read, tray.log)), n: 1, words };
   }
   // asked before anything is marked or written: the tree's own refusal comes after it has made the folder
   if (!library.lists(numbered(attempt.name, attempt.n))) {
@@ -164,11 +169,12 @@ async function setAside(tray: Tray, item: Recorded, aside: boolean, library: Tra
   return { status: 200, json: { state: stateOf(item, next) } };
 }
 
-function wordsIn(body: unknown): { title: string; text: string } {
-  const { title, text } = (body ?? {}) as { title?: unknown; text?: unknown };
-  if (typeof title !== 'string' || typeof text !== 'string') throw new ApiError('bad_json', 400, 'the body must be { "title": string, "text": string }');
+function wordsIn(body: unknown): Sent {
+  const { title, text, made } = (body ?? {}) as Partial<Record<keyof Sent, unknown>>;
+  if (typeof title !== 'string' || typeof text !== 'string') throw new ApiError('bad_json', 400, 'the body must be { "title": string, "text": string }, and may have "made"');
+  if (made !== undefined && typeof made !== 'string') throw new ApiError('bad_json', 400, 'made must be a string');
   if (title.trim() === '' && text.trim() === '') throw new ApiError('empty', 400, 'there are no words to keep');
-  return { title, text };
+  return { title, text, made };
 }
 
 async function itemOf({ store }: Tray, id: string): Promise<Recorded> {
@@ -181,15 +187,15 @@ type Change = (item: Recorded) => Promise<Reply>;
 
 /**
  * What a POST asks to be done with an item, its body read and checked.
- * keep { title, text } answers { path, yours }; set-aside and put-back answer { state }.
+ * keep { title, text, made? } answers { path, yours }; set-aside and put-back answer { state }.
  */
 async function changeOf(tray: Tray, action: string, { key, json, library }: Asked): Promise<Change> {
   if (action !== 'keep') return (item) => setAside(tray, item, action === 'set-aside', library);
   if (key === undefined || !KEY_PATTERN.test(key)) {
     throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
   }
-  const { title, text } = wordsIn(await json());
-  return async (item) => ({ status: 200, json: await keep(tray, item, title, text, library) });
+  const sent = wordsIn(await json());
+  return async (item) => ({ status: 200, json: await keep(tray, item, sent, library) });
 }
 
 export async function openWaiting({ store, state, log, now = Date.now, writeFile }: WaitingOptions): Promise<Waiting> {

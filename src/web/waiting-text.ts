@@ -40,6 +40,13 @@ export function dayWords(iso: string, now: Date): string {
   return `${day}, ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)}`;
 }
 
+/** An instant by this device's clock, to the minute, as `2026-12-24T22:07`. */
+export function localTime(iso: string): string {
+  const at = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 /** What was asked: a Keep, a setting aside, or a putting back. */
 export type Ask = 'keep' | 'aside' | 'back';
 const UNDONE: Record<Ask, [past: string, no: string]> = { keep: ['kept yet', 'Not kept'], aside: ['set aside', 'Not set aside'], back: ['put back', 'Not put back'] };

@@ -122,6 +122,23 @@ test('a title with nothing to name a file by is named for the item\'s day, and a
   assert.match(read(h, reply.json.path), /<title>Note 2026-06-0[34] \d\d\.00<\/title>/);
 });
 
+test('a note is dated, and named where it has no title, by the clock of the device that keeps it', async (t) => {
+  const h = tempHoard(t);
+  // 12:00 UTC on 3 June is another day at either edge of the world
+  const { dir, ids } = await scribeStore(h, [one, { name: 'east.m4a', text: HEARD }, { name: 'west.m4a', modified: Date.UTC(2026, 5, 3, 5, 30), text: HEARD }]);
+  const { client } = await tray(t, h, dir);
+  const body = (made: unknown) => ({ title: '', text: 'Words.', made });
+  for (const made of ['2026-06-03', '2026-06-31T01:00', '2026-06-03T25:00', '2026-06-05T12:00', '2026-06-02T12:00', '<b>', '', 7, null]) {
+    const reply = await post(client, ids[1], 'keep', body(made));
+    assert.deepEqual([made, reply.status, reply.json.code], [made, 400, 'bad_json']);
+  }
+  assert.deepEqual(pages(h), []);
+  for (const [id, made, name, day] of [[ids[1], '2026-06-04T02:00', 'Note 2026-06-04 02.00', '2026-06-04'], [ids[2], '2026-06-02T19:30', 'Note 2026-06-02 19.30', '2026-06-02']]) {
+    assert.deepEqual((await post(client, id, 'keep', body(made))).json, { path: `inbox/${name}.html`, yours: true });
+    assert.ok(read(h, `inbox/${name}.html`).includes(`<title>${name}</title>\n<meta name="created" content="${day}">`));
+  }
+});
+
 test('Keep takes a title, a text and an Idempotency-Key, and only of an item with a text', async (t) => {
   const h = tempHoard(t);
   const { dir, ids } = await scribeStore(h, [{ name: 'busy.m4a' }, { name: 'bad.m4a', work: { state: 'failed', reason: 'No sound.' } }, one]);

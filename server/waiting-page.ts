@@ -48,9 +48,22 @@ const oneLine = (title: string) => title.replace(/\s+/g, ' ').trim();
 export const wordsKey = (title: string, text: string): string =>
   createHash('sha256').update(JSON.stringify([oneLine(title), ...paragraphsOf(text)])).digest('hex');
 
-/** The page for `item`, dated as the item is. Its last line names the item, so no two items make the same bytes. */
-export function pageFor({ id, kind, modified }: Recorded, title: string, text: string, known: readonly string[]): { name: string; html: string } {
-  const made = new Date(modified);
+/** No clock on earth is further from UTC than this. */
+const FURTHEST = 14 * 60 * 60_000 + 60_000;
+
+/** When the item was made, by the clock of the device that keeps it where `shown` gives that, and otherwise by the server's. Null for a time that no clock shows for this item. */
+export function madeAt({ modified }: Recorded, shown: string | undefined): Date | null {
+  if (shown === undefined) return new Date(modified);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(shown)) return null;
+  const [year, month, day, hour, minute] = shown.split(/\D/).map(Number) as [number, number, number, number, number];
+  const utc = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (utc.toISOString().slice(0, 16) !== shown || Math.abs(utc.getTime() - modified) > FURTHEST) return null;
+  // a page is dated by the server's own clock, so it is given one that reads the same
+  return new Date(year, month - 1, day, hour, minute);
+}
+
+/** The page for `item`, dated `made`. Its last line names the item, so no two items make the same bytes. */
+export function pageFor({ id, kind }: Recorded, made: Date, title: string, text: string, known: readonly string[]): { name: string; html: string } {
   const name = fileName(title, made);
   const metas = [['origin', `scribe:${shortId(id)}`], ['converter', kind === 'photo' ? 'claude' : 'whisper.cpp']]
     .filter(([key]) => known.includes(key))
