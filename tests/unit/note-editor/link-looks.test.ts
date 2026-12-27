@@ -1,7 +1,7 @@
 // The four looks of a link: to a note with something in it, to one only started, to none yet, and to a page of the web.
+import { describe, expect, it } from './kit.ts';
 import { noteSigns } from '../../../src/hoard/marks/note-signs.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
-import { describe, expect, it } from './kit.ts';
 import { cellWithCaret, inCell, select, tableCell } from './mount.ts';
 import { hostOf, keys, offered, TOWN, write, type Known, type Town, type Written } from './link-draft.ts';
 
