@@ -38,6 +38,7 @@ const CASES = [
   ['P xx', 'pre', 'Delete', up('P xx')],
   ['<b>P</b> xx', 'xx', 'Home Backspace', up('<b>P</b> xx')],
   ['<b>P</b> xx', 'xx', 'Home Delete', ' xx'],
+  ['P xx', 'xx', 'Home Delete ArrowRight q', ' qxx'],
   // in the middle
   ['aaP xx', 'xx', 'Home ArrowRight ArrowRight q', 'aaqP xx'],
   ['aaP xx', 'xx', 'Home ArrowRight ArrowRight ArrowRight q', 'aaPq xx'],
@@ -92,6 +93,7 @@ const CASES = [
   ['aa<br>P<br>cc', 'cc', 'ArrowUp End Shift+Home q', 'aa<br>q<br>cc'],
   ['aa<br>bb P', 'bb', 'End q', 'aa<br>bb Pq'],
   ['aa<br>bb P', 'bb', 'End Delete', down('aa<br>bb P')],
+  ['aa<br>P<br>cc', 'cc', 'ArrowUp q', 'aa<br>qP<br>cc'],
   // clicks
   ['P xx', 'xx', 'left q', 'qP xx'],
   ['P xx', 'xx', 'left Backspace', up('P xx')],
@@ -212,4 +214,19 @@ test('a comment, which nothing shows, changes no key\'s effect on the words, whe
   await pressed(UNSEEN, piece, (files) => {
     expect(wrong(UNSEEN, files.map((html) => plain(html).replace(piece, '')), (i) => wanted(UNSEEN[i][3]))).toEqual([]);
   });
+});
+
+test('words selected in a link to a missing page are copied as selected, and the page stays as it is', async () => {
+  const html = page1(`${PIECES['a missing page']} xx`);
+  const { fixture, page, library } = await pageBeside(html, { tracked: false });
+  try {
+    const link = page.locator(`${LINES} .hoard-wiki-missing`);
+    const box = await link.boundingBox();
+    await page.mouse.dblclick(box.x + box.width - 6, box.y + box.height / 2);
+    await page.keyboard.press('Control+c');
+    expect(await fixture.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('mole');
+    expect(pageFile(library)).toBe(html);
+  } finally {
+    await fixture.close();
+  }
 });

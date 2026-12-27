@@ -92,6 +92,8 @@ function leavePiece(sel: Selection) {
   const node = sel.focusNode!;
   const inside = pieceOf(node);
   if (inside) {
+    // some of its words selected, to copy
+    if (!sel.isCollapsed && inside.contains(sel.anchorNode)) return;
     const before = document.createRange();
     before.setStart(inside, 0);
     before.setEnd(node, sel.focusOffset);
