@@ -28,6 +28,7 @@ import { reviewFlow } from '../review/flow.ts';
 import { t, why as reason } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
+import { noteCommands } from '../wiki/note-commands.ts';
 import { startNoteEdit, type NoteMade, type NoteSaved, type NoteView } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import type { Unmade } from '../wiki/note-start.ts';
@@ -96,6 +97,7 @@ const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const SENDING = 'Sending…';
+const NOT_YET = () => t('A note takes comments once it is made.');
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
 
 export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
@@ -769,7 +771,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   function commentOnSelection() {
     if (!page) return;
-    if (page.unmade) { status.textContent = t('A note takes comments once it is made.'); return; }
+    if (page.unmade) { status.textContent = NOT_YET(); return; }
     if (composing) { (composing.kind === 'comment' ? composerText : changeText).focus(); return; }
     const span = selected();
     if (typeof span === 'string' && span.includes('one paragraph')) {
@@ -913,6 +915,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     warn: (text) => { say(alert, text); },
     unwarn: (text) => { if (alert.textContent === text) say(alert, ''); },
   });
+
+  window.NeoPalette?.add(noteCommands({
+    editor: notes.editor, setRaw: notes.setRaw,
+    comment: { blocked: () => (page?.unmade ? NOT_YET() : page && addButton.checkVisibility() ? null : t('Open a note first.')), run: commentOnSelection },
+    suggest: { blocked: () => (page && suggestButton.checkVisibility() ? null : t('Open one of the librarian\'s pages first.')), run: () => { suggestChange(); } },
+  }), { 'plugin:hoard.toggle-comments': 'CmdOrCtrl+Shift+M' });
 
   // The tree renamed or moved a page: the one shown keeps its marks and typing under its new id.
   pane.onRenamed((from, to) => {
