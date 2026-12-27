@@ -123,7 +123,8 @@ async function opsOptions(flags: { 'old-vault'?: string; 'embed-device'?: string
 }
 
 /** The tray's store. It must lie apart from what the server writes, or a write could land in it. */
-async function scribeOption(flag: string | undefined, state: string, repo: string): Promise<Pick<Config, 'scribeStore'>> {
+async function scribeOption(flags: { 'scribe-store'?: string }, env: Record<string, string | undefined>, state: string, repo: string): Promise<Pick<Config, 'scribeStore'>> {
+  const flag = flags['scribe-store'] ?? env.NEO_SERVER_SCRIBE_STORE;
   if (!flag) return {};
   const scribeStore = path.resolve(flag);
   for (const written of [state, repo]) {
@@ -163,7 +164,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const state = path.resolve(stateArg);
   await checkFolders(repo, state);
   const ops = await opsOptions(flags, env);
-  const scribe = await scribeOption(flags['scribe-store'] || env.NEO_SERVER_SCRIBE_STORE, state, repo);
+  const scribe = await scribeOption(flags, env, state, repo);
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
   const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
   return { repo, library, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, ...ops, ...scribe };
