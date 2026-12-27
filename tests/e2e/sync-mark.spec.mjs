@@ -174,6 +174,17 @@ test('what is only on this computer is a row that uploads once however often it 
     await expect(row.locator('li').last()).toHaveText('and 2 more');
     expect(await axe(page)).toEqual([]);
 
+    // the whole list can be read before anything is sent, and the focus comes back
+    await row.locator('button[data-act="list"]').focus();
+    await expect(row.locator('button[data-act="list"]')).toHaveText('Show all 7');
+    await page.keyboard.press('Enter');
+    const dialog = page.locator('.sync-kept');
+    await expect(dialog.locator('h2')).toHaveText('Only on this computer');
+    await expect(dialog.locator('.sk-text')).toHaveText(`Synthetic book\n${notes.map((n) => `lore/${n}`).join('\n')}`);
+    await dialog.locator('.sk-close').click(); // with the mouse: nothing lies over it
+    await expect(dialog).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement.dataset.act)).toBe('list');
+
     // held up on its way, so the second press meets the first
     await app.evaluate(({ ipcMain }) => {
       const send = ipcMain._invokeHandlers.get('sync:upload');

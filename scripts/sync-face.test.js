@@ -17,7 +17,7 @@ const context = vm.createContext({ NeoI18n, t: NeoI18n.t, tk: (s) => s, Intl, Da
 vm.runInContext(fs.readFileSync(path.join(root, 'app', 'sync-face.js'), 'utf8'), context);
 vm.runInContext(`this.api = { SYNC_WAIT_MS, SYNC_ROW_KINDS, syncFaceOf, syncFaceDueIn, syncUnseenCount, syncMarkAwake,
   syncMarkName, syncHeader, syncWaitingLines, syncRowGroups, syncRowView, syncPathName, syncWhen, syncServerName,
-  syncNewItems, syncAnnouncement, syncOpenChapterToast, syncTryResult, syncUploadResult };`, context);
+  syncNewItems, syncAnnouncement, syncOpenChapterToast, syncTryResult, syncUploadResult, syncStayingText };`, context);
 const api = context.api;
 
 // a local clock time, so the test reads the same in every time zone
@@ -338,6 +338,9 @@ test('Only on this computer says how much there is, names the first few, and off
   assert.equal(view.sentence, 'Not on the server: 1 book, 12 notes and the comments on 2 notes. The server already had files when this computer first connected, so NEO did not upload these.');
   assert.deepEqual([...view.lines], ['Gull Rock', 'Harbour', 'Comments on Tide', 'and 12 more']);
   assert.equal(view.when, '');
+  assert.deepEqual({ ...view.more }, { label: 'Show all 15', aria: 'Show all 15 that are only on this computer' });
+  assert.equal(api.syncRowView(staying({ books: 1, named: [{ path: 'book-a', part: false }] }), ctx).more, null, 'all named already');
+  assert.equal(api.syncStayingText([{ path: 'book-a' }, { path: 'lore/Tide.html' }, { path: 'old/Tide.html', part: true }, { path: '.neo' }], ctx.nameOf), 'Gull Rock\nlore/Tide\nComments on old/Tide\nNEO’s own records');
   assert.deepEqual([view.action.kind, view.action.label, view.action.busy], ['upload', 'Upload them', false]);
   const busy = api.syncRowView(staying({ books: 1 }), { ...ctx, uploading: true }).action;
   assert.deepEqual([busy.label, busy.busy], ['Uploading…', true]);

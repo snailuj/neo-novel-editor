@@ -1608,6 +1608,8 @@ body.sync-open #bottombar { opacity: 1; }
 
 /* the popover: NEO's .pop-menu look, at the body's level so the bar's
    focus handling (app/startup.js) never closes it */
+/* over the panel it opened from, which would hide its Close button in a narrow window */
+.sync-kept-backdrop { z-index: 960; }
 #sync-pop {
   position: fixed; z-index: 950; zoom: var(--ui-zoom, 1);
   inline-size: min(360px, calc(100vw / var(--ui-zoom, 1) - 16px));

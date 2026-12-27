@@ -39,6 +39,7 @@ export interface StayingSummary {
   /** Books and notes the server has, but for some of their files. */
   bookParts: number;
   noteParts: number;
+  /** `.neo`, the app's own records, comes last. */
   named: { path: string; part: boolean }[];
   more: number;
 }
@@ -60,6 +61,8 @@ export interface SyncView {
   subscribe(fn: (state: SyncViewState) => void): () => void;
   /** The kept words of an item; null when it has none here. */
   keptCopy(id: string): Promise<{ path: string; text: string } | null>;
+  /** All of what stays, for the item with this id; null once the list is another. */
+  staying(id: string): Staying[] | null;
   /** Has what stays go up, as the item with this id lists it. False, with nothing sent, once the list is another. */
   upload(id: string): Promise<boolean>;
   /** Stops listening, for when the library is swapped. */
@@ -84,8 +87,8 @@ const stayingId = (list: readonly Staying[]): string => idOf('staying', ...list.
 function summaryOf(list: readonly Staying[]): StayingSummary {
   const out: StayingSummary = { books: 0, notes: 0, files: 0, bookParts: 0, noteParts: 0, named: [], more: 0 };
   for (const { path: p, files, part = false } of list) {
-    if (p === '.neo') { out.files += files; continue; } // the app's own records: counted, and no name to the writer
-    if (/^book-[^/]*$/.test(p)) out[part ? 'bookParts' : 'books'] += 1;
+    if (p === '.neo') out.files += files;
+    else if (/^book-[^/]*$/.test(p)) out[part ? 'bookParts' : 'books'] += 1;
     else if (isNote(p)) out[part ? 'noteParts' : 'notes'] += 1;
     else out.files += 1;
     if (out.named.length < STAYING_NAMED) out.named.push({ path: p, part }); else out.more += 1;
@@ -116,6 +119,13 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     return marks;
   }
 
+  /** What stays, with the app's own records last. */
+  const stayingNow = (): Staying[] => sync.staying().toSorted((a, b) => Number(a.path === '.neo') - Number(b.path === '.neo'));
+  function stayingOf(id: string): Staying[] | null {
+    const list = stayingNow();
+    return list.length && stayingId(list) === id ? list : null;
+  }
+
   function items(history: SyncStatus['history']): SyncItem[] {
     const seen = load();
     const found = new Map<string, Omit<SyncItem, 'seen'>>();
@@ -128,7 +138,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       found.set(id, { id, kind: 'backup', path: '', at: history.since, keptPath: null, detail: history.message });
     }
     const listed = [...found.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, ITEMS_MAX);
-    const staying = sync.staying();
+    const staying = stayingNow();
     if (staying.length) listed.push({ id: stayingId(staying), kind: 'staying', path: '', at: '', keptPath: null, detail: null, staying: summaryOf(staying) });
     return listed
       .map((item) => ({ ...item, seen: seen.get(item.id) === true }));
@@ -226,9 +236,10 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       }
       return { path: kept, text };
     },
+    staying: stayingOf,
     async upload(id) {
-      const list = sync.staying();
-      if (!list.length || stayingId(list) !== id) return false;
+      const list = stayingOf(id);
+      if (!list) return false;
       await sync.upload(list.map((e) => e.path));
       return true;
     },

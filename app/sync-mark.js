@@ -192,6 +192,8 @@ function syncRowEl(r) {
   const foot = syncEl('div', { className: 'syp-item-foot' });
   foot.appendChild(syncEl('span', {}, r.when));
   const act = r.action && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': r.action.kind, 'data-id': r.id, 'data-key': 'act:' + r.id, 'aria-label': r.action.aria, 'aria-disabled': r.action.busy ? 'true' : null }, r.action.label);
+  const more = r.more && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'list', 'data-id': r.id, 'data-key': 'list:' + r.id, 'aria-label': r.more.aria }, r.more.label);
+  if (more) foot.firstChild.replaceWith(more);
   if (r.seen) {
     const pair = syncEl('span', { className: 'syp-pair' });
     if (act) pair.appendChild(act);
@@ -385,6 +387,19 @@ async function syncUploadStaying(id) {
   syncMarkTake(after);
 }
 
+// Everything behind the row, to read before it is sent
+async function syncShowStaying(id, button) {
+  if (syncUi.keptBusy) return;
+  syncUi.keptBusy = true;
+  let list = null;
+  try { list = await window.neo.syncStaying(id); } catch (err) { console.error('sync staying', err); }
+  if (!list) { syncUi.keptBusy = false; return; } // another list by now: the next snapshot draws its row
+  syncTextDialog({ title: t('Only on this computer'), about: t('The server does not have these. Read-only.'), text: syncStayingText(list, syncNameOf) }, () => {
+    syncUi.keptBusy = false;
+    syncFocusRow(button.dataset.key);
+  });
+}
+
 async function syncRowAction(kind, id, button) {
   const item = (syncUi.state.items || []).find((i) => i.id === id);
   if (!item) return;
@@ -397,6 +412,7 @@ async function syncRowAction(kind, id, button) {
     if (chId) { switchTab('manuscript'); goToChapterTop(chId); }
     return;
   }
+  if (kind === 'list') { syncShowStaying(id, button); return; }
   if (kind === 'upload') { syncUploadStaying(id); return; }
   if (kind === 'copy') {
     const text = [name, item.detail, item.at].filter(Boolean).join('\n');
@@ -468,6 +484,15 @@ function syncKeptFragment(html) {
 // function so it can move to the notes column when that lands.
 // copy: { name, at, path, text }; back() puts the focus where it came from.
 function showSyncKeptCopy(copy, back) {
+  syncTextDialog({
+    title: t('Your version of {name}', { name: copy.name }),
+    about: t('Kept aside {when}. Read-only.', { when: syncWhen(copy.at, Date.now()) }),
+    text: copy.text,
+    isHtml: /\.html?$/i.test(copy.path)
+  }, back);
+}
+// NEO's own dialog with a text to read and copy
+function syncTextDialog({ title, about, text: words, isHtml }, back) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop sync-kept-backdrop';
   bd.innerHTML = `
@@ -482,15 +507,14 @@ function showSyncKeptCopy(copy, back) {
       </div>
     </div>`;
   // text goes in as text, never as markup
-  bd.querySelector('#sk-title').textContent = t('Your version of {name}', { name: copy.name });
-  bd.querySelector('#sk-about').textContent = t('Kept aside {when}. Read-only.', { when: syncWhen(copy.at, Date.now()) });
-  const isHtml = /\.html?$/i.test(copy.path);
+  bd.querySelector('#sk-title').textContent = title;
+  bd.querySelector('#sk-about').textContent = about;
   const body = isHtml ? document.createElement('div') : document.createElement('pre');
   body.className = 'sk-text';
   body.tabIndex = 0; // the keys can scroll it
-  body.setAttribute('aria-label', t('Your version of {name}', { name: copy.name }));
-  if (isHtml) body.appendChild(syncKeptFragment(copy.text));
-  else body.textContent = copy.text;
+  body.setAttribute('aria-label', title);
+  if (isHtml) body.appendChild(syncKeptFragment(words));
+  else body.textContent = words;
   bd.querySelector('.sk-holder').replaceWith(body);
   const copyBtn = bd.querySelector('.sk-copy');
   const closeBtn = bd.querySelector('.sk-close');
@@ -501,7 +525,7 @@ function showSyncKeptCopy(copy, back) {
     back();
   };
   copyBtn.onclick = async () => {
-    const text = isHtml ? [...body.children].map((p) => p.textContent).join('\n\n') : copy.text;
+    const text = isHtml ? [...body.children].map((p) => p.textContent).join('\n\n') : words;
     try { await navigator.clipboard.writeText(text); } catch (err) { console.error('sync copy', err); }
     bd.querySelector('.sk-status').textContent = t('Copied');
   };

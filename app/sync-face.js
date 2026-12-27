@@ -167,14 +167,20 @@ function syncStayingList(c) {
   ].filter(([n]) => n).map(([n, key]) => t(key, { n }));
   return new Intl.ListFormat(NeoI18n.getLocale(), { type: 'conjunction' }).format(parts);
 }
+function syncStayingName({ path: p, part }, nameOf) {
+  if (p === '.neo') return t('NEO’s own records');
+  const name = nameOf(p);
+  if (!part) return name;
+  return /\//.test(p) ? t('Comments on {name}', { name }) : t('Parts of {name}', { name });
+}
 function syncStayingLines(c, nameOf) {
-  const lines = c.named.map(({ path: p, part }) => {
-    const name = nameOf(p);
-    if (!part) return name;
-    return /\//.test(p) ? t('Comments on {name}', { name }) : t('Parts of {name}', { name });
-  });
+  const lines = c.named.map((e) => syncStayingName(e, nameOf));
   if (c.more) lines.push(t('and {n} more', { n: c.more }));
   return lines;
+}
+// The whole list, a line each. A note says its folder too: two old notes can share a name.
+function syncStayingText(list, nameOf) {
+  return list.map((e) => syncStayingName(e, (p) => (/\//.test(p) ? p.replace(/\.html$/, '') : nameOf(p)))).join('\n');
 }
 
 // One entry per kind of row under "Needs a look". A new kind is one more
@@ -210,6 +216,7 @@ const SYNC_ROW_KINDS = {
     title: () => t('Only on this computer'),
     sentence: (item) => t('Not on the server: {list}. The server already had files when this computer first connected, so NEO did not upload these.', { list: syncStayingList(item.staying) }),
     lines: (item, ctx) => syncStayingLines(item.staying, ctx.nameOf),
+    more: (item) => (item.staying.more ? { label: t('Show all {n}', { n: item.staying.named.length + item.staying.more }), aria: t('Show all {n} that are only on this computer', { n: item.staying.named.length + item.staying.more }) } : null),
     when: () => '',
     action: () => 'upload'
   }
@@ -226,19 +233,21 @@ const SYNC_ROW_ACTIONS = {
   upload: (name, item, ctx) => ({ label: ctx.uploading ? t('Uploading…') : t('Upload them'), aria: null, busy: !!ctx.uploading })
 };
 
-// One row as drawn: { title, sentence, lines, when, action: { kind, label, aria, busy } | null }.
+// One row as drawn: { title, sentence, lines, more: a button for the rest of the lines or null, when, action: { kind, label, aria, busy } | null }.
 // ctx: { now, nameOf(path), canOpen(path), missing: ids whose kept copy is gone, uploading: whether an upload is being asked for }
 function syncRowView(item, ctx) {
-  const kind = SYNC_ROW_KINDS[item.kind];
-  const title = kind && kind.title ? kind.title() : ctx.nameOf(item.path);
-  const view = {
-    title,
-    sentence: kind ? kind.sentence(item) : '',
-    lines: kind && kind.lines ? kind.lines(item, ctx) : [],
-    when: kind && kind.when ? kind.when(item, ctx.now) : syncWhen(item.at, ctx.now),
-    action: null
+  const kind = {
+    title: () => ctx.nameOf(item.path),
+    sentence: () => '',
+    lines: () => [],
+    more: () => null,
+    when: () => syncWhen(item.at, ctx.now),
+    action: () => null,
+    ...SYNC_ROW_KINDS[item.kind]
   };
-  let act = kind ? kind.action(item) : null;
+  const title = kind.title();
+  const view = { title, sentence: kind.sentence(item), lines: kind.lines(item, ctx), more: kind.more(item), when: kind.when(item, ctx.now), action: null };
+  let act = kind.action(item);
   if (act === 'show' && ctx.missing.has(item.id)) {
     view.sentence = t('The kept copy is no longer on this computer.');
     act = null;

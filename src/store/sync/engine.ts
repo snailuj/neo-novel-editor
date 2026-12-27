@@ -557,10 +557,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return [];
     }
   }
-  function setStays(names: Iterable<string>): void {
+  function holdStays(names: Iterable<string>): void {
     stays = new Map([...names].map((name) => [keyOf(name), name]));
     counted = null;
     state.stays = stays.size ? [...stays.values()] : undefined;
+  }
+  function setStays(names: Iterable<string>): void {
+    holdStays(names);
     try { writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform); } catch (err) { log('sync state', `the second copy of what stays was not saved: ${(err as Error).message}`); }
     saveNow();
     changed();
@@ -2012,8 +2015,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         open();
         const going = [...stays.values()].filter((name) => isListed(name) && (!paths || paths.includes(entryOf(name))));
         const known = new Set(going.flatMap((name) => heldFiles(name)).map(keyOf));
-        setStays([...stays.values()].filter((name) => !going.includes(name)));
-        scanNow(['']);
+        const before = [...stays.values()];
+        // one that says it failed has sent nothing, and can be asked for again
+        try { setStays(before.filter((name) => !going.includes(name))); } catch (err) { holdStays(before); throw err; }
+        try { scanNow(['']); } catch (err) { log('sync scan', err); }
         for (const p of Object.keys(files)) if (known.has(keyOf(p))) files[p].old = true;
         dirty();
       });

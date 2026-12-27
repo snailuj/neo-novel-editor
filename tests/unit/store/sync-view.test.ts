@@ -476,8 +476,9 @@ test('what stays here is an item with its counts and first names, and uploads as
   assert.deepEqual([others, item.kind, item.path, item.at, item.seen, view.snapshot().unseen], [[], 'staying', '', '', false, 1]);
   assert.deepEqual(item.staying, {
     books: 1, notes: 3, files: 2, bookParts: 1, noteParts: 1,
-    named: [{ path: 'book-a', part: false }, { path: 'book-b', part: true }, { path: 'lore/M1.html', part: false }, { path: 'lore/M2.html', part: false }, { path: 'lore/M3.html', part: false }], more: 2,
+    named: [{ path: 'book-a', part: false }, { path: 'book-b', part: true }, { path: 'lore/M1.html', part: false }, { path: 'lore/M2.html', part: false }, { path: 'lore/M3.html', part: false }], more: 3,
   });
+  assert.deepEqual(view.staying(item.id)?.map((e) => e.path), ['book-a', 'book-b', 'lore/M1.html', 'lore/M2.html', 'lore/M3.html', 'lore/Theirs.html', 'stray.txt', '.neo'], 'every one can be read');
   view.markSeen([item.id]);
   assert.deepEqual([view.snapshot().unseen, view.snapshot().items[0].seen], [0, true]);
   // another list is another item, unseen, and the old one no longer sends anything
@@ -485,6 +486,7 @@ test('what stays here is an item with its counts and first names, and uploads as
   const next = view.snapshot().items[0];
   assert.deepEqual([next.id === item.id, next.seen, next.staying?.notes], [false, false, 2]);
   assert.equal(await view.upload(item.id), false);
+  assert.equal(view.staying(item.id), null);
   await a.sync.tick();
   assert.equal((await client.get('lore/M1.html')).status, 404);
   await new Promise((resolve) => setTimeout(resolve, 600));
@@ -515,4 +517,22 @@ test('a folder that cannot be read is why sync stopped, until the server is the 
   a.sync.setRemote(createRemote({ url: client.url, device: 'a' }));
   await a.sync.tick();
   assert.deepEqual([view.snapshot().online, view.snapshot().lastError, view.snapshot().waitsFor], [true, null, null]);
+});
+
+// Rule: an upload that says it failed has sent nothing, and the row is still there to ask again.
+test('an upload whose start cannot be saved leaves what stays as it was', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  await a.write('lore/Mine.html', 'mine'); await a.sync.tick();
+  const [{ id }] = view.snapshot().items;
+  const move = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => { if (String(args[1]).endsWith('state.json')) throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); return move(...args); });
+  try { await assert.rejects(view.upload(id), /EBUSY/); } finally { t.mock.restoreAll(); }
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().items[0]?.id, (await client.get('lore/Mine.html')).status], [id, 404]);
+  assert.equal(await view.upload(id), true);
+  await a.sync.tick();
+  assert.equal((await client.get('lore/Mine.html')).status, 200);
 });

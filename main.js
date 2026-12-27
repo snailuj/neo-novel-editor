@@ -573,7 +573,8 @@ ipcMain.handle('sync:seen', (_e, ids) => { libraryStore(); syncView.markSeen(Arr
 ipcMain.handle('sync:unseen', (_e, id) => { libraryStore(); if (typeof id === 'string') syncView.markUnseen(id); });
 ipcMain.handle('sync:try-now', () => libraryStore().sync.tryNow());
 ipcMain.handle('sync:kept-copy', (_e, id) => { libraryStore(); return syncView.keptCopy(String(id)); });
-// sends what is only on this computer since it first connected, as the row with this id lists it
+// what is only on this computer since it first connected: the whole list behind the row with this id, and sending it
+ipcMain.handle('sync:staying', (_e, id) => { libraryStore(); return syncView.staying(String(id)); });
 ipcMain.handle('sync:upload', (_e, id) => { libraryStore(); return syncView.upload(String(id)); });
 // Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
 ipcMain.handle('sync:connect', async (_e, url) => {

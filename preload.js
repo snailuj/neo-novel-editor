@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('neo', {
   syncUnseen: (id) => ipcRenderer.invoke('sync:unseen', id),
   syncTryNow: () => ipcRenderer.invoke('sync:try-now'),
   syncKeptCopy: (id) => ipcRenderer.invoke('sync:kept-copy', id),
+  syncStaying: (id) => ipcRenderer.invoke('sync:staying', id),
   syncUpload: (id) => ipcRenderer.invoke('sync:upload', id),
   syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
