@@ -921,6 +921,7 @@
   "This page became a book, {title}. Changes here don’t reach the book.": "",
   "This page became the book you have open. Changes here don’t reach it.": "",
   "This page changed while you were choosing. Look at the list again.": "",
+  "This page has been moved or deleted, so NEO can’t make a book from it.": "",
   "This page has words that aren’t saved yet, so it can’t become a book. Save them first.": "",
   "This shelf has no books on it yet": "",
   "This story just passed {n} words — add an API key under File → Cover Art… and NEO will paint it a cover.": "",

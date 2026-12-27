@@ -68,10 +68,13 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
   // the window is up, or on its way
   let up = false;
 
-  const fileOf = (id: string) => neo.invoke('pages.read', { id }) as Promise<PageFile>;
+  // null once the page has been moved or deleted
+  const fileOf = (id: string) => neo.invoke('pages.read', { id }) as Promise<PageFile | null>;
+  const gone = () => t('This page has been moved or deleted, so NEO can’t make a book from it.');
   // checked against the browser's own reading, so what the list shows is what is on the page
   const readRight = async (id: string): Promise<Page> => {
     const file = await fileOf(id);
+    if (!file) throw new Stopped(gone());
     let read: ReturnType<typeof readSafely>;
     try {
       read = readSafely(file, (html) => new DOMParser().parseFromString(html, 'text/html'));
@@ -306,10 +309,11 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
       const hub = hubOf(page.html, pages);
       const chosen = { page, level: outline.level, picked: view.picked };
       const draft = draftBook(page, chosen.level, chosen.picked, { madeFrom: id, title: title.value.trim(), ...(hub !== undefined && { hub }) });
-      const { html } = await fileOf(id);
+      const file = await fileOf(id);
+      if (!file) return gone();
       let saved: Saved<Awaited<ReturnType<typeof neo.addBook>>>;
       try {
-        saved = await saveSafely(chosen, draft, html, (whole) => neo.addBook(whole));
+        saved = await saveSafely(chosen, draft, file.html, (whole) => neo.addBook(whole));
       } catch (err) {
         log(`${id}: the book did not save: ${why(err)}`);
         return t('The book could not be saved, so nothing was made. Your choices are still here to try again.');

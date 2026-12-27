@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
 import { columnSettled } from '../support/library-pages.mjs';
@@ -436,6 +436,32 @@ test('words typed a moment ago are in the book, and words that did not save stop
     expect(madeBooks(library)[0].chapters.join('\n')).toContain('said ten. Or eleven.');
     expect(onDisk(library, ROAD)).toContain('said ten. Or eleven.');
   }, { changed: true });
+});
+
+const GONE_PAGE = 'This page has been moved or deleted, so NEO can’t make a book from it.';
+
+test('a page moved or deleted, before the window is asked for or while it is up, is said to be, and nothing is made', async () => {
+  await onRoad(async ({ page, library }) => {
+    const file = path.join(library, ROAD);
+    rmSync(file);
+    await openWindow(page);
+    await expect(alert(page)).toHaveText(GONE_PAGE);
+    await dialog(page).getByRole('button', { name: 'Close' }).click();
+
+    writeFileSync(file, ROAD_HTML);
+    await openWindow(page);
+    await dialog(page).getByLabel('Book title').fill('Salt');
+    renameSync(file, path.join(library, 'writing/The Pepper Road.html'));
+    await makeButton(page).click();
+    await expect(alert(page)).toHaveText(GONE_PAGE);
+    expect(madeBooks(library)).toEqual([]);
+    // put back, it can still be made
+    writeFileSync(file, ROAD_HTML);
+    await expect(dialog(page).getByLabel('Book title')).toHaveValue('Salt');
+    await makeButton(page).click();
+    await expect.poll(() => showing(page)).toBe('book');
+    expect(madeBooks(library).map((book) => book.title)).toEqual(['Salt']);
+  });
 });
 
 test('a book that lost a word on its way from the page is never made, and the window says why', async () => {
