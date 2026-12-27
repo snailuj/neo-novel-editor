@@ -29,6 +29,9 @@ export type CommandName =
   | "bold" | "italic" | "strike" | "code" | "link" | "paragraph" | "heading1" | "heading2" | "heading3"
   | "bulletList" | "numberedList" | "taskList" | "quote" | "rule" | "undo" | "redo";
 
+/** What starts a link as it is typed. */
+export const LINK_SIGN = PHONE ? "[[" : "[";
+
 export interface EditorOptions {
   doc: string;
   host: NoteHost;

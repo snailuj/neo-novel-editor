@@ -13,11 +13,13 @@
 //   file or have been and gone since. Found there they are done with. Gone, they are put back
 //   only if the writer says so. Where that cannot be told, or both changes cannot be had, the
 //   note stays as its file has it and the words stand beside it until the writer removes them;
+// - Half-A-Link-Is-Not-Saved: while a link is being typed, the file has the note as it would be
+//   were that left now (getSettled), and the editor keeps it as it is typed (getDoc);
 // - opening a note to edit and closing it again writes nothing.
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
-import { createHtmlEditor, type HtmlEditor, type NoteHost, type NoteRef } from '../../note-editor/index.ts';
+import { createHtmlEditor, LINK_SIGN, type HtmlEditor, type NoteHost, type NoteRef } from '../../note-editor/index.ts';
 import { match } from '../names/match.ts';
 import type { NameRow, NamesAnswer } from '../names/types.ts';
 import { openOutside } from '../web-link.ts';
@@ -288,7 +290,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       asideWords.textContent = words ?? '';
       removing(false);
     }
-    text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
+    text.textContent = session ? `${whose} It saves as you type. Type ${LINK_SIGN} to link to another note.` : whose;
     if (follow && other && words) inView();
   }
 
@@ -336,7 +338,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   };
 
   // ---- saving -------------------------------------------------------------------------
-  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent });
+  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getSettled(), sent: at.sent });
   // NEO is closing: each save's words are kept before it goes, as its answer may never come
   let leaving = false;
 
@@ -380,7 +382,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** The file read again, or a save refused, while words that may have been in it are in the editor. */
   function askAgain(at: Session, html: string) {
-    kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent });
+    keep(at);
     const waiting = waitingFor(at.id, html);
     at.base = html;
     at.conflict = null;
@@ -395,14 +397,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** The editor holds words that had gone from the file: they go back only if the writer says so. */
   function ask(at: Session) {
-    at.sent = at.editor.getDoc();
+    at.sent = at.editor.getSettled();
     stand(at, at.base, GONE);
   }
 
   /** What the file now holds taken into the editor, with whatever was typed since `sent`. */
   function take(at: Session, sent: string, html: string) {
     const typed = at.editor.getDoc();
-    const now = merge(sent, typed, html);
+    const now = merge(sent, typed, html) ?? merge(sent, at.editor.getSettled(), html);
     if (now === null) {
       at.base = sent;
       stand(at, html);
@@ -411,7 +413,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.base = html;
     kept.drop(at.id);
     if (now !== typed) bringIn(at.editor, now);
-    if (now !== html) later();
+    if (at.editor.getSettled() !== html) later();
   }
 
   async function round() {
@@ -423,7 +425,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     }
     // a rename or move under way gives the note its new id first
     await pane.held();
-    const sent = at.editor.getDoc();
+    const sent = at.editor.getSettled();
     if (sent === at.base) return;
     at.sent = sent;
     if (leaving) keep(at);
@@ -500,7 +502,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function close() {
     if (!session) return;
     const { editor, base } = session;
-    if (editor.getDoc() !== base) keep(session);
+    if (editor.getSettled() !== base) keep(session);
     session = null;
     editor.destroy();
     narrow();
@@ -527,7 +529,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   async function done() {
     await flush();
-    if (!session || session.conflict !== null || session.editor.getDoc() !== session.base) return;
+    if (!session || session.conflict !== null || session.editor.getSettled() !== session.base) return;
     close();
     await pane.reload();
     toggle.focus();
@@ -566,7 +568,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
   window.addEventListener('beforeunload', () => {
-    if (!session || session.editor.getDoc() === session.base) return;
+    if (!session || session.editor.getSettled() === session.base) return;
     leaving = true;
     keep(session);
     flush().finally(() => { leaving = false; });
