@@ -506,7 +506,7 @@ test('a plugin\'s command is there from the moment it is bound, and one that fai
   }
 });
 
-test('each row is 44px and its words, place and key stand out from it, by day and by night, wide and narrow', async () => {
+test('each row and button is 44px and all words stand out from what is behind them, by day and by night, wide and narrow, and while a key is set', async () => {
   const { app, page, fixture } = await launch('notes');
   try {
     for (const theme of ['night', 'light']) {
@@ -515,23 +515,30 @@ test('each row is 44px and its words, place and key stand out from it, by day an
         await app.evaluate(({ BrowserWindow }, width) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(width, 800); }, width);
         await page.waitForFunction((width) => innerWidth === width, width);
         await openPalette(page);
-        const seen = await page.evaluate(() => {
+        const measure = () => page.evaluate(() => {
           const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
           const over = (layers) => { ctx.clearRect(0, 0, 1, 1); for (const c of layers) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
           const light = (rgb) => rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
           const behind = (el) => { const out = []; for (let e = el; e && !e.matches('#command-palette'); e = e.parentElement) out.unshift(getComputedStyle(e).backgroundColor); return out; };
-          const texts = [...document.querySelectorAll('.palette :is(label, .m-cancel, .palette-head, .palette-words, .palette-place, kbd, .palette-hints, .palette-why, .palette-field)')].filter((el) => el.checkVisibility());
+          const texts = [...document.querySelectorAll('.palette :is(label, button, input, .palette-head, .palette-words, .palette-place, kbd, .palette-hints, .palette-why, .palette-warns, .palette-says, .palette-told)')].filter((el) => el.checkVisibility());
           return {
-            heights: Math.min(...[...document.querySelectorAll('.palette-row, .palette-field')].map((el) => el.getBoundingClientRect().height)),
+            heights: Math.min(...[...document.querySelectorAll('.palette-row, .palette input, .palette button')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect().height)),
             overflow: [...document.querySelectorAll('.palette-row')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
             faint: texts.map((el) => { const back = behind(el); const [a, b] = [light(over([...back, getComputedStyle(el).color])), light(over(back))].sort((x, y) => y - x); return [(a + 0.05) / (b + 0.05), el.textContent]; }).filter(([ratio]) => ratio < 4.5),
             checked: texts.length, close: document.querySelector('.palette .m-cancel').getBoundingClientRect().height,
           };
         });
-        expect(seen, `${theme} ${width}`).toMatchObject({ overflow: [], faint: [] });
-        expect(seen.heights).toBeGreaterThanOrEqual(44);
-        expect(seen.checked).toBeGreaterThan(100);
-        expect(seen.close >= 44).toBe(width === 480);
+        const STATES = { list: null, listening: 'Control+Enter', taken: 'Control+i', refused: 'Control+c', set: 'Alt+q', 'listening again': 'Control+Enter', cleared: 'Backspace' };
+        await page.keyboard.press('ArrowDown');
+        for (const [state, key] of Object.entries(STATES)) {
+          if (key) await page.keyboard.press(key);
+          await expect(page.locator({ list: '.palette-hints', taken: '.palette-acts .first', refused: '#palette-record[aria-invalid="true"]', set: '.palette-told', cleared: '.palette-told' }[state] ?? '#palette-record')).toBeAttached();
+          const seen = await measure();
+          expect(seen, `${theme} ${width} ${state}`).toMatchObject({ overflow: [], faint: [] });
+          expect(seen.heights, state).toBeGreaterThanOrEqual(44);
+          expect(seen.checked).toBeGreaterThan(100);
+          expect(seen.close >= 44).toBe(width === 480);
+        }
         if (width === 480) await page.locator(`${PALETTE} .m-cancel`).click();
         else await page.keyboard.press('Escape');
         await expect(page.locator(PALETTE)).toHaveCount(0);

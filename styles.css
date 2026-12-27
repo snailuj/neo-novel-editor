@@ -719,7 +719,7 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-why { color: var(--places-ink-hi); }
 .palette-why:empty, .palette-why:not(:empty) + .palette-hints { display: none; }
 .palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
-.palette-hints kbd:not(:first-child) { margin-inline-start: 14px; }
+.palette-hints span { display: inline-block; margin-inline-end: 12px; }
 .palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 640px) {
   .palette { width: 100%; max-width: none; height: calc(100dvh / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }

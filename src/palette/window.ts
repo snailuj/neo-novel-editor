@@ -230,7 +230,13 @@ function openPalette(): Open {
   const reason = make('p', 'palette-why', '', { id: 'palette-why', role: 'status' });
   const hints = make('p', 'palette-hints', '', { 'aria-hidden': 'true' });
   const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', t('Run')], [withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')], ['Esc', t('Close')]];
-  const hint = (now: Hint[]) => { hints.replaceChildren(...now.flatMap(([pressed, does]) => [make('kbd', '', pressed), ` ${does} `])); };
+  const hint = (now: Hint[]) => { 
+    hints.replaceChildren(...now.flatMap(([pressed, does]) => {
+      const one = make('span', '');
+      one.append(make('kbd', '', pressed), ` ${does}`);
+      return [one, ' '];
+    }));
+  };
   const count = make('p', 'palette-count', '', { role: 'status' });
   foot.append(reason, hints);
   dialog.append(top, field, list, foot, count);
