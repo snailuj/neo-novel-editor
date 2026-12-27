@@ -4,7 +4,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { StateEffect, StateField, type EditorState, type TransactionSpec } from '@codemirror/state';
 import { leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
-import { insertText, withoutBreaks } from './edits.ts';
+import { insertText } from './edits.ts';
 import { noteHost } from './host.ts';
 import { closeTag, escapeAttr, escapeText, openTag, openWithoutId } from './markup.ts';
 import { pendingWrap, wholeNames } from './marks.ts';
@@ -14,7 +14,7 @@ import { addressOf } from './names.ts';
 import { Patch } from './patch.ts';
 import { textOf } from './render.ts';
 import { modelField, pending, trusted } from './state.ts';
-import { isLink, nextUnit, openAt, outsideLink, runAt, snap } from './units.ts';
+import { isLink, nextUnit, openAt, outsideLink, runAfter, runAt, runBefore, snap } from './units.ts';
 import { isBareWiki, WIKI } from './wiki.ts';
 
 const ends = setDraft.of(null);
@@ -187,10 +187,19 @@ function unlinked(model: Model, run: Run, { from, to }: Range): string {
   return flat.remaining(from, to);
 }
 
+/** The one paragraph that a selection takes words of. An end can lie between paragraphs, as one of three clicks does. */
+function onlyRun(model: Model, { from, to }: Range): Run | null {
+  const first = runAt(model, from) ?? runAfter(model, from);
+  const last = runAt(model, to) ?? runBefore(model, to);
+  return first && first === last ? first : null;
+}
+
 /** Selected words made whole, with no link left in them, or null when no link can go round them. */
-function cutOut(model: Model, a: number, b: number): Cut | null {
-  const run = runAt(model, a);
-  if (!run || b > run.to || (inCode(model, a) && inCode(model, b))) return null;
+function cutOut(model: Model, range: Range): Cut | null {
+  const run = onlyRun(model, range);
+  if (!run) return null;
+  const [a, b] = [Math.max(range.from, run.from), Math.min(range.to, run.to)];
+  if (inCode(model, a) && inCode(model, b)) return null;
   let [from, to] = wholeNames(run, snap(model, a, -1), snap(model, b, 1));
   if (!sees(model, run, from, to)) return null;
   from = steppedOut(model, run, from, to);
@@ -208,7 +217,7 @@ const asName = (text: string, by: string): string => text.replace(/[[\]|]/g, by)
 /** Opens a draft round selected words, which are also the name it looks for first. */
 function openOnWords(state: EditorState, range: Range): TransactionSpec | null {
   const model = state.field(modelField);
-  const cut = cutOut(model, range.from, range.to);
+  const cut = cutOut(model, range);
   if (!cut) return null;
   const { words, lead, tail } = cut;
   const origin: Origin = { kind: "words", before: model.source.slice(cut.from, cut.to), words, lead: lead.length, tail: tail.length };
@@ -264,7 +273,7 @@ export function open(state: EditorState, range: Range, typed: boolean): Transact
   const { from, to, empty } = state.selection.main;
   if (link && (!typed || !empty)) return reopen(state, link);
   if (link && from > link.openTo && to < link.closeFrom) return null;
-  return empty ? openAtCaret(state, range) : openOnWords(state, withoutBreaks(state.field(modelField), range.from, range.to));
+  return empty ? openAtCaret(state, range) : openOnWords(state, range);
 }
 
 // ---- typing in one -----------------------------------------------------------------------
