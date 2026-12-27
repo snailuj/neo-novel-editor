@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
+import { NOTE_LINES as LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
 
 // Typing in the cells of a table in an HTML note (src/note-editor/cells.ts), with a real
 // pointer, real keys and a real input method. Rules: only the words of the cell typed into
@@ -115,8 +115,7 @@ async function withNote(id, run) {
   try {
     await page.evaluate((note) => window.hoard.wiki.pane.open(note), id);
     await expect(page.locator(LINES).first()).toHaveText('Above.');
-    await page.getByRole('button', { name: 'Edit this note' }).click();
-    await expect(page.locator(`${EDITOR} .cm-content`).first()).toBeFocused();
+    await page.locator(`${EDITOR} .cm-content`).first().focus();
     await run({ page, file: () => pageFile(library, id), elsewhere: (text) => writeFile(path.join(library, ...id.split('/')), text) });
   } finally {
     await fixture.close();
@@ -206,12 +205,13 @@ test('a click and the keys put the caret where they say, and only the words type
     expect((await where(page))).toEqual([1, 2, '11:20 & <late>']);
     await page.keyboard.press('Control+z');
 
-    // Esc once for the cell and once for the note
+    // Esc once for the cell, and once for the note, which stays open
     await expect.poll(file).toBe(BELL);
     await page.keyboard.press('Escape');
     expect(await where(page)).toBe('the text');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeFocused();
+    expect(await where(page)).toBe('elsewhere');
+    await expect(cell(page, 0, 0)).toHaveText('Day');
     expect(file()).toBe(BELL);
   });
 });
@@ -718,6 +718,8 @@ for (const width of [560, 440, 390, 320]) {
       await narrow(page, width);
       const done = [];
       const at = async (words, open) => {
+        // what the dots opened lies over the table below until the keyboard leaves
+        if (await strip(page).count()) await page.keyboard.press('Escape');
         await page.locator(`${EDITOR} td`, { hasText: words }).click();
         await page.keyboard.press('End');
         if (await dotsOpen(page) !== open) await inStrip(page, 'More for this table').click();

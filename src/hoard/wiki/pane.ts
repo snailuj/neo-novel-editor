@@ -11,7 +11,7 @@
 // The same page and tree also stand on the Notes screen, with no book open: the two places, and
 // what differs between them, are in wiki/places.ts, and stand() moves from one to the other.
 //
-// Suggestions typed in an ordinary HTML note are drawn as suggestions (marks/typed-lines.ts).
+// An ordinary HTML note is shown by its own editor, which stands in the page's place (note-edit.ts).
 //
 // The column reads a page through the main half, from its file, so it shows the page as last
 // saved, kept to its paragraphs, their wiki classes and NEO's inline formatting
@@ -33,14 +33,15 @@
 // Rename and Move open the tree's one form under the page's row on the Pages tab (tree.ts,
 // table B), so one field is open at a time. Not built from B yet: Save failed with Save
 // again, Gone as read-only text, "Opening…" after 300 ms, and a scroll place per stop.
-import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
+import { isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { paragraphHtml } from '../html.ts';
-import { drawTyped } from '../marks/typed-lines.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
+import type { Spot } from './edit.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
+import type { NoteView } from './note-edit.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
 import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
@@ -100,25 +101,17 @@ export const CHIP = 'hoard-wiki-chip';
 export const CHIP_SOURCE = 'data-hoard-source';
 // the CSS highlight on words a search found on the page shown
 const FOUND = 'hoard-wiki-found';
+// letters of HTML past which a note takes a second or more to draw
+const LONG = 200_000;
 
-const NOTE_CLASS: Partial<Record<NoteBlock['kind'], string>> = { li: 'wiki-li', quote: 'wiki-quote', code: 'wiki-code', cell: 'wiki-table' };
-
-// An ordinary HTML note's block as the paragraph the pane draws, with NEO's own classes.
-function noteLine(b: NoteBlock, i: number, all: readonly NoteBlock[]): string {
-  const callout = b.callout && all[i - 1]?.callout !== b.callout ? ` data-callout="${b.callout.replace(/[^\w-]/g, '')}"` : '';
-  const cls = callout ? 'wiki-callout' : NOTE_CLASS[b.kind] ?? (b.kind === 'p' ? '' : `wiki-${b.kind}`);
-  const list = b.kind === 'li' ? ` data-depth="${b.depth - 1}"${b.number === null ? '' : ` data-n="${b.number}"`}` : '';
-  return `<p class="${cls}"${callout}${list}>${b.inner}</p>`;
-}
-
-/** The page's paragraphs, one for each the main side counts (html.ts), and the bytes each one's markup is in. */
+/** The paragraphs of one of NEO's own pages, one for each the main side counts (html.ts), and the bytes each one's markup is in. An ordinary HTML note is its editor's to show (note-edit.ts). */
 function pageBlocks(page: string): { paragraph: HTMLElement; sources: Sources }[] {
-  const html = isHtmlNote(page) ? noteBlocks(page).map(noteLine).join('') : page;
+  if (isHtmlNote(page)) return [];
   // read inertly: nothing in it runs or loads
   const inert = document.createElement('template');
-  inert.innerHTML = html;
+  inert.innerHTML = page;
   const paragraphs = [...inert.content.querySelectorAll('p')];
-  const inner = paragraphHtml(html);
+  const inner = paragraphHtml(page);
   const alike = inner.length === paragraphs.length;
   return paragraphs.map((paragraph, i) => ({ paragraph, sources: alike ? sourcesIn(paragraph, inner[i]!) : null }));
 }
@@ -140,7 +133,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // nothing once the writer goes on from it
   let moves = 0;
   // where to take the reader on the next page drawn: words a search found
-  let showAt: { pIdx: number; off: number; len: number } | null = null;
+  let showAt: Spot | null = null;
+  // an ordinary HTML note, as its editor shows it
+  let noteView: NoteView | null = null;
   const shownListeners: ((page: ShownPage | null) => void)[] = [];
   const leaving: (() => Promise<void>)[] = [];
   const beforeLeaving = async () => { for (const fn of leaving) await fn(); };
@@ -229,6 +224,18 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     empty.hidden = !!trail.current;
   };
 
+  /** Follows a link the writer chose; `missing` says that it leads nowhere. */
+  const go = async (target: string, missing: () => void): Promise<void> => {
+    try {
+      if (await follow(target) === 'missing') missing();
+      // a link clicked with the pointer left the keyboard on the column (app/startup.js): the
+      // new page's title takes it, as from the keyboard
+      else if (document.activeElement === at.page) title.focus();
+    } catch (err) {
+      status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
+    }
+  };
+
   // Words that lead to a page: a button, or marked missing when no page is called that.
   const linkNode = (target: string, words: string, pages: Resolver): HTMLElement => {
     if (!pages.get(target)) {
@@ -237,20 +244,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       gone.title = `No page is called “${target}”.`;
       return gone;
     }
-    const go = button('hoard-wiki-link', words);
+    const link = button('hoard-wiki-link', words);
     // one piece while the page is edited: the link's words are typed around
-    go.contentEditable = 'false';
-    go.addEventListener('click', () => {
-      follow(target).then((got) => {
-        if (got === 'missing') status.textContent = `No page is called “${target}” now. It may have been renamed or removed outside NEO.`;
-        // a link clicked with the pointer left the keyboard on the column (app/startup.js): the
-        // new page's title takes it, as from the keyboard
-        else if (document.activeElement === at.page) title.focus();
-      }, (err: unknown) => {
-        status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
-      });
+    link.contentEditable = 'false';
+    link.addEventListener('click', () => {
+      go(target, () => { status.textContent = `No page is called “${target}” now. It may have been renamed or removed outside NEO.`; });
     });
-    return go;
+    return link;
   };
 
   // The folders of the page shown, each a button that shows its folder in Pages.
@@ -365,7 +365,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   // The words at a place on the page drawn, marked. Gives the line they are in.
-  const markAt = (at: { pIdx: number; off: number; len: number }) => {
+  const markAt = (at: Spot) => {
     const line = body.children[at.pIdx];
     if (!line) return undefined;
     const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -411,6 +411,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   let resolver: Resolver | null = null;
+  let library: readonly Listed[] = [];
   const render = (page: { title: string; html: string }, pages: Resolver) => {
     resolver = pages;
     title.textContent = page.title;
@@ -425,8 +426,18 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       copyInline(source, line, pages, sources, line.classList.contains('wiki-code'));
       return line;
     });
-    if (isHtmlNote(page.html)) drawTyped(lines, page.html);
     body.replaceChildren(...lines);
+  };
+
+  // A long note's editor holds the window for a second or more as it starts, so that is on the
+  // screen before it does. A window out of sight draws nothing to wait for.
+  const sayLong = async (id: string, page: StoredRead | null) => {
+    if (!page || page.html.length < LONG || stored?.id === id || !isHtmlNote(page.html)) return;
+    status.textContent = t('“{title}” is long, so it takes a moment to open.', { title: titleOf(id) });
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 100);
+      requestAnimationFrame(() => { setTimeout(resolve); });
+    });
   };
 
   // The page to show and the list its links are read against, or null when another page has
@@ -442,6 +453,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
         // own list, so one read earlier and answered later never decides them
         const library = await readList();
         const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
+        await sayLong(id, page);
         if (!wanted()) return null;
         if (typed === before) return { page, library };
       } catch (err) {
@@ -532,6 +544,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     return null;
   };
 
+  /** The words a search found brought into view: those marked on a line, or an ordinary HTML note's, by its editor. */
+  const goToWords = (words: Spot | null, found: Element | undefined) => {
+    if (found) found.scrollIntoView({ block: 'center' });
+    else if (words && noteView && noteView.raw() !== null && !noteView.find(words)) scroller.scrollTop = 0;
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
     const id = at.trail.current;
@@ -547,7 +565,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const mine = ++asked;
     const got = await readSaying(id, () => mine === asked);
     if (!got) return;
-    const { page, library } = got;
+    const { page } = got;
     const was = drawingOver(id);
     const caret = words ? null : was;
     stored = page ? { id, title: page.title, html: page.html } : null;
@@ -559,12 +577,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       status.textContent = 'That page is no longer there. It may have been moved or removed outside NEO.';
     } else {
       status.textContent = '';
+      library = got.library;
       render(page, resolverOf(library, id));
       if (words) found = markAt(words);
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
     // last, as what is shown with a page may scroll to itself
-    found?.scrollIntoView({ block: 'center' });
+    goToWords(words, found);
     tree.markShown(stored?.id ?? null);
     refreshNav();
     if (caret) selectAgain(body, caret);
@@ -572,7 +591,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   /** A stored page shown, and with at the words there marked and scrolled to. */
-  const open = (id: string, words?: { pIdx: number; off: number; len: number }) => {
+  const open = (id: string, words?: Spot) => {
     showAt = words ?? null;
     moves++;
     at.trail.visit(id);
@@ -600,8 +619,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const id = stored?.id;
     if (!id) return;
     const box = actionsButton.getBoundingClientRect();
+    const raw = noteView?.raw() ?? null;
     const more = actions.flatMap((fn) => fn({ ...stored! }) ?? []);
     const choice = await notesMenu(box.left, box.bottom, [
+      ...(raw !== null ? [{ label: raw ? t('Show live preview (Ctrl+Shift+H)') : t('Show raw HTML (Ctrl+Shift+H)'), value: 'raw' }, '-' as const] : []),
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
       ...more,
@@ -609,10 +630,17 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       { label: at.words.inList, value: 'show' },
     ], { from: actionsButton });
     if (choice === 'rename' || choice === 'move') tree.edit(choice, id).catch(warn(`${choice} did not start`));
+    else if (choice === 'raw') noteView?.setRaw(!raw);
     else if (choice === 'show') tree.reveal(id).catch(warn('Pages did not show'));
     else more.find((action) => action.value === choice)?.run(id, actionsButton);
   });
   // on the place itself, which holds the keyboard after a click on one of its buttons (app/startup.js)
+  const rawKey = (e: KeyboardEvent) => {
+    const raw = noteView?.raw() ?? null;
+    if (raw === null || e.isComposing || e.altKey || !e.shiftKey || !(e.ctrlKey || e.metaKey) || e.code !== 'KeyH') return;
+    e.preventDefault();
+    noteView!.setRaw(!raw);
+  };
   const pageKeys = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.isComposing) return;
     if (e.key === 'F2' && !e.altKey && !e.shiftKey && stored) {
@@ -633,6 +661,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
   for (const place of [beside, onNotes]) {
     place.page.addEventListener('keydown', pageKeys);
+    place.page.addEventListener('keydown', rawKey);
     place.page.addEventListener('focusout', (e) => { if (!e.relatedTarget) queueMicrotask(() => takeKeys(place, e.target as HTMLElement)); });
   }
   refreshNav();
@@ -653,6 +682,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     open,
     /** The page a [[link]] names, by title, opened here: 'missing' when no page has it. */
     follow: (target: string) => follow(target),
+    go,
+    /** The list read with the page shown. */
+    library: () => library,
+    noteView(view: NoteView) { noteView = view; },
     back,
     forward,
     /** The stored page shown (wiki/... or sources/...); null while none is. */

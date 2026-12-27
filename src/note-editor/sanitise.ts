@@ -9,6 +9,8 @@ type P5Element = DefaultTreeAdapterMap["element"];
 
 export type Block =
   | { tag: "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"; html: string }
+  /** Whole, its own tags included. */
+  | { tag: "table"; html: string }
   | { tag: "ul" | "ol"; items: string[] }
   | { tag: "blockquote"; blocks: Block[] };
 
@@ -60,15 +62,30 @@ const isInline = (tag: string): boolean => tag in INLINE || PASSED_THROUGH.has(t
 const hasBlockInside = (node: P5Node): boolean =>
   children(node).some((c) => "tagName" in c && ((!isInline(c.tagName) && c.tagName !== "br" && !DROPPED.has(c.tagName)) || hasBlockInside(c)));
 
+/** What an item or a cell holds, on lines of its own. */
+const linesOf = (blocks: Block[]): string =>
+  blocks.map((b) => ("html" in b ? b.html : write(b))).join("<br>").replace(/<br>(?=<[uo]l>)/g, "");
+
+const ROWS = new Set(["table", "thead", "tfoot", "tbody", "tr"]);
+
+/** A table with its rows and cells, and nothing else of its tags. */
+function table(node: P5Element): string {
+  const tag = node.tagName;
+  if (!ROWS.has(tag)) {
+    const spans = ["colspan", "rowspan"].map((name) => (/^\d+$/.test(attr(node, name) ?? "") ? ` ${name}="${attr(node, name)}"` : ""));
+    return `<${tag}${spans.join("")}>${linesOf(blocksOf(children(node)))}</${tag}>`;
+  }
+  const inside = children(node).flatMap((c) => ("tagName" in c && (ROWS.has(c.tagName) || /^(?:td|th|caption)$/.test(c.tagName)) ? [table(c)] : []));
+  if (tag === "tbody") return inside.join("\n");
+  return tag === "tr" ? `<tr>${inside.join("")}</tr>` : `<${tag}>\n${inside.join("\n")}\n</${tag}>`;
+}
+
 function list(node: P5Element, sink: Sink): void {
   const items: string[] = [];
   for (const child of children(node)) {
     if (!("tagName" in child)) continue;
     const inner = blocksOf(children(child));
-    const html = inner
-      .map((b) => ("html" in b ? b.html : write(b)))
-      .join("<br>")
-      .replace(/<br>(?=<[uo]l>)/g, "");
+    const html = linesOf(inner);
     if (child.tagName === "li") items.push(html);
     else if (items.length) items.push(`${items.pop()}${inner.map(write).join("")}`);
   }
@@ -96,6 +113,7 @@ function block(node: P5Element, sink: Sink): void {
   const tag = node.tagName;
   flush(sink);
   if (tag === "ul" || tag === "ol") list(node, sink);
+  else if (tag === "table") sink.blocks.push({ tag, html: table(node) });
   else if (tag === "blockquote") {
     const blocks = blocksOf(children(node));
     if (blocks.length) sink.blocks.push({ tag: "blockquote", blocks });
@@ -113,7 +131,15 @@ function blocksOf(nodes: P5Node[]): Block[] {
   return sink.blocks;
 }
 
-export const sanitise = (html: string): Block[] => blocksOf(parseFragment(html).childNodes);
+/** Every table's parts as boxes, so that what each cell holds is a line of its own. */
+const untabled = (nodes: P5Node[]): P5Node[] =>
+  nodes.map((n) => ("tagName" in n ? { ...n, tagName: /^(?:table|caption|thead|tbody|tfoot|tr|td|th)$/.test(n.tagName) ? "div" : n.tagName, childNodes: untabled(children(n)) as P5Element["childNodes"] } : n));
+
+/** The blocks of some HTML. A table's cell holds no other table, so there one is its words. */
+export const sanitise = (html: string, inCell = false): Block[] => {
+  const nodes = parseFragment(html).childNodes;
+  return blocksOf(inCell ? untabled(nodes) : nodes);
+};
 
 /** Plain text: a blank line starts a paragraph, a single newline breaks the line. */
 export function textBlocks(text: string): Block[] {
@@ -127,5 +153,5 @@ export function textBlocks(text: string): Block[] {
 export function write(block: Block): string {
   if ("items" in block) return `<${block.tag}>\n${block.items.map((item) => `<li>${item}</li>`).join("\n")}\n</${block.tag}>`;
   if ("blocks" in block) return `<blockquote>${block.blocks.map(write).join("\n")}</blockquote>`;
-  return `<${block.tag}>${block.html}</${block.tag}>`;
+  return block.tag === "table" ? block.html : `<${block.tag}>${block.html}</${block.tag}>`;
 }

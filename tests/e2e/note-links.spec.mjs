@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
-import { LINES, pageBeside, pageFile } from '../support/pane-page.mjs';
+import { pageBeside, pageFile } from '../support/pane-page.mjs';
 
 // Linking to another note as it is typed (src/note-editor/draft.ts, chooser.ts), with real keys,
 // a real pointer and a real input method. What each key does by itself is held by the unit
@@ -36,9 +36,8 @@ async function withQuay(body, run) {
   const { fixture, page, library } = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { ...OTHERS, [NOTE]: quay(body) }, tracked: false });
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
-    await expect(page.locator(LINES).first()).toBeVisible();
-    await page.getByRole('button', { name: 'Edit this note' }).click();
-    await expect(page.locator(EDITOR).first()).toBeFocused();
+    await expect(page.locator(EDITOR).first()).toBeVisible();
+    await page.evaluate(() => document.querySelector('.hoard-note-editor .cm-content').focus());
     const saved = () => pageFile(library, NOTE);
     await run({ page, library, saved, holds: (now) => expect.poll(saved).toBe(quay(now)) });
   } finally {
@@ -110,7 +109,7 @@ test('a click elsewhere leaves a link being typed, and a click on a row finishes
     // a press outside the editor leaves too: a note chosen for some words is a link by then
     await page.keyboard.press('End');
     await page.keyboard.type(' [tax|dues');
-    await page.getByRole('button', { name: 'Done' }).click();
+    await page.locator('.hoard-wiki-title').click();
     await holds(`<p>One <a href="The%20Salt%20Road.html">The Salt Road</a>, and [salt end</p>\n${between}<p>Second line. <a href="Salt%20Tax.html">dues</a></p>`);
   });
 });
@@ -124,7 +123,7 @@ test('a click on a link opens it with the caret in it, on half of its first or l
         await page.keyboard.press('Control+Home');
         await expect(strip(page)).toHaveCount(0);
         const { width, height } = await drawn.boundingBox();
-        await drawn.click({ position: { x: side === 'left' ? 1 : width - 1, y: height / 2 } });
+        await drawn.click({ position: { x: side === 'left' ? 1 : width - 2, y: height / 2 } });
         await expect(strip(page), side).toContainText('Leads to Drowned Fair, no note yet');
       }
       // it was opened: there is nothing there to show
@@ -180,7 +179,6 @@ test('Tab goes to a finished link\'s buttons, and Esc back to its words', async 
       await expect(strip(page).getByRole('button', { name: 'Open' })).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(page.locator(EDITOR).last()).toBeFocused();
-      await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
       await page.keyboard.type('!');
       const shouted = body.replace('the master', 'th!e master');
       await holds(shouted);
@@ -285,10 +283,10 @@ test('a note left, or the window started again, with a link half typed keeps wha
     await page.keyboard.type('[salt tax|the du');
     await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
     await holds('<p>One <a href="Salt%20Tax.html">the du</a></p>');
-    expect(await page.evaluate(() => window.hoard.paneMarks.state().note)).toMatchObject({ editing: null, kept: [] });
+    expect(await page.evaluate(() => window.hoard.paneMarks.state().note)).toMatchObject({ kept: [] });
 
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
-    await page.getByRole('button', { name: 'Edit this note' }).click();
+    await page.locator(EDITOR).first().focus();
     await caretAt(page, 'One the du'.length);
     await page.keyboard.press('ArrowRight');
     await page.keyboard.type(' [road');

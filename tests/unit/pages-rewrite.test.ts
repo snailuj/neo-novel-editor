@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { paragraphTexts, textOf } from '../../src/hoard/html.ts';
-import { applyToText, editsFor, rewriteHtml, textUnits } from '../../src/hoard/pages/rewrite.ts';
+import { unitsOf } from '../../src/librarian/html-note.ts';
+import { applyToText, editsFor, rewriteHtml } from '../../src/hoard/pages/rewrite.ts';
 import { key } from '../../src/librarian/links.ts';
 
 const toNew = (target: string) => (key(target) === 'old' ? 'New' : null);
@@ -49,6 +50,10 @@ test('entities in a title are read, and a new title is written escaped', () => {
   assert.equal(out.html, '<p>[[C &lt;&amp;&gt; D]] [[C &lt;&amp;&gt; D|x]]</p>');
 });
 
+test('a < that opens no tag hides no link after it', () => {
+  assert.equal(run('<p>5 < 6, see [[Old]] and <b>[[Old]]</b> > here.</p>').html, '<p>5 < 6, see [[New]] and <b>[[New]]</b> > here.</p>');
+});
+
 test('a file with no link to rewrite comes back as the same string', () => {
   const html = '<p>No links here.</p><p>[[Elsewhere]]</p>';
   assert.equal(run(html).html, html);
@@ -56,8 +61,8 @@ test('a file with no link to rewrite comes back as the same string', () => {
 });
 
 test('text units map to the html as textOf reads it, entities and surrogate pairs included', () => {
-  for (const inner of ['plain', 'a &amp; b &lt;i&gt; &nbsp;x', 'smile &#128512; &#x1F600; end', '<i>a</i>&unknown; &amp', 'one<br>two']) {
-    assert.equal(textUnits(inner).text, textOf(inner), inner);
+  for (const inner of ['plain', 'a &amp; b &lt;i&gt; &nbsp;x', 'smile &#128512; &#x1F600; end', '<i>a</i>&unknown; &amp', 'one<br>two', '5 < 6 <b>x</b> <a title="a > b">y</a>']) {
+    assert.equal(unitsOf(inner).text, textOf(inner), inner);
   }
 });
 

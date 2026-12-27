@@ -32,8 +32,7 @@ const PAGES = {
     id: NOTE,
     begin: async (page) => {
       await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
-      await page.getByRole('button', { name: 'Edit this note' }).click();
-      await expect(page.locator('.hoard-note-editor .cm-content')).toBeFocused();
+      await expect(page.locator('.hoard-note-editor .cm-content')).toBeVisible();
     },
     line: (page) => page.locator('.hoard-note-editor .cm-line', { hasText: /The boats|Line 59/ }),
     long: `<!doctype html>\n<title>Harbour</title>\n<body>\n${long((i) => `<p>Line ${i} of the wall.</p>\n`)}</body>\n`,

@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { LINES, PAGE, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
+import { dragOver, NOTE, NOTE_LINES as LINES, PAGE, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
 
 // An ordinary HTML note of a notes vault (lore/Harbour.html) in the page column. Rules: each
-// block of the note is one line, drawn as what it is, its words those the main side counts;
+// block of the note is one line, drawn as what it is, and its title is said once;
 // a link to another note opens the page at that address, not one of the same title; the
 // note is typed in through its own editor (note-edit.spec.mjs), while a comment or a suggestion on it still lands on
 // the right line; accepting a change to a block changes that block's bytes alone.
@@ -31,24 +31,34 @@ const extra = {
 };
 const open = (page, id) => page.evaluate((i) => window.hoard.wiki.pane.open(i), id);
 
-test('a note is drawn block by block, its links go to their own addresses, and its lines are not typed in', async () => {
+test('a note is drawn block by block, its links go to their own addresses, and it is ready to type in', async () => {
   const { fixture, page, library } = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra });
   try {
     await open(page, 'lore/Harbour.html');
     await expect(page.locator(LINES)).toHaveCount(10);
-    const lines = await page.locator(LINES).evaluateAll((ps) => ps.map((p) => [[...p.classList].filter((c) => c !== 'hoard-wiki-line').join(' '), p.dataset.depth ?? '', p.dataset.n ?? '', p.textContent]));
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Harbour');
+    const lines = await page.locator(LINES).evaluateAll((ps) => ps.map((p) => [
+      p.localName === 'div' ? [...p.classList].filter((c) => !/^(cm|hne)-line$/.test(c)).join(' ') : p.localName,
+      p.style.getPropertyValue('--hne-depth').trim(), p.dataset.number ?? '', p.dataset.callout ?? '', p.textContent]));
     expect(lines).toEqual([
-      ['wiki-h1', '', '', 'Harbour'], ['wiki-callout', '', '', 'An agent has contributed to this file.'], ['wiki-h2', '', '', 'The wall'],
-      ['', '', '', 'The wall is timber, by the tide works and nowhere.'],
-      ['wiki-li', '0', '', 'Boats'], ['wiki-li', '1', '1', 'come in'], ['wiki-li', '1', '2', 'go out'],
-      ['wiki-table', '', '', 'Tide'], ['wiki-table', '', '', 'Hour'], ['wiki-code', '', '', 'kept  as\nwritten'],
+      ['hoard-callout hne-blockquote hne-quote', '', '', 'librarian', 'An agent has contributed to this file.'], ['hne-h2', '', '', '', 'The wall'],
+      ['hne-p', '', '', '', 'The wall is timber, by the tide works and nowhere.'],
+      ['hne-li hne-item hne-bullet', '1', '', '', 'Boats'], ['hne-li hne-item hne-number', '2', '1', '', 'come in'], ['hne-li hne-item hne-number', '2', '2', '', 'go out'],
+      ['th', '', '', '', 'Tide'], ['th', '', '', '', 'Hour'], ['hne-pre', '', '', '', 'kept  as'], ['hne-pre', '', '', '', 'written'],
     ]);
-    await expect(page.locator(`${PAGE} .hoard-wiki-missing`)).toHaveText('nowhere');
+    await expect(page.locator(`${NOTE} .hne-link-missing`)).toHaveText('nowhere');
     await expect(page.locator(PAGE)).not.toHaveAttribute('contenteditable', 'true');
-    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeVisible();
+    await expect(page.locator(NOTE)).toHaveAttribute('contenteditable', 'true');
     if (process.env.NOTE_SHOT) await page.screenshot({ path: process.env.NOTE_SHOT });
+    // the arrows go past a callout's label as past any line
+    const caretLine = () => page.evaluate(() => getSelection().anchorNode.parentElement.closest('.cm-line').textContent);
+    await page.locator(`${NOTE} .hne-h2`).click();
+    await page.keyboard.press('ArrowUp');
+    expect(await caretLine()).toBe('An agent has contributed to this file.');
+    await page.keyboard.press('ArrowDown');
+    expect(await caretLine()).toBe('The wall');
 
-    await page.locator(`${PAGE} .hoard-wiki-link`, { hasText: 'the tide works' }).click();
+    await page.locator(`${NOTE} .hne-link`, { hasText: 'the tide works' }).click();
     await expect.poll(() => page.evaluate(() => window.hoard.wiki.pane.currentPage())).toBe('projects/Tide.html');
     expect(pageFile(library, 'lore/Harbour.html')).toBe(HARBOUR);
 
@@ -65,7 +75,7 @@ test('a suggestion on a line of a list is reviewed and changes that line\'s byte
   try {
     await open(page, 'lore/Harbour.html');
     await expect(page.locator(LINES)).toHaveCount(10);
-    await selectIn(page, 'go out');
+    await dragOver(page, 'go out');
     const suggest = page.locator('.hoard-pane-suggest');
     await expect(suggest).toBeVisible();
     await suggest.click({ force: true });
@@ -73,7 +83,7 @@ test('a suggestion on a line of a list is reviewed and changes that line\'s byte
     await page.locator('#hoard-pane-suggest-text').press('Enter');
     await expect.poll(() => readMarks(library, 'lore/Harbour.html').map((m) => [m.kind, m.state, m.anchor.exact])).toEqual([['substitution', 'accepted', 'go out']]);
     expect(pageFile(library, 'lore/Harbour.html')).toBe(HARBOUR.replace('<li>go out</li>', '<li>sail away</li>'));
-    await expect(page.locator(LINES).nth(6)).toHaveText('sail away');
+    await expect(page.locator(LINES).nth(5)).toHaveText('sail away');
   } finally {
     await fixture.close();
   }

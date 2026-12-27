@@ -2,9 +2,9 @@
 // cell's words in the note and no other byte, the note's selection and history stay the only
 // ones, and the cell on screen is never drawn again under the caret.
 
+import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, undoDepth } from '@codemirror/commands';
 import { runScopeHandlers } from '@codemirror/view';
-import { afterEach, describe, expect, it, mock } from './kit.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import { cellWithCaret, inCell, mount, paste, press, pressOn, select, tableCell, type } from './mount.ts';
