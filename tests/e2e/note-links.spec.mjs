@@ -95,7 +95,9 @@ test('the caret goes where the arrows and the pointer say, and a link being type
 });
 
 test('a click elsewhere leaves a link being typed, and a click on a row finishes it', async () => {
-  await withQuay('<p>One  end</p>\n<p>Second line.</p>', async ({ page, holds }) => {
+  // enough lines for one to be clear of the list, which hangs over those below the link
+  const between = Array.from({ length: 9 }, (_, i) => `<p>Watch ${i + 1}.</p>\n`).join('');
+  await withQuay(`<p>One  end</p>\n${between}<p>Second line.</p>`, async ({ page, holds }) => {
     await caretAt(page, 'One '.length);
     await page.keyboard.type('[salt');
     await list(page).getByRole('option', { name: 'The Salt Road' }).click();
@@ -104,12 +106,12 @@ test('a click elsewhere leaves a link being typed, and a click on a row finishes
     await expect(list(page)).toBeVisible();
     await line(page, 'Second').click();
     await expect(list(page)).toHaveCount(0);
-    await holds('<p>One <a href="The%20Salt%20Road.html">The Salt Road</a>, and [salt end</p>\n<p>Second line.</p>');
+    await holds(`<p>One <a href="The%20Salt%20Road.html">The Salt Road</a>, and [salt end</p>\n${between}<p>Second line.</p>`);
     // a press outside the editor leaves too: a note chosen for some words is a link by then
     await page.keyboard.press('End');
     await page.keyboard.type(' [tax|dues');
     await page.getByRole('button', { name: 'Done' }).click();
-    await holds('<p>One <a href="The%20Salt%20Road.html">The Salt Road</a>, and [salt end</p>\n<p>Second line. <a href="Salt%20Tax.html">dues</a></p>');
+    await holds(`<p>One <a href="The%20Salt%20Road.html">The Salt Road</a>, and [salt end</p>\n${between}<p>Second line. <a href="Salt%20Tax.html">dues</a></p>`);
   });
 });
 
@@ -325,11 +327,14 @@ ${Array.from({ length: 14 }, (_, i) => `<p>Watch ${i + 1} of the night.</p>`).jo
 async function inPlace(page, what) {
   // it is placed in the next frame, and once more when its size is known
   await page.waitForTimeout(120);
-  const { box, pane, edge, about, sideways } = await page.evaluate((selector) => {
+  const { covered, box, pane, edge, about, sideways } = await page.evaluate((selector) => {
     const rect = (el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { left, right, top, bottom }; };
-    const pane = document.getElementById('side-pane');
+    const pane = document.querySelector('.hoard-col-scroll');
     const cursor = [...document.querySelectorAll('.hoard-note-editor .cm-focused > .cm-scroller > .cm-cursorLayer .cm-cursor')].at(-1);
-    return { box: rect(document.querySelector(selector)), pane: rect(pane), edge: innerHeight, about: rect(cursor), sideways: pane.scrollWidth - pane.clientWidth };
+    const hung = document.querySelector(selector);
+    const at = hung.getBoundingClientRect();
+    const covered = [[at.left + 6, at.top + 6], [at.right - 6, at.top + 6], [at.left + 6, at.bottom - 6], [at.right - 6, at.bottom - 6]].filter(([x, y]) => !hung.contains(document.elementFromPoint(x, y))).length;
+    return { covered, box: rect(hung), pane: rect(pane), edge: innerHeight, about: rect(cursor), sideways: pane.scrollWidth - pane.clientWidth };
   }, HANGING);
   expect(box.left, what).toBeGreaterThanOrEqual(pane.left);
   expect(box.right, what).toBeLessThanOrEqual(pane.right);
@@ -337,6 +342,7 @@ async function inPlace(page, what) {
   expect(box.bottom, what).toBeLessThanOrEqual(Math.min(edge, pane.bottom));
   expect(box.bottom <= about.top + 1 || box.top >= about.bottom - 1, `${what}: ${JSON.stringify({ box, about })}`).toBe(true);
   expect(sideways, what).toBe(0);
+  expect(covered, `${what}: corners under something else`).toBe(0);
 }
 
 /** Words that take more than one line, which what hangs has to keep clear of. */
@@ -349,9 +355,29 @@ const SPOTS = {
   'at the end': async (page) => { await line(page, 'Watch 14').click(); await page.keyboard.press('End'); await page.keyboard.type(' '); },
 };
 
+test('why a link cannot be finished is said under it, in sight in a long note', async () => {
+  await withQuay(LOOKED, async ({ page }) => {
+    await SPOTS['at the end'](page);
+    await page.keyboard.type('![Zork|her');
+    await expect(words(page)).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status').filter({ hasText: 'cannot come straight after a "!"' })).toBeVisible();
+    if (process.env.LINK_SHOTS) await page.screenshot({ path: path.join(process.env.LINK_SHOTS, 'refused.png') });
+    await inPlace(page, 'words, refused');
+    expect((await contrast(page, HANGING)).faint).toEqual([]);
+    // from the list it is said in the list's own box
+    await page.keyboard.press('Control+k');
+    await expect(list(page)).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.hne-chooser').getByRole('status')).toHaveText(/cannot come straight after a "!"/);
+    await inPlace(page, 'list, refused');
+  });
+});
+
 for (const [name, ready] of Object.entries({
   dark: () => {},
-  light: () => { document.body.classList.add('light'); },
+  light: () => { document.body.classList.replace('night', 'light'); },
+  'white paper in the dark': () => { document.body.classList.remove('night'); },
   'twice the size': () => { document.documentElement.style.setProperty('--ui-zoom', 2); },
   'right to left': () => { document.documentElement.dir = 'rtl'; },
 })) {
@@ -364,8 +390,9 @@ for (const [name, ready] of Object.entries({
         const what = `${name}, ${spot}, ${state}`;
         await inPlace(page, what);
         for (const [root, least] of [[HANGING, 3], ['.hoard-note-editor .cm-focused .hne-draft', state === 'finished' ? 0 : 2]]) {
-          const { faint, seen } = await contrast(page, root);
+          const { faint, seen, edges } = await contrast(page, root);
           expect(faint, what).toEqual([]);
+          if (root === HANGING) expect(Math.min(...edges), `${what}: outline ${edges}`).toBeGreaterThanOrEqual(3);
           expect(seen, `${what}: ${root}`).toBeGreaterThanOrEqual(least);
         }
         expect(await small(page, HANGING), what).toEqual([]);

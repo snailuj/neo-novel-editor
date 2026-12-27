@@ -1,6 +1,9 @@
 // What a writer needs to be able to read and hit, measured on the page as it is drawn.
 
-/** Texts under `root` that stand out from what is painted behind them by less than 4.5 to 1, and how many were looked at. */
+/**
+ * Texts under `root` that stand out from what is painted behind them by less than 4.5 to 1, and how many were looked at.
+ * With them, how far the outline of a box at `root`, and the bar at the start of a chosen row in it, stand out from what is on either side.
+ */
 export const contrast = (page, root) => page.evaluate((selector) => {
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const rgba = (color) => {
@@ -32,6 +35,15 @@ export const contrast = (page, root) => page.evaluate((selector) => {
     }
     return layers.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255, 1]);
   };
+  const ratio = (one, other) => {
+    const [a, b] = [light(one), light(other)].sort((x, y) => y - x);
+    return (a + 0.05) / (b + 0.05);
+  };
+  const edges = [...document.querySelectorAll(`${selector}, ${selector} [role=option][aria-selected=true]`)].flatMap((el) => {
+    const { borderInlineStartWidth: width, borderInlineStartColor: color } = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return parseFloat(width) ? [behind(el, box), behind(el.parentElement, box)].map((side) => ratio(over(rgba(color), side), side)) : [];
+  });
   const faint = [];
   let seen = 0;
   for (const at of document.querySelectorAll(selector)) {
@@ -44,12 +56,12 @@ export const contrast = (page, root) => page.evaluate((selector) => {
       let under = behind(el, range.getBoundingClientRect());
       // the browser's own selection, where the editor has not hidden it, lies over the tints
       if (getSelection().containsNode(texts.currentNode, true)) under = over(rgba(getComputedStyle(el, '::selection').backgroundColor), under);
-      const [a, b] = [light(over(rgba(getComputedStyle(el).color), under)), light(under)].sort((x, y) => y - x);
+      const out = ratio(over(rgba(getComputedStyle(el).color), under), under);
       seen += 1;
-      if ((a + 0.05) / (b + 0.05) < 4.5) faint.push(`${((a + 0.05) / (b + 0.05)).toFixed(2)} "${data.trim()}"`);
+      if (out < 4.5) faint.push(`${out.toFixed(2)} "${data.trim()}"`);
     }
   }
-  return { faint, seen };
+  return { faint, seen, edges };
 }, root);
 
 /** Buttons and rows under `root` that are less than 44 pixels either way, by the page's own measure. */

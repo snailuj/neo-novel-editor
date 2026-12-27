@@ -97,6 +97,8 @@ const linking = {
   ".hne-draft-sign": { color: mutedOnTint },
   // as wide as its words, wherever it starts, and no wider than the note
   ".hne-hanging": { boxSizing: "border-box", inlineSize: "max-content", maxInlineSize: "100%", fontSize: "14px", lineHeight: "1.35", textAlign: "start", whiteSpace: "normal", overflowWrap: "anywhere", cursor: "default", boxShadow: "0 6px 24px rgba(0, 0, 0, 0.22)" },
+  // the hairline round a box in the text is too faint for one that lies over it
+  ".cm-tooltip.hne-hanging.hne-hanging": { borderColor: muted },
   ".hne-hanging kbd": { font: "inherit", fontSize: "12px", color: text, border: `1px solid ${border}`, borderRadius: "4px", padding: "0 5px" },
   ".hne-chooser": { display: "flex", flexDirection: "column", inlineSize: "26rem" },
   ".hne-rows": { position: "relative", flex: "0 1 auto", minBlockSize: "0", maxBlockSize: "min(270px, 40vh)", overflowY: "auto", overscrollBehavior: "contain", listStyle: "none", margin: "0", padding: "0" },
@@ -113,6 +115,10 @@ const linking = {
   // without the keyboard in the note no caret is in a link
   "&.hne-editor:not(:focus-within) .hne-link-strip": { visibility: "hidden" },
   ".hne-strip-lead": { paddingBlock: "6px", fontWeight: "600" },
+  ".hne-why": { flex: "none", margin: "0", padding: "8px 13px", borderBlockStart: `1px solid ${border}` },
+  // in lines as wide as the strip already is
+  ".hne-strip .hne-why": { inlineSize: "0", minInlineSize: "100%", paddingInline: "0" },
+  ".hne-why:empty": { display: "none" },
   ".hne-quiet": { color: muted, fontWeight: "400" },
   ".hne-strip-buttons": { display: "flex", flexWrap: "wrap", marginInline: "-8px" },
   ".hne-strip-button": { display: "inline-flex", alignItems: "center", gap: "6px", minBlockSize: "44px", minInlineSize: "44px", paddingInline: "8px", font: "inherit", color: accent, background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
