@@ -10,11 +10,12 @@
 // - One-Press-One-Letter: the caret passes hidden signs with the letter beside them, and never
 //   stands in one;
 // - in the raw HTML, and in a table's own HTML, all of it is text like the rest.
-import { EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type Extension, type Range, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type Extension, type Range, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 import { decode, textOf } from '../../librarian/html-note.ts';
 import { partsOf, settleTyped, typedMarks, typedWords, type Part, type TypedMark } from '../../librarian/typed-marks.ts';
 import { chain, changeList } from '../../note-editor/chain.ts';
+import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import { parseModel, type Elem, type Model } from '../../note-editor/model.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
@@ -338,9 +339,18 @@ function clearFirst(view: EditorView, lines: boolean, tell: (why: Refused) => vo
   return false;
 }
 
+/** What is copied: a suggestion's signs only with all of it, and none of them where the words are to be read. */
+function toCopy(model: Model, sel: Span, asRead: boolean): { model: Model; sel: Span } {
+  const signs = typedMarks(model.source).filter((m) => m.start < sel.to && sel.from < m.end && (asRead || !(sel.from <= m.start && m.end <= sel.to)))
+    .flatMap((m) => partsOf(model.source, m)).flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to, insert: '' }] : []));
+  if (!signs.length) return { model, sel };
+  const gone = ChangeSet.of(signs, model.source.length);
+  return { model: parseModel(applyChanges(model.source, signs)), sel: { from: gone.mapPos(sel.from), to: gone.mapPos(sel.to) } };
+}
+
 /** `title`: what the page is called. `tell`: an edit was not made, and why. */
 export const noteSigns = (title: string, tell: (why: Refused) => void): Extension => [
-  titleField.init(() => title), shownField, Prec.high(EditorState.transactionFilter.of((tr) => guard(tr, tell))),
+  titleField.init(() => title), shownField, copying.of(toCopy), Prec.high(EditorState.transactionFilter.of((tr) => guard(tr, tell))),
   Prec.highest([
     keymap.of([{ key: 'Enter', run: (view) => clearFirst(view, true, tell), shift: (view) => clearFirst(view, false, tell) }]),
     // an address pasted over words makes a link of them

@@ -8,6 +8,7 @@ import { EditorView } from '@codemirror/view';
 import { copy, mount, paste, press, select, type } from './note-editor/mount.ts';
 import { noteSigns, shownField } from '../../src/hoard/marks/note-signs.ts';
 import { settleTyped, typedMarks } from '../../src/librarian/typed-marks.ts';
+import { textOf } from '../../src/librarian/html-note.ts';
 import { defects } from '../../src/note-editor/balance.ts';
 
 afterEach(() => { document.body.textContent = ''; });
@@ -202,6 +203,56 @@ describe('a note with suggestions typed in it', () => {
     press(opened.editor, 'z', { ctrlKey: true });
     expect(opened.editor.getDoc()).toBe(NOTE);
     expect(opened.editor.view.contentDOM.querySelectorAll('.hoard-typed-added')).toHaveLength(1);
+  });
+});
+
+// Rule: what is copied is the words as shown. A suggestion selected with all its words goes whole
+// into another place in NEO, and as its words into plain text; part of one goes as words.
+describe('words copied from a note with suggestions', () => {
+  const at = (words: string) => NOTE.indexOf(words);
+  const end = (words: string) => at(words) + words.length;
+  const all = NOTE.slice(at('{'), end('~~}'));
+  for (const [what, from, to, text, html] of [
+    ['from the midst of one to words after it', at('stone'), end('~~} wall'), 'stone red wall', 'stone <em>red</em> wall'],
+    ['from words before one into it', at('The {'), end('timb'), 'The timb', 'The timb'],
+    ['over its words, from inside its signs', at('timber'), at('~~} wall'), 'timberstone red', all],
+    ['over the first half of one', at('timber'), end('timber'), 'timber', 'timber'],
+    ['over all of one and more', at('The {'), end('~~} wall'), 'The timberstone red wall', `The ${all} wall`],
+    ['from one into another', at('stone'), at(' leans'), 'stone red wall. It', 'stone <em>red</em> wall. It'],
+  ] as const) {
+    it(`${what}, are those shown, and a sign goes only with all of its suggestion`, () => {
+      const opened = open();
+      select(opened.editor, from, to);
+      const got = copy(opened.editor);
+      expect(got).toEqual({ 'text/html': html, 'text/plain': text });
+      // put back at the end of another line, nothing of a sign is left over
+      const { editor } = open(note('<p>Here: </p>'));
+      select(editor, editor.getDoc().indexOf('</p>'));
+      paste(editor, { html: got['text/html'], text: got['text/plain'] });
+      expect(strays(editor.getDoc())).toEqual([]);
+      expect(typedMarks(editor.getDoc())).toHaveLength(html.includes('{') ? 1 : 0);
+      expect(textOf(editor.getDoc().slice(0, editor.getDoc().indexOf('</p>'))).trim().endsWith(textOf(html).trim())).toBe(true);
+    });
+  }
+
+  it('leave no half sign from any place to any other, cut or copied', () => {
+    const places = stops(open());
+    const signs = /author=|ripple=|\{|\}|[+~=-]{2}|>>|<</;
+    let copies = 0;
+    for (const [i, from] of places.entries()) {
+      for (const to of places.slice(i + 1).filter((_, n) => n % 5 === 0)) {
+        const opened = open();
+        select(opened.editor, from, to);
+        const got = copy(opened.editor, 'cut');
+        const where = JSON.stringify(NOTE.slice(from, to));
+        expect(strays(got['text/html']!), where).toEqual([]);
+        expect(got['text/plain'], where).not.toMatch(signs);
+        copies++;
+        opened.editor.destroy();
+        document.body.textContent = '';
+      }
+    }
+    expect(copies).toBeGreaterThan(300);
   });
 });
 
