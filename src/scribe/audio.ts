@@ -131,14 +131,16 @@ export async function findSilences(ffmpeg: Command, file: string, length: number
   return found;
 }
 
-/** The middle of the silence nearest the mark, or the mark itself. */
+/** The middle of what lies near the mark of the nearest silence, or the mark itself. */
 function cutNear(mark: number, length: number, silences: readonly Span[]): number {
   let cut = mark;
   let off = Infinity;
-  for (const { from, to } of silences) {
+  for (const silence of silences) {
+    const from = Math.max(silence.from, mark - WINDOW);
+    const to = Math.min(silence.to, mark + WINDOW);
     const middle = Math.round((from + to) / 2);
     const distance = Math.abs(middle - mark);
-    if (distance <= WINDOW && distance < off && middle < length) {
+    if (from < to && distance < off && middle < length) {
       cut = middle;
       off = distance;
     }

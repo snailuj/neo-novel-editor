@@ -30,10 +30,19 @@ test('without a silence near the mark the cut is exactly at the mark', () => {
 });
 
 test('a cut is at the middle of the silence nearest the mark, within a minute of it', () => {
-  // middles 560, 610 and 650: 610 is nearest to 600. The next mark is 1210, and 1150 is 60 s before it.
-  assert.deepEqual(plan(1500, [[558, 562], [606, 614], [649, 651], [1149, 1151]]), [[0, 610], [610, 1150], [1150, 1500]]);
-  assert.deepEqual(plan(900, [[659, 661]]), [[0, 660], [660, 900]]);
-  assert.deepEqual(plan(900, [[539, 541]]), [[0, 540], [540, 900]]);
+  // middles 560, 610 and 650: 610 is nearest to 600. The next mark is 1210, and of 1149 to 1151 the part within 60 s begins at 1150.
+  assert.deepEqual(plan(1500, [[558, 562], [606, 614], [649, 651], [1149, 1151]]), [[0, 610], [610, 1150.5], [1150.5, 1500]]);
+});
+
+test('of a silence that runs past a minute from the mark, only the part within it counts', () => {
+  assert.deepEqual(plan(1500, [[620, 800]]), [[0, 640], [640, 1240], [1240, 1500]]);
+  assert.deepEqual(plan(900, [[400, 560]]), [[0, 550], [550, 900]]);
+  // the whole minute either side is quiet, so the mark itself is the middle
+  assert.deepEqual(plan(900, [[100, 890]]), [[0, 600], [600, 900]]);
+  // the nearer of two is judged by those parts: 640 against 590
+  assert.deepEqual(plan(900, [[588, 592], [620, 800]]), [[0, 590], [590, 900]]);
+  // touching the minute's edge is not being within it
+  assert.deepEqual(plan(900, [[500, 540], [660, 700]]), [[0, 600], [600, 900]]);
 });
 
 test('a last piece under 30 s joins the one before', () => {
