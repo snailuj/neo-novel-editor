@@ -307,7 +307,8 @@ test('the log holds no words, and only the end of what whisper-cli said on stder
   await put('other.wav', 'len=20');
   await script(dirs.model, [
     { exit: 1, stderr: `${'H'.repeat(400)}${'T'.repeat(500)}`, stdout: 'Kessendry on stdout\n' },
-    { rawJson: '{"transcription": [{"text": "Kessendry cut off' },
+    // V8 quotes the input in this kind of parse error, so the message must not be passed on
+    { rawJson: 'Kessendry is not JSON' },
     { segments: [[0, 9000, 'Kessendry in a segment']], stdout: 'Kessendry again\n' },
   ]);
   await runOnce();

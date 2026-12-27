@@ -78,7 +78,8 @@ test('items are listed oldest first, and what is not an item is left alone', asy
 test('a record that cannot be read is set aside, never deleted, and reported without its words', async () => {
   await keep('a.wav');
   const file = path.join(itemDir(), 'record.json');
-  const broken = ['{"finished": [[{"text": "Kessendry said no', '{"sha256": "Kessendry"}'];
+  // the first is the kind of parse error whose message quotes the input
+  const broken = ['Kessendry said no', '{"sha256": "Kessendry"}'];
   for (const text of broken) {
     await writeFile(file, text);
     assert.equal(await store.load(sha(AUDIO)), null);
