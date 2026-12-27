@@ -142,6 +142,24 @@ test('a kept recording whose record is lost waits to be done again', async () =>
   assert.equal(log.events().filter((e) => e === 'record.remade').length, 2, 'once each');
 });
 
+test('a record that another program holds for a moment is read all the same', async () => {
+  const item = await keep('a.wav');
+  const real = fs.promises.readFile;
+  let left = 2;
+  mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof real>) => {
+    if (String(args[0]).endsWith('record.json') && (left -= 1) >= 0) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await store.load(sha(AUDIO)), item);
+    assert.equal(left < 0, true);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
 test('a saved record is read back', async () => {
   const item = await keep('a.wav');
   item.plan = [{ from: 0, to: 9 }];

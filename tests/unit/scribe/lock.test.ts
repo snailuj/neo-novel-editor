@@ -12,6 +12,7 @@ const HOLDER = fileURLToPath(new URL('lock-holder.ts', import.meta.url));
 
 let dirs: Awaited<ReturnType<typeof folder>>;
 let children: ChildProcess[];
+const held = new Set<() => Promise<void>>();
 beforeEach(async () => {
   dirs = await folder();
   children = [];
@@ -21,8 +22,20 @@ afterEach(async () => {
     child.kill('SIGKILL');
     await once(child, 'exit');
   }
+  for (const release of held) await release();
   await dirs.remove();
 });
+
+/** Takes the lock, to be let go after the test at the latest: one left behind would keep the test run from ending. */
+async function take(store: string): Promise<() => Promise<void>> {
+  const letGo = await takeLock(store, logged().log);
+  const release = async () => {
+    if (!held.delete(release)) return;
+    await letGo();
+  };
+  held.add(release);
+  return release;
+}
 
 const isLocked = (e: unknown) => e instanceof Locked;
 
@@ -49,17 +62,17 @@ function rival() {
 }
 
 test('one at a time holds a store, and it can be taken again once let go', async () => {
-  const release = await takeLock(dirs.store, logged().log);
-  await assert.rejects(takeLock(dirs.store, logged().log), isLocked);
+  const release = await take(dirs.store);
+  await assert.rejects(take(dirs.store), isLocked);
   await release();
-  await (await takeLock(dirs.store, logged().log))();
+  await (await take(dirs.store))();
   assert.deepEqual(await readdir(dirs.store), [], 'nothing is left in the store');
 });
 
 test('two stores do not get in each other\'s way', async () => {
   const other = path.join(dirs.root, 'other');
   await mkdir(other);
-  const releases = [await takeLock(dirs.store, logged().log), await takeLock(other, logged().log)];
+  const releases = [await take(dirs.store), await take(other)];
   for (const release of releases) await release();
 });
 
@@ -71,8 +84,8 @@ test('one store reached by two paths is one store', async (t) => {
     t.skip(`links cannot be made here: ${(e as NodeJS.ErrnoException).code}`);
     return;
   }
-  const release = await takeLock(dirs.store, logged().log);
-  await assert.rejects(takeLock(linked, logged().log), isLocked);
+  const release = await take(dirs.store);
+  await assert.rejects(take(linked), isLocked);
   await release();
 });
 
@@ -82,10 +95,10 @@ test('a store held by another process is refused, and free the moment that proce
     const other = trial === 0 ? holder : rival();
     await other.ready();
     assert.equal(await other.go(dirs.store), 'held');
-    await assert.rejects(takeLock(dirs.store, logged().log), isLocked);
+    await assert.rejects(take(dirs.store), isLocked);
     other.child.kill('SIGKILL');
     await once(other.child, 'exit');
-    await (await takeLock(dirs.store, logged().log))();
+    await (await take(dirs.store))();
   }
 });
 
