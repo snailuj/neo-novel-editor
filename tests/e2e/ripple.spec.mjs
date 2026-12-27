@@ -114,7 +114,7 @@ test('Ripple This Page with no page open in the page column says so and makes no
     await page.waitForFunction(() => !!window.hoard);
     await openANovel(page);
     await menu(app, 'Ripple This Page');
-    await expect(page.locator('.hoard-ripple .hoard-alert')).toContainText('No page is open in the page column');
+    await expect(page.locator('.hoard-ripple .hoard-alert')).toContainText('No page is open. Open one from Pages');
     await expect(page.locator('.hoard-ripple-jobs li')).toHaveCount(0);
     await expect(readFile(path.join(library, '.neo', 'ripple', 'rulings.jsonl'), 'utf8')).rejects.toThrow();
   } finally {

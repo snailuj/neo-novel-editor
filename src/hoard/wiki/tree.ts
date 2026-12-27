@@ -15,15 +15,20 @@
 //
 // A. The list. States, and what tells them apart:
 //   Unread      the tab not yet shown since the book opened; nothing read.
-//   Reading     "Reading pages…" in the status line; Refresh disabled; earlier rows stay.
+//   Reading     "Reading pages…" in the status line; Refresh disabled; earlier rows stay. After
+//               3 s the line says it is taking a while, with Try again.
 //   Listed      the rows; the page shown carries aria-current and a mark.
 //   Filtered    the filter holds words: only titles holding them, the folders above them
 //               open; none matching says so and how to see every page again.
 //   Empty       "No pages yet…" saying where pages live and that New page makes one.
-//   ReadFailed  an alert naming what failed and "Choose Refresh to try again".
+//   ReadFailed  an alert naming what failed, with Try again; earlier rows stay.
 //   event          Unread             Reading                 Listed / Filtered / Empty / ReadFailed
 //   tab shows      read list          no-op                   no-op (read again only after a book opens)
 //   Refresh        hidden             no-op: disabled+guarded  read list -> Reading
+//   Try again      hidden             a new read, for the one  read list -> Reading
+//                                     out may never answer
+//   Notes screen   read list, saying nothing unless it is slow or fails, as the screen has no Refresh
+//     shows, or NEO's window is come back to there
 //   reply ok       -                  Listed or Empty         (a stale reply is dropped)
 //   reply failed   -                  ReadFailed              (a stale reply is dropped)
 //   filter typed   -                  narrows the rows held   Filtered; cleared -> Listed as it was
@@ -403,9 +408,19 @@ export function step(editor: Editor, e: EditorEvent, entries: readonly Listed[])
  */
 export function sharedReads<T>(read: () => Promise<T>) {
   let out: Promise<T> | null = null;
-  const shared = (): Promise<T> => (out ??= read().finally(() => { out = null; }));
+  const shared = (): Promise<T> => {
+    if (out) return out;
+    const mine: Promise<T> = read().finally(() => { if (out === mine) out = null; });
+    out = mine;
+    return mine;
+  };
   return {
     shared,
+    /** A read started now, whatever is out: the one out may never answer. */
+    again(): Promise<T> {
+      out = null;
+      return shared();
+    },
     async fresh(): Promise<T> {
       if (out) await out.catch(() => {});
       return shared();

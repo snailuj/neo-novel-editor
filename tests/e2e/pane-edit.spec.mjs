@@ -699,3 +699,20 @@ for (const c of [
     }
   });
 }
+
+// Rule: beside a book, Edit directly lasts until the book closes, however often the page is left.
+test('beside a book, Edit directly is still on when the writer comes back to the page', async () => {
+  const { fixture, page } = await pageBeside(TEXT, { librarian: true, extra: { 'wiki/Quay.html': '<p data-block="q1">The quay.</p>' } });
+  try {
+    const direct = page.locator('.hoard-pane-direct');
+    await direct.click();
+    await expect(page.locator('.hoard-pane-marks .hoard-status')).toHaveText('Editing this page directly until the book closes.');
+    await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Quay.html'));
+    await expect(page.locator(LINES)).toHaveText(['The quay.']);
+    await page.locator('.hoard-wiki-back').click();
+    await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces west.');
+    await expect(direct).toHaveText('Suggest instead');
+  } finally {
+    await fixture.close();
+  }
+});

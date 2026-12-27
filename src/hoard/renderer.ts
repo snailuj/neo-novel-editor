@@ -17,7 +17,8 @@
 // leaves and comments on the wiki pages its new words name (companion/window.ts). Ripple
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
 // the notes that have suggestions typed in them, whose cards are in the column
-// (marks/typed-cards.ts).
+// (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
+// (wiki/places.ts).
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
@@ -37,6 +38,12 @@ NeoPlugins.register({
     if (JSON.stringify(answer) !== JSON.stringify(sent)) {
       throw new Error(`hoard's main half answered ping ${JSON.stringify(sent)} with ${JSON.stringify(answer)}`);
     }
+
+    // words not saved yet are kept under the library's name (vault.ts); without it they are still kept
+    const vault = await neo.invoke('vault').catch((err: unknown) => {
+      console.warn('hoard: the library\'s name on this computer did not read', err);
+      return 'unnamed';
+    }) as string;
 
     let chapter: string | null = null;
     const checkpoint = async (reason: 'chapter-switch' | 'book-close') => { await neo.invoke('git.checkpoint', { reason }); };
@@ -62,6 +69,7 @@ NeoPlugins.register({
     const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
+      vault,
       pages: wiki.links,
       saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),
       typedChanged: () => { ripple.drawNotes(); },

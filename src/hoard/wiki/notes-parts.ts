@@ -1,7 +1,10 @@
-// The notes' parts besides the page itself, named here once: the Pages tab (its button, its filter,
-// its rows and the field that renames one), the divider beside the page column, and the small menus
+// The notes' parts besides the page itself, named here once for both places the page stands
+// (places.ts). Beside a book: the Pages tab (its button, its filter, its rows and the field that
+// renames one) and the divider beside the page column. On the Notes screen: all of the left side (the
+// list, its filter and + New page, the Books | Notes switch and the edge). In both: the small menus
 // any of them, or the page's toolbar, opened. The keyboard there is not in the book, nor on the
 // page, so what acts on the text the writer is in (page-undo.ts) asks this first.
+import type { Place } from './places.ts';
 
 interface MenuItem { label: string; value: string; disabled?: boolean }
 // NEO's own small menu (app/core.js), a global of the window: resolves with the value chosen, or null
@@ -22,34 +25,39 @@ export function notesMenu(...args: Parameters<typeof popMenu>): Promise<string |
 export interface NotesParts {
   /** Whether any of the parts holds this. */
   holds(node: Element | null): boolean;
-  /** Whether the Pages tab does, or the menu of one of its rows. */
+  /** Whether the side the list is on does, or the menu of one of its rows. */
   inList(node: Element | null): boolean;
   /**
-   * What has the keyboard, if it is in one of the parts; what was pressed there (the list, for
-   * anything in the Pages tab), if nothing has had it since, as a row pressed gives the keyboard up (app/startup.js).
+   * What has the keyboard, if it is in one of the parts; what was pressed there (the side itself, for
+   * anything on the list's), if nothing has had it since, as a row pressed gives the keyboard up (app/startup.js).
    */
   keyboard(): Element | null;
   /** What in them takes typing. */
   fields(): HTMLElement[];
 }
 
-/** `at.list` is what the tree of pages stands in, a tab's panel; `at.column` what the page does. Both are read as they are needed. */
-export function notesParts(at: { readonly column: HTMLElement; readonly list: HTMLElement }): NotesParts {
+/** `at`: where the notes stand, read as it is needed. */
+export function notesParts(at: () => Place): NotesParts {
   const inList = (node: Element | null): boolean => {
     if (!node) return false;
     const menu = node.closest('.pop-menu');
     if (menu) return inList(menus.get(menu) ?? null);
-    const tab = document.getElementById(at.list.getAttribute('aria-labelledby') ?? '');
-    return at.list.contains(node) || !!tab?.contains(node);
+    const { side } = at();
+    // a tab's panel is named by its button
+    const tab = document.getElementById(side.getAttribute('aria-labelledby') ?? '');
+    return side.contains(node) || !!tab?.contains(node);
   };
   // what holds the column holds its divider too
-  const beside = (node: Element) => !!at.column.parentElement?.contains(node) && !at.column.contains(node);
+  const beside = (node: Element) => {
+    const { page } = at();
+    return !!page.parentElement?.contains(node) && !page.contains(node);
+  };
   const holds = (node: Element | null) => !!node && (menus.has(node.closest('.pop-menu') ?? node) || inList(node) || beside(node));
 
   let pressed: Element | null = null;
   window.addEventListener('pointerdown', ({ target }) => {
     // not the row itself, which may be drawn again for the press
-    if (target instanceof Element && holds(target)) pressed = inList(target) ? at.list : target;
+    if (target instanceof Element && holds(target)) pressed = inList(target) ? at().side : target;
     else pressed = null;
   }, true);
   window.addEventListener('focusin', (e) => { if (e.target instanceof Element && !holds(e.target)) pressed = null; }, true);
@@ -60,6 +68,6 @@ export function notesParts(at: { readonly column: HTMLElement; readonly list: HT
       const has = document.activeElement;
       return has === document.body ? pressed : has && holds(has) ? has : null;
     },
-    fields: () => [...at.list.querySelectorAll<HTMLElement>('input, textarea')],
+    fields: () => [...at().list.querySelectorAll<HTMLElement>('input, textarea')],
   };
 }

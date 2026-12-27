@@ -46,6 +46,9 @@ interface NeoEvents {
   /** API 7: the page column opened, or closed by the writer or by a plugin. */
   'column-open': Record<string, never>;
   'column-close': Record<string, never>;
+  /** API 7: the Notes screen came into view, or gave way to the shelf or a book. */
+  'notes-open': Record<string, never>;
+  'notes-close': Record<string, never>;
 }
 
 type NeoEventName = keyof NeoEvents;
@@ -305,7 +308,19 @@ interface NeoColumn {
   onResize(fn: (detail: { readonly width: number }) => void): () => void;
 }
 
-/** What activate(neo) receives for API 7: API 6, with nav tabs and the page column. */
+/**
+ * The Notes screen (API 7): the host's one region that shows with no book open, a list on the left
+ * and a page on the right. Every call of notes() hands back the same two elements. Taking it makes the
+ * Books | Notes switch show; a plugin that fails gives it back, emptied.
+ */
+interface NeoNotesScreen {
+  readonly list: HTMLDivElement;
+  readonly page: HTMLElement;
+  /** Whether it shows now: 'notes-open' and 'notes-close' tell when that changes. */
+  isOpen(): boolean;
+}
+
+/** What activate(neo) receives for API 7: API 6, with nav tabs, the page column and the Notes screen. */
 interface NeoApiV7 extends NeoApiV6 {
   /**
    * As API 5's addPane, and with nav: true a tab of the left-hand pane, beside Chapters, whose
@@ -313,6 +328,7 @@ interface NeoApiV7 extends NeoApiV6 {
    */
   addPane(pane: { id: string; title: string; side?: boolean; nav?: boolean }): NeoPaneV5;
   column(): NeoColumn;
+  notes(): NeoNotesScreen;
 }
 
 interface NeoPluginBase {

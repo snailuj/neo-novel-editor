@@ -23,7 +23,7 @@ function fakeNeo(asked: { made: boolean; packet: string | null } | Error) {
 test('with no page open it says so and asks nothing', async () => {
   const { neo, calls } = fakeNeo({ made: true, packet: '/p.md' });
   const said = await rippleThisPage(neo, () => null);
-  assert.deepEqual(said, { text: 'No page is open in the page column. Open one from Pages in the left pane, then choose Ripple This Page.', bad: true });
+  assert.deepEqual(said, { text: 'No page is open. Open one from Pages in the left pane, or from the list on the Notes screen, then choose Ripple This Page.', bad: true });
   assert.deepEqual(calls, []);
 });
 

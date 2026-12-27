@@ -332,7 +332,7 @@ test('the divider is a focusable vertical separator with a name, a value and a 4
     expect(await page.evaluate(() => document.activeElement.id)).toBe('split-divider');
     // the grip is drawn at all times, not only on hover
     const grip = await page.evaluate(() => {
-      const g = document.querySelector('.split-grip');
+      const g = document.querySelector('#split-divider .split-grip');
       const r = g.getBoundingClientRect();
       return { w: r.width, h: r.height, shown: getComputedStyle(g).visibility !== 'hidden' };
     });

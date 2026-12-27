@@ -53,15 +53,74 @@ button { font: inherit; cursor: pointer; }
 }
 
 #shelf-header {
-  display: flex; align-items: baseline; justify-content: space-between;
+  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; justify-content: space-between;
   margin-bottom: 36px;
 }
 #shelf-header h1 {
   font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent);
 }
-.shelf-header-right { display: flex; gap: 16px; align-items: center; -webkit-app-region: no-drag; }
+/* on a line of its own in a narrow window at a large Interface size, still at the end of it */
+.shelf-header-right { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 16px; align-items: center; margin-inline-start: auto; -webkit-app-region: no-drag; }
 #author-chip { color: var(--muted); font-size: 13px; cursor: pointer; }
 #author-chip:hover { color: #ddd; }
+/* Books | Notes (notes-screen.js), beside NEO's name in the same spot on the shelf and on the Notes
+   screen. The place shown is marked by weight, a tint and an underline, not by colour alone; each
+   button is 32px to look at and 44px to press. The block margins keep the shelf's header the height
+   it had without the switch. */
+#places {
+  display: inline-flex; gap: 2px; margin-block: -8px; margin-inline: 14px auto; padding: 3px; -webkit-app-region: no-drag;
+  border: 1px solid var(--places-line); border-radius: 8px;
+}
+#places button {
+  position: relative; min-width: 64px; min-height: 32px; padding: 0 12px; background: none; border: none; border-radius: 5px;
+  font-size: 13px; color: var(--places-ink);
+}
+#places button::after { content: ''; position: absolute; inset: -6px 0; }
+#places button:hover { color: var(--places-ink-hi); }
+#places button[aria-current="page"] {
+  color: var(--places-ink-hi); font-weight: 600; background: color-mix(in srgb, var(--places-ink-hi) 11%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent); cursor: default;
+}
+:root { --places-line: #3a3a3a; --places-ink: #aaa; --places-ink-hi: #eee; }
+body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c1a17; }
+
+/* ========================= NOTES ========================= */
+
+/* The notes with no book open (notes-screen.js): the list on the panes' colour, the note on paper,
+   and an edge between them that drags. A plugin fills #notes-list and #notes-page. The window's drag
+   strip, 28px, lies over the top of both. */
+#notes-view {
+  position: absolute; inset: 0; display: grid; grid-template-columns: var(--notes-list, 344px) minmax(0, 1fr);
+  background: var(--paper); color: var(--ink);
+}
+#notes-left {
+  /* where NEO's name and all under it start: 60px, less in a list a large Interface size leaves narrow */
+  --notes-indent: clamp(26px, var(--notes-list, 344px) - 240px, 60px);
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  padding-top: 28px; background: var(--pane); color: var(--text); border-inline-end: 1px solid var(--notes-line);
+}
+#notes-top {
+  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; flex: none; min-height: 72px;
+  padding-block: 20px 8px; padding-inline: var(--notes-indent) 8px;
+}
+#notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
+#notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
+#notes-list { flex: 1; min-height: 0; }
+#notes-status { flex: none; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
+#notes-status .plugin-status { padding-block: 8px; }
+#notes-page { min-width: 0; min-height: 0; overflow: hidden; }
+:is(#notes-list, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+/* 44px to take hold of, 11 of them over the list and the rest over the note's margin */
+#notes-edge {
+  position: absolute; z-index: 5; top: 28px; bottom: 0; inset-inline-end: -33px; width: 44px;
+  cursor: col-resize; touch-action: none;
+}
+#notes-edge .split-grip { inset-inline-start: 9px; }
+#notes-edge:is(:hover, :focus-visible, :active) .split-grip { background: var(--accent); }
+#notes-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root { --notes-line: #2c2c2c; }
+body.light { --notes-line: #dedad2; }
+
 /* the rack of pen-name shelves that unfolds when a book is dragged to the name */
 #pen-rack {
   position: fixed; z-index: 90; width: 300px; padding: 10px 14px 6px;
@@ -1853,7 +1912,7 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
    dialogs grow together; the page keeps its own size and zoom. Lengths
    that meet the page or the window are corrected for the zoom. */
 :root { --ui-zoom: 1; }
-#bookshelf-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
+#bookshelf-view, #notes-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
 #paper-scroll, #nav-hotzone, #side-hotzone { bottom: calc(40px * var(--ui-zoom)); }
 /* What is docked beside the page, in px with the zoom applied once (the panes
    scale by it): the pane widths above. The page centres itself in the room
@@ -1882,6 +1941,7 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
   .ui-zoomed #counters { gap: 12px; }
 }
 @container (max-width: 700px) {
+  .ui-zoomed .tab { padding: 5px 6px; } /* "Book notes" is the longest tab: this is its room */
   .ui-zoomed #zoom-control { display: none; }
   .ui-zoomed #back-to-shelf span[data-i18n] { display: none; }
 }

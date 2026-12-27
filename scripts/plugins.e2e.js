@@ -597,7 +597,7 @@ test('pane', () => leaveWritingView(async () => {
   // Notes hides the pane and shows its own title and text
   await clickBookNotes(600);
   assert.deepEqual(await paneView(), {
-    tab: 'Probe Pane', active: false, pane: null, title: 'Notes', notes: 'Notes about owls.', manuscript: false
+    tab: 'Probe Pane', active: false, pane: null, title: 'Book notes', notes: 'Notes about owls.', manuscript: false
   });
   // and so does the manuscript
   await clickTab('plugin:probe:pane');

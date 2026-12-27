@@ -13,6 +13,10 @@
 //   file or have been and gone since. Found there they are done with. Gone, they are put back
 //   only if the writer says so. Where that cannot be told, or both changes cannot be had, the
 //   note stays as its file has it and the words stand beside it until the writer removes them;
+// - Found-Or-Offered: a line typed in one of NEO's own pages is let go only when that very line is
+//   in the page's file, and two alike only when two are. Nothing is concluded from another line, or
+//   from the save it went with. A line that was saved and then changed elsewhere may be offered
+//   again, which does no harm, and the words above the page are true of it too;
 // - opening a note to edit and closing it again writes nothing.
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
@@ -20,6 +24,7 @@ import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-edi
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
+import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
@@ -34,6 +39,8 @@ interface Pane {
 }
 
 export interface NoteEditOptions {
+  /** The library's name, which words are kept under (vault.ts). */
+  vault: string;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
   /** The note written as the writer's, from what it was to what it is. */
@@ -92,22 +99,44 @@ export function matching(pages: readonly Listed[], query: string): Listed[] {
 /** Words typed from `base`. `sent` is what was sent to be saved of them with no answer yet. */
 interface Draft { base: string; typed: string; sent?: string }
 
-/** Words of a note's that are not in its file, by the note's id, kept on this computer past a restart. */
-function keptWords<T>(name: string) {
-  let drafts = new Map<string, T>();
-  try {
-    drafts = new Map(Object.entries(JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, T>));
-  } catch (err) {
-    console.warn('hoard: page column: the unsaved words kept from before did not read', err);
-  }
+/** A line typed in one of NEO's own pages, and how many that read like it the page has once it has this one. */
+export interface TypedLine { text: string; of: number }
+
+/** The lines that a page's file does not have, each looked for by itself. Of two alike, one there is enough for one. */
+function missingFrom(html: string, lines: readonly TypedLine[]): TypedLine[] {
+  const there = new Map<string, number>();
+  for (const { textContent } of new DOMParser().parseFromString(html, 'text/html').querySelectorAll('p')) there.set(textContent, (there.get(textContent) ?? 0) + 1);
+  const needs = new Map<string, number>();
+  return lines.flatMap(({ text, of }) => {
+    const n = Math.max(of, (needs.get(text) ?? 0) + 1);
+    needs.set(text, n);
+    return n > (there.get(text) ?? 0) ? [{ text, of: n }] : [];
+  });
+}
+
+/** Words of a note's that are not in its file, by the note's id, kept on this computer for one library past a restart. */
+export function keptWords<T>(name: string, vault: string) {
+  const own = `${name} ${vault}`;
+  const read = (key: string): [string, T][] => {
+    try {
+      return Object.entries(JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, T>);
+    } catch (err) {
+      console.warn('hoard: page column: the unsaved words kept from before did not read', err);
+      return [];
+    }
+  };
+  // those under the bare name were kept before a library had one of its own
+  const drafts = new Map<string, T>([...read(own), ...read(name)]);
   const write = () => {
     try {
-      if (drafts.size) localStorage.setItem(name, JSON.stringify(Object.fromEntries(drafts)));
-      else localStorage.removeItem(name);
+      if (drafts.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(drafts)));
+      else localStorage.removeItem(own);
+      localStorage.removeItem(name);
     } catch (err) {
       console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
+  if (localStorage.getItem(name) !== null) write();
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
@@ -124,9 +153,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
   let pages: Listed[] = [];
-  const kept = keptWords<Draft>('hoard-note-drafts');
+  const kept = keptWords<Draft>('hoard-note-drafts', o.vault);
   /** Lines typed that a note may lack, as they read. */
-  const beside = keptWords<string>('hoard-note-beside');
+  const beside = keptWords<TypedLine[] | string>('hoard-note-beside', o.vault);
+  /** What was typed in one of NEO's own pages since it was drawn, and is not known to be saved. */
+  const typedIn = keptWords<TypedLine[]>('hoard-page-lines', o.vault);
+  // those of the page shown were just refused, so they stand beside it though it could not be drawn again
+  let refused = false;
 
   const mode = document.createElement('div');
   mode.className = 'hoard-note-mode';
@@ -164,6 +197,20 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return pages;
   };
 
+  /** The lines beside a page. They were kept as one text before each was looked for by itself. */
+  function linesBeside(id: string): TypedLine[] {
+    const lines = beside.get(id) ?? [];
+    return typeof lines === 'string' ? lines.split('\n').map((text) => ({ text, of: 1 })) : lines;
+  }
+
+  function keepBeside(id: string, lines: TypedLine[]) {
+    if (lines.length) beside.keep(id, lines);
+    else beside.drop(id);
+  }
+
+  /** The words to show beside a page. */
+  const besideNow = (id: string) => [...linesBeside(id), ...(refused && typedIn.get(id) || [])].map(({ text }) => text).join('\n');
+
   /** `follow`: words now beside the page are scrolled to. */
   function refresh(follow = true) {
     const page = o.page();
@@ -175,8 +222,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     toggle.hidden = conflicting;
     mine.hidden = theirs.hidden = !conflicting;
     const whose = page && o.isLibrarians(page.id) ? 'The librarian\'s note. A change you make here is yours, and the history says so.' : 'Your note.';
-    aside.setAttribute('aria-label', mode.hidden ? 'Words you typed that were not saved' : 'Words you typed before NEO closed');
-    const words = page && beside.get(page.id);
+    aside.setAttribute('aria-label', mode.hidden ? 'Words you typed that NEO cannot find in this page' : 'Words you typed before NEO closed');
+    const words = page && besideNow(page.id);
     aside.hidden = !words;
     const other = asideWords.textContent !== (words ?? '');
     if (other) {
@@ -197,7 +244,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     }
     // the mode line is an ordinary note's; without it the page is one of NEO's own
     asideWhy.textContent = mode.hidden
-      ? 'What you typed here could not be saved, so the page is without it. These are the paragraphs you changed, as you left them. Copy what you need.'
+      ? 'You typed this here, and NEO cannot find it in the page\'s file as it is now. It may not have been saved, or the page may have been changed somewhere else since. Copy what you need.'
       : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.';
   }
   removing(false);
@@ -239,7 +286,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   };
 
   // ---- saving -------------------------------------------------------------------------
-  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent });
+  const nothingToSave = (at: Session) => at.conflict === null && at.sent === undefined && at.editor.getDoc() === at.base;
+  // words taken out again after their save failed are not kept from then
+  const keep = (at: Session) => (nothingToSave(at) ? kept.drop(at.id) : kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent }));
   // NEO is closing: each save's words are kept before it goes, as its answer may never come
   let leaving = false;
 
@@ -253,16 +302,29 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     o.warn(why);
   }
 
-  function putBeside(id: string, lines: string[]) {
-    const words = [beside.get(id) ?? '', ...lines].filter(Boolean).join('\n');
-    if (words) beside.keep(id, words);
+  /** What one of NEO's own pages is not known to have, in place of what was kept since it was drawn. */
+  function keepTyped(id: string, lines: TypedLine[], isRefused: boolean) {
+    if (lines.length) typedIn.keep(id, lines);
+    else typedIn.drop(id);
+    refused = isRefused;
+    // the writer may be typing further down the page
+    refresh(false);
   }
 
-  /** Words of one of NEO's own pages that a save could not write, each paragraph kept once. */
-  function keepBeside(id: string, words: string[]) {
-    const has = new Set(beside.get(id)?.split('\n'));
-    putBeside(id, words.filter((line) => !has.has(line)));
-    // the writer may be typing further down the page
+  /** A page's file read: what was typed in it is there, or beside it from now on. */
+  function settle({ id, html }: { id: string; html: string }) {
+    const lines = [...linesBeside(id), ...typedIn.get(id) ?? []];
+    if (!lines.length) return;
+    // kept there before it goes from here, as NEO may be closing; a note's have no place in it (note-merge.ts)
+    keepBeside(id, isHtmlNote(html) ? lines : missingFrom(html, lines));
+    typedIn.drop(id);
+  }
+
+  /** One of NEO's own pages, shown, was saved, with these lines in it that its file was not known to have. */
+  function saved(lines: TypedLine[]) {
+    const { id, html } = o.page()!;
+    // apart, so that words beside the page typed in it again are let go
+    keepBeside(id, [linesBeside(id), lines].flatMap((some) => missingFrom(html, some)));
     refresh(false);
   }
 
@@ -276,7 +338,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       return typed === html ? null : { typed, base, ask: false };
     }
     const got = pickUp({ base, sent, typed }, html);
-    putBeside(id, got.beside.map(asRead));
+    if (got.beside.length) keepBeside(id, [...linesBeside(id), ...got.beside.map((line) => ({ text: asRead(line), of: 1 }))]);
     if (got.text === html) kept.drop(id);
     return got.text === html ? null : { typed: got.text, base: html, ask: got.ask };
   }
@@ -327,7 +389,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     // a rename or move under way gives the note its new id first
     await pane.held();
     const sent = at.editor.getDoc();
-    if (sent === at.base) return;
+    if (sent === at.base) {
+      keep(at);
+      return;
+    }
     at.sent = sent;
     if (leaving) keep(at);
     const saved = await o.save(at.id, at.base, sent);
@@ -365,8 +430,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   }
 
-  /** Words kept as NEO closed whose save was made after all: the file has them, so they do not wait. */
+  /** Words kept as NEO closed that the file has, which do not wait. */
   async function dropSaved() {
+    for (const id of typedIn.ids()) {
+      const typed = typedIn.get(id);
+      const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
+      // the page may have been shown meanwhile, and typed in
+      if (file && typedIn.get(id) === typed) settle({ id, html: file.html });
+    }
     for (const id of kept.ids()) {
       const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
       const draft = kept.get(id);
@@ -449,7 +520,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   keepThem.addEventListener('click', () => { removing(false); remove.focus(); inView(); });
   removeNow.addEventListener('click', () => {
     const page = o.page();
-    if (page) beside.drop(page.id);
+    if (page) {
+      beside.drop(page.id);
+      typedIn.drop(page.id);
+    }
     refresh();
     (mode.hidden ? pane.body : toggle.hidden ? mine : toggle).focus();
   });
@@ -458,9 +532,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
   window.addEventListener('beforeunload', () => {
-    if (!session || session.editor.getDoc() === session.base) return;
-    leaving = true;
+    if (!session) return;
     keep(session);
+    if (nothingToSave(session)) return;
+    leaving = true;
     flush().finally(() => { leaving = false; });
   });
   pane.beforeLeave(() => (session ? flush() : saving));
@@ -478,11 +553,15 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     e.preventDefault();
     e.stopPropagation();
     if (!taken) done();
+    // its own history, which sends no beforeinput
+    else if (asksUndo(e)) showChange(session.editor.view.contentDOM);
   }, true);
 
   /** The pane drew a page, or none: the same note takes in what the file now holds; another ends the editing. */
   function shown() {
     const page = o.page();
+    refused = false;
+    if (page) settle(page);
     if (session && page?.id === session.id) {
       if (session.conflict === null) take(session, session.base, page.html);
       else if (session.sent !== undefined && page.html !== session.conflict) askAgain(session, page.html);
@@ -505,6 +584,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (waiting) { kept.drop(from); kept.keep(to, waiting); }
     const words = beside.get(from);
     if (words) { beside.drop(from); beside.keep(to, words); }
+    const typed = typedIn.get(from);
+    if (typed) { typedIn.drop(from); typedIn.keep(to, typed); }
   }
 
   return {
@@ -512,9 +593,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     refresh,
     renamed,
     flush,
-    keepBeside,
+    keepTyped,
+    saved,
     editing: () => !!session,
     /** For tests and the console. */
-    state: () => ({ editing: session?.id ?? null, conflict: typeof session?.conflict === 'string', pending: !!timer, kept: kept.ids(), text: session?.editor.getDoc() ?? null, beside: beside.get(o.page()?.id ?? '') ?? null }),
+    state: () => ({ editing: session?.id ?? null, conflict: typeof session?.conflict === 'string', pending: !!timer, kept: kept.ids(), text: session?.editor.getDoc() ?? null, beside: besideNow(o.page()?.id ?? '') || null }),
   };
 }

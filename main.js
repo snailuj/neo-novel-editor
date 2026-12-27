@@ -2051,6 +2051,8 @@ const SCRIPT_ELEMENTS = ['heading', 'action', 'character', 'paren', 'dialogue', 
 let scriptContext = null;
 // a book open in the window (File → Import Chapters… needs one to go into)
 let bookOpenState = false;
+// the Notes screen shows (notes-screen.js): no book is open, so the menu greys what acts on one
+let notesState = false;
 ipcMain.on('script:context', (e, st) => {
   scriptContext = st && typeof st === 'object' ? { pageBreak: !!st.pageBreak } : null;
   e.returnValue = true;
@@ -2059,7 +2061,9 @@ ipcMain.on('script:state', (_e, st) => {
   st = st || {};
   const next = { on: !!st.on, element: SCRIPT_ELEMENTS.includes(st.element) ? st.element : null, underline: !!st.underline, contd: st.contd !== false };
   const bookOpen = !!st.book;
-  if (bookOpen === bookOpenState && next.on === scriptState.on && next.element === scriptState.element && next.underline === scriptState.underline && next.contd === scriptState.contd) return;
+  const notesChanged = !!st.notes !== notesState;
+  notesState = !!st.notes;
+  if (!notesChanged && bookOpen === bookOpenState && next.on === scriptState.on && next.element === scriptState.element && next.underline === scriptState.underline && next.contd === scriptState.contd) return;
   scriptState = next;
   bookOpenState = bookOpen;
   try { buildMenu(); } catch (err) { logError('menu', err); }
@@ -2204,6 +2208,21 @@ function featureTemplate(items, features) {
     const after = kept.slice(i + 1).find(shown);
     return !!before && !!after && before.type !== 'separator';
   });
+}
+
+// The menu while the Notes screen shows: every item that acts on a book is grey, and its keys go to
+// the note. By name, so the template below reads as NEO's own does.
+const BOOK_ITEMS = ['Export', 'Email Draft to Myself', 'Take Snapshot', 'Cover Art…', 'Goals…', 'Reshelve a Book…', 'Find & Replace',
+  'Spellcheck Pass', 'Drop Cap Style', 'Align Paragraph', 'Larger Text', 'Smaller Text', 'Reset Text Size', 'Show Pages',
+  'Two Pages Side by Side', 'Page Width', 'Typewriter Scrolling', 'Flush Paragraph', 'Poetry Paragraph', 'Focus Mode'];
+function greyBookItems(template) {
+  if (!notesState) return template;
+  const names = new Set(BOOK_ITEMS.flatMap((name) => [t(name), t(name).replace(/&/g, '&&')]));
+  // a grey submenu's own items too, for their keys answer whatever is above them
+  const grey = (item) => ({ ...item, enabled: false, ...(item.submenu && { submenu: item.submenu.map(grey) }) });
+  return template.map((menu) => (Array.isArray(menu.submenu)
+    ? { ...menu, submenu: menu.submenu.map((item) => (names.has(item.label) ? grey(item) : item)) }
+    : menu));
 }
 
 function buildMenu() {
@@ -2565,7 +2584,7 @@ function buildMenu() {
       ]
     }
   ];
-  const menu = Menu.buildFromTemplate(featureTemplate(template, featuresState));
+  const menu = Menu.buildFromTemplate(featureTemplate(greyBookItems(template), featuresState));
   editMenuState.edit = null; // the old menu bar is going: forget its Edit menu first
   Menu.setApplicationMenu(menu);
   if (isMac) {
