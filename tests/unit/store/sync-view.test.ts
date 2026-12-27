@@ -152,3 +152,61 @@ for (const [name, broken] of [['ends', false], ['fails', true]] as const) {
     assert.equal(b.sync.status().resync, null);
   });
 }
+
+// Rule: the server's history state is kept from /v1/state, with the time it first went wrong, until it is well again.
+test('history keeps the first time it went wrong, survives being offline, and starts over after ok', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const real = createRemote({ url: client.url, device: 'a' });
+  let said: { state: string; at: string | null; message: string } | undefined;
+  let down = false;
+  let clock = Date.parse('2026-01-01T00:00:00.000Z');
+  const a = device(t, null);
+  const logs: string[] = [];
+  const sync = createSync({
+    root: a.root, log: (s, d) => logs.push(`${s}: ${d instanceof Error ? d.message : d}`), now: () => clock,
+    remote: {
+      ...real,
+      state: async () => { if (down) throw new SyncOffline('no state'); return { ...await real.state(), ...(said ? { history: { sync: said } } : {}) }; },
+      changes: async (...args) => { if (down) throw new SyncOffline('gone'); return real.changes(...args); },
+    },
+  });
+  t.after(() => sync.stop());
+  const tick = async () => { await sync.tick(); clock += 60_000; return sync.status().history; };
+  assert.equal(await tick(), null);
+  said = { state: 'error', at: 'x', message: 'push failed' };
+  assert.deepEqual(await tick(), { ...said, since: '2026-01-01T00:01:00.000Z' });
+  said = { state: 'conflict', at: 'y', message: 'still' };
+  assert.deepEqual(await tick(), { ...said, since: '2026-01-01T00:01:00.000Z' });
+  down = true;
+  assert.deepEqual(await tick(), { ...said, since: '2026-01-01T00:01:00.000Z' }, 'kept while offline');
+  down = false;
+  said = { state: 'ok', at: 'z', message: '' };
+  assert.deepEqual(await tick(), { ...said, since: null });
+  said = { state: 'error', at: 'w', message: 'again' };
+  assert.deepEqual(await tick(), { ...said, since: '2026-01-01T00:05:00.000Z' });
+});
+
+test('a failed read of the state keeps the last history and logs why', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const real = createRemote({ url: client.url, device: 'a' });
+  let broken = false;
+  const a = device(t, null, {
+    remote: {
+      ...real,
+      state: async () => { if (broken) throw new SyncOffline('no state today'); return { ...await real.state(), history: { sync: { state: 'error', at: null, message: 'm' } } }; },
+    },
+  });
+  await a.sync.tick();
+  const first = a.sync.status().history;
+  broken = true;
+  await a.sync.tick();
+  assert.deepEqual([a.sync.status().history, a.sync.status().online], [first, true]);
+  assert.ok(a.logs.some((l) => l.includes('no state today')));
+});
+
+test('state() passes on the history sync the server sends', async () => {
+  const sync = { state: 'error', at: null, message: 'm' };
+  const remote = answering(async () => new Response(JSON.stringify({ epoch: 'e', seq: 1, history: { lastCommit: null, sync } })));
+  assert.deepEqual(await remote.state(), { epoch: 'e', seq: 1, history: { sync } });
+  assert.deepEqual(await answering(async () => new Response('{"epoch":"e","seq":1,"history":{}}')).state(), { epoch: 'e', seq: 1 });
+});

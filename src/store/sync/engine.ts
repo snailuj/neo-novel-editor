@@ -9,7 +9,7 @@ import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChap
 import { besideNote, isNote, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
 import { foldKey, isSynced, localPath, wirePath } from './paths.ts';
-import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
+import { SyncOffline, type Change, type PutResult, type Refused, type Remote, type ServerSync } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
 //
@@ -117,6 +117,8 @@ export interface SyncStatus {
   lastError: SyncError | null;
   /** The whole library being read again: files listed so far. The server does not say how many there are. */
   resync: { running: true; checked: number; total: number | null } | null;
+  /** The server's backup, as last heard. `since`: when it stopped being well. */
+  history: (ServerSync & { since: string | null }) | null;
 }
 
 /** What became of a file sent: `whole` is on the server with every word, `part` was merged with words left out, `none` was refused. */
@@ -254,6 +256,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let lastError: SyncError | null = null;
   let inFlight = 0;
   let resync: SyncStatus['resync'] = null;
+  let history: SyncStatus['history'] = null;
+  async function readHistory(r: Remote): Promise<void> {
+    let said: ServerSync | undefined;
+    try { said = (await r.state()).history?.sync; } catch (err) { log('sync history', err); return; }
+    const well = said && (said.state === 'ok' || said.state === 'off');
+    const next = said ? { ...said, since: well ? null : history?.since ?? new Date(now()).toISOString() } : null;
+    if (JSON.stringify(next) === JSON.stringify(history)) return;
+    history = next;
+    changed();
+  }
   /** A full read starting, or starting over. */
   const resyncing = (): void => { resync = { running: true, checked: 0, total: null }; changed(); };
   let interval = 0;
@@ -1485,14 +1497,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   async function tickNow(): Promise<void> {
     await sync.scan();
-    await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); });
+    await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); await readHistory(r); });
   }
   const pushRun = () => sync.push();
   const pullRun = () => sync.pull();
 
   const sync: Sync = {
     root,
-    setRemote(r) { remote = r; online = null; lastAttemptAt = null; lastError = null; changed(); },
+    setRemote(r) { remote = r; online = null; lastAttemptAt = null; lastError = null; history = null; changed(); },
     remote: () => remote,
     async write(scopes, fn, copies) {
       const out = await lock(async () => {
@@ -1651,6 +1663,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         nextAttemptAt: timer && lastAttemptAt ? new Date(Date.parse(lastAttemptAt) + interval).toISOString() : null,
         lastError,
         resync,
+        history,
       };
     },
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },

@@ -4,6 +4,7 @@ import { blobId } from './blob.ts';
 // Every answer the contract allows comes back as a value; a server that cannot be reached, or
 // that fails in a way a retry may cure (5xx), throws SyncOffline so the caller tries later.
 
+export interface ServerSync { state: string; at: string | null; message: string }
 export interface Change { path: string; version: string | null }
 export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
 /** `path`: for a case_clash, the server's file whose name, or a folder in it, differs by case only. */
@@ -19,7 +20,8 @@ export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & {
 
 export interface Remote {
   readonly url: string;
-  state(): Promise<{ epoch: string; seq: number }>;
+  /** `history.sync`: how the server's own backup of the library stands, where it says. */
+  state(): Promise<{ epoch: string; seq: number; history?: { sync: ServerSync } }>;
   changes(since: number, limit?: number): Promise<ChangesPage>;
   /** null when the server has no such file. */
   get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
@@ -121,7 +123,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const res = await call('GET', '/v1/state');
       if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`, { status: res.status });
       const body = await json(res);
-      return { epoch: String(body.epoch), seq: Number(body.seq) };
+      const sync = body.history?.sync;
+      const history = typeof sync?.state === 'string' ? { sync: { state: sync.state, at: typeof sync.at === 'string' ? sync.at : null, message: String(sync.message ?? '') } } : undefined;
+      return { epoch: String(body.epoch), seq: Number(body.seq), ...(history ? { history } : {}) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
