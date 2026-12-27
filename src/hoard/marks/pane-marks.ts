@@ -839,6 +839,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     editPage,
     /** What was typed in the page, saved now. */
     flush: async () => { await editing.flush(); await notes.flush(); },
+    /** Whether a note has words that are still not in its file after a flush. */
+    unsaved: (id: string) => notes.unsaved(id),
     reload: load,
     /** A note opened with the focus on the first suggestion typed in it. */
     openSuggestions: typed.openAt,

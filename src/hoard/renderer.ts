@@ -18,7 +18,10 @@
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
 // the notes that have suggestions typed in them, whose cards are in the column
 // (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
-// (wiki/places.ts).
+// (wiki/places.ts). A page of the writer's own can be turned into a book (book/window.ts), which
+// needs API 8.
+import { startMadeLine } from './book/made.ts';
+import { startBookWindow } from './book/window.ts';
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
@@ -30,7 +33,7 @@ import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
   id: 'hoard',
-  apiVersion: 7,
+  apiVersion: 8,
   async activate(neo) {
     const ping = (payload: unknown) => neo.invoke('ping', payload);
     const sent = { n: 1 };
@@ -75,6 +78,8 @@ NeoPlugins.register({
       typedChanged: () => { ripple.drawNotes(); },
     });
     const ripple = startRipple(neo, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
-    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple }) });
+    const line = startMadeLine(neo, wiki.pane, wiki.say);
+    const book = startBookWindow(neo, { pane: wiki.pane, typed: paneMarks, say: wiki.say, madeFrom: line.madeFrom, made: () => line.ask() });
+    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, book }) });
   },
 });

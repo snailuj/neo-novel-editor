@@ -12,7 +12,7 @@ import type { Git, GitLog } from './runner.ts';
 /**
  * Left out of the history: NEO's temp and backup copies, Finder and iCloud litter, the
  * book snapshots (a second history of whole chapters), the daily backups, emailed
- * exports, the error log, and the catalog NEO regenerates.
+ * exports, a book still being made, the error log, and the catalog NEO regenerates.
  */
 export const IGNORED = [
   '*.tmp',
@@ -22,9 +22,13 @@ export const IGNORED = [
   'book-*/snapshots/',
   'Backups/',
   'Exports/',
+  '.making/',
   'neo-errors.log',
   '_catalog.txt',
 ];
+
+/** What a library's own .gitignore need not say: one written before NEO made books in one step does not. */
+const NEVER = ['.making/'];
 
 export interface LibraryRepo {
   /** The top of the work tree. */
@@ -74,12 +78,12 @@ const escapeGlob = (s: string): string => s.replace(/[\\*?[\]]/g, (c) => `\\${c}
 
 /**
  * The ignore patterns as exclude pathspecs, for a library that cannot have a .gitignore of
- * its own. A pattern with no slash but a trailing one matches at any depth, as in
+ * its own; one that has is left to it, but for NEVER. A pattern with no slash but a trailing one matches at any depth, as in
  * .gitignore; one with a slash inside is anchored to the library.
  */
 export function ignoreSpecs(repo: LibraryRepo, patterns: readonly string[]): string[] {
-  if (!isPart(repo)) return [];
-  return [...patterns, ...(repo.ignore ?? [])].map((pattern) => {
+  const left = isPart(repo) ? [...patterns, ...(repo.ignore ?? [])] : patterns.filter((pattern) => NEVER.includes(pattern));
+  return left.map((pattern) => {
     const dir = pattern.endsWith('/');
     const body = dir ? pattern.slice(0, -1) : pattern;
     const anchored = body.includes('/');

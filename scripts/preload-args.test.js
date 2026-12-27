@@ -36,3 +36,10 @@ test('writeChapter forwards the expected stamp to chapter:write', () => {
   api.writeChapter('b', 'c1', '<p>x</p>', 'stamp');
   assert.deepStrictEqual(calls[0], ['chapter:write', 'b', 'c1', '<p>x</p>', 'stamp']);
 });
+
+test('makeBook forwards the draft to book:make', () => {
+  const { api, calls } = loadPreload();
+  const draft = { meta: { title: 'T' }, chapters: { c1: '<p>x</p>' }, stickies: [] };
+  api.makeBook(draft);
+  assert.deepStrictEqual(calls[0], ['book:make', draft]);
+});

@@ -1,5 +1,6 @@
 // The calls about whole books, snapshots and covers.
-import { StoreError, type BookMeta } from '../store/types.ts';
+import { checkDraft, draftMeta } from '../store/book-draft.ts';
+import { StoreError, type BookDraft, type BookMeta } from '../store/types.ts';
 import { libName } from '../store/names.ts';
 import { blobId } from '../store/sync/blob.ts';
 import { SyncOffline } from './files.ts';
@@ -128,20 +129,46 @@ async function clearCopy(shelf: Shelf, made: Map<string, string>): Promise<void>
   }
 }
 
+/** Fills a new book's folder, `fill` making its list last; a failure leaves nothing a shelf would show. */
+async function makeWhole(shelf: Shelf, what: string, fill: (make: (path: string, bytes: Uint8Array) => Promise<void>) => Promise<BookMeta>): Promise<BookMeta> {
+  const made = new Map<string, string>();
+  try {
+    return await fill(async (path, bytes) => {
+      made.set(path, blobId(bytes)); // before it is sent: an answer that is lost may have been a yes
+      await shelf.create(path, bytes);
+    });
+  } catch (err) {
+    console.error('copy: failed', what, err);
+    await clearCopy(shelf, made);
+    throw err;
+  }
+}
+
+async function saveDraft(shelf: Shelf, draft: BookDraft): Promise<BookMeta> {
+  checkDraft(draft);
+  const { chapters, stickies } = draft;
+  const book = draftMeta(draft, newBookId(draft.meta.title), shelf.t('Anonymous'));
+  const { id } = book;
+  const text = JSON.stringify(book, null, 2);
+  await makeWhole(shelf, id, async (make) => {
+    for (const chId of book.chapterOrder) await make(`${id}/chapters/${chId}.html`, encode(chapters[chId]!));
+    for (const [name, words] of [['notes.html', ''], ['outline.html', ''], ['darlings.json', '[]'], ['stickies.json', JSON.stringify(stickies, null, 2)]]) await make(`${id}/${name}`, encode(words!));
+    await make(`${id}/book.json`, encode(text));
+    return book;
+  });
+  shelf.remember(`${id}/book.json`, book, JSON.stringify(book));
+  return book;
+}
+
 async function copyBook(shelf: Shelf, bookId: string, title?: string): Promise<BookMeta> {
-  const { files, writes, create } = shelf;
+  const { files, writes } = shelf;
   await writes.resend(`${bookId}/`);
   await files.refresh();
   const text = await shelf.readText(`${bookId}/book.json`);
   if (text === null) throw new StoreError('unreadable', 'That book could not be read');
   const meta = JSON.parse(text) as BookMeta;
   const id = newBookId(title);
-  const made = new Map<string, string>();
-  const make = async (path: string, bytes: Uint8Array) => {
-    made.set(path, blobId(bytes)); // before it is sent: an answer that is lost may have been a yes
-    await create(path, bytes);
-  };
-  try {
+  return makeWhole(shelf, bookId, async (make) => {
     for (const path of files.list(`${bookId}/`).filter((p) => p !== `${bookId}/book.json` && !SPARE.test(p))) {
       const got = await files.fetch(path);
       if (!got) continue;
@@ -152,11 +179,7 @@ async function copyBook(shelf: Shelf, bookId: string, title?: string): Promise<B
     delete copy.uuid; // an ebook store sees a new book
     await make(`${id}/book.json`, encode(JSON.stringify(copy, null, 2)));
     return copy;
-  } catch (err) {
-    console.error('copy: failed', bookId, err);
-    await clearCopy(shelf, made);
-    throw err;
-  }
+  });
 }
 
 function summaries(shelf: Shelf, lists: { path: string; text: string }[]) {
@@ -207,6 +230,7 @@ export function bookCalls(shelf: Shelf) {
       return book;
     },
     duplicateBook: async (bookId: string, title?: string) => copyBook(shelf, libName(bookId), title),
+    makeBook: async (draft: BookDraft) => saveDraft(shelf, draft),
 
     async deleteBook(bookId: string, label?: string): Promise<boolean> {
       const id = libName(bookId);

@@ -50,6 +50,9 @@ import { rowName, type Listed, type Row } from './tree.ts';
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the column's editing and marks see it. */
 export interface ShownPage { id: string; title: string; html: string }
+/** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
+export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -131,6 +134,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const leaving: (() => Promise<void>)[] = [];
   const beforeLeaving = async () => { for (const fn of leaving) await fn(); };
   const renamedListeners: ((from: string, to: string) => void)[] = [];
+  const actions: ((page: ShownPage) => PageAction | null)[] = [];
   // while the tree renames or moves a page, saves wait (held), so none goes to an id that
   // is gone; released once everything that knows the page by id has its new one
   let held: Promise<void> = Promise.resolve();
@@ -561,14 +565,17 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const id = stored?.id;
     if (!id) return;
     const box = actionsButton.getBoundingClientRect();
+    const more = actions.flatMap((fn) => fn({ ...stored! }) ?? []);
     const choice = await notesMenu(box.left, box.bottom, [
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
+      ...more,
       '-',
       { label: at.words.inList, value: 'show' },
     ], { from: actionsButton });
     if (choice === 'rename' || choice === 'move') tree.edit(choice, id).catch(warn(`${choice} did not start`));
     else if (choice === 'show') tree.reveal(id).catch(warn('Pages did not show'));
+    else more.find((action) => action.value === choice)?.run(id, actionsButton);
   });
   // on the place itself, which holds the keyboard after a click on one of its buttons (app/startup.js)
   const pageKeys = (e: KeyboardEvent) => {
@@ -644,6 +651,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     beforeLeave(fn: () => Promise<void>) { leaving.push(fn); },
     /** Told when the tree renames or moves a page, before the column reads it again. */
     onRenamed(fn: (from: string, to: string) => void) { renamedListeners.push(fn); },
+    /** Adds to the page's menu: an item for the page shown, or null for one that has none. */
+    addAction(fn: (page: ShownPage) => PageAction | null) { actions.push(fn); },
     /** Resolves once no rename or move is under way; a save waits for it. */
     held: () => held,
   };

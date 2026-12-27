@@ -106,6 +106,7 @@ const NEEDS = {
   'stop-flagging': 'Put the caret in one of the librarian\'s comments',
   'search-library': 'Open a book to search',
   'flag-again': 'Put the caret in one of the librarian\'s comments',
+  'turn-into-book': 'Open a page from your writing folder first.',
 };
 test('a plugin\'s command about a book does nothing on the Notes screen but say at the foot of the list what it needs', async () => {
   await onNote(async (vault) => {
