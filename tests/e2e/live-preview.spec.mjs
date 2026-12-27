@@ -391,6 +391,14 @@ test('Esc goes from the text to the note\'s row and closes nothing, and Tab leav
     await page.keyboard.press('Escape');
     await expect(row(page, 'Sea wall')).toBeFocused();
     await expect(page.locator(EDITOR)).toBeVisible();
+    // and from its raw HTML, which stays as it is
+    await clickOn(page, 'keepers');
+    await page.keyboard.press('Control+Shift+H');
+    await expect(page.locator(EDITOR)).toContainText('<h1>Sea wall</h1>');
+    await page.keyboard.press('Escape');
+    await expect(row(page, 'Sea wall')).toBeFocused();
+    await expect(page.locator(EDITOR)).toContainText('<h1>Sea wall</h1>');
+    await page.getByRole('button', { name: 'Show live preview' }).click();
     await clickOn(page, 'keepers');
     // past the table's own controls, its link and Edit HTML, and out
     const inText = () => page.evaluate(() => !!document.activeElement.closest('.cm-content'));
