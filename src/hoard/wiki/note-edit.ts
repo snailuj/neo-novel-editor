@@ -764,11 +764,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   async function notMade(at: Session, why: string) {
-    at.failed = true;
-    keep(at);
-    making.failed(t('This note was not made: {why}. Your words are still here.', { why }));
-    drawState();
-    retry = setTimeout(() => { flush(); }, TRY_AGAIN);
+    // every word may have been taken out again meanwhile
+    if (hasWords(at)) {
+      at.failed = true;
+      keep(at);
+      making.failed(t('This note was not made: {why}. Your words are still here.', { why }));
+      drawState();
+      retry = setTimeout(() => { flush(); }, TRY_AGAIN);
+    } else asBegun(at);
     await readPages().catch((err: unknown) => { console.warn('hoard: page column: the notes did not list', err); });
   }
 
