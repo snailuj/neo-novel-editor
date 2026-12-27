@@ -1,8 +1,8 @@
 // Rule: a cell that cannot be typed into takes the caret, passes it on and says why, and
 // never changes; every table keeps its way into its HTML; and whatever has the focus is named.
 
-import { runScopeHandlers } from '@codemirror/view';
 import { afterEach, describe, expect, it } from './kit.ts';
+import { runScopeHandlers } from '@codemirror/view';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { cellWithCaret, copy, host, inCell, mount, paste, press, pressOn, select, tableCell, type } from './mount.ts';
 
