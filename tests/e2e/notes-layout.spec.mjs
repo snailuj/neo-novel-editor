@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { EDITOR, LONG, PAGE, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+import { EDITOR, LINES, LONG, PAGE, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
 // pointer and by key, within its limits, and is where it was left when NEO is next opened; each side
@@ -137,15 +137,13 @@ test('F6 goes between the list and the note, and Esc in the note goes to its row
     await expect(row(page, 'Tide tables')).toBeFocused();
     await page.keyboard.press('F6');
     await expect(page.locator(EDITOR), 'back at the caret').toBeFocused();
-    // Esc ends the editing, then goes to the row
-    await page.keyboard.press('Escape');
-    await expect(page.locator(EDITOR)).toBeHidden();
-    await expect.poll(side).toBe('notes-page');
     await page.keyboard.press('Escape');
     await expect(row(page, 'Tide tables')).toBeFocused();
+    await expect(page.locator(EDITOR)).toBeVisible();
     await page.keyboard.press('Escape');
     expect(await showing(page)).toBe('notes');
     await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Tide tables');
+    await expect(page.locator(EDITOR)).toBeVisible();
   });
 });
 
@@ -153,7 +151,7 @@ test('every control of the screen shows without the pointer on it, has a name, a
   await onVault(async ({ page }) => {
     await openNote(page, 'Tide tables', 'Lore', 'Coast');
     // with a comment, whose card has controls of its own
-    await page.locator(`${PAGE} .hoard-wiki-page > p`).first().dblclick({ position: { x: 30, y: 10 } });
+    await page.locator(LINES).first().dblclick({ position: { x: 30, y: 10 } });
     await page.getByRole('button', { name: 'Comment on selection' }).click();
     await page.keyboard.type('Ask about the moon');
     await page.keyboard.press('Control+Enter');
