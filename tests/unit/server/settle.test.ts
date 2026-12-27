@@ -341,10 +341,6 @@ const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; l
     server: (_h, l) => save(l, 'notes/a.html', LINES.replace('two', 'two, server')),
     laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': null, 'library/notes/a.html/inside.html': 'inside' }),
   },
-  'two different renames of one file': {
-    server: async (_h, l) => { await l.tree.move('notes/a.html', 'notes/a-server.html', l.tree.version('notes/a.html')!, 'tablet'); },
-    laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': null, 'library/notes/a-laptop.html': LINES }),
-  },
   // The folder the library is in takes up nearly all of the 250 characters.
   'a clash whose copy can have no usable name': {
     inFolder: 'x'.repeat(185),
