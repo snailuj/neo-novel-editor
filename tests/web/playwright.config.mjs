@@ -1,5 +1,5 @@
 // The phone browser's pages, in Chromium. The root config covers the desktop app only.
-//   npx playwright test -c tests/web/playwright.config.mjs --trace off
+//   npm run test:web -- --trace off
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
