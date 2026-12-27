@@ -176,7 +176,7 @@ NEO Library/
     art-<ts>.<ext>      painted image, plus art.json
 ```
 
-App settings and the cover-art API key live in Electron `userData` (`settings.json`, `secrets.json`), not in the library. The key is encrypted with `safeStorage` when the OS allows it. Do not write secrets into the library.
+App settings and the cover-art API key live in Electron `userData` (`settings.json`, `secrets.json`), not in the library. The key is encrypted with `safeStorage` when the OS allows it. Do not write secrets into the library. In this fork that folder is `Neohoard`, and the first open copies the settings over from upstream's `NEO` folder (`src/store/settings-from-neo.ts`). A new file or folder there that the writer would miss belongs in its `KEPT` list until the fork's first release.
 
 Every book id, chapter id, and sidecar name passes through `libName()` in `src/store/names.ts`. It allows one path segment and rejects `.`, `..`, slashes, and null bytes. Keep new files inside that helper.
 
