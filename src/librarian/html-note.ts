@@ -77,7 +77,8 @@ const SELF_ENDING = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th']);
 /** A block tag that stands open. */
 export interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
 
-function attr(attrs: string, name: string): string | null {
+/** The value of one attribute among a tag's, its entities read; null when the tag has none of that name. */
+export function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
   return m ? decode(m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
