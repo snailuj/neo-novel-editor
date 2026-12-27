@@ -88,7 +88,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     return marks;
   }
 
-  function items({ history, notServedPaths: offList }: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
+  /** Every item, newest first, uncapped. */
+  function everyItem({ history, notServedPaths: offList }: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
     const seen = load();
     const found = new Map<string, Omit<SyncItem, 'seen'>>();
     for (const c of sync.clashes()) {
@@ -107,8 +108,13 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     }
     return [...found.values()]
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
-      .slice(0, ITEMS_MAX)
       .map((item) => ({ ...item, seen: seen.get(item.id) === true }));
+  }
+  /** Every unseen item, so none goes uncounted, and the newest seen ones up to ITEMS_MAX in all. */
+  function items(s: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
+    const all = everyItem(s);
+    let room = ITEMS_MAX - all.filter((i) => !i.seen).length;
+    return all.filter((i) => !i.seen || room-- > 0);
   }
 
   function snapshot(): SyncViewState {
@@ -159,10 +165,11 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     lines += 1;
     return true;
   }
-  /** Keeps a line for each item still listed and seen: an item with no line is unseen. */
+  /** Keeps a line for each item still on record and seen: an item with no line is unseen. */
   function compact(): void {
     if (lines <= SEEN_LINES_MAX) return;
-    const kept = items(sync.status()).filter((i) => i.seen).map((i) => i.id);
+    // every seen item still on record, listed or not: one dropped here would come back unseen
+    const kept = everyItem(sync.status()).filter((i) => i.seen).map((i) => i.id);
     const at = new Date(now()).toISOString();
     writeFileDurable(file, kept.map((seen) => `${JSON.stringify({ seen, at })}\n`).join(''));
     marks = new Map(kept.map((id) => [id, true]));

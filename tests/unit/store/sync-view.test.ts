@@ -322,7 +322,7 @@ test('the snapshot puts files and ops together', async (t) => {
   assert.deepEqual([s.items, s.unseen, s.online, s.trying, s.resync, s.lastSync, s.lastError, s.history], [[], 0, null, false, null, null, null, null]);
 });
 
-// Rule: every clash record is one item with a steady id, newest first, and no more than 200.
+// Rule: every clash record is one item with a steady id, newest first; every unseen one is listed, and seen ones fill up to 200.
 test('clash records become items, newest first and capped', async (t) => {
   const a = device(t, null);
   const { view } = viewOf(t, a);
@@ -338,8 +338,16 @@ test('clash records become items, newest first and capped', async (t) => {
   assert.equal(fs.readFileSync(path.join(a.root, older.keptPath!), 'utf8'), 'kept words');
   const lines = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
   fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
-  const items = view.snapshot().items;
-  assert.deepEqual([items.length, items[0].path, items[199].path, items[0].keptPath], [200, 'p204.html', 'p5.html', null]);
+  let items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[204].path, items[0].keptPath], [207, 'p204.html', 'p0.html', null], 'every unseen one, past 200');
+  assert.equal(view.snapshot().unseen, 207);
+  view.markSeen(items.map((i) => i.id));
+  items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[199].path, view.snapshot().unseen], [200, 'p204.html', 'p5.html', 0], 'seen ones only up to 200');
+  const more = Array.from({ length: 3 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2031, 0, 1, 0, 0, i)).toISOString(), path: `q${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), more.join('\n') + '\n');
+  items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[3].path, items[199].path, view.snapshot().unseen], [200, 'q2.html', 'p204.html', 'p8.html', 3], 'new unseen ones push out the oldest seen');
 });
 
 // Rule: files that stay here because the server does not serve their folder are one item, whose id follows the list, so a new file makes a new row.
@@ -397,6 +405,22 @@ test('a long seen file is compacted to the marks of items still listed', async (
   view.markSeen([item.id]);
   assert.deepEqual(seenLines(a.root).map((l) => JSON.parse(l).seen), [item.id]);
   assert.equal(view.snapshot().unseen, 0);
+});
+
+// Rule: compaction keeps the seen mark of every item still on record, listed or not, so none comes back unseen.
+test('compaction keeps the seen marks of items past the 200 listed', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'one');
+  const lines = Array.from({ length: 230 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.mkdirSync(path.join(a.root, '.neo-sync'), { recursive: true });
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
+  const { view } = viewOf(t, a);
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  fs.appendFileSync(seenFile(a.root), Array.from({ length: 1000 }, (_, i) => JSON.stringify({ seen: `gone${i}`, at: 'x' })).join('\n') + '\n');
+  const { view: again } = viewOf(t, a);
+  again.markUnseen(again.snapshot().items[0].id);
+  assert.equal(seenLines(a.root).length, 229, 'compacted, with every seen item but the one marked new');
+  assert.equal(again.snapshot().unseen, 1);
 });
 
 // Rule: a backup that has been failing for more than an hour is an item, and a new episode is a new one.
