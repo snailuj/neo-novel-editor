@@ -23,18 +23,26 @@ const SYNC_FACES = {
   insync: { word: tk('In sync'), name: tk('Sync: in sync.') },
   waiting: { word: tk('Edits waiting'), name: tk('Sync: edits waiting.') },
   offline: { word: tk('Offline'), name: tk('Sync: offline.') },
-  catchup: { word: tk('Catching up'), name: tk('Sync: catching up.') }
+  catchup: { word: tk('Catching up'), name: tk('Sync: catching up.') },
+  stuck: { word: tk('Not syncing'), name: tk('Sync: not syncing.') }
 };
 
 const syncWaitedMs = (s, now) => (s.oldestPendingAt ? now - Date.parse(s.oldestPendingAt) : -Infinity);
 
 // Region A, first match wins. Catching up comes before Checking: the engine
 // can be reading the whole library before its first cycle has set `online`.
+// Not syncing (a cycle stopped on this computer's own disk, or at a folder it can't read) comes before
+// Offline: the server may be well, and the fix is here.
 function syncFaceOf(s, now) {
   if (!s.server) return 'local';
+  if (s.lastError && (s.lastError.kind === 'local' || s.lastError.kind === 'unreadable')) return 'stuck';
   if (s.online === false) return 'offline';
   if (s.resync && s.resync.running) return 'catchup';
   if (s.online !== true) return 'checking';
+  // the error stands until a whole cycle clears it: a send alone may have gone, but the server's changes were not heard
+  if (s.lastError) return 'offline';
+  // a page the server has that could not come down here: not in sync, and it outranks Edits waiting as a resync does
+  if ((s.retryPaths || []).length) return 'catchup';
   if (syncWaitedMs(s, now) >= SYNC_WAIT_MS) return 'waiting';
   return 'insync';
 }
@@ -52,12 +60,12 @@ function syncUnseenCount(s) {
 // The mark keeps full strength in the resting bar while something needs a
 // look (Mark-Stays-Awake-With-Items) and while Offline (Resting-Bar-Contrast).
 function syncMarkAwake(face, unseen) {
-  return unseen > 0 || face === 'offline';
+  return unseen > 0 || face === 'offline' || face === 'stuck';
 }
 
 function syncMarkName(face, s, unseen) {
   let name = t(SYNC_FACES[face].name);
-  if (face === 'local' || face === 'offline') {
+  if (face === 'local' || face === 'offline' || face === 'stuck') {
     const files = new Set(s.pendingPaths || []).size;
     if (files) name += ' ' + t('{n} files waiting on this computer.', { n: files });
     else if (s.opsQueued) name += ' ' + t('{n} librarian changes waiting on this computer.', { n: s.opsQueued });
@@ -86,11 +94,14 @@ function syncWhen(at, now) {
 const SYNC_OFFLINE_LINES = {
   network: tk('NEO can’t reach {server}. Your edits are saved on this computer and go to the server when it can.'),
   http: tk('The server at {server} answered with an error ({status}). Your edits are saved on this computer and go to the server when it can.'),
-  paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.'),
-  unreadable: tk('NEO can’t read {folder} on this computer, so it has stopped syncing. Your edits are saved here. Give NEO access to that folder, or move it out of the library, then choose Try now.')
+  paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.')
 };
 // the folder that holds sync up; '' is the library itself
 const syncFolderName = (s) => s.waitsFor || t('your library folder');
+
+const SYNC_UNREADABLE_LINE = tk('NEO can’t read {folder} on this computer, so it has stopped syncing. Your edits are saved here. Give NEO access to that folder, or move it out of the library, then choose Try now.');
+const SYNC_FULL_LINE = tk('NEO could not write on this computer ({message}). Your edits are kept in memory and on disk where they fit. Free some space or fix the folder, then choose Try now.');
+const SYNC_LOCAL_LINE = tk('NEO could not read or write its files on this computer ({message}). Your edits are kept where they could be saved. Fix the file or folder, then choose Try now.');
 
 const syncLastTime = (s, key) => (s.lastSync ? t(key, { time: syncClock(s.lastSync) }) : '');
 function syncOfflineTimes(s) {
@@ -114,9 +125,16 @@ const SYNC_HEADERS = {
   waiting: (s) => ({ detail: t('Sending to the server. A large file can take a minute.'), times: syncLastTime(s, tk('Last in sync {time}')) }),
   offline: (s, server) => {
     const err = s.lastError || { kind: 'network', status: null };
-    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || ''), folder: syncFolderName(s) }), times: syncOfflineTimes(s), action: 'try' };
+    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: 'try' };
   },
-  catchup: (s) => ({ detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) })
+  stuck: (s) => {
+    const { kind, message } = { message: '', ...s.lastError };
+    const line = kind === 'unreadable' ? SYNC_UNREADABLE_LINE : /\bENOSPC\b/.test(message) ? SYNC_FULL_LINE : SYNC_LOCAL_LINE;
+    return { detail: t(line, { message, folder: syncFolderName(s) }), times: syncOfflineTimes(s), action: 'try' };
+  },
+  catchup: (s) => (s.resync && s.resync.running
+    ? { detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) }
+    : { detail: t('{n} pages from the server have not come down yet. NEO tries again at each sync.', { n: (s.retryPaths || []).length }) })
 };
 
 // The header for a face: { title, detail, times, action, progress }.
@@ -206,6 +224,17 @@ const SYNC_ROW_KINDS = {
     sentence: (item) => t(SYNC_REFUSED_LINES[syncRefusedCode(item.detail)] || tk('The server turned this file down ({detail}). It stays on this computer only.'), { detail: item.detail || '' }),
     action: (item) => (item.keptPath ? 'show' : null)
   },
+  // files in folders the server does not serve: one row for all of them, whose id follows the list
+  'not-served': {
+    title: () => t('Not in the server’s folders'),
+    sentence: (item, ctx) => {
+      const paths = item.paths || [];
+      const names = paths.slice(0, SYNC_WAITING_SHOWN).map(ctx.nameOf).join(', ');
+      const more = paths.length > SYNC_WAITING_SHOWN ? ' ' + t('and {n} more', { n: paths.length - SYNC_WAITING_SHOWN }) : '';
+      return t('{n} files are in folders the server does not serve, so they stay on this computer only: {names}.', { n: paths.length, names: names + more });
+    },
+    action: () => null
+  },
   backup: {
     title: () => t('Server backup'),
     sentence: (item) => t('The server has not reached its backup since {time}. Your words are safe on the server. The fix is on the server.', { time: syncClock(item.at) }),
@@ -246,7 +275,7 @@ function syncRowView(item, ctx) {
     ...SYNC_ROW_KINDS[item.kind]
   };
   const title = kind.title();
-  const view = { title, sentence: kind.sentence(item), lines: kind.lines(item, ctx), more: kind.more(item), when: kind.when(item, ctx.now), action: null };
+  const view = { title, sentence: kind.sentence(item, ctx), lines: kind.lines(item, ctx), more: kind.more(item), when: kind.when(item, ctx.now), action: null };
   let act = kind.action(item);
   if (act === 'show' && ctx.missing.has(item.id)) {
     view.sentence = t('The kept copy is no longer on this computer.');
@@ -291,7 +320,8 @@ function syncAnnouncement(items, nameOf) {
   if (items.length > 1) return t('Sync: {n} things need a look.', { n: items.length });
   const item = items[0];
   if (item.kind === 'staying') return t('Sync: some of your library is only on this computer.');
-  const name = item.kind === 'backup' ? t('Server backup') : nameOf(item.path);
+  const kind = SYNC_ROW_KINDS[item.kind];
+  const name = kind && kind.title ? kind.title() : nameOf(item.path);
   const kept = item.kind === 'stale' && item.keptPath;
   return kept ? t('Sync: {name} needs a look. Your version is kept aside.', { name }) : t('Sync: {name} needs a look.', { name });
 }
@@ -303,21 +333,36 @@ function syncOpenChapterToast(item, name) {
   return null;
 }
 
+// What a try that reached the server left: In sync only when nothing is
+// left waiting either way, else what is
+function syncTryLeft(after, still, now) {
+  if (still.size) return t('{n} files still waiting.', { n: still.size });
+  if (after.opsQueued) return t('{n} librarian changes still waiting.', { n: after.opsQueued });
+  const face = syncFaceOf(after, now);
+  if (face === 'insync') return '';
+  return syncHeader(face, after).detail || t(SYNC_FACES[face].word);
+}
+
+// Per error, Try now's line when it is still there
+const SYNC_STILL_LINES = {
+  network: tk('Still can’t reach {server}.'),
+  http: tk('The server still answers with an error ({status}).'),
+  paused: tk('The server’s library is still paused.'),
+  unreadable: tk('NEO still can’t read {folder}.'),
+  local: tk('NEO still cannot read or write its files on this computer ({message}).')
+};
 // Try now's result line: { role: 'status' | 'alert', text }
-function syncTryResult(out, before, after) {
+function syncTryResult(out, before, after, now = Date.now()) {
   if (out && out.ok) {
     const still = new Set(after.pendingPaths || []);
     const sent = [...new Set(before.pendingPaths || [])].filter((p) => !still.has(p)).length;
-    return { role: 'status', text: sent ? t('In sync. {n} files sent.', { n: sent }) : t('In sync.') };
+    const left = syncTryLeft(after, still, now);
+    if (!left) return { role: 'status', text: sent ? t('In sync. {n} files sent.', { n: sent }) : t('In sync.') };
+    return { role: 'status', text: (sent ? t('{n} files sent.', { n: sent }) + ' ' : '') + left };
   }
   const err = after.lastError || { kind: 'network', status: null };
-  let text = err.kind === 'http'
-    ? t('The server still answers with an error ({status}).', { status: String(err.status || '') })
-    : err.kind === 'paused'
-      ? t('The server’s library is still paused.')
-      : err.kind === 'unreadable'
-        ? t('NEO still can’t read {folder}.', { folder: syncFolderName(after) })
-      : t('Still can’t reach {server}.', { server: syncServerName(after.server || before.server || '') });
+  const still = SYNC_STILL_LINES[err.kind] || SYNC_STILL_LINES.network;
+  let text = t(still, { message: err.message || '', status: String(err.status || ''), folder: syncFolderName(after), server: syncServerName(after.server || before.server || '') });
   if (after.nextAttemptAt) text += ' ' + t('NEO tries again at {time}.', { time: syncClock(after.nextAttemptAt) });
   return { role: 'alert', text };
 }

@@ -1,16 +1,20 @@
 // Rule: whatever another hand does to a note's tables, the caret is in the very cell it was
 // in, or in no cell, and the next letter goes where the caret is; and an undo or redo changes
 // the cell its edit was made in, or no cell; and a table goes only with a selection over it, or by
-// another hand; and what the editor holds of the note is what a
-// fresh read of its text gives, after every step. Which cell is which is kept here, by a number no
-// word of the note tells, because rows, tables and whole columns of words repeat.
+// another hand; and a row or column the writer adds or takes out goes where it was asked for, and
+// an undo of that puts the note back as it was, or where another hand came between, between the
+// very rows or columns it stood between, or it does nothing; and what the editor holds of the note
+// is what a fresh read of its text gives, after every step. Which cell is which is kept here, by a
+// number no word of the note tells, because rows, tables and whole columns of words repeat.
 
 import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { deleteLineBoundaryBackward, deleteLineBoundaryForward, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { EditorView } from '@codemirror/view';
 import { MapMode, type ChangeSet } from '@codemirror/state';
+import { alter } from '../../../src/note-editor/cell-moves.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
+import type { Act as Asked } from '../../../src/note-editor/shape.ts';
 import { assertHeld } from './held.ts';
 import { cellWithCaret, inCell, mount, press, pressOn, select, type } from './mount.ts';
 import { random, type Random } from './random.ts';
@@ -45,6 +49,7 @@ const tablesIn = (note: readonly Block[]): Table[] => note.filter(isTable);
 const cellsIn = (note: readonly Block[]): Cell[] => tablesIn(note).flatMap((t) => [...(t.heads ?? []), ...t.rows.flat()]);
 const linesOf = ({ heads, rows }: Table): Cell[][] => [...(heads ? [heads] : []), ...rows];
 const linesIn = (note: readonly Block[]): Cell[][] => tablesIn(note).flatMap(linesOf);
+const numbers = (table: Table): number[][] => linesOf(table).map((line) => line.map((c) => c.id));
 
 function drawn(note: readonly Block[]): string {
   const row = (tag: string, cells: Cell[]) => `<tr>${cells.map((c) => `<${tag}>${c.words}</${tag}>`).join('')}</tr>`;
@@ -130,11 +135,46 @@ const ACTS: Record<string, Act> = {
 
 const BY_CHANCE = Object.keys(ACTS).filter((name) => name !== 'table doubled wider');
 
+type Way = 'row' | 'column' | 'table';
+/** What the writer asks for at a cell: the note after it, worked out here, with the caret's cell. */
+interface Wanted { note: Block[]; caret: number | null; way: Way; /** Where a redo has the caret, if elsewhere: a blank row goes before the caret leaves its table. */ again?: number | null }
+
 /** A cell's table in a note, and its row and column there, a row of headings counted. */
 function placeIn(note: readonly Block[], id: number): { table: Table; row: number; col: number } {
   const table = tablesIn(note).find((t) => cellsIn([t]).some((c) => c.id === id))!;
   const row = linesOf(table).findIndex((line) => line.some((c) => c.id === id));
   return { table, row, col: linesOf(table)[row]!.findIndex((c) => c.id === id) };
+}
+
+const blanks = (line: readonly unknown[]): Cell[] => line.map(() => cell(''));
+
+/** What each button does to a table, and the cell the caret is in after it; null for one that is not to be had there. A row counts under the headings. */
+const ASKED: Record<Asked, (table: Table, row: number, col: number) => Cell | null> = {
+  'row-below': ({ rows }, row) => rows.splice(row + 1, 0, blanks(rows[0]!)) && rows[row + 1]![0]!,
+  'row-above': ({ rows }, row) => (row < 0 ? null : rows.splice(row, 0, blanks(rows[0]!)) && rows[row]![0]!),
+  'remove-row': ({ rows }, row, col) => (row < 0 || rows.length === 1 ? null : rows.splice(row, 1) && (rows[row] ?? rows[row - 1]!)[col]!),
+  'column-after': (table, row, col) => { for (const line of linesOf(table)) line.splice(col + 1, 0, cell('')); return lineAt(table, row)[col + 1]!; },
+  'column-before': (table, row, col) => { for (const line of linesOf(table)) line.splice(col, 0, cell('')); return lineAt(table, row)[col]!; },
+  'remove-column': (table, row, col) => {
+    if (table.rows[0]!.length === 1) return null;
+    for (const line of linesOf(table)) line.splice(col, 1);
+    return lineAt(table, row)[col] ?? lineAt(table, row)[col - 1]!;
+  },
+  'remove-table': () => null,
+};
+const lineAt = ({ heads, rows }: Table, row: number): Cell[] => (row < 0 ? heads! : rows[row]!);
+
+function wanted(was: readonly Block[], at: number, act: Asked): Wanted | null {
+  const note = copyNote(was);
+  const { table, row, col } = placeIn(note, at);
+  const under = table.heads ? row - 1 : row;
+  if (act === 'remove-table') {
+    if (table.rows[0]!.length > 1 && (under < 0 || table.rows.length > 1)) return null;
+    note.splice(note.indexOf(table), 1, { text: '' });
+    return { note, caret: null, way: 'table' };
+  }
+  const caret = ASKED[act](table, under, col);
+  return caret && { note, caret: caret.id, way: act.includes('row') ? 'row' : 'column' };
 }
 
 /** Where the words of each cell of a note start and what they are, in order, by a parser the editor does not use for it. */
@@ -152,7 +192,19 @@ function cellsAt(doc: string): { from: number; words: string }[] {
   return out;
 }
 
-interface Tally { stayed: Set<string>; left: Set<string>; steps: number; kept: number; lost: number; undone: number; cut: number; beside: number; back: number; refused: number; oneColumn: number; bare: number; alike: number }
+interface Tally { stayed: Set<string>; left: Set<string>; steps: number; kept: number; lost: number; undone: number; cut: number; beside: number; back: number; refused: number; oneColumn: number; bare: number; alike: number; rows: number; columns: number; tables: number; barred: number; pastEnd: number; exact: number; between: number; turned: number }
+
+/** A row, column or table the writer put in or took out, as an undo or redo has to leave it. */
+interface Shaped {
+  way: Way;
+  /** The cells that came or went. */
+  own: number[];
+  /** The note before and after, and the caret's cell in it. */
+  notes: [Block[], Block[]];
+  carets: [number | null, number | null];
+  /** How many times another hand had been at the note, or an undo was refused, by then. */
+  outsides: number;
+}
 
 /** What one event of the history did. */
 interface Done {
@@ -162,12 +214,27 @@ interface Done {
   out: number[];
   /** Two cuts in one, whose cells come back in an order not kept here. */
   mixed?: boolean;
+  shaped?: Shaped;
   /** What was undone on top of this one, or could not be, left the caret in the text or beside its cell, and CodeMirror keeps that as where a redo of this one has it. */
   astray?: boolean;
   /** How many times it was undone or done again. CodeMirror keeps the caret for the first of each; after later ones it can be where it was before or after another edit. */
   turns?: number;
   /** The last undo or redo of it was refused, so the next one of it has nothing to bring back. */
   stood?: boolean;
+}
+
+/** Whether what an undo or redo brought or took out stands where it did, by the rows or columns beside it, and nothing else is moved. */
+function standsAs(way: Way, own: number[], went: boolean, was: Block[], now: Block[], then: Block[]): boolean {
+  // the note with the cells in it, as it is and as it was then
+  const [bigger, smaller] = went ? [was, now] : [now, was];
+  if (way === 'table') {
+    const at = bigger.findIndex((b) => isTable(b) && cellsIn([b])[0]!.id === own[0]);
+    return JSON.stringify(bigger.toSpliced(at, 1, { text: '' })) === JSON.stringify(smaller);
+  }
+  const mine = (note: Block[]) => numbers(placeIn(note, own[0]!).table);
+  if (way === 'column') return went || JSON.stringify(mine(now)) === JSON.stringify(mine(then));
+  const beside = (rows: number[][]) => { const at = rows.findIndex((row) => row.join() === own.join()); return JSON.stringify([rows[at - 1], rows[at], rows[at + 1]]); };
+  return went || beside(mine(now)) === beside(mine(then));
 }
 
 /** How often the editor said that it refused an edit. */
@@ -180,6 +247,8 @@ class Trial {
   private gone: Done[] = [];
   private readonly rng: Random;
   private readonly tally: Tally;
+  /** Another hand at the note, or an undo refused for it: the history past that one goes by places in a text that never was. */
+  private outsides = 0;
   /** What was done to the text since the last look. */
   private changes: ChangeSet[] = [];
 
@@ -394,12 +463,74 @@ class Trial {
     this.editor.setMode('live');
   }
 
+  /** A button of the strip. Where it is not to be had nothing at all happens. */
+  ask(): void {
+    if (this.caret() === null) this.enter();
+    const at = this.caret();
+    if (at === null) return;
+    const { table } = placeIn(this.note, at);
+    // the whole table is to be had in few of them, so it is asked for more often there
+    const small = table.rows.length === 1 || table.rows[0]!.length === 1;
+    const act = this.rng.pick([...(Object.keys(ASKED) as Asked[]), ...(small ? ['remove-table', 'remove-table'] as const : [])]);
+    if (table.rows.length > 7 && /^row/.test(act) || table.rows[0]!.length > 5 && /^column/.test(act)) return;
+    const want = wanted(this.note, at, act);
+    this.shape(act, () => { expect(alter(this.editor.view, act), act).toBe(want !== null); }, want);
+  }
+
+  /** Tab in a table's last cell, or Enter in its last row: one more row, or a blank last one goes and the caret is in what comes next. */
+  leaveBelow(): void {
+    const table = this.rng.pick(tablesIn(this.note));
+    if (!table || table.rows.length > 7) return;
+    const key = this.rng.pick(['Tab', 'Enter']);
+    const last = table.rows.at(-1)!;
+    const from = key === 'Tab' ? last.at(-1)! : this.rng.pick(last);
+    pressOn([...this.editor.view.dom.querySelectorAll('.hne-table td, .hne-table th')][cellsIn(this.note).indexOf(from)]!);
+    const blank = last.every((c) => c.words === '');
+    let want = wanted(this.note, from.id, blank ? 'remove-row' : 'row-below');
+    if (blank) {
+      const past = this.note[this.note.indexOf(table) + 1]!;
+      want = { way: 'row', note: this.note, ...want, again: want?.caret ?? null, caret: isTable(past) ? cellsIn([past])[0]!.id : null };
+    } else if (key === 'Enter') want!.caret = placeIn(want!.note, want!.caret!).table.rows.at(-1)![last.indexOf(from)]!.id;
+    const small = inCell(this.editor);
+    this.shape(key, () => {
+      press(small, key);
+      // held, it does no more
+      for (let i = 0; i < 3; i++) press(cellWithCaret(this.editor) ? inCell(this.editor) : this.editor, key, { repeat: true });
+    }, want);
+    this.tally.pastEnd++;
+  }
+
+  /** Does something to the shape of a table, and holds all of the note to what was wanted. */
+  private shape(name: string, act: () => void, want: Wanted | null): void {
+    const [note, own, doc, before] = [this.note, this.caret(), this.editor.getDoc(), undoDepth(this.editor.view.state)];
+    const had = new Set(cellsIn(note).map((c) => c.id));
+    const { changed, out } = this.change(act);
+    const next = want?.note ?? note;
+    expect(this.editor.getDoc(), `${name} did something else`).toBe(drawn(next));
+    expect(changed, `${name} changed the words of a cell`).toEqual([]);
+    const ids = cellsIn(next).map((c) => c.id);
+    expect(this.ids, `${name} did it to other cells`).toEqual(ids.map((id) => (had.has(id) ? id : -1)));
+    this.ids = ids;
+    this.settle();
+    expect(this.caret(), `${name} left the caret in another cell`).toBe(want ? want.caret : own);
+    if (this.editor.getDoc() === doc) {
+      expect(undoDepth(this.editor.view.state)).toBe(before);
+      this.tally.barred++;
+      return;
+    }
+    this.keep(before, { cells: new Set([null]), out });
+    expect(this.done.length, `${name} is not one step`).toBe(before + 1);
+    const { way } = want!;
+    this.done.at(-1)!.shaped = { way, own: [...out, ...ids.filter((id) => !had.has(id))], notes: [note, next], carets: [own, want!.again ?? want!.caret], outsides: this.outsides };
+    this.tally[`${way}s`]++;
+  }
+
   back(command: 'undo' | 'redo'): void {
     const live = this.editor.getMode() === 'live';
     const [from, to] = command === 'undo' ? [this.done, this.gone] : [this.gone, this.done];
     const depth = () => (command === 'undo' ? [undoDepth, redoDepth] : [redoDepth, undoDepth]).map((f) => f(this.editor.view.state));
     const caret = () => [this.editor.view.state.selection.main.head, live ? this.caret() : null];
-    const [before, at] = [this.editor.getDoc(), caret()];
+    const [note, before, at] = [this.note, this.editor.getDoc(), caret()];
     const event = from.at(-1);
     const refusedBefore = refusals;
     const { changed, out, came } = this.change(() => { this.editor.run(command); });
@@ -410,21 +541,51 @@ class Trial {
     const { cells } = event;
     event.turns = (event.turns ?? 0) + 1;
     // what was cut in the HTML goes back wherever its place has moved to, into a cell too
-    this.over ||= came.length > 0 && changed.length > 0;
+    this.over ||= !event.shaped && came.length > 0 && changed.length > 0;
     if (this.over) return;
     if (event.stood) expect(this.editor.getDoc(), `${command} wrote what was never taken out`).toBe(before);
     event.stood = refusals > refusedBefore;
     expect(changed.filter((id) => !cells.has(id)), `${command} changed a cell its edit was not made in`).toEqual([]);
+    if (event.shaped) return this.shapedBack(event.shaped, event.turns, command, note, at, out, came);
     if (cells.has(null) && this.done.length) this.done.at(-1)!.astray = true;
     if (out.length || came.length) return this.brought(event, out, came);
     if (this.editor.getDoc() === before && !cells.has(null)) {
       // an edit can put back the very letters it took out, and then the caret is in its cell
       if (!live || !cells.has(this.caret())) expect(caret(), `${command} did nothing and moved the caret`).toEqual(at);
       this.tally.refused++;
+      this.outsides++;
     } else if (changed.length && live && !cells.has(null) && !event.astray && event.turns < 3) {
       expect(this.caret(), `${command} left the caret in another cell than the one it changed`).toBe(changed[0]);
       this.tally.undone++;
     }
+  }
+
+  /** An undo or redo of a row, column or table: exact, or none at all once another hand has been there, and never between other rows or columns. */
+  private shapedBack({ way, own, notes, carets, outsides }: Shaped, turns: number, command: 'undo' | 'redo', was: Block[], caret: (number | null)[], out: number[], came: number[]): void {
+    const to = command === 'undo' ? 0 : 1;
+    const clean = outsides === this.outsides;
+    const live = this.editor.getMode() === 'live';
+    if (this.editor.getDoc() === drawn(was)) {
+      expect(clean, `${command} of a ${way} did nothing`).toBe(false);
+      expect([this.editor.view.state.selection.main.head, live ? this.caret() : null], `${command} did nothing and moved the caret`).toEqual(caret);
+      this.tally.turned++;
+      this.outsides++;
+      for (const event of [...this.done.slice(-1), ...this.gone.slice(-2)]) event.astray = true;
+      return;
+    }
+    if (out.length) expect(out, `${command} took out other cells`).toEqual(own);
+    else expect(came, `${command} brought more or less than went`).toHaveLength(own.length);
+    came.forEach((index, i) => { this.ids[index] = own[i]!; });
+    this.settle();
+    expect(this.over, `${command} of a ${way} left a note not as one is`).toBe(false);
+    expect(standsAs(way, own, out.length > 0, was, this.note, notes[to]), `${command} of a ${way} landed in another place`).toBe(true);
+    if (clean) expect(this.editor.getDoc(), `${command} is not exact`).toBe(drawn(notes[to]));
+    const now = this.caret();
+    const beside = tablesIn(notes[to]).map((t) => numbers(t).flat()).filter((ids) => carets.some((id) => id !== null && ids.includes(id))).flat();
+    if (live && clean && turns < 3) expect(now, `${command} left the caret elsewhere`).toBe(carets[to]);
+    else if (live && turns < 3 && now !== null) expect(numbers(placeIn(this.note, now).table).flat().some((id) => beside.includes(id)), `${command} left the caret in another table`).toBe(true);
+    if (now !== carets[to] && this.done.length) this.done.at(-1)!.astray = true;
+    this.tally[clean ? 'exact' : 'between']++;
   }
 
   /** An undo or redo took cells out or gave them back, as only a cut does. */
@@ -452,6 +613,7 @@ class Trial {
     alikeInOrder(next, was);
     const [before, after] = [drawn(was), drawn(next)];
     if (before === after) return;
+    this.outsides++;
     expect(this.editor.getDoc()).toBe(before);
     this.editor.update(after);
     this.note = next;
@@ -538,6 +700,10 @@ const STEP: [weight: number, act: (trial: Trial) => void][] = [
   [1, (t) => inTurn(t, () => t.letter(), () => t.outside(false), () => t.back('undo'), () => t.back('undo'), () => t.back('redo'))],
   // a table goes that has its like in the note, with more columns
   [1, (t) => inTurn(t, () => t.outside(false, ['table doubled wider']), () => t.enter(), () => t.outside(false, ['table removed']))],
+  [10, (t) => t.ask()],
+  [2, (t) => t.leaveBelow()],
+  // another hand between a row or column and its undo, a letter on top of it at times
+  [4, (t) => inTurn(t, () => t.ask(), () => t.outside(false), () => t.back('undo'), () => t.back('undo'), () => t.back('redo'))],
 ];
 
 function run(seed: number, tally: Tally): void {
@@ -563,7 +729,7 @@ function run(seed: number, tally: Tally): void {
 describe('which cell the caret and the undo history are in', () => {
   it('is known for certain, or it is none, whatever another hand does to the tables', () => {
     mock.method(console, 'warn', () => { refusals++; });
-    const tally: Tally = { stayed: new Set(), left: new Set(), steps: 0, kept: 0, lost: 0, undone: 0, cut: 0, beside: 0, back: 0, refused: 0, oneColumn: 0, bare: 0, alike: 0 };
+    const tally: Tally = { stayed: new Set(), left: new Set(), steps: 0, kept: 0, lost: 0, undone: 0, cut: 0, beside: 0, back: 0, refused: 0, oneColumn: 0, bare: 0, alike: 0, rows: 0, columns: 0, tables: 0, barred: 0, pastEnd: 0, exact: 0, between: 0, turned: 0 };
     for (let i = 0; i < SEEDS; i++) run(BASE_SEED + i * 7919, tally);
     const { stayed, left, ...counts } = tally;
     console.log(`${SEEDS} seeds: ${JSON.stringify(counts)}`);

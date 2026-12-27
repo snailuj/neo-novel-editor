@@ -1585,7 +1585,8 @@ body.light {
 .sync-mark[data-face="insync"] .sm-icon[data-icon="insync"],
 .sync-mark[data-face="waiting"] .sm-icon[data-icon="waiting"],
 .sync-mark[data-face="offline"] .sm-icon[data-icon="offline"],
-.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"] { display: inline; }
+.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"],
+.sync-mark[data-face="stuck"] .sm-icon[data-icon="stuck"] { display: inline; }
 /* digits on gold, so it reads as a count and not a tint */
 .sm-badge {
   display: inline-block; min-inline-size: 18px; block-size: 18px; padding-inline: 5px; border-radius: 9px;
@@ -1608,8 +1609,9 @@ body.sync-open #bottombar { opacity: 1; }
 
 /* the popover: NEO's .pop-menu look, at the body's level so the bar's
    focus handling (app/startup.js) never closes it */
-/* over the panel it opened from, which would hide its Close button in a narrow window */
+/* the kept copy's dialog opens from the panel, so it must sit above it (the panel is 950) */
 .sync-kept-backdrop { z-index: 960; }
+
 #sync-pop {
   position: fixed; z-index: 950; zoom: var(--ui-zoom, 1);
   inline-size: min(360px, calc(100vw / var(--ui-zoom, 1) - 16px));

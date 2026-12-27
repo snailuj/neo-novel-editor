@@ -6,7 +6,7 @@ import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
 import { createSyncView, type SyncViewState } from '../../../src/store/sync/view.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { device } from './sync-support.ts';
+import { device, foldCase, ignoresCase, lister } from './sync-support.ts';
 
 /** A remote whose every request meets `answer`. */
 const answering = (answer: () => Promise<Response> | never): Remote => createRemote({ url: 'http://stub', device: 'a', fetch: (async () => answer()) as typeof fetch });
@@ -324,7 +324,7 @@ test('the snapshot puts files and ops together', async (t) => {
   assert.deepEqual([s.items, s.unseen, s.online, s.trying, s.resync, s.lastSync, s.lastError, s.history], [[], 0, null, false, null, null, null, null]);
 });
 
-// Rule: every clash record is one item with a steady id, newest first, and no more than 200.
+// Rule: every clash record is one item with a steady id, newest first; every unseen one is listed, and seen ones fill up to 200.
 test('clash records become items, newest first and capped', async (t) => {
   const a = device(t, null);
   const { view } = viewOf(t, a);
@@ -340,8 +340,38 @@ test('clash records become items, newest first and capped', async (t) => {
   assert.equal(fs.readFileSync(path.join(a.root, older.keptPath!), 'utf8'), 'kept words');
   const lines = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
   fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
-  const items = view.snapshot().items;
-  assert.deepEqual([items.length, items[0].path, items[199].path, items[0].keptPath], [200, 'p204.html', 'p5.html', null]);
+  let items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[204].path, items[0].keptPath], [207, 'p204.html', 'p0.html', null], 'every unseen one, past 200');
+  assert.equal(view.snapshot().unseen, 207);
+  view.markSeen(items.map((i) => i.id));
+  items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[199].path, view.snapshot().unseen], [200, 'p204.html', 'p5.html', 0], 'seen ones only up to 200');
+  const more = Array.from({ length: 3 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2031, 0, 1, 0, 0, i)).toISOString(), path: `q${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), more.join('\n') + '\n');
+  items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[3].path, items[199].path, view.snapshot().unseen], [200, 'q2.html', 'p204.html', 'p8.html', 3], 'new unseen ones push out the oldest seen');
+});
+
+// Rule: files that stay here because the server does not serve their folder are one item, whose id follows the list, so a new file makes a new row.
+test('files off the server\'s list are one not-served item, named by its list', async (t) => {
+  const a = device(t, null);
+  let list: string[] = [];
+  const sync = { ...a.sync, status: () => ({ ...a.sync.status(), notServedPaths: list }) };
+  const { view } = viewOf(t, a, { sync });
+  assert.deepEqual(view.snapshot().items, []);
+  list = ['diary/b.html', 'diary/a.html'];
+  const [item] = view.snapshot().items;
+  assert.deepEqual([item.kind, item.path, item.paths, item.keptPath, item.seen], ['not-served', '', ['diary/a.html', 'diary/b.html'], null, false]);
+  assert.equal(view.snapshot().unseen, 1);
+  list = ['diary/a.html', 'diary/b.html'];
+  assert.equal(view.snapshot().items[0].id, item.id, 'the same files, the same row');
+  assert.equal(view.snapshot().items[0].at, item.at, 'and the same time');
+  view.markSeen([item.id]);
+  assert.equal(view.snapshot().unseen, 0);
+  list = ['diary/a.html', 'diary/b.html', 'diary/c.html'];
+  const [next] = view.snapshot().items;
+  assert.notEqual(next.id, item.id);
+  assert.equal(view.snapshot().unseen, 1, 'a new file is a new row to look at');
 });
 
 // Rule: a seen mark is kept on disk, counts off unseen, can be taken back, and marking again writes nothing.
@@ -377,6 +407,22 @@ test('a long seen file is compacted to the marks of items still listed', async (
   view.markSeen([item.id]);
   assert.deepEqual(seenLines(a.root).map((l) => JSON.parse(l).seen), [item.id]);
   assert.equal(view.snapshot().unseen, 0);
+});
+
+// Rule: compaction keeps the seen mark of every item still on record, listed or not, so none comes back unseen.
+test('compaction keeps the seen marks of items past the 200 listed', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'one');
+  const lines = Array.from({ length: 230 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.mkdirSync(path.join(a.root, '.neo-sync'), { recursive: true });
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
+  const { view } = viewOf(t, a);
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  fs.appendFileSync(seenFile(a.root), Array.from({ length: 1000 }, (_, i) => JSON.stringify({ seen: `gone${i}`, at: 'x' })).join('\n') + '\n');
+  const { view: again } = viewOf(t, a);
+  again.markUnseen(again.snapshot().items[0].id);
+  assert.equal(seenLines(a.root).length, 229, 'compacted, with every seen item but the one marked new');
+  assert.equal(again.snapshot().unseen, 1);
 });
 
 // Rule: a backup that has been failing for more than an hour is an item, and a new episode is a new one.
@@ -457,6 +503,12 @@ test('keptCopy reads the kept words and refuses a path outside the copy', async 
   fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), escapes.map((kept, i) => JSON.stringify({ at: `203${i}`, path: 'e.html', kind: 'stale', kept })).join('\n') + '\n');
   for (const bad of view.snapshot().items.filter((i) => i.path === 'e.html')) assert.equal(await view.keptCopy(bad.id), null, bad.keptPath!);
   assert.equal(logs.length, 3);
+  // seen, and past the 200 listed: a row drawn a moment ago can still show its copy
+  const newer = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2040, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), newer.join('\n') + '\n');
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  assert.equal(view.snapshot().items.some((i) => i.id === item.id), false);
+  assert.equal((await view.keptCopy(item.id))?.text, 'kept words');
   fs.rmSync(path.join(a.root, item.keptPath!));
   assert.equal(await view.keptCopy(item.id), null);
 });
@@ -510,6 +562,9 @@ test('a folder that cannot be read is why sync stopped, until the server is the 
   t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof fs.readdirSync>) => { if (String(args[0]).endsWith('writing')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); return list(...args); });
   await a.sync.tick();
   assert.deepEqual([view.snapshot().online, view.snapshot().lastError?.kind, view.snapshot().waitsFor], [false, 'unreadable', 'writing']);
+  t.mock.restoreAll();
+  await a.sync.push();
+  assert.deepEqual([view.snapshot().lastError?.kind, view.snapshot().waitsFor], ['unreadable', 'writing'], 'a send alone clears neither: the message keeps its folder');
   a.sync.setRemote(unreachable());
   await a.sync.tick();
   assert.equal(view.snapshot().lastError?.kind, 'network');
@@ -536,4 +591,45 @@ test('an upload whose start cannot be saved leaves what stays as it was', async 
   assert.equal(await view.upload(id), true);
   await a.sync.tick();
   assert.equal((await client.get('lore/Mine.html')).status, 200);
+});
+
+// Rule: a file only here is in one row: Only on this computer when the server lists its folder, and off its folders when not.
+for (const ignores of [false, true]) {
+  test(`a file only here is in one row, by whether the server lists its folder${ignores ? ', in either case' : ''}`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+    const server = lister(client.url, ['.neo/', 'lore/']);
+    const a = device(t, null, { remote: server.remote('a') });
+    if (ignores) foldCase(t, a.root);
+    if (!ignores && ignoresCase(a.root)) return t.skip('the disk here ignores case');
+    const { view } = viewOf(t, a);
+    const mine = ignores ? 'Lore/Mine.html' : 'lore/Mine.html';
+    for (const p of [mine, 'diary/Mine.html']) {
+      fs.mkdirSync(path.dirname(path.join(a.root, p)), { recursive: true });
+      fs.writeFileSync(path.join(a.root, p), 'mine');
+    }
+    await a.sync.tick(); await a.sync.tick();
+    const rows = () => Object.fromEntries(view.snapshot().items.map((i) => [i.kind, i.paths ?? i.staying?.named.map((n) => n.path)]));
+    assert.deepEqual(rows(), { 'not-served': ['diary/Mine.html'], staying: [mine] });
+    await server.restart(['.neo/', 'lore/', 'diary/']);
+    await a.sync.tick();
+    assert.deepEqual(rows(), { staying: [mine, 'diary/Mine.html'].sort() }, 'a folder the server lists later');
+    await server.restart(['.neo/']);
+    await a.sync.tick(); await a.sync.tick(); // the first hears the list after its scan
+    assert.deepEqual(rows(), { 'not-served': [mine, 'diary/Mine.html'].sort() }, 'and one it lists no longer');
+  });
+}
+
+// Rule: the row to upload from is there however many rows there are, also once it is seen.
+test('what stays keeps its row among more than 200 others', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  await a.write('lore/Mine.html', 'mine'); await a.sync.tick();
+  const lines = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  const { items, unseen } = view.snapshot();
+  assert.deepEqual([items.length, items.at(-1)?.kind, items.at(-1)?.seen, unseen], [201, 'staying', true, 0]);
 });

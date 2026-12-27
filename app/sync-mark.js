@@ -173,7 +173,7 @@ function syncPopModel() {
     face,
     header: syncHeader(face, s),
     trying: syncUi.trying,
-    waiting: ['local', 'waiting', 'offline', 'catchup'].includes(face) ? syncWaitingLines(s, syncNameOf) : [],
+    waiting: ['local', 'waiting', 'offline', 'catchup', 'stuck'].includes(face) ? syncWaitingLines(s, syncNameOf) : [],
     unseen: groups.unseen.map(row),
     earlier: groups.earlier.map(row),
     server: face === 'local' || !s.server ? null : syncServerName(s.server)

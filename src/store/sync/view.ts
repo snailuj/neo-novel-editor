@@ -20,9 +20,11 @@ const STAYING_NAMED = 5;
 export interface SyncItem {
   /** Made from when, where and what, so it is the same after a restart. */
   id: string;
-  kind: Clash['kind'] | 'backup' | 'staying';
-  /** '' for the backup and for what stays. */
+  kind: Clash['kind'] | 'backup' | 'not-served' | 'staying';
+  /** '' for the backup, for files the server does not serve and for what stays. */
   path: string;
+  /** not-served: the files that stay on this computer, sorted. */
+  paths?: string[];
   /** '' for what stays, which has no time of its own. */
   at: string;
   keptPath: string | null;
@@ -44,7 +46,7 @@ export interface StayingSummary {
   more: number;
 }
 
-export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'waitsFor' | 'history'> {
+export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'waitsFor' | 'retryPaths' | 'history'> {
   server: string | null;
   pendingCount: number;
   opsQueued: number;
@@ -101,6 +103,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
   // id -> the last line about it says seen
   let marks: Map<string, boolean> | null = null;
   let lines = 0;
+  // the not-served row's id and when this view first saw that list
+  let notServed: { id: string; at: string } | null = null;
 
   function load(): Map<string, boolean> {
     if (marks) return marks;
@@ -126,7 +130,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     return list.length && stayingId(list) === id ? list : null;
   }
 
-  function items(history: SyncStatus['history']): SyncItem[] {
+  /** Every item, newest first, uncapped. What stays has no time, so it comes last. */
+  function everyItem({ history, notServedPaths: offList }: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
     const seen = load();
     const found = new Map<string, Omit<SyncItem, 'seen'>>();
     for (const c of sync.clashes()) {
@@ -137,17 +142,29 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       const id = idOf('backup', history.since);
       found.set(id, { id, kind: 'backup', path: '', at: history.since, keptPath: null, detail: history.message });
     }
-    const listed = [...found.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, ITEMS_MAX);
+    if (offList.length) {
+      const paths = [...offList].sort();
+      const id = idOf('not-served', ...paths);
+      if (notServed?.id !== id) notServed = { id, at: new Date(now()).toISOString() };
+      found.set(id, { id, kind: 'not-served', path: '', paths, at: notServed.at, keptPath: null, detail: null });
+    }
     const staying = stayingNow();
-    if (staying.length) listed.push({ id: stayingId(staying), kind: 'staying', path: '', at: '', keptPath: null, detail: null, staying: summaryOf(staying) });
-    return listed
+    if (staying.length) found.set(stayingId(staying), { id: stayingId(staying), kind: 'staying', path: '', at: '', keptPath: null, detail: null, staying: summaryOf(staying) });
+    return [...found.values()]
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .map((item) => ({ ...item, seen: seen.get(item.id) === true }));
+  }
+  /** Every unseen item, so none goes uncounted, and the newest seen ones up to ITEMS_MAX in all. What stays is always there: its row is the one place to upload it from. */
+  function items(s: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
+    const all = everyItem(s);
+    let room = ITEMS_MAX - all.filter((i) => !i.seen).length;
+    return all.filter((i) => !i.seen || i.kind === 'staying' || room-- > 0);
   }
 
   function snapshot(): SyncViewState {
     const s = sync.status();
     const queued = ops.queued();
-    const list = items(s.history);
+    const list = items(s);
     return {
       server: server(),
       online: s.online, trying: s.trying,
@@ -155,7 +172,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       pendingCount: s.pendingPaths.length + queued.count,
       oldestPendingAt: earlier(s.oldestPendingAt, queued.oldestAt),
       opsQueued: queued.count,
-      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, waitsFor: s.waitsFor, history: s.history,
+      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, waitsFor: s.waitsFor, retryPaths: s.retryPaths, history: s.history,
       items: list,
       unseen: list.filter((i) => !i.seen).length,
     };
@@ -192,10 +209,11 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     lines += 1;
     return true;
   }
-  /** Keeps a line for each item still listed and seen: an item with no line is unseen. */
+  /** Keeps a line for each item still on record and seen: an item with no line is unseen. */
   function compact(): void {
     if (lines <= SEEN_LINES_MAX) return;
-    const kept = items(sync.status().history).filter((i) => i.seen).map((i) => i.id);
+    // every seen item still on record, listed or not: one dropped here would come back unseen
+    const kept = everyItem(sync.status()).filter((i) => i.seen).map((i) => i.id);
     const at = new Date(now()).toISOString();
     writeFileDurable(file, kept.map((seen) => `${JSON.stringify({ seen, at })}\n`).join(''));
     marks = new Map(kept.map((id) => [id, true]));
@@ -218,7 +236,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     },
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     async keptCopy(id) {
-      const kept = items(sync.status().history).find((i) => i.id === id)?.keptPath;
+      // any item on record: a row drawn a moment ago may have made way for newer since
+      const kept = everyItem(sync.status()).find((i) => i.id === id)?.keptPath;
       if (!kept) return null;
       let text: string;
       try {
