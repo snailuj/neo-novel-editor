@@ -81,3 +81,17 @@ export function notDone(what: Ask, status: number, code: string): string {
 /** The page shows the name, length and date itself, and counts the marks as they stand. */
 const SAID_ALREADY = /^(Recording|Photo|Length|Date): |^Marked \[\?\]: /;
 export const remarksShown = (remarks: readonly string[]) => remarks.filter((line) => !SAID_ALREADY.test(line)).map((line) => line.replace(/^- /, ''));
+
+export function factsOf({ kind, lengthMs, date }: { kind: 'recording' | 'photo'; lengthMs: number | null; date: string }, now: Date): string {
+  const what = kind === 'photo' ? 'Photo' : 'Recording';
+  return `${lengthMs === null ? what : `${what}, ${lengthWords(lengthMs)}`} \u00b7 ${dayWords(date, now)}`;
+}
+
+/** Why there is no new list. `old`: an earlier one is still on the screen. */
+export function listProblem({ status, code }: { status: number; code: string }, old: boolean): string {
+  if (code === 'not_served') return 'This page is not turned on yet. To turn it on, start the Neohoard server with --scribe-store and the folder scribe works in. The phone guide says how.';
+  if (old) return `${status === 0 ? 'No answer from the server' : 'The server cannot list your texts just now'}. This is what was here when it last answered.`;
+  if (status === 0) return 'The server did not answer, so nothing can be shown yet. This page keeps trying.';
+  if (code === 'store_unreachable') return 'The server cannot get at the folder with your texts just now. Check that its computer is awake and the folder is connected. This page keeps trying.';
+  return `The server could not list your texts (${code}). This page keeps trying.`;
+}

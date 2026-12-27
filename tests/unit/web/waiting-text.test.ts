@@ -2,7 +2,7 @@
 // marked for checking, and how a length, a date and a refusal are said.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayWords, lengthWords, marksCount, marksIn, notDone, remarksShown, suggestTitle } from '../../../src/web/waiting-text.ts';
+import { dayWords, factsOf, lengthWords, listProblem, marksCount, marksIn, notDone, remarksShown, suggestTitle } from '../../../src/web/waiting-text.ts';
 
 test('the suggested title is the first few words of the first sentence that has any', () => {
   const cases: [string, string][] = [
@@ -69,4 +69,22 @@ test('of what scribe writes under a text, what the page does not already say is 
     'Whisper wrote this; nobody has checked it.', 'Nothing was heard in these stretches:', '- 1:05 to 1:40',
   ]), ['The recording is damaged. 4:10 of it could be read, so words may be missing.', 'Whisper wrote this; nobody has checked it.', 'Nothing was heard in these stretches:', '1:05 to 1:40']);
   assert.deepEqual(remarksShown(['Photo: page.jpg', 'Date: 2026-12-24', 'Claude read this; nobody has checked it.', 'Marked [?]: 2. Marked [illegible]: 0.']), ['Claude read this; nobody has checked it.']);
+});
+
+test('a row says what the item is, how long, and when', () => {
+  const now = new Date(2026, 11, 27);
+  const date = new Date(2026, 11, 24, 9, 15).toISOString();
+  assert.equal(factsOf({ kind: 'recording', lengthMs: 250_000, date }, now), 'Recording, 4 min 10 sec \u00b7 24 December, 09:15');
+  assert.equal(factsOf({ kind: 'recording', lengthMs: null, date }, now), 'Recording \u00b7 24 December, 09:15');
+  assert.equal(factsOf({ kind: 'photo', lengthMs: null, date }, now), 'Photo \u00b7 24 December, 09:15');
+});
+
+test('a list that could not be got says why, and whether what shows is old', () => {
+  const said = (status: number, code: string, old = false) => listProblem({ status, code }, old);
+  assert.equal(said(404, 'not_served'), 'This page is not turned on yet. To turn it on, start the Neohoard server with --scribe-store and the folder scribe works in. The phone guide says how.');
+  assert.equal(said(0, ''), 'The server did not answer, so nothing can be shown yet. This page keeps trying.');
+  assert.equal(said(0, '', true), 'No answer from the server. This is what was here when it last answered.');
+  assert.equal(said(503, 'store_unreachable'), 'The server cannot get at the folder with your texts just now. Check that its computer is awake and the folder is connected. This page keeps trying.');
+  assert.equal(said(500, 'internal'), 'The server could not list your texts (internal). This page keeps trying.');
+  assert.equal(said(503, 'store_unreachable', true), 'The server cannot list your texts just now. This is what was here when it last answered.');
 });
