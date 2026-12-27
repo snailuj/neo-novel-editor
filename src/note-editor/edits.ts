@@ -240,6 +240,13 @@ export interface Wrap {
   after: string;
 }
 
+/** A span to put something over, whose ends at a link's edges are outside the link. */
+function offLinks(model: Model, { from, to }: Span): Span {
+  const start = overStart(model, from, to);
+  const span = spanOf(model, start, Math.max(start, to));
+  return span.first ? span : { ...span, cursor: outsideLink(model, span.cursor) };
+}
+
 /**
  * Puts ready-made inline markup where the selection is. The edge of a link means just
  * outside it, for a cursor and for either end of a selection, unless it goes `exactly` there.
@@ -248,10 +255,7 @@ export function insertMarkup(model: Model, a: number, b: number, html: string, w
   const fresh = newLineOver(model, a, b, wrap.before + html, wrap.after, exactly);
   if (fresh) return fresh;
   let span = spanOf(model, a, b);
-  if (span.from !== span.to && !exactly) {
-    const from = overStart(model, span.from, span.to);
-    span = spanOf(model, from, Math.max(from, span.to));
-  }
+  if (span.from !== span.to && !exactly) span = offLinks(model, span);
   if (span.from === span.to) {
     const place = landing(model, span.from);
     const to = exactly ? place : outsideLink(model, place);

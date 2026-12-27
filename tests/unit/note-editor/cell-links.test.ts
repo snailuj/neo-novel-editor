@@ -2,6 +2,7 @@
 // composed at its edge goes outside it, and a typed [[Name]] looks, opens and is written the
 // same in the cell being typed into, in every other cell, and in one that is only read.
 
+import type { TransactionSpec } from '@codemirror/state';
 import { afterEach, describe, expect, it } from './kit.ts';
 import type { EditorOptions, HtmlEditor } from '../../../src/note-editor/index.ts';
 import { cellWithCaret, composeThrough, host, inCell, mount, press, pressOn, select, tableCell, type } from './mount.ts';
@@ -222,5 +223,45 @@ it('a word composed at a link in a cell is settled before a press takes the care
     go(editor);
     await done;
     expect(editor.getDoc()).toBe(note('by [[Sea|Quay]]s now'));
+  }
+});
+
+/**
+ * What another hand did above and below goes in, and nothing at the caret is written: the words
+ * being composed in the cell are not even spoken of, or the browser would end the composition.
+ */
+it('a change from outside leaves the word being composed in a cell to go on', async () => {
+  const theirs = (doc: string) => doc.replace('Above.', 'Higher up.').replace('<tr><td>by', '<tr><td>x</td><td>y</td></tr>\n<tr><td>by').replace('>on<', '>off<').replace('Below.', 'Lower.');
+  for (const [line, caret, gives] of [
+    ['by [[Sea|Quay]] now', 'by [[Sea|Quay]]'.length, 'by [[Sea|Quay]]zed now'],
+    [`by ${A}Quay</a> now`, `by ${A}Quay</a>`.length, `by ${A}Quay</a>zed now`],
+    ['by now', 2, 'byzed now'],
+  ] as const) {
+    const editor = within(line);
+    const { view } = inCell(editor);
+    select({ view }, caret);
+    const touched: string[] = [];
+    await composeThrough({ view }, ['z', 'ze', 'zed'], undefined, (step) => {
+      if (step !== 1) return;
+      const doc = editor.getDoc();
+      const { head } = editor.view.state.selection.main;
+      const next = theirs(doc);
+      const at = next.indexOf('<td>by') + head - doc.indexOf('<td>by');
+      const was = [...view.contentDOM.childNodes];
+      const { dispatch } = view;
+      // told of its new name, with nothing for the browser to take the composition as over
+      view.dispatch = ((...specs: TransactionSpec[]) => {
+        for (const s of specs) if (s.changes || s.selection) touched.push(JSON.stringify([s.changes, s.selection]));
+        view.update([view.state.update(...specs)]);
+      }) as typeof dispatch;
+      editor.update(next, { anchor: at, head: at });
+      view.dispatch = dispatch;
+      expect(editor.getDoc()).toBe(next);
+      expect(inCell(editor).view).toBe(view);
+      expect([...view.contentDOM.childNodes]).toEqual(was);
+      expect(editor.view.state.selection.main.head).toBe(at);
+    });
+    expect(touched).toEqual([]);
+    expect(editor.getDoc()).toBe(theirs(note(line)).replace(line, gives));
   }
 });

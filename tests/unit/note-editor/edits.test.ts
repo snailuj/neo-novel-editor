@@ -379,6 +379,25 @@ describe("a new line over a selection", () => {
     for (const [input, output] of picks) expect(over(input, word), input).toBe(output);
   });
 
+  it("goes outside a link at whose edge the selection starts or ends, and the link stays whole", () => {
+    for (const [open, close] of [["[[Sea|", "]]"], ['<a href="k.html">', "</a>"]] as const) {
+      const link = `${open}Quay${close}`;
+      for (const [source, from, to, gives] of [
+        [`<p>${link}</p>\n<hr>\n<p>c</p>`, `<p>${open}Quay`, `<p>${link}</p>`, `<p>${link}x</p>\n<hr>\n<p>c</p>`],
+        [`<hr>\n<p>${link}</p>`, "<hr>\n", `<hr>\n<p>${open}`, `<hr>\n<p>x${link}</p>`],
+        [`<hr>\n<p>${link} now</p>`, "<hr>\n", `<hr>\n<p>${open}Quay`, "<hr>\n<p>x now</p>"],
+        // while one that ends among its words leaves the rest of them in it
+        [`<hr>\n<p>${link} now</p>`, "<hr>\n", `<hr>\n<p>${open}Qu`, `<hr>\n<p>${open}xay${close} now</p>`],
+      ] as const) {
+        const editor = mount(source);
+        select(editor, from.length, to.length);
+        expect(asks(editor)).toBe(true);
+        expect(editor.getDoc()).toBe(gives);
+        editor.destroy();
+      }
+    }
+  });
+
   it("leaves the browser every other letter, a composed one and a corrected word", () => {
     const leaves = (input: string, init?: InputEventInit, options = {}): void => {
       const { source, from, to } = marked(input);
