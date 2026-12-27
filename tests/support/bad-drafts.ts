@@ -16,7 +16,7 @@ export function badDrafts(good: BookDraft): [string, unknown][] {
     ['a chapter with no id', meta({ chapterOrder: ['ch-b'], chapterTitles: {} }, { stickies: [] })],
     ['an id twice', meta({ chapterOrder: ['ch-b', 'ch-b'], chapterTitles: {} }, { stickies: [] })],
     ['a chapter that is no string', { ...good, chapters: { ...good.chapters, 'ch-a': 3 } }],
-    ...['CH-A', 'ch-', 'ch-a.b', 'ch-a/b', 'ch-a\n', '../x', 'x', 'ch-\u00e9'].map((id): [string, unknown] => [`the chapter id ${JSON.stringify(id)}`, lone(id)]),
+    ...['CH-A', 'ch-A', 'ch-', 'ch-a.b', 'ch-a/b', 'ch-a\n', '../x', 'x', 'ch-\u00e9'].map((id): [string, unknown] => [`the chapter id ${JSON.stringify(id)}`, lone(id)]),
     ...['S-1', 's-', 's-"', '1', undefined].map((id): [string, unknown] => [`the sticky id ${JSON.stringify(id)}`, sticky({ id })]),
     ['no stickies', { ...good, stickies: undefined }],
     ['a sticky of no chapter', sticky({ chapterId: 'ch-z' })],
