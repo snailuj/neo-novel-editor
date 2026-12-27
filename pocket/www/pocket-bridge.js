@@ -207,6 +207,21 @@
     return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   }
 
+  // A draft of a whole book, checked before anything is written (the rules are the
+  // desktop's, in src/store/fs-store.ts, which this page cannot load)
+  function checkDraft(draft) {
+    const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const plain = (n) => typeof n === 'string' && n !== '' && n !== '.' && n !== '..' && !/[\\/\0]/.test(n);
+    const { meta, chapters, stickies } = draft || {};
+    const order = isRecord(meta) && Array.isArray(meta.chapterOrder) ? meta.chapterOrder : [];
+    const whole = order.length > 0 && isRecord(chapters) && Array.isArray(stickies)
+      && typeof meta.title === 'string' && meta.title.trim() !== ''
+      && order.every((id) => plain(id) && typeof chapters[id] === 'string')
+      && new Set(order.map((id) => id.toLowerCase())).size === order.length && Object.keys(chapters).length === order.length
+      && stickies.every((s) => isRecord(s) && Object.hasOwn(chapters, String(s.chapterId)));
+    if (!whole) throw new Error('[store:unreadable] That book could not be made');
+  }
+
   // Letter in the Americas and the Philippines, A4 elsewhere (as main.js)
   const LETTER = ['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'GT', 'CR', 'PA', 'DO', 'PR', 'SV', 'HN', 'NI', 'BZ'];
   const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region || ''; } catch { return ''; } })();
@@ -321,6 +336,50 @@
       } catch (err) {
         try { await FS().rmdir({ ...at(id), recursive: true }); } catch { /* nothing made */ }
         throw err;
+      }
+    },
+    // a whole book from one draft (desktop's makeBook): written into .making/,
+    // then renamed into the library, so the shelf never shows half of it
+    makeBook: async (draft) => {
+      checkDraft(draft);
+      await ready;
+      const clear = async () => { try { await FS().rmdir({ ...at('.making'), recursive: true }); } catch { /* none there */ } };
+      await clear();
+      const { meta, chapters, stickies } = draft;
+      const seed = slugify(meta.title);
+      const id = 'book-' + (seed ? seed + '-' : '') + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+      const now = new Date().toISOString();
+      const book = {
+        id,
+        title: meta.title,
+        subtitle: '',
+        author: (meta.author || '').trim() || t('Anonymous'),
+        wordGoal: meta.wordGoal || 0,
+        created: now,
+        modified: now,
+        chapterOrder: meta.chapterOrder,
+        chapterTitles: meta.chapterTitles,
+        chapterKinds: meta.chapterKinds,
+        wordCount: meta.wordCount,
+        madeFrom: meta.madeFrom,
+        coverSeed: Math.floor(Math.random() * 100000),
+        lastPosition: null
+      };
+      const stage = p('.making', id);
+      try {
+        await ensureDir(p(stage, 'chapters'));
+        for (const chId of book.chapterOrder) await writeText(p(stage, 'chapters', chId + '.html'), chapters[chId]);
+        await writeText(p(stage, 'notes.html'), '');
+        await writeText(p(stage, 'outline.html'), '');
+        await writeJSONFile(p(stage, 'darlings.json'), []);
+        await writeJSONFile(p(stage, 'stickies.json'), stickies);
+        await writeJSONFile(p(stage, 'book.json'), book);
+        const from = at(stage);
+        const to = at(id);
+        await FS().rename({ from: from.path, to: to.path, directory: from.directory, toDirectory: to.directory });
+        return book;
+      } finally {
+        await clear();
       }
     },
     // the folder moves to "Deleted Books" inside the library, where it can
