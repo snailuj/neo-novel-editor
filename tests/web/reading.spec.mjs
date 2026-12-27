@@ -205,6 +205,70 @@ test('turning the phone as someone types keeps the note typed in, with every let
   expect(errors).toEqual([]);
 });
 
+/** Letters of a word a phone's keyboard is still making. */
+async function halfComposed(page, word) {
+  const cdp = await page.context().newCDPSession(page);
+  for (let i = 1; i <= word.length; i++) await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i });
+  return (text) => cdp.send('Input.insertText', { text });
+}
+
+// Rule: turning the phone changes nothing of what is half typed: gone on with, the file is as if it had not turned.
+const HALF_TYPED = [
+  ['a note\'s name after [[', 'The last line. see <a href="Wren.html">Wren</a> tail', async (page, turn) => {
+    await page.keyboard.type(' see [[Wr');
+    await expect(page.getByRole('option', { name: 'Wren' })).toBeVisible();
+    await turn();
+    await page.keyboard.type('en');
+    // the list takes no key just after it has changed
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(' tail');
+  }],
+  ['the address of a link', 'The last li<a href="https://example.org/long/address">ne.</a>', async (page, turn) => {
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('https://example.org/long');
+    await turn();
+    await page.keyboard.type('/address');
+    await page.keyboard.press('Enter');
+    // an Android phone has links to notes only (note-editor/phone.ts), so there the address is typed over the words
+  }, 'The last lihttps://example.org/long/address</p>\n<p>'],
+  ['a word the keyboard is still making', 'The last line. lamplight glows', async (page, turn) => {
+    await page.keyboard.type(' ');
+    const finish = await halfComposed(page, 'lampl');
+    await turn();
+    await finish('lamplight');
+    await page.keyboard.type(' glows');
+  }],
+];
+for (const device of ['Pixel 7', 'iPhone 13']) {
+  for (const [what, made, type, onAndroid = made] of HALF_TYPED) {
+    test(`turning a phone (${device}) in the middle of ${what} changes nothing of it`, async () => {
+      const { page, errors } = await v.phone({ device });
+      const upright = page.viewportSize();
+      const before = v.read(HARBOUR);
+      const expected = before.replace('The last line.', device === 'Pixel 7' ? onAndroid : made);
+      const turned = async () => {
+        for (const to of [{ width: 844, height: 390 }, upright]) {
+          await page.setViewportSize(to);
+          await expect(done(page)).toHaveCount(to === upright ? 1 : 0);
+        }
+      };
+      for (const [how, turn] of [['not turned', async () => {}], ['turned and back', turned]]) {
+        v.write(HARBOUR, before);
+        await page.reload();
+        await open(page, HARBOUR);
+        await edit(page).tap();
+        await tapLine(page, 'The last line.');
+        await page.keyboard.press('End');
+        await type(page, turn);
+        await expect.poll(() => v.read(HARBOUR), how).toBe(expected);
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 test('a page of NEO\'s own is typed in as before, with no button left over from the note before it', async () => {
   const { page } = await v.phone();
   await open(page, HARBOUR);
