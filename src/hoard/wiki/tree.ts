@@ -72,6 +72,7 @@
 //   tree (Folder-Actions leaves out page delete): its file is removed from the folder.
 import { key } from '../../librarian/links.ts';
 import { newNote } from '../../librarian/html-note.ts';
+import { isoDay } from '../pages/file-name.ts';
 import { checkPath, checkTitle, PageRefused, titleOf, TREES, type Tree, VAULT_TREES } from '../pages/identity.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { convertPage } from './convert.ts';
@@ -205,8 +206,7 @@ export const newPageHtml = (newId: () => string = blockId) => convertPage('', ne
  */
 export function madeHtml(tree: Tree, title: string, now = new Date()): string {
   if (!VAULT_TREES.has(tree)) return newPageHtml();
-  const two = (n: number) => String(n).padStart(2, '0');
-  return newNote(title, [['created', `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`]], ['<p></p>']);
+  return newNote(title, [['created', isoDay(now)]], ['<p></p>']);
 }
 
 // ---- asking the store --------------------------------------------------------------------

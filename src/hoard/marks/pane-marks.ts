@@ -22,13 +22,15 @@ import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import type { Settled } from '../../librarian/typed-marks.ts';
 import { paragraphHtml } from '../html.ts';
+import { parseId, titleOf } from '../pages/identity.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { t, why as reason } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
-import { startNoteEdit, type NoteSaved, type NoteView } from '../wiki/note-edit.ts';
+import { startNoteEdit, type NoteMade, type NoteSaved, type NoteView } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
+import type { Unmade } from '../wiki/note-start.ts';
 import type { NotesParts } from '../wiki/notes-parts.ts';
 import { lift } from '../wiki/page-undo.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
@@ -57,6 +59,10 @@ interface Pane {
   shown(): ShownPage | null;
   open(id: string): Promise<void>;
   go(target: string, missing: () => void): Promise<void>;
+  start(ask: { title?: string; folder?: string }): Promise<void>;
+  named(from: string, to: string): void;
+  filed(id: string, html: string, unmade?: Unmade): void;
+  offer(notes: readonly { id: string; words: string; shown: boolean }[]): void;
   library(): readonly Listed[];
   noteView(view: NoteView): void;
   reload(): Promise<void>;
@@ -292,7 +298,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   const render = (asked = false) => {
     // with no page, the words given back of one that has gone are still said
     section.hidden = !page && !alert.textContent;
-    head.hidden = !page;
+    head.hidden = !page || !!page.unmade;
+    section.classList.toggle('bare', head.hidden);
     if (!page) {
       list.replaceChildren();
       shownCards = '';
@@ -322,7 +329,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   const load = async () => {
     const asked = ++generation;
-    if (!page) { marks = []; redraw(); return; }
+    if (!page || page.unmade) { marks = []; heard = null; redraw(); return; }
     const forPage = page;
     const wanted = () => page === forPage && asked === generation;
     try {
@@ -477,6 +484,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   // Why the pane cannot write the shown page now, or null.
   const cannotWrite = (): string | null => {
     if (!page) return 'no page is shown';
+    if (page.unmade) return 'this note has no file';
     if (!ownerKnown) return 'whose page it is is still being read; try again in a moment';
     return null;
   };
@@ -558,16 +566,46 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     let written = await edit(id, from, to, 'author');
     if (!written.ok && written.reason === 'stale') {
       const fresh = await neo.invoke('pages.read', { id }) as { html: string } | null;
-      if (!fresh) return { why: REFUSED.missing! };
+      if (!fresh) return { gone: true };
       const both = merge(before, after, fresh.html);
       if (both === null) return { conflict: fresh.html };
       from = fresh.html;
       to = both;
       written = from === to ? { ok: true } : await edit(id, from, to, 'author');
     }
-    if (!written.ok) return { why: refusal(written) };
+    if (!written.ok) return written.reason === 'missing' ? { gone: true } : { why: refusal(written) };
     wrote(id, from, to);
     return { html: to };
+  }
+
+  // The first save of a note that had no file. One that is there already holds these words, sent
+  // before with no answer, or somebody else's, which nothing writes over.
+  async function createNote(id: string, html: string): Promise<NoteMade> {
+    const { tree, path } = parseId(id);
+    try {
+      await neo.invoke('pages.create', { tree, path, html });
+    } catch (err) {
+      const there = await neo.invoke('pages.read', { id }).catch(() => null) as { html: string } | null;
+      if (there && there.html !== html) return { found: there.html };
+      if (!there) {
+        const why = reason(err);
+        console.warn('hoard: pane marks: a note was not made', id, err);
+        return { why: /the server does not serve it$/.test(why) ? t('the server does not share the {folder} folder', { folder: tree }) : why };
+      }
+    }
+    o.saved?.({ page: id, before: '', after: html });
+    return { html };
+  }
+
+  // The note shown has a file now, or has one no longer: its comments are read, or are gone from the page.
+  function filed(id: string, html: string, unmade?: Unmade) {
+    if (page?.id !== id || !page.unmade === !unmade) return;
+    page = { ...page, html, unmade };
+    inLines = html;
+    pane.filed(id, html, unmade);
+    redraw();
+    if (!unmade) owners(page);
+    load();
   }
 
   // The note's file has just gone from one text to the other, as the writer's.
@@ -731,6 +769,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   function commentOnSelection() {
     if (!page) return;
+    if (page.unmade) { status.textContent = t('A note takes comments once it is made.'); return; }
     if (composing) { (composing.kind === 'comment' ? composerText : changeText).focus(); return; }
     const span = selected();
     if (typeof span === 'string' && span.includes('one paragraph')) {
@@ -856,6 +895,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
     save: saveNote,
+    create: createNote,
+    filed,
     changed: () => { if (isNote()) redraw(); },
     chose: (at) => {
       chosen = at;
@@ -881,7 +922,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     typed.renamed(from, to);
     unsent.renamed(from, to);
     for (const at of sending) if (at.from.id === from) at.from.id = to;
-    if (page?.id === from) page.id = to;
+    if (page?.id === from) Object.assign(page, { id: to, title: titleOf(to) });
   });
 
   pane.onShown((shown) => {
@@ -916,7 +957,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       status.textContent = '';
     }
     suggestButton.hidden = true;
-    if (shown) owners(shown);
+    if (shown && !shown.unmade) owners(shown);
     load();
   });
 

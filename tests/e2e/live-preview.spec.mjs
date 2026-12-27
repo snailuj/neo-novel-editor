@@ -12,12 +12,13 @@ import { NOTE, NOTE_LINES, clickOn, dragOver, marked, pageAuthors, pageBeside, p
 const BY = 'author="Quill" date="2026-11-02T08:15:00Z"';
 const WALL = 'lore/Coast/Sea wall.html';
 const FILLER = Array.from({ length: 60 }, (_, i) => `<p>Filler line ${i + 1}, about the shingle.</p>`).join('\n');
+// of 40 words, so that nothing above it counts them
 const VAULT = {
   [WALL]: note('Sea wall', `<p>The wall is <strong>timber</strong> and older than the {${BY}~~chapel~>lamp house~~}.</p>
-<p>It was mended with <a href="Granite.html">grey stone</a>, and [[Granite]] is hard; <a href="Nowhere.html">nobody</a> says why.</p>
+<p>It was mended with <a href="Granite.html">grey stone</a>, and [[Granite]] is hard; <a href="../../wiki/Nowhere.html">nobody</a> says why.</p>
 <ul>
 <li>North end</li>
-<li>South end</li>
+<li>The south end</li>
 </ul>
 <table>
 <tr><th>Stone</th><th>From</th></tr>
@@ -353,7 +354,7 @@ for (const [what, { words, inCell }] of Object.entries(LINKS)) {
   });
 }
 
-test('a link to no note says so where the writer is, and changes nothing', async () => {
+test('a link to one of NEO\'s own pages that is not there says so where the writer is, and changes nothing', async () => {
   await besideNote(async ({ page, library }) => {
     await expect(page.locator(`${NOTE} .hne-link-missing`)).toHaveText('nobody');
     await clickOn(page, 'nobody');
@@ -499,9 +500,9 @@ test('the librarian\'s note says whose it is, is typed in as the writer\'s, and 
     await expect.poll(() => pageFile(library, WALL)).toBe(lore.replace('at dusk.', 'at dawn. Quickly.'));
     await expect(lineWith(page, 'keepers')).toHaveText('The keepers walk it at dawn. Quickly.');
     await expect.poll(() => pageAuthors(library, WALL)).toContain('Ada Author');
-    // the writer's own notes say nothing above their text
-    await page.evaluate(() => window.hoard.wiki.pane.open('lore/Coast/Granite.html'));
-    await expect(lineWith(page, 'Grey stone')).toBeVisible();
+    // the writer's own notes, once written, say nothing above their text
+    await page.evaluate(() => window.hoard.wiki.pane.open('lore/Coast/Long note.html'));
+    await expect(lineWith(page, 'Line 1 of the long note')).toBeVisible();
     await expect(page.locator('.hoard-note-mode')).toBeHidden();
   } finally {
     await beside.fixture.close();

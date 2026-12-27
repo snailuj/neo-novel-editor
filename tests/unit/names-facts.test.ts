@@ -75,6 +75,7 @@ test('a first heading that says a name of the note is not counted, and any other
     ['in other capitals', 'lore/Low water.html', '<h1>LOW WATER</h1>'],
     ['with the signs a file name cannot hold', 'lore/Who holds the lamp.html', '<h1>Who holds the lamp?</h1>'],
     ['without the world in brackets that ends the title', 'lore/Low Water (Tidewake).html', '<h1>Low Water</h1>'],
+    ['without the number that tells its file from another\'s', 'lore/Low Water 2.html', '<h1>Low Water</h1>'],
     ['an old name', 'lore/Low Water.html', '<h1>Slack tide</h1>', old],
     ['a smaller heading, after a line', 'lore/Low Water.html', '<p></p><h2>Low Water</h2>'],
     ['a link', 'lore/Low Water.html', '<h1>[[Moon|Low Water]]</h1>'],
@@ -82,6 +83,7 @@ test('a first heading that says a name of the note is not counted, and any other
   for (const [what, id, heading, head] of titles) assert.equal(words(id, heading + rest, head), 3, what);
   const counted: [string, string, number][] = [
     ['one that says more', '<h1>Low Water at the quay</h1>', 5],
+    ['one that says a number the file does not', '<h1>Low Water 2</h1>', 3],
     ['the title said again', '<h1>Low Water</h1><h2>Low Water</h2>', 2],
     ['one after another heading', '<h1>Watches</h1><h2>Low Water</h2>', 3],
     ['the title in a paragraph', '<p>Low Water</p>', 2],

@@ -74,7 +74,7 @@ export function parseId(id: unknown): PageRef {
 
 // A title becomes the target of a [[link]], which the grammar ends at ] | # or ^; a
 // backtick starts inline code, where no link is read (librarian/links.ts maskCodeSpans).
-const UNLINKABLE = /[[\]|#^`\p{Cc}]/u;
+export const UNLINKABLE = /[[\]|#^`\p{Cc}]/u;
 
 /** The path's title, or a PageRefused('title') when no link could name it. */
 export function checkTitle(p: string): string {

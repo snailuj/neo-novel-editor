@@ -35,11 +35,12 @@ async function open(html: string) {
       disk.file = now;
       return { html: now };
     },
+    create: async () => ({ why: 'it has a file' }), filed: () => {},
     changed: () => {}, tell: () => {}, warn: (text) => { warned.push(text); }, unwarn: () => {},
     chose: () => {}, toCard: () => false, covered: () => null,
   };
   const neo = { invoke: async (name: string) => (name === 'pages.names' ? { revision: 1, rows: [] } : []), on: () => {} };
-  const held = { body: pane, root: pane, held: async () => {}, go: async () => {}, library: () => [], noteView: () => {}, beforeLeave: () => {} };
+  const held = { body: pane, root: pane, held: async () => {}, go: async () => {}, start: async () => {}, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, beforeLeave: () => {} };
   const at = startNoteEdit(neo as unknown as Args[0], held as unknown as Args[1], options);
   at.shown();
   const view = EditorView.findFromDOM(document.querySelector<HTMLElement>('.hoard-note-editor .cm-editor')!)!;

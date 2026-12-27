@@ -756,14 +756,16 @@ test('text replacing a selection that only touches a link stays outside it, and 
   });
 });
 
-test('a typed [[link]] shows only its words, opens on a click, and says when there is no note', async () => {
+test('a typed [[link]] shows only its words, and opens on a click, on an empty note where there is none', async () => {
   const line = 'See [[harbour|the wall]] and [[Nobody Yet]] today';
   await withLine(line, async ({ page, library }) => {
     const first = page.locator('.hoard-note-editor .cm-line').first();
     await expect(first).toHaveText('See the wall and Nobody Yet today');
     await expect(first.locator('.hne-link-missing')).toHaveText('Nobody Yet');
     await first.locator('.hne-link-missing').click();
-    await expect(page.getByText('There is no note at that link yet.')).toBeVisible();
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Nobody Yet');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Quay');
     await first.locator('.hne-link:not(.hne-link-missing)').click();
     await expect(page.locator('.hoard-wiki-title')).toHaveText('Harbour');
     expect(pageFile(library, QUAY)).toBe(quay(line));

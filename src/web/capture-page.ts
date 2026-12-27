@@ -1,19 +1,13 @@
 // Turns what was typed into the page that is saved: its title, its file name and its HTML.
 // `server/paths.ts` decides which names the server takes; the test holds this file to it.
+import { clip, datedName, fileWords, isoDay } from '../hoard/pages/file-name.ts';
 
 export interface Capture { title: string; name: string; html: string }
 
-const LONGEST = 60;
 /** `- `, `* `, a bullet, `[ ]` or `[x]` at the start of a line, one after the other or alone. */
 const MARKER = /^(?:[-*\u2022](?:\s+|$))?(?:\[([ xX]?)\](?:\s+|$))?/;
-/** Characters with no shape, or that turn the text around them. The two joiners stay: they hold emoji and some scripts together. */
-const UNSEEN = /[\p{Cc}\p{Cs}]|(?![\u200c\u200d])\p{Cf}/gu;
-const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])$/i;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-const two = (n: number) => String(n).padStart(2, '0');
-const isoDay = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
 export const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -26,15 +20,6 @@ export function item(line: string): { text: string; on: boolean } {
 }
 
 export const itemLine = (text: string, on: boolean) => `<li><input type="checkbox"${on ? ' checked' : ''}> ${escapeText(text)}</li>`;
-
-/** At most 60 characters, cut between words where there is a space to cut at. */
-function clip(text: string): string {
-  const characters = [...text];
-  if (characters.length <= LONGEST) return text;
-  const head = characters.slice(0, LONGEST).join('');
-  const space = characters[LONGEST] === ' ' ? head.length : head.lastIndexOf(' ');
-  return space > 0 ? head.slice(0, space).trimEnd() : head;
-}
 
 export interface Reading { title: string; lines: string[]; items: { text: string; on: boolean }[] }
 
@@ -71,14 +56,7 @@ export function compose(text: string, asList: boolean, now: Date): Capture | nul
   return { title, name: fileName(title, now), html: page(title, body, now) };
 }
 
-export function fileName(title: string, now: Date): string {
-  const kept = title.normalize('NFC').replace(/\s+/g, ' ').replace(UNSEEN, '').replace(/[\\/:*?"<>|]/g, '')
-    .replace(/~+(?=\d)/g, '') // `~1` reads as a Windows short name
-    .normalize('NFC').replace(/\s+/g, ' ').replace(/^[. ]+/, '');
-  const name = clip(kept).replace(/[. ]+$/, '');
-  if (!/[^\s\u200c\u200d]/.test(name)) return `Note ${isoDay(now)} ${two(now.getHours())}.${two(now.getMinutes())}`;
-  return WINDOWS_DEVICE.test(name.split('.')[0].trimEnd()) ? `Note ${name}` : name;
-}
+export const fileName = (title: string, now: Date): string => fileWords(title) || datedName(now);
 
 /** The first page of a name has no number; the next is 2. */
 export const numbered = (name: string, n: number) => `inbox/${name}${n === 1 ? '' : ` ${n}`}.html`;

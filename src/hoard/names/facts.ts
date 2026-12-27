@@ -228,14 +228,15 @@ function linksOf({ text, spans }: Shown): ReadLink[] {
   return spans.map(({ kind, name, path, shown }, i) => ({ kind, name, path, shown, ...places[i]! }));
 }
 
-const wordsIn = (text: string): number => (text.match(/\S+/g) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
+const wordsOf = (text: string): number => (text.match(/\S+/g) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
 
 /** A name's letters and numbers alone: the file that a title is kept in cannot hold its every sign. */
 const spelled = (name: string): string => (name.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
 
 function namesNote(id: string, aliases: readonly string[], text: string): boolean {
   const title = titleOf(id);
-  return [title, plainName(title), ...aliases].some((name) => spelled(name) === spelled(text));
+  // a note begun by a name another has gets the next number after it (wiki/note-start.ts), which its heading does not say
+  return [title, plainName(title), title.replace(/ \d+$/, ''), ...aliases].some((name) => spelled(name) === spelled(text));
 }
 
 /** The blocks of a note as they are shown, each with how many words it adds to the note: none, for the heading that says its title. */
@@ -245,7 +246,7 @@ function* blocks(id: string, html: string, aliases: readonly string[]): Generato
     const shown = asShown(run);
     const isTitle = run.heading && !headed && namesNote(id, aliases, shown.text);
     headed ||= run.heading;
-    yield { ...shown, words: isTitle ? 0 : wordsIn(shown.text) };
+    yield { ...shown, words: isTitle ? 0 : wordsOf(shown.text) };
   }
 }
 
@@ -282,12 +283,15 @@ export function readNote(id: string, html: string): ReadNote {
   return { title: titleOf(id), folder: id.slice(0, id.lastIndexOf('/')), aliases, words, links };
 }
 
-/** Whether a note has more in it than one only started (types.ts), its words counted no further than it takes to tell. */
-export function isWritten(id: string, html: string): boolean {
+/** How many words a note has, as readNote counts them; no further than the block that reaches `enough`. */
+export function wordsIn(id: string, html: string, enough = Infinity): number {
   let words = 0;
   for (const block of blocks(id, html, headOf(id, html).aliases)) {
     words += block.words;
-    if (words >= WRITTEN) return true;
+    if (words >= enough) break;
   }
-  return false;
+  return words;
 }
+
+/** Whether a note has more in it than one only started (types.ts), its words counted no further than it takes to tell. */
+export const isWritten = (id: string, html: string): boolean => wordsIn(id, html, WRITTEN) >= WRITTEN;
