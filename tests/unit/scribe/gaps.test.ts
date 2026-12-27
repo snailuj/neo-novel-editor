@@ -93,3 +93,23 @@ test('how long a run lasts is its own share of its segments, not the whole of th
   assert.deepEqual(spans(stuckRuns([at(0, 4, 'a b no no'), at(4, 24, 'no no c d')])), [[0, 24]]);
   assert.deepEqual(stuckRuns([at(0, 2, 'a b no no'), at(2, 18, 'no no c d')]), []);
 });
+
+test('3 hours of speech, about 30,000 words, is checked in well under a second', () => {
+  // 2,000 segments of 15 words, 5.4 s each
+  const hours = (word: (n: number) => string) =>
+    Array.from({ length: 2000 }, (_, i) => at(i * 5.4, (i + 1) * 5.4, Array.from({ length: 15 }, (_, k) => word(i * 15 + k)).join(' ')));
+  const phrase = PHRASE.split(' ');
+  const speech = [
+    { segments: hours((n) => `w${(n * 7919) % 30_011}`), stuck: [] },
+    { segments: hours((n) => phrase[n % phrase.length]), stuck: [[0, 10_800]] },
+    { segments: hours(() => 'no'), stuck: [[0, 10_800]] },
+  ];
+  for (const { segments, stuck } of speech) {
+    const begun = performance.now();
+    const found = stuckRuns(segments);
+    const took = performance.now() - begun;
+    assert.deepEqual(spans(found), stuck);
+    // a few tens of milliseconds as a rule; the room is for a slow or busy machine
+    assert.ok(took < 1000, `took ${took.toFixed()} ms`);
+  }
+});
