@@ -303,6 +303,8 @@ test('a line selected with Home and End starts at its first shown letter, and ta
         await keys(words, ...presses);
         expect(shown(await selected()), `${presses.join(' ')} on ${words}`).toEqual(whole);
       }
+      await keys(words, 'Home', 'Shift+Home');
+      expect((await selected()).source, `Home then Shift+Home on ${words}`).toBe('');
       await keys(words, 'Home', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Shift+Home');
       expect(await selected(), `Shift+Home from the middle of ${words}`).toEqual({ from: first, source: words.slice(0, 3) });
       // and back again from the far end of a selection, on the same line
