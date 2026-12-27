@@ -438,6 +438,35 @@ test('words typed a moment ago are in the book, and words that did not save stop
   }, { changed: true });
 });
 
+test('a book that lost a word on its way from the page is never made, and the window says why', async () => {
+  await onRoad(async ({ page, library }) => {
+    await openWindow(page, { level: '3' });
+    // the browser's own joining of a chapter's paragraphs drops two words, so the loss is in no code of NEO's
+    const spoil = () => page.evaluate(() => {
+      const arrays = Array.prototype;
+      const { join } = arrays;
+      window.__lost = 0;
+      arrays.join = function (...args) {
+        const whole = join.apply(this, args);
+        if (!String(this[0]).startsWith('<p>') || !whole.includes(' or the truth')) return whole;
+        window.__lost += 1;
+        return whole.replace(' or the truth', '');
+      };
+      window.__mend = () => { arrays.join = join; };
+    });
+    await spoil();
+    await makeButton(page).click();
+    await expect(alert(page)).toHaveText('NEO stopped, because some words would not have reached the book. Nothing was made.');
+    expect(await page.evaluate(() => window.__lost)).toBeGreaterThan(0);
+    expect(madeBooks(library)).toEqual([]);
+    expect(errorLog(library)).toContain('words would be missing from');
+    await page.evaluate(() => { window.__mend(); });
+    await makeButton(page).click();
+    await expect.poll(() => showing(page)).toBe('book');
+    expect(madeBooks(library).map((book) => book.chapters.join('').includes('or the truth'))).toEqual([true]);
+  });
+});
+
 test("the title starts as the browser reads the page's own", async () => {
   await onRoad(async ({ page }) => {
     await openWindow(page);
