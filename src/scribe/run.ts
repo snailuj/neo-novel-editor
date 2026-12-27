@@ -5,12 +5,12 @@ import type { Log } from '../../server/log.ts';
 import { Unavailable } from './claude.ts';
 import type { Config } from './config.ts';
 import { ProgramError, runProgram, type RunProgram } from './exec.ts';
-import { Failure, logText, plainReason } from './failure.ts';
+import { Failure, LastFailure, logText, plainReason } from './failure.ts';
 import { Hold } from './hold.ts';
 import { createIntake, type Look, type Present } from './intake.ts';
 import { takeLock } from './lock.ts';
 import { PHOTO_SUFFIXES } from './photo.ts';
-import type { Context, Reader } from './reader.ts';
+import type { Answered, Context, Reader } from './reader.ts';
 import { exists, removeOwn, writeBeside } from './result.ts';
 import { hashFile, openStore, shortId, type Item, type Store } from './store.ts';
 
@@ -45,6 +45,8 @@ interface Scribe extends Deps {
   idle: ReadonlySet<string>;
   /** The wait for claude, when it cannot be reached. */
   hold: Hold;
+  /** What claude answered that no record holds yet, by item. */
+  unsaved: Map<string, Answered>;
 }
 
 /** A program that cannot be started: no recording is to blame, and none can be done. */
@@ -125,6 +127,14 @@ async function keepWaiting(scribe: Scribe, item: Item, name: string): Promise<vo
   if (now() - item.waiting >= NOTE_AFTER) await writeWaitNote(scribe, item, name);
 }
 
+/** Saves an answer, or holds it until it can be saved: it has been paid for. */
+async function bank({ store, unsaved }: Scribe, item: Item, answered: Answered): Promise<void> {
+  Object.assign(item, answered);
+  unsaved.set(item.sha256, answered);
+  await store.save(item);
+  unsaved.delete(item.sha256);
+}
+
 /** Has a reader make the text and keeps it in the store. A failure is counted against the item. False means no text yet. */
 async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> {
   const { config, store, readers, run, log, signal, now } = scribe;
@@ -134,7 +144,7 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
   try {
     const reader = readers.find((r) => r.suffixes.includes(item.ext));
     if (!reader) throw new Failure('This kind of file is not one scribe can read.', `no reader for ${item.ext}`);
-    const context: Context = { config, run, log, signal, save: () => store.save(item), answered: () => scribe.hold.answered() };
+    const context: Context = { config, run, log, signal, save: () => store.save(item), bank: (answered) => bank(scribe, item, answered), answered: () => scribe.hold.answered() };
     await store.saveText(item.sha256, await reader.read({ item, name, original: store.original(item), work: store.work(item.sha256) }, context));
   } catch (e) {
     if (signal.aborted || (e instanceof ProgramError && e.fault === 'stopped')) {
@@ -147,10 +157,12 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
       await keepWaiting(scribe, item, name);
       return false;
     }
-    item.tries += 1;
+    // the answer is safe in memory, so nothing is wrong but the disk
+    if (scribe.unsaved.has(item.sha256)) throw e;
+    item.tries = e instanceof LastFailure ? e.tries : item.tries + 1;
     item.waiting = null;
     item.reason = plainReason(e);
-    if (item.tries >= TRIES) item.state = 'failed';
+    if (item.tries >= TRIES || e instanceof LastFailure) item.state = 'failed';
     await store.save(item);
     log('error', 'item.try-failed', { id, tries: item.tries, state: item.state, error: logText(e) });
     if (item.state === 'failed') await store.clearWork(item.sha256);
@@ -223,7 +235,7 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
     if (item?.state !== 'failed' || !item.note?.written) return;
     // it must be missing from the listing too: when the whole folder goes away, so does the note
     if (names?.has(item.note.file) || await exists(path.join(config.drop, item.note.file))) return;
-    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null });
+    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null, asked: 0 });
     await store.save(item);
     log('info', 'item.retry', { id: shortId(sha256) });
   });
@@ -232,7 +244,7 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
 interface Pass { worked: boolean; stuck: number }
 
 /** Whether this item's next step is a question for claude, and it is too soon to ask one. */
-const heldBack = ({ readers, hold }: Scribe, { ext }: Item) => hold.held && readers.some((r) => r.asksClaude && r.suffixes.includes(ext));
+const heldBack = ({ readers, hold }: Scribe, item: Item) => hold.held && readers.some((r) => r.suffixes.includes(item.ext) && r.asksClaude?.(item));
 
 /** Every waiting item, and every note still owed. `stuck` counts those that scribe could not deal with. */
 async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<Pass> {
@@ -245,6 +257,8 @@ async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<P
     if (!owed || isHeld(scribe, item, look)) return true;
     const name = nameOf(item, look.present);
     if (item.state === 'waiting') {
+      const answered = scribe.unsaved.get(item.sha256);
+      if (answered) await bank(scribe, item, answered);
       let ready = await store.hasText(item.sha256);
       if (!ready && scribe.idle.has(item.ext)) return true;
       touched.add(item.sha256);
@@ -323,7 +337,7 @@ export async function watch(config: Config, deps: Deps): Promise<number> {
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
     const idle = new Set(deps.readers.filter((r) => !usable(r, config)).flatMap((r) => r.suffixes));
     const hold = new Hold(deps.log, deps.now);
-    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map(), idle, hold };
+    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map(), idle, hold, unsaved: new Map() };
     const { touched, gaveUp } = await loop(scribe);
     const failed = (await store.list()).items.filter((item) => item.state === 'failed' && touched.has(item.sha256)).length;
     deps.log('info', 'stopped', { failed, gaveUp, interrupted: deps.signal.aborted });

@@ -20,6 +20,9 @@ export interface Kept {
   work: string;
 }
 
+/** The parts of an item that an answer from claude changes. */
+export type Answered = Pick<Item, 'photo' | 'asked' | 'tries' | 'waiting'>;
+
 export interface Context {
   config: Config;
   run: RunProgram;
@@ -27,6 +30,8 @@ export interface Context {
   signal: AbortSignal;
   /** Saves the item, so that a restart goes on from here. */
   save: () => Promise<void>;
+  /** Saves what claude answered. Paid for, it is held in memory where it cannot be saved, and only the saving is tried again. */
+  bank: (answered: Answered) => Promise<void>;
   /** Claude has answered, so it can be reached again. */
   answered: () => void;
 }
@@ -35,8 +40,8 @@ export interface Reader {
   suffixes: readonly string[];
   /** Whether the settings let it be used. Without this it always may. */
   usable?: (config: Config) => boolean;
-  /** Reading asks claude, which can be out of reach for a time. */
-  asksClaude?: boolean;
+  /** Whether the item's next step is a question for claude, which can be out of reach for a time. */
+  asksClaude?: (item: Item) => boolean;
   read: (kept: Kept, context: Context) => Promise<string>;
 }
 

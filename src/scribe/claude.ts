@@ -17,14 +17,15 @@ const PLAIN = {
   overloaded: 'Claude\'s service is overloaded or has a fault at its end.',
   model: 'Claude does not know the model named with --claude-model, or this account may not use it.',
   start: 'The claude program ended without saying anything. It may need updating.',
+  store: 'Scribe cannot save its work in the store. The disk may be full.',
 };
 export type Trouble = keyof typeof PLAIN;
 
-/** Claude cannot be used just now. No photo is to blame. */
+/** Claude cannot be used just now, or what it answers could not be kept. No photo is to blame. */
 export class Unavailable extends Error {
   readonly trouble: Trouble;
   readonly plain: string;
-  /** Whether claude had answered part of the question first, and so been paid. */
+  /** Whether claude may have been paid all the same: it had answered part of the question, or was stopped while it may have been answering. */
   readonly paid: boolean;
   constructor(trouble: Trouble, detail: string, paid = false) {
     super(detail);
@@ -126,7 +127,7 @@ function answerIn(messages: readonly Message[], failed: ProgramError | null, hea
   const detail = `claude: ${kind || 'no error named'}, status ${status}, exit ${failed?.code ?? null}`;
   if (messages.length === 0 && failed?.fault === 'failed') throw new Unavailable('start', detail);
   const trouble = troubleOf(kind, status, words);
-  if (trouble) throw new Unavailable(trouble, detail, answersIn(messages) > 0);
+  if (trouble) throw new Unavailable(trouble, detail, answersIn(messages) > 0 || failed?.fault === 'timeout');
   // a fault of the photo is an answer too, where the run got as far as giving one
   if (result) heard();
   throw new Failure(plainFailure(kind, stop, failed), detail);

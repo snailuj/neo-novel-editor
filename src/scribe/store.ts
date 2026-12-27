@@ -40,6 +40,8 @@ export interface Item {
   /** When a photo began to wait for claude, in ms, or null when it is not waiting. */
   waiting: number | null;
   waitNote: WaitNote | null;
+  /** How many questions claude has been asked for the photo's present step, counted before each is asked. */
+  asked?: number;
   tries: number;
   state: 'waiting' | 'done' | 'failed';
   /** The sentence for the failure note. */
@@ -120,7 +122,8 @@ const isWaitNote = (v: unknown) => isOutput(v) && typeof (v as WaitNote).body ==
 
 /** A record written before photos were taken has none of these. */
 const photoFieldsFit = (v: Record<string, unknown>) =>
-  nullOr(v.photo ?? null, isPhoto) && nullOr(v.waiting ?? null, (ms) => typeof ms === 'number') && nullOr(v.waitNote ?? null, isWaitNote);
+  nullOr(v.photo ?? null, isPhoto) && nullOr(v.waiting ?? null, (ms) => typeof ms === 'number') && nullOr(v.waitNote ?? null, isWaitNote)
+  && nullOr(v.asked ?? null, (n) => typeof n === 'number');
 
 const isFacts = (v: unknown): v is Facts => typeof (v as Facts | null)?.name === 'string' && typeof (v as Facts).size === 'number' && typeof (v as Facts).modified === 'number';
 

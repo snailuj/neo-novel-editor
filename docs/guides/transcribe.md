@@ -74,6 +74,10 @@ A HEIC photo needs a newer ffmpeg than 6.1. ffmpeg 9.0.2 read made-up ones when 
 
 A usage limit, a sign-in that has ended, no network, a fault at Claude's end or a `--claude-model` it does not know is not the photo's fault. The photo waits and does not count a failure. Scribe tries again after 5 minutes, then 10, and so on up to every 6 hours. Starting scribe again tries at once. Recordings are done meanwhile.
 
+Photos wait in the same way while scribe cannot save its work, because the disk is full, say. It asks Claude nothing then. An answer that came just before is held until it can be saved, and is lost only if you stop scribe first.
+
+Scribe asks at most five questions for one step of a photo, which is finding its pages or reading one of them. It counts each before asking, over restarts too. A question that Claude turned away is not counted. After five with no answer saved it writes the failure note below.
+
 After a day of waiting scribe writes `page.jpg.waiting.txt` beside the photo, which says why. It removes that note when the text is there, unless you have changed the note.
 
 ## When there is a failure note

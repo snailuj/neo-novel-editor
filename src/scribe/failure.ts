@@ -11,6 +11,16 @@ export class Failure extends Error {
   }
 }
 
+/** A failure that no further try can mend, after so many of them. */
+export class LastFailure extends Failure {
+  readonly tries: number;
+  constructor(plain: string, tries: number) {
+    super(plain);
+    this.name = 'LastFailure';
+    this.tries = tries;
+  }
+}
+
 /** An error as it may stand in the log. The file system's own messages hold the path, so only its code and call are given. */
 export function logText(error: unknown): string {
   const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;

@@ -3,10 +3,11 @@
 // question is paid for twice.
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { ask } from './claude.ts';
-import { Failure } from './failure.ts';
+import { ask, Unavailable } from './claude.ts';
+import { ProgramError } from './exec.ts';
+import { Failure, LastFailure, logText } from './failure.ts';
 import { cutPage, isLayout, shrink, upright, type Layout } from './pictures.ts';
-import type { Context, Kept, Reader } from './reader.ts';
+import type { Answered, Context, Kept, Reader } from './reader.ts';
 import { composePhoto } from './result.ts';
 import { discard, shortId } from './store.ts';
 
@@ -64,36 +65,64 @@ interface Job extends Kept {
   source: string;
 }
 
-function question({ work, context }: Job, picture: string, prompt: string): Promise<string> {
-  const { config, run } = context;
-  return ask(config.claude!, config.claudeModel, { picture, prompt, cwd: work, heard: context.answered }, run);
+/** The most questions for one step, over restarts too, whatever became of the answers. */
+const MOST_ASKED = 5;
+
+/** Whether nothing can have been paid for a question that ended like this. */
+const isUnpaid = (e: unknown) => (e instanceof Unavailable && !e.paid) || (e instanceof ProgramError && e.fault === 'missing');
+
+/** One question, counted in the record before it is asked: each may be charged for, whether or not its answer is ever saved. */
+async function question({ item, work, context }: Job, picture: string, prompt: string): Promise<string> {
+  const { config, run, log, save } = context;
+  const before = item.asked ?? 0;
+  if (before >= MOST_ASKED) throw new LastFailure(`Claude was asked about the same part of it ${before} times, and no answer could be kept.`, before);
+  item.asked = before + 1;
+  try {
+    await save();
+  } catch (e) {
+    item.asked = before;
+    throw new Unavailable('store', `the record could not be saved: ${logText(e)}`);
+  }
+  try {
+    return await ask(config.claude!, config.claudeModel, { picture, prompt, cwd: work, heard: context.answered }, run);
+  } catch (e) {
+    if (isUnpaid(e)) {
+      item.asked = before;
+      // left as it was, the count is one too high, which only ends the asking sooner
+      await save().catch((fault: unknown) => log('warn', 'question.still-counted', { id: shortId(item.sha256), error: logText(fault) }));
+    }
+    throw e;
+  }
 }
 
+/** The next step starts with nothing counted against it. */
+const answered = (photo: Photo): Answered => ({ photo, asked: 0, tries: 0, waiting: null });
+
 async function layOut(job: Job): Promise<Photo> {
-  const { item, work, source, context: { config, run, log, save } } = job;
+  const { item, work, source, context: { config, run, log, bank } } = job;
   const small = path.join(work, 'small.jpg');
   const started = Date.now();
   await shrink(config.ffmpeg, source, small, run);
   const layout = layoutIn(await question(job, small, LAYOUT_PROMPT));
   if (!layout) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
-  item.photo = { ...(layout ?? WHOLE), read: [] };
-  Object.assign(item, { tries: 0, waiting: null });
-  await save();
-  log('info', 'photo.laid-out', { id: shortId(item.sha256), turn: item.photo.turn, pages: item.photo.pages.length, ms: Date.now() - started });
-  return item.photo;
+  const photo: Photo = { ...(layout ?? WHOLE), read: [] };
+  await bank(answered(photo));
+  log('info', 'photo.laid-out', { id: shortId(item.sha256), turn: photo.turn, pages: photo.pages.length, ms: Date.now() - started });
+  return photo;
 }
 
-async function readPage(job: Job, { turn, pages, read }: Photo): Promise<void> {
-  const { item, work, source, context: { config, run, log, save } } = job;
+async function readPage(job: Job, photo: Photo): Promise<Photo> {
+  const { turn, pages, read } = photo;
+  const { item, work, source, context: { config, run, log, bank } } = job;
   const index = read.length;
   const page = path.join(work, `page-${index}.jpg`);
   const started = Date.now();
   try {
     await cutPage(config.ffmpeg, source, turn, pages[index], page, run);
-    read.push(pageIn(await question(job, page, READ_PROMPT)));
-    Object.assign(item, { tries: 0, waiting: null });
-    await save();
+    const next: Photo = { ...photo, read: [...read, pageIn(await question(job, page, READ_PROMPT))] };
+    await bank(answered(next));
     log('info', 'page.done', { id: shortId(item.sha256), page: index + 1, of: pages.length, ms: Date.now() - started });
+    return next;
   } finally {
     await discard(page);
   }
@@ -102,17 +131,17 @@ async function readPage(job: Job, { turn, pages, read }: Photo): Promise<void> {
 export const photoReader: Reader = {
   suffixes: PHOTO_SUFFIXES,
   usable: (config) => config.claude !== null,
-  asksClaude: true,
+  asksClaude: ({ photo }) => !photo || photo.read.length < photo.pages.length,
   async read(kept, context) {
     // every program run from here on stops at shutdown
     const stoppable: Context = { ...context, run: (command, args, options) => context.run(command, args, { ...options, signal: context.signal }) };
     const { item, name, original, work } = kept;
-    if (!item.photo || item.photo.read.length < item.photo.pages.length) {
+    if (photoReader.asksClaude!(item)) {
       await mkdir(work, { recursive: true });
       const job: Job = { ...kept, context: stoppable, source: path.join(work, 'upright.jpg') };
       await upright(stoppable.config.ffmpeg, original, item.ext, job.source, stoppable.run);
-      const photo = item.photo ?? await layOut(job);
-      while (photo.read.length < photo.pages.length) await readPage(job, photo);
+      let photo = item.photo ?? await layOut(job);
+      while (photo.read.length < photo.pages.length) photo = await readPage(job, photo);
     }
     return composePhoto({ name, modified: item.modified, pages: item.photo!.read });
   },

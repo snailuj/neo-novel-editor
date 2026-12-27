@@ -504,3 +504,166 @@ test('--once goes on waiting for a photo, and ends when it is done', async () =>
   assert.equal(run.sleeps(), 1 + 5 + 10, 'one look to settle, then five minutes of waiting and then ten');
   assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt']);
 });
+
+/** Refuses each write of a photo's record that `when` picks, as a full disk does, while the body runs. */
+async function refusing(when: () => boolean, body: () => Promise<void>): Promise<void> {
+  const real = fs.promises.rename;
+  mock.method(fs.promises, 'rename', async (from: string, to: string) => {
+    if (to.endsWith('record.json') && when()) throw Object.assign(new Error('full'), { code: 'ENOSPC', syscall: 'write' });
+    return real(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await body();
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+}
+
+/** Runs scribe so many times over, each for four looks so far apart that no wait for claude is still on. */
+async function restarted(times: number, run?: RunProgram, onStart: (stop: AbortController) => void = () => {}): Promise<void> {
+  config = { ...config, once: false, everySeconds: 6 * 3600 };
+  for (let i = 0; i < times; i += 1) {
+    const { done, stop } = start(() => {}, 4, run);
+    onStart(stop);
+    await done;
+  }
+}
+
+test('whatever fails, over restarts too, claude is asked no more than five questions for one step', async () => {
+  let begun = false;
+  let answered = false;
+  const full: RunProgram = async (command, args, options) => {
+    if (command === FFMPEG) return fakeRun(command, args, options);
+    begun = true;
+    answered = false;
+    try {
+      return await fakeRun(command, args, options);
+    } finally {
+      answered = true;
+    }
+  };
+  let stop: AbortController;
+  const cutOff: RunProgram = async (command, args, options) => {
+    if (command === FFMPEG) return fakeRun(command, args, options);
+    const asked = (await askedOf(steps)).length;
+    const running = fakeRun(command, args, options);
+    running.catch(() => {});
+    while ((await askedOf(steps)).length === asked) await new Promise((resolve) => setTimeout(resolve, 10));
+    stop.abort();
+    return running;
+  };
+  const answer = [layout(0, whole)];
+  // [what goes wrong, what claude does, how scribe is run, whether a photo's record can be saved, how many are asked]
+  const ways: [string, object[], () => Promise<void>, () => boolean, number][] = [
+    ['nothing can be saved once claude was asked', answer, () => restarted(1, full), () => begun, 1],
+    ['no answer can be saved, and scribe is started again each time', answer, () => restarted(8, full, () => { answered = false; }), () => answered, 5],
+    ['scribe is stopped while each question is out', [{ hang: true }], () => restarted(8, cutOff, (s) => { stop = s; }), () => false, 5],
+    ['each answer is cut off and the rest then turned away', [{ before: 'half', ...LIMIT }], () => restarted(3), () => false, 5],
+    ['each answer is a fault', [{ error: 'invalid_request', status: 400 }], () => restarted(3), () => false, 3],
+  ];
+  for (const [i, [what, does, go, refused, asked]] of ways.entries()) {
+    await rm(`${steps}.calls`, { force: true });
+    await rm(path.join(dirs.drop, `${i - 1}.jpg`), { force: true });
+    if (i > 0) await rm(itemDir(ways[i - 1][0]), { recursive: true });
+    await put(`${i}.jpg`, what);
+    await script(steps, does);
+    [begun, answered] = [false, false];
+    await refusing(refused, go);
+    assert.equal((await calls()).length, asked, what);
+    if (asked === 1) continue;
+    // the first start after the trouble says that it has given up, and asks nothing more
+    await restarted(1);
+    assert.equal((await calls()).length, asked, what);
+    assert.equal((await record(what)).state, 'failed', what);
+    assert.match(await read(`${i}.jpg.failed.txt`), asked === 5 ? /asked about the same part of it 5 times, and no answer could be kept\. It tried 5 times/ : /It tried 3 times/, what);
+  }
+  // the person asks for another go
+  await rm(path.join(dirs.drop, '4.jpg.failed.txt'));
+  await script(steps, [...Array((await calls()).length).fill({}), layout(0, whole), { answer: 'words' }]);
+  await restarted(1);
+  assert.equal(words(await read('4.jpg.txt')), 'words');
+});
+
+test('a question that cannot be counted is not asked: photos wait, and no photo is blamed', async () => {
+  await put('a.jpg', 'first photo');
+  await put('b.jpg', 'second photo');
+  await script(steps, [layout(0, whole), { answer: 'one' }, layout(0, whole), { answer: 'two' }]);
+  let room = false;
+  let asked = 0;
+  const taken = () => ['first photo', 'second photo'].every((content) => fs.existsSync(path.join(itemDir(content), 'record.json')));
+  config = { ...config, once: false };
+  await refusing(() => taken() && !room, async () => {
+    const run = start(async (sleeps) => {
+      if (sleeps === 30) asked = (await askedOf(steps)).length;
+      room = sleeps >= 30;
+      if (sleeps === 50) run.stop.abort();
+    }, 60);
+    await run.done;
+  });
+  assert.equal(asked, 0, 'nothing is asked while nothing can be saved');
+  assert.equal((await calls()).length, 4);
+  assert.deepEqual(await listing(), ['a.jpg', 'a.jpg.txt', 'b.jpg', 'b.jpg.txt']);
+  assert.deepEqual(events('claude.waiting').map(({ reason }) => reason), ['Scribe cannot save its work in the store. The disk may be full.']);
+  assert.equal(events('item.try-failed').length, 0);
+});
+
+test('an answer that cannot be saved is held, and only the saving is tried again', async () => {
+  for (const [name, last] of [['layout.jpg', 1], ['page.jpg', 2]] as const) {
+    log = logged();
+    await put(name, name);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [layout(0, whole), { answer: 'words' }]);
+    let room = false;
+    let asks = 0;
+    const run: RunProgram = async (command, args, options) => {
+      if (command !== FFMPEG) asks += 1;
+      return fakeRun(command, args, options);
+    };
+    config = { ...config, once: false };
+    await refusing(() => asks === last && !room, async () => {
+      const looking = start(async (sleeps) => {
+        if (sleeps === 10) {
+          assert.equal((await calls()).length, last, name);
+          // the file is dropped again under another name, which is saved while the answer is still held
+          room = true;
+          await put(`again ${name}`, name);
+        }
+        if (sleeps === 14) looking.stop.abort();
+      }, 20, run);
+      await looking.done;
+    });
+    assert.equal((await calls()).length, 2, name);
+    assert.equal(words(await read(`${name}.txt`)), 'words');
+    assert.deepEqual((await record(name)).names, [name, `again ${name}`]);
+    assert.equal(events('item.try-failed').length, 0);
+    await rm(path.join(dirs.drop, name));
+    await rm(path.join(dirs.drop, `again ${name}`));
+  }
+});
+
+test('a photo with nothing left to ask is finished while others wait for claude', async () => {
+  // both are taken at one look, and then done in the order of their contents' hashes
+  const [first, second] = ['one photo', 'another photo'].sort((a, b) => sha(a).localeCompare(sha(b)));
+  await put('first.jpg', first);
+  await put('second.jpg', second);
+  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  let asks = 0;
+  let room = false;
+  const seen: Record<number, string[]> = {};
+  config = { ...config, once: false };
+  await refusing(() => asks === 2 && !room, async () => {
+    const run = start(async (sleeps) => {
+      if (sleeps === 4) room = true;
+      if (sleeps === 4 || sleeps === 5) seen[sleeps] = await listing();
+      if (sleeps === 5) run.stop.abort();
+    }, 40, async (command, args, options) => {
+      if (command !== FFMPEG) asks += 1;
+      return fakeRun(command, args, options);
+    });
+    await run.done;
+  });
+  assert.equal(events('claude.waiting').length, 1);
+  assert.deepEqual(seen, { 4: ['first.jpg', 'second.jpg'], 5: ['first.jpg', 'first.jpg.txt', 'second.jpg'] });
+});

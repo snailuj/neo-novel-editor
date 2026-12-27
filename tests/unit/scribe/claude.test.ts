@@ -115,10 +115,12 @@ test('an answer in more than one go is a failure, since only its last part is gi
   assert.equal(await asked({ answer: 'one answer', thinks: true }), 'one answer', 'thinking is not an answer of its own');
 });
 
-test('claude out of reach says whether an answer had been paid for by then', async () => {
-  const paid = (step: object, expected: boolean) => assert.rejects(asked(step), (e: unknown) => e instanceof Unavailable && e.paid === expected);
+test('claude out of reach says whether an answer may have been paid for by then', async () => {
+  const paid = (step: object, expected: boolean, run?: RunProgram) => assert.rejects(asked(step, run), (e: unknown) => e instanceof Unavailable && e.paid === expected);
   await paid({ error: 'rate_limit', status: 429, message: said }, false);
   await paid({ before: 'zebra first half', error: 'rate_limit', status: 429, message: said }, true);
+  // the last try may have been answering when it was stopped
+  await paid({ retries: [['overloaded', 529]], hang: true }, true, soon);
 });
 
 test('a program that is not there is a fault of the setup', async () => {
