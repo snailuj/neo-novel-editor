@@ -28,7 +28,7 @@ const FOLDER = `plugins/${manifest.id}`;
 /** Asked for again in the same words after no answer, each is the one asked for before, which the server may have made. */
 const ONCE = new Set(['marks.add', 'marks.reply', 'pages.create', 'pages.rename']);
 /** They open a window or a folder on the computer NEO runs on, or the server or this page does not do them yet. */
-const DESKTOP_ONLY = ['git.keep-history', 'wiki.import', 'ripple.folder', 'search.query'];
+const DESKTOP_ONLY = ['git.keep-history', 'wiki.import', 'ripple.folder'];
 
 export function pluginCalls({ op, job, t, newKey, wait, openAddress }: PluginDeps) {
   /** The answer, or null while there is a reason to ask again. */
