@@ -3,11 +3,14 @@
 // block decorations.
 
 import { RangeSet, StateField, type EditorState, type Extension, type Range as Ranged, type Transaction } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
-import { noteHost, type NoteHost } from './host.ts';
+import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
+import { filledIn } from './filled.ts';
+import { readGrid } from './grid.ts';
+import { isMissing, noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
-import { modelField, revealed } from './state.ts';
+import { modelField, revealed, showsSource } from './state.ts';
 import { pieces } from './units.ts';
+import { TableWidget } from './table-widget.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
 
 interface Picture {
@@ -38,18 +41,14 @@ const MARKS: Record<string, string> = {
   sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
 };
 
-/** True for hrefs that name another site or a scheme, which are never "missing notes". */
-const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
-
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
   const name = MARKS[elem.tag];
   if (!name) return null;
   if (elem.tag !== "a") return Decoration.mark({ class: name });
   const href = elem.attrs["href"];
   if (href === undefined) return null;
-  const missing = !isExternal(href) && !host.linkExists(href);
   return Decoration.mark({
-    class: missing ? `${name} hne-link-missing` : name,
+    class: isMissing(host, href) ? `${name} hne-link-missing` : name,
     attributes: { "data-href": href, title: href },
   });
 }
@@ -174,10 +173,19 @@ function drawSource(build: Build, item: Item): void {
   }
 }
 
+function blockWidget(model: Model, block: Elem): WidgetType {
+  const source = model.source.slice(block.from, block.to);
+  const table = block.tag === "table" && readGrid(source) !== null;
+  return table ? new TableWidget(source, filledIn(model, block)) : new BlockWidget(source, block.tag);
+}
+
+function drawBlock(build: Build, block: Elem): void {
+  swap(build, block.from, block.to, Decoration.replace({ widget: blockWidget(build.model, block), block: true }));
+}
+
 function picture(state: EditorState): Picture {
   const model = state.field(modelField);
   const build: Build = { model, source: model.source, host: state.facet(noteHost), deco: [], atomic: [] };
-  const open = state.field(revealed);
   const items: Item[] = [
     ...model.runs.map((run) => ({ from: run.task ? run.task.from : run.from, to: run.to, run })),
     ...model.blocks.map((block) => ({ from: block.from, to: block.to, block })),
@@ -186,15 +194,12 @@ function picture(state: EditorState): Picture {
   let before: Item | null = null;
   for (const item of items) {
     if (item.from < at) continue;
-    const shownAsSource = item.block && open && open.from < item.block.to && open.to > item.block.from;
+    const shownAsSource = item.block && showsSource(state, item.block);
     if (shownAsSource) item.run = { from: item.from, to: item.to, block: item.block!, pre: true, task: null, inlines: [] };
     drawGap(build, at, before, item);
     if (shownAsSource) drawSource(build, item);
     else if (item.run) drawRun(build, item.run);
-    else {
-      const widget = new BlockWidget(build.source.slice(item.from, item.to), item.block!.tag);
-      swap(build, item.from, item.to, Decoration.replace({ widget, block: true }));
-    }
+    else drawBlock(build, item.block!);
     before = item;
     at = item.to;
   }
@@ -202,14 +207,13 @@ function picture(state: EditorState): Picture {
   return { deco: Decoration.set(build.deco, true), atomic: Decoration.set(build.atomic, true) };
 }
 
-/** The picture with just one run drawn again; everything else only moves. */
-function redraw(value: Picture, tr: Transaction, run: Run): Picture {
+/** The picture with just one run or table drawn again; everything else only moves. */
+function redraw(value: Picture, tr: Transaction, start: number, end: number, draw: (build: Build) => void): Picture {
   const model = tr.state.field(modelField);
   const build: Build = { model, source: model.source, host: tr.state.facet(noteHost), deco: [], atomic: [] };
-  drawRun(build, run);
-  const start = lineStart(run);
+  draw(build);
   const update = (set: DecorationSet, add: Ranged<Decoration>[]) =>
-    set.map(tr.changes).update({ filterFrom: start, filterTo: run.to, filter: (from, to) => from < start || to > run.to, add, sort: true });
+    set.map(tr.changes).update({ filterFrom: start, filterTo: end, filter: (from, to) => from < start || to > end, add, sort: true });
   return { deco: update(value.deco, build.deco), atomic: update(value.atomic, build.atomic) };
 }
 
@@ -218,8 +222,10 @@ const pictureField = StateField.define<Picture>({
   update(value, tr) {
     const same = tr.startState.field(revealed, false) === tr.state.field(revealed, false) && tr.startState.facet(noteHost) === tr.state.facet(noteHost);
     if (!tr.docChanged && same) return value;
-    const { edited } = tr.state.field(modelField);
-    return same && edited ? redraw(value, tr, edited) : picture(tr.state);
+    const { edited, editedTable } = tr.state.field(modelField);
+    if (same && edited) return redraw(value, tr, lineStart(edited), edited.to, (build) => drawRun(build, edited));
+    if (same && editedTable) return redraw(value, tr, editedTable.from, editedTable.to, (build) => drawBlock(build, editedTable));
+    return picture(tr.state);
   },
   provide: (field) => [
     EditorView.decorations.from(field, (v) => v.deco),

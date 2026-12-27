@@ -3,7 +3,8 @@
 import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
+import { outsideCells } from './cell-state.ts';
 import { sound } from './filter.ts';
 import { noteHost, type NoteRef } from './host.ts';
 import { escapeAttr, escapeText } from './markup.ts';
@@ -93,7 +94,8 @@ export function startLink(view: EditorView, from: number, to: number): boolean {
   return startCompletion(view);
 }
 
-const linkAt = (node: EventTarget | null): string | null => {
+/** The address of the link a press landed on. */
+export const linkAt = (node: EventTarget | null): string | null => {
   const from = node instanceof Element ? node : (node as Node | null)?.parentElement;
   return from?.closest("[data-href]")?.getAttribute("data-href") ?? null;
 };
@@ -124,6 +126,6 @@ function followAtCursor(view: EditorView): boolean {
 export const linkState: Extension = [linkTarget, autocompletion({ override: [source], icons: false })];
 
 export const links: Extension = [
-  Prec.highest(keymap.of([{ key: "Mod-Enter", run: followAtCursor }])),
+  Prec.highest(outsideCells([{ key: "Mod-Enter", run: followAtCursor }])),
   EditorView.domEventHandlers({ click: follow, auxclick: follow }),
 ];

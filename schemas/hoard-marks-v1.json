@@ -47,7 +47,20 @@
       "properties": {
         "state": { "$ref": "#/definitions/state" },
         "who": { "$ref": "#/definitions/who" },
-        "at": { "$ref": "#/definitions/at" }
+        "at": { "$ref": "#/definitions/at" },
+        "on": { "description": "For a suggestion closed because a page read as it asks already: that chapter's or page's id. The server opens it again when its own copy of the page does not.", "type": "string", "minLength": 1 }
+      }
+    },
+    "swap": {
+      "title": "MarkSwap",
+      "description": "What a suggestion made from a clash of two devices asks: the paragraphs in page go and the ones in card come, whole. Each is one <p> as HTML, or in an ordinary HTML note one <li> or heading. The anchor and proposed then only say the same in plain text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "card"],
+      "properties": {
+        "page": { "description": "The paragraphs on the page, in a row, when the suggestion was made. None when it only puts some in.", "type": "array", "items": { "type": "string" } },
+        "card": { "description": "The paragraphs as the other device has them. None when it took them out.", "type": "array", "items": { "type": "string" } },
+        "after": { "description": "With no paragraph in page, the one that card goes after; null at the start of the page.", "oneOf": [{ "type": "string" }, { "type": "null" }] }
       }
     },
     "mark": {
@@ -60,6 +73,7 @@
         "kind": { "title": "MarkKind", "enum": ["comment", "highlight", "insertion", "deletion", "substitution"] },
         "anchor": { "$ref": "#/definitions/anchor" },
         "proposed": { "description": "The text an insertion or substitution puts in.", "type": "string", "maxLength": 20000 },
+        "swap": { "$ref": "#/definitions/swap" },
         "state": { "$ref": "#/definitions/state" },
         "created": {
           "type": "object",
