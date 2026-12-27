@@ -7,7 +7,7 @@ import fs, { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { createServer, type HttpOptions } from '../../../server/http.ts';
 import { openWaiting } from '../../../server/waiting.ts';
 import { openStore, type Item } from '../../../src/scribe/store.ts';
@@ -150,7 +150,7 @@ test('the original is streamed whole or by one range, under its own type and a s
 });
 
 /** Every way the server could look at the file system, watched. */
-function watchDisk(t: Parameters<Parameters<typeof test>[1] & object>[0]): () => string[] {
+function watchDisk(t: TestContext): () => string[] {
   const spies = [
     ...(['readFile', 'readdir', 'stat', 'lstat', 'open', 'access', 'realpath', 'writeFile', 'mkdir', 'rename', 'unlink'] as const).map((name) => [name, t.mock.method(fsp, name)] as const),
     ...(['createReadStream', 'existsSync', 'statSync', 'readFileSync'] as const).map((name) => [name, t.mock.method(fs, name)] as const),

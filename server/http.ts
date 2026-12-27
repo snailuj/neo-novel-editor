@@ -12,7 +12,7 @@ import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
-import type { Waiting } from './waiting.ts';
+import type { TrayLibrary, Waiting } from './waiting.ts';
 import type { Web } from './web.ts';
 
 export interface HttpOptions {
@@ -110,6 +110,14 @@ function deviceOf(req: IncomingMessage): string | undefined {
   return typeof device === 'string' && device !== '' ? device : undefined;
 }
 
+/** A device's save of a page: the quick note's PUT, and the tray's Keep. */
+async function savePage(tree: Tree, { gate, history }: Pick<HttpOptions, 'gate' | 'history'>, p: string, bytes: Buffer, pre: Preconditions, device: string | undefined) {
+  const save = () => tree.put(p, bytes, pre);
+  const result = await (history ? history.saving(p, { device, base: pre.ifMatch }, save) : save());
+  gate?.saved(p);
+  return result;
+}
+
 async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate' | 'history'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
@@ -177,9 +185,7 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
     if (method === 'PUT') {
       const pre = preconditions(req);
       const bytes = await readBody(req, limit);
-      const save = () => tree.put(p, bytes, pre);
-      const result = await (history ? history.saving(p, { device: deviceOf(req), base: pre.ifMatch }, save) : save());
-      gate?.saved(p);
+      const result = await savePage(tree, { gate, history }, p, bytes, pre, deviceOf(req));
       return { status: 200, json: result, headers: versionHeader(result.version) };
     }
     if (method === 'DELETE') {
@@ -195,9 +201,26 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
 const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.startsWith('/v1/waiting/');
 
-async function waitingRoute({ waiting }: HttpOptions, rest: string, req: IncomingMessage): Promise<Reply> {
-  if (!waiting) throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
-  return waiting.handle(rest, { method: req.method ?? 'GET', range: req.headers.range });
+/** The library as the tray may use it: it reads a file, and makes a new one as `device`. */
+function trayLibrary(tree: Tree, options: HttpOptions, device: string | undefined): TrayLibrary {
+  return {
+    read: (p) => tree.read(p).then(({ bytes }) => bytes, (e: unknown) => {
+      if (e instanceof ApiError && e.code === 'not_found') return null;
+      throw e;
+    }),
+    create: async (p, bytes, saveId) => {
+      await savePage(tree, options, p, bytes, { ifNoneMatch: '*', saveId, ...(device === undefined ? {} : { device }) }, device);
+    },
+  };
+}
+
+async function waitingRoute(tree: Tree, options: HttpOptions, rest: string, req: IncomingMessage, limit: number): Promise<Reply> {
+  if (!options.waiting) throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
+  const { range, 'idempotency-key': key } = req.headers;
+  return options.waiting.handle(rest, {
+    method: req.method ?? 'GET', range, key: typeof key === 'string' ? key : undefined,
+    json: () => readJson(req, limit), library: trayLibrary(tree, options, deviceOf(req)),
+  });
 }
 
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
@@ -222,7 +245,7 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
   if (pathname === '/v1/log') return pageLog(log, req, method);
-  if (isWaiting(pathname)) return waitingRoute(options, pathname.slice('/v1/waiting'.length), req);
+  if (isWaiting(pathname)) return waitingRoute(tree, options, pathname.slice('/v1/waiting'.length), req, limit);
   return route(tree, options, req, limit);
 }
 

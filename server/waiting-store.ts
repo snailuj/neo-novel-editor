@@ -40,8 +40,6 @@ const textOf = (file: string): Promise<string | null> => readFile(file, 'utf8').
   throw e;
 });
 
-const nullOr = (value: unknown, type: string) => value === null || typeof value === type;
-
 /** Whether a parsed record has what the tray shows of it. */
 function isRecord(value: unknown, id: string): value is Item {
   const v = value as Partial<Record<keyof Item, unknown>> | null;
@@ -51,7 +49,7 @@ function isRecord(value: unknown, id: string): value is Item {
     typeof v.ext === 'string' && /^[a-z0-9]+$/.test(v.ext),
     Array.isArray(v.names) && v.names.every((name) => typeof name === 'string'),
     typeof v.size === 'number' && typeof v.modified === 'number' && !Number.isNaN(new Date(v.modified).getTime()),
-    nullOr(v.duration, 'number') && nullOr(v.reason, 'string'),
+    (v.duration === null || typeof v.duration === 'number') && (v.reason === null || typeof v.reason === 'string'),
     ['waiting', 'done', 'failed'].includes(v.state as string),
   ].every(Boolean);
 }
