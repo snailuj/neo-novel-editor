@@ -34,6 +34,9 @@ const said = (editor: HtmlEditor) => editor.view.dom.querySelector('.hne-table-s
 const named = () => document.activeElement!.getAttribute('aria-label');
 const at = (editor: HtmlEditor) => { const cell = cellWithCaret(editor); return cell && `${(cell.parentElement as HTMLTableRowElement).rowIndex},${cell.cellIndex}`; };
 
+/** Why the buttons for rows and columns are off there, which is said in every cell of it. */
+const SETS = 'The librarian sets the rows and columns of this table.';
+
 describe('a table the librarian fills in', () => {
   it('locks its headings and page names, which take the caret, say why and never change', () => {
     for (const [row, col, why] of [[0, 1, 'The librarian writes these headings'], [1, 0, 'This name comes from another note'], [2, 0, 'This name comes from another note']] as const) {
@@ -55,7 +58,7 @@ describe('a table the librarian fills in', () => {
       expect(editor.getDoc()).toBe(FILLED);
       press(typed, 'ArrowRight');
       expect(at(editor)).toBe(`${row},${col + 1}`);
-      if (row) expect(said(editor)).toBe('');
+      if (row) expect(said(editor)).toBe(SETS);
       editor.destroy();
     }
   });
@@ -63,7 +66,7 @@ describe('a table the librarian fills in', () => {
   it('takes typing in its other cells and keeps the librarian\'s comments', () => {
     const editor = mount(FILLED);
     pressOn(tableCell(editor, 1, 1));
-    expect([said(editor), inCell(editor).view.contentDOM.getAttribute('aria-readonly')]).toEqual(['', null]);
+    expect([said(editor), inCell(editor).view.contentDOM.getAttribute('aria-readonly')]).toEqual([SETS, null]);
     select(inCell(editor), 0, 4);
     type(inCell(editor), 'adult');
     expect(editor.getDoc()).toBe(FILLED.replace('>baby<', '>adult<'));
@@ -74,12 +77,12 @@ describe('a table the librarian fills in', () => {
     pressOn(tableCell(editor, 2, 2));
     expect(said(editor)).toContain('changes nothing in the other note');
     type(inCell(editor), 'Bell');
-    expect(said(editor)).toBe('');
+    expect(said(editor)).toBe(SETS);
     select(inCell(editor), 0, 4);
     press(inCell(editor), 'b', { ctrlKey: true });
     expect(said(editor)).toContain('plain words');
     editor.run('undo');
-    expect(said(editor)).toBe('');
+    expect(said(editor)).toBe(SETS);
     press(inCell(editor), 'Escape');
     expect(said(editor)).toBe('');
   });
@@ -88,7 +91,7 @@ describe('a table the librarian fills in', () => {
     const editor = mount(FILLED.replace(/<!--[\s\S]*?-->\n/g, ''));
     for (const [row, col] of [[0, 1], [1, 0], [2, 2]] as const) {
       pressOn(tableCell(editor, row, col), { button: 2 });
-      expect([at(editor), said(editor), inCell(editor).view.state.readOnly]).toEqual([`${row},${col}`, '', false]);
+      expect([at(editor), said(editor), inCell(editor).view.state.readOnly]).toEqual([`${row},${col}`, row ? '' : 'The heading row stays while the table does.', false]);
     }
   });
 });
@@ -103,7 +106,10 @@ describe('a cell that holds blocks', () => {
     expect([at(editor), document.activeElement, cell.innerHTML]).toEqual(['1,1', cell, list]);
     expect(said(editor)).toContain('a list or paragraphs');
     const edit = editor.view.dom.querySelector<HTMLButtonElement>('.hne-block-edit')!;
-    expect(edit.hidden).toBe(false);
+    // behind the dots as in any other cell: open, they lie over the text
+    expect(edit.hidden).toBe(true);
+    editor.view.dom.querySelector<HTMLButtonElement>('.hne-table-more')!.click();
+    expect([edit.hidden, document.activeElement]).toEqual([false, cell]);
     const pressed = (key: string) => cell.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     pressed('x');
     pressed('Backspace');
@@ -184,7 +190,8 @@ describe('the strip under a table', () => {
     const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     for (const leave of [() => document.activeElement!.dispatchEvent(escape()), () => runScopeHandlers(editor.view, escape(), 'editor')]) {
       press(inCell(editor), 'F10', { altKey: true });
-      expect(document.activeElement).toBe(more(editor));
+      expect(document.activeElement).toBe(editor.view.dom.querySelector('.hne-table-act'));
+      more(editor).focus();
       more(editor).click();
       leave();
       expect([at(editor), document.activeElement, edit(editor).hidden]).toEqual(['2,1', inCell(editor).view.contentDOM, true]);
