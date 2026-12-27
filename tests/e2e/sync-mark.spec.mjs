@@ -322,10 +322,12 @@ test('on the Notes screen the mark says what the bar\u2019s does, opens the popo
       }, zoom);
       expect(await notesMarkBox(page), `${width} at ${zoom}`).toEqual({ big: true, inside: true, covered: [] });
       await mark.click();
+      // measured once the popover has finished popping in
+      await page.waitForFunction(() => document.getAnimations().length === 0);
       const fits = await page.evaluate(() => {
         const p = document.querySelector('#sync-pop').getBoundingClientRect();
         const m = document.querySelector('#sync-mark-notes').getBoundingClientRect();
-        return { above: p.bottom <= m.top, window: p.left >= 0 && p.top >= 0 && p.right <= innerWidth };
+        return { above: m.top - p.bottom >= 4, window: p.left >= 0 && p.top >= 0 && p.right <= innerWidth };
       });
       expect(fits, `${width} at ${zoom}`).toEqual({ above: true, window: true });
       await mark.click();
