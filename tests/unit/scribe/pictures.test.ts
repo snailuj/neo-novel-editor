@@ -81,6 +81,8 @@ test('the upright picture is at most 2576 px on its long edge, and a small one i
   assert.equal(cornersOf(await uprightOf('tall.jpg', 'jpg')), '1288x2576 BR/WG');
   await shrink(FFMPEG, at('wide.jpg'), path.join(work, 'small.jpg'), runProgram);
   assert.equal(cornersOf(await readFile(path.join(work, 'small.jpg'))), '1000x500 RG/BW');
+  quadrants(at('little.jpg'), 640, 320);
+  assert.equal(cornersOf(await uprightOf('little.jpg', 'jpg')), '640x320 RG/BW');
 });
 
 test('a page is turned first and then cut, with 2% spare on every side', skip, async () => {
@@ -96,6 +98,10 @@ test('a page is turned first and then cut, with 2% spare on every side', skip, a
   // turned 180 it is white, blue / green, red
   assert.equal(await cut(180, { left: 0, top: 0, right: 0.5, bottom: 1 }), '208x200 WB/GR');
   assert.equal(await cut(0, { left: 0, top: 0, right: 1, bottom: 1 }), '400x200 RG/BW', 'the spare stops at the edge');
+  // boxes wholly inside one quarter show which quarter was taken
+  assert.equal(await cut(90, { left: 0.75, top: 0, right: 1, bottom: 0.25 }), '54x108 RR/RR');
+  assert.equal(await cut(180, { left: 0, top: 0, right: 0.25, bottom: 0.25 }), '108x54 WW/WW');
+  assert.equal(await cut(270, { left: 0.75, top: 0.75, right: 1, bottom: 1 }), '54x108 BB/BB');
 });
 
 const PLAIN_HEIC = 'This HEIC photo could not be read here. Send it as a JPG.';

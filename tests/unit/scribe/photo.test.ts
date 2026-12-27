@@ -293,7 +293,9 @@ test('a photo begun with --claude is left as it stands without it', async () => 
   await first.done;
   const given = config.claude;
   config = { ...config, claude: null };
-  assert.equal(await runOnce(), 0, 'and --once does not wait for it');
+  const without = start();
+  assert.equal(await without.done, 0);
+  assert.equal(without.sleeps(), 0, '--once does not wait for it');
   assert.deepEqual([(await record('a spread')).state, (await record('a spread')).tries], ['waiting', 0]);
   assert.deepEqual(await listing(), ['page.jpg']);
   config = { ...config, claude: given };
@@ -388,9 +390,11 @@ test('recordings go on while photos wait', async () => {
   await script(steps, [LIMIT]);
   const run = timed(async (minute) => {
     if (minute === 20) await put('memo.m4a', 'a recording');
-    if (minute === 40) run.stop.abort();
+    // well before the next try for the photo, so the wait is still on
+    if (minute === 30) run.stop.abort();
   }, 40);
   await run.done;
+  assert.deepEqual(run.at, [0, 5, 15]);
   assert.deepEqual(await listing(), ['memo.m4a', 'memo.m4a.txt', 'page.jpg']);
 });
 
