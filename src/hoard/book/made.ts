@@ -22,7 +22,6 @@ interface Pane {
   onShown(fn: (page: ShownPage | null) => void): void;
   /** Holds the page; its bar comes first. */
   readonly root: HTMLElement;
-  readonly place: { readonly page: HTMLElement };
 }
 
 /** `say` puts a few words on NEO's status line. */
@@ -45,14 +44,12 @@ export function startMadeLine(neo: NeoApiV8, pane: Pane, say: (text: string) => 
     return [];
   });
 
+  // where the button goes from under the keyboard, the column's own page takes it (takeKeys in wiki/pane.ts)
   const draw = (now: MadeBook | null, said?: string) => {
     book = now;
-    // the button goes with the line, and the keyboard with it
-    if (!now && line.contains(document.activeElement)) pane.place.page.focus({ preventScroll: true });
     line.hidden = !now;
     if (!now) return;
     const beside = neo.book()?.id === now.id;
-    if (beside && document.activeElement === open) pane.place.page.focus({ preventScroll: true });
     open.hidden = beside;
     open.setAttribute('aria-disabled', 'false');
     const text = said ?? (beside

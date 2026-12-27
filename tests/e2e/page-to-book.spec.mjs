@@ -665,24 +665,59 @@ test('a page of 250,000 letters has its window up in under half a second, and a 
   }, { road: long });
 });
 
-test('the line goes when its book is gone, and a press on it before then says so', async () => {
-  await onRoad(async ({ page, library }) => {
+// each with the keyboard on the button, which goes with the line
+const GONE = {
+  'the button is pressed, and says so': async (page, open) => {
+    await open.press('Enter');
+    await expect(page.locator('#notes-status')).toContainText('That book is no longer in your library.');
+  },
+  'the writer comes back to NEO': async (page, open) => {
+    await open.focus();
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+  },
+};
+for (const [when, act] of Object.entries(GONE)) {
+  test(`a book gone from the library takes its line with it once ${when}, and the keyboard goes to the page`, async () => {
+    await onRoad(async ({ page, library }) => {
+      await openWindow(page);
+      await makeButton(page).click();
+      await expect.poll(() => showing(page)).toBe('book');
+      await page.locator('#back-to-shelf').click();
+      await placeButton(page, 'notes').click();
+      const open = became(page).getByRole('button', { name: 'Open the book' });
+      await expect(open).toBeVisible();
+      rmSync(path.join(library, madeBooks(library)[0].folder), { recursive: true });
+      await act(page, open);
+      await expect(became(page)).toBeHidden();
+      await expect(page.locator('#notes-page')).toBeFocused();
+      expect(await showing(page)).toBe('notes');
+    });
+  });
+}
+
+test('the line is of the page shown and no other, even while its books are slow to be read', async () => {
+  await onRoad(async ({ app, page }) => {
     await openWindow(page);
     await makeButton(page).click();
     await expect.poll(() => showing(page)).toBe('book');
     await page.locator('#back-to-shelf').click();
     await placeButton(page, 'notes').click();
-    const open = became(page).getByRole('button', { name: 'Open the book' });
-    await expect(open).toBeVisible();
-    rmSync(path.join(library, madeBooks(library)[0].folder), { recursive: true });
-    await open.click();
+    await expect(became(page)).toBeVisible();
+    await openNote(page, 'The old wall', 'Lore');
     await expect(became(page)).toBeHidden();
-    await expect(page.locator('#notes-status')).toContainText('That book is no longer in your library.');
-    await expect.poll(() => showing(page)).toBe('notes');
-    // and the keyboard is not lost with the button
-    expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
-    // a page with no book of its own has no line
+    await openNote(page, 'The Salt Road');
+    await expect(became(page)).toBeVisible();
+    await answers(app, { 'book.made-from': 'hold' });
     await openNote(page, 'First pages');
     await expect(became(page)).toBeHidden();
+    // back on the page before the answers come, the later one first: that is the one drawn
+    await openNote(page, 'The Salt Road');
+    await expect.poll(() => holding(app)).toBe(2);
+    await app.evaluate(async () => { for (const make of globalThis.__held.splice(0).toReversed()) { make(); await new Promise((resolve) => { setTimeout(resolve, 200); }); } });
+    await expect(became(page)).toBeVisible();
+    // and the window does not wait for them
+    await answers(app, { 'book.made-from': 'hang' });
+    await openWindow(page);
+    await expect(total(page)).not.toHaveText('');
   });
 });
