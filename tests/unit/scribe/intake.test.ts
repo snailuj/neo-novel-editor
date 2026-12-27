@@ -38,9 +38,9 @@ test('a file is taken at a second look 30 s or more after the first, and not bef
   await put('memo.wav');
   assert.deepEqual(await look(1000), [[], 1]);
   assert.deepEqual(await look(30_999), [[], 1]);
-  assert.deepEqual(await store.list(), []);
+  assert.deepEqual((await store.list()).items, []);
   assert.deepEqual(await look(31_000), [['memo.wav'], 0]);
-  assert.deepEqual((await store.list()).map((item) => item.sha256), [sha('memo.wav')]);
+  assert.deepEqual((await store.list()).items.map((item) => item.sha256), [sha('memo.wav')]);
 });
 
 test('a change of size or of modified time starts the 30 s again', async () => {
@@ -78,7 +78,7 @@ test('a file that cannot be read is logged and tried again at the next look', as
   assert.equal(log.events().filter((e) => e === 'file.not-taken').length, 2);
   failing.clear();
   assert.deepEqual(await look(90_000), [['memo.wav', 'other.wav'], 0]);
-  assert.deepEqual((await store.list()).map((item) => item.tries), [0, 0]);
+  assert.deepEqual((await store.list()).items.map((item) => item.tries), [0, 0]);
 });
 
 test('each of the suffixes is taken, in any case', async () => {

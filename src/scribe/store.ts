@@ -2,11 +2,13 @@
 // the kept copy, the finished text and a work folder. Nothing outside a work folder is
 // ever deleted here.
 import { createHash } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type SyncDir } from '../../server/durable.ts';
 import type { Log } from '../../server/log.ts';
 import type { Damage, Span } from './audio.ts';
+import { logText } from './failure.ts';
 import { exists, type Output } from './result.ts';
 import type { Segment } from './whisper.ts';
 
@@ -116,7 +118,7 @@ export class Store {
     const file = path.join(this.dir(sha256), 'record.json');
     let text: string;
     try {
-      text = await readFile(file, 'utf8');
+      text = await whileLocked(() => readFile(file, 'utf8'));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw e;
@@ -140,16 +142,29 @@ export class Store {
     this.#log('error', 'record.unreadable', { id: shortId(sha256), setAside: path.basename(aside()) });
   }
 
-  /** Oldest first. */
-  async list(): Promise<Item[]> {
-    const entries = await readdir(path.join(this.root, 'items'), { withFileTypes: true });
+  /** Oldest first. Trouble with one item is logged and leaves out that one only; `unread` counts them. */
+  async list(): Promise<{ items: Item[]; unread: number }> {
     const items: Item[] = [];
+    let unread = 0;
+    let entries: Dirent[] = [];
+    try {
+      entries = await whileLocked(() => readdir(path.join(this.root, 'items'), { withFileTypes: true }));
+    } catch (e) {
+      unread += 1;
+      this.#log('error', 'store.unreadable', { error: logText(e) });
+    }
     for (const entry of entries) {
       if (!entry.isDirectory() || !/^[0-9a-f]{64}$/.test(entry.name)) continue;
-      const item = await this.load(entry.name);
-      if (item) items.push(item);
+      try {
+        const item = await this.load(entry.name);
+        if (item) items.push(item);
+      } catch (e) {
+        unread += 1;
+        this.#log('error', 'item.unreadable', { id: shortId(entry.name), error: logText(e) });
+      }
     }
-    return items.sort((a, b) => a.firstSeen.localeCompare(b.firstSeen) || a.sha256.localeCompare(b.sha256));
+    items.sort((a, b) => a.firstSeen.localeCompare(b.firstSeen) || a.sha256.localeCompare(b.sha256));
+    return { items, unread };
   }
 
   async save(item: Item): Promise<void> {

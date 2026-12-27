@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -31,7 +31,38 @@ beforeEach(async () => {
     hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
   };
 });
-afterEach(() => dirs.remove());
+afterEach(async () => {
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  await dirs.remove();
+});
+
+/** New, empty folders, for a test that goes round more than once. */
+async function fresh(): Promise<void> {
+  await dirs.remove();
+  dirs = await folder();
+  config = { ...config, drop: dirs.drop, store: dirs.store, model: dirs.model };
+}
+
+/** Makes one call of the file system fail where `when` says so, as another program holding the file does on Windows. */
+function failing(call: 'readFile' | 'lstat' | 'rename' | 'open' | 'readdir', when: (file: string, ...rest: unknown[]) => boolean, code = 'EBUSY') {
+  const real = fs.promises[call] as (...args: unknown[]) => Promise<unknown>;
+  const hits: string[] = [];
+  mock.method(fs.promises, call, async (...args: unknown[]) => {
+    const files = call === 'rename' ? [args[1]] : [args[0]];
+    if (when(String(files[0]), ...args.slice(1))) {
+      hits.push(String(files[0]));
+      throw Object.assign(new Error(`${code}: it failed, ${call} '${String(files[0])}'`), { code, syscall: call });
+    }
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  return hits;
+}
+const stopFailing = () => {
+  mock.restoreAll();
+  syncBuiltinESMExports();
+};
 
 const inputOf = (args: readonly string[]) => args[args.indexOf('-i') + 1];
 const decodes = () => media.filter((args) => !args.includes('null'));
@@ -187,9 +218,7 @@ test('sound that has gone missing or was left half made is decoded again, and th
     assert.equal(decodes().length, 1);
     assert.equal(media.length, 1, 'the silences are not looked for again');
     assert.deepEqual((await pieces()).slice(-2), THREE_PIECES.slice(1));
-    await dirs.remove();
-    dirs = await folder();
-    config = { ...config, drop: dirs.drop, store: dirs.store, model: dirs.model };
+    await fresh();
   }
 });
 
@@ -217,6 +246,14 @@ test('the decoded sound is kept while a recording waits, and let go when it is d
   await script(dirs.model, [{}]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await work(), []);
+});
+
+test('what a cut-off run left in the work folder of a finished recording is cleared at the next start', async () => {
+  await put('memo.wav', 'len=10');
+  await runOnce();
+  await writeFile(path.join(itemDir('len=10'), 'work', 'decoded.wav'), 'left over');
+  await runOnce();
+  assert.deepEqual(await readdir(path.join(itemDir('len=10'), 'work')), []);
 });
 
 test('a recording that could be read only in part is transcribed, and the text says so', async () => {
@@ -317,6 +354,64 @@ test('two failures and then a success leave no note', async () => {
   await script(dirs.model, [{ exit: 1 }, { exit: 1 }, {}]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+});
+
+test('a record held for a moment by another program, at any read of it, changes nothing', async () => {
+  let reads = Infinity;
+  let nth = 0;
+  while (reads > nth) {
+    nth += 1;
+    reads = 0;
+    await put('memo.wav', 'len=10');
+    failing('readFile', (file) => file.endsWith('record.json') && (reads += 1) === nth);
+    assert.equal(await runOnce(), 0, `read ${nth}`);
+    stopFailing();
+    assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+    await fresh();
+  }
+  assert.ok(nth > 5, `only ${nth} reads were tried`);
+});
+
+test('trouble with one recording\'s files never stops the others, whichever step it hits', async () => {
+  const steps: [string, Parameters<typeof failing>][] = [
+    ['reading its record', ['readFile', (file) => file === path.join(itemDir('unreadable'), 'record.json') && existsSync(file), 'EACCES']],
+    ['saving its record after a failure', ['rename', (file) => file === path.join(itemDir('unreadable'), 'record.json') && existsSync(file), 'EACCES']],
+    ['emptying its work folder', ['readdir', (dir) => dir === path.join(itemDir('unreadable'), 'work'), 'EACCES']],
+    ['making its failure note', ['open', (file) => file.endsWith('a.wav.failed.txt'), 'EACCES']],
+  ];
+  for (const [what, args] of steps) {
+    await put('a.wav', 'unreadable');
+    await put('b.wav', 'len=10');
+    const hits = failing(...args);
+    assert.equal(await runOnce(), 1, what);
+    stopFailing();
+    assert.ok(hits.length > 0, `${what} was reached`);
+    assert.ok((await listing()).includes('b.wav.txt'), `the other is done after trouble ${what}`);
+    // once the trouble has passed, the next run takes up where it was
+    assert.equal(await runOnce(), 1, what);
+    assert.ok((await listing()).includes('a.wav.failed.txt'), `the note is there after trouble ${what}`);
+    await fresh();
+  }
+});
+
+test('trouble looking for a failure note neither stops the loop nor starts the recording afresh', async () => {
+  await put('a.wav', 'unreadable');
+  await runOnce();
+  await put('b.wav', 'len=10');
+  media = [];
+  const hits = failing('lstat', (file) => file.endsWith('a.wav.failed.txt'), 'EACCES');
+  assert.equal(await runOnce(), 1);
+  assert.ok(hits.length > 0);
+  assert.ok((await listing()).includes('b.wav.txt'));
+  assert.equal(decodes().length, 1, 'only the new one was worked on');
+});
+
+test('the list of items failing to open is looked at again, not the end of the run', async () => {
+  await put('a.wav', 'len=10');
+  let left = 2;
+  failing('readdir', (dir) => dir === path.join(dirs.store, 'items') && (left -= 1) >= 0, 'EACCES');
+  assert.equal(await runOnce(), 0);
+  assert.ok((await listing()).includes('a.wav.txt'));
 });
 
 test('a program that is not there stops the run and counts against no recording', async () => {

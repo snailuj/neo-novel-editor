@@ -56,7 +56,7 @@ test('the same contents under another name are one item, copied once', async () 
   assert.deepEqual((await record()).names, ['first.wav', 'second.ogg']);
   assert.deepEqual((await readdir(itemDir())).sort(), ['original.wav', 'record.json', 'work']);
   assert.equal((await stat(path.join(itemDir(), 'original.wav'))).ino, copied.ino);
-  assert.equal((await store.list()).length, 1);
+  assert.equal((await store.list()).items.length, 1);
 });
 
 test('a copy that does not match the hash is thrown away and nothing is recorded', async () => {
@@ -72,7 +72,7 @@ test('items are listed oldest first, and what is not an item is left alone', asy
   await keep('a.wav', 'one');
   await mkdir(path.join(dirs.store, 'items', 'not-an-item'));
   await writeFile(path.join(dirs.store, 'items', 'stray'), '');
-  assert.deepEqual((await store.list()).map((item) => item.names[0]), ['a.wav', 'b.wav']);
+  assert.deepEqual((await store.list()).items.map((item) => item.names[0]), ['a.wav', 'b.wav']);
 });
 
 test('a record that cannot be read is set aside, never deleted, and reported without its words', async () => {
