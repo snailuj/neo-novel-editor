@@ -26,7 +26,6 @@ export interface Page {
   wordGoal: number | null;
   /** The page's words in order, its own heading left out. */
   units: Unit[];
-  refIds: Set<string>;
 }
 
 export interface Row {
@@ -122,12 +121,12 @@ function wordGoal(html: string): number | null {
 export function readPage(html: string, fallbackTitle: string): Page {
   if (!isHtmlNote(html)) throw new PageError('not_a_note', 'Only an HTML note can be made into a book');
   const source = readSource(html);
-  const own = ownHeading(source.units);
-  const units = source.units.filter((u) => u !== own);
+  const own = ownHeading(source);
+  const units = source.filter((u) => u !== own);
   const levels = levelsOf(units);
   return {
     html, title: titleOf(html) || fallbackTitle, ownHeading: own && plain(own.runs),
-    levels, guess: guessLevel(units, levels), wordGoal: wordGoal(html), units, refIds: source.refIds,
+    levels, guess: guessLevel(units, levels), wordGoal: wordGoal(html), units,
   };
 }
 

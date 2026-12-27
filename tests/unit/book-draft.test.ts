@@ -98,7 +98,7 @@ test('a picked chapter with a title and no words is one empty paragraph', () => 
 
 const footnoted = read([
   '<h2>One</h2><p>The scale<sup id="fnref1"><a href="#fn1">1</a></sup> lies<sup><a href="#gone">2</a></sup>.</p>',
-  '<h2>Notes</h2><p id="fn1"><sup>1</sup> Clerks said "weight &amp; <em>measure</em>" &lt;so&gt;&nbsp;then. <a href="#fnref1">back</a></p><p>Kept.</p>',
+  '<h2>Notes</h2><p id="fn1"><sup>1</sup> Clerks said "weight &amp; <em>measure</em>" &lt;so&gt;&nbsp;then. <a href="#fnref1">↩</a></p><p>Kept.</p>',
 ].join(''));
 
 test('a footnote takes its words into the marker, and its block leaves the chapter it stood in', () => {
@@ -111,24 +111,50 @@ test('a footnote takes its words into the marker, and its block leaves the chapt
 
 test('a note that no picked chapter refers to stays as words where it is', () => {
   const out = draft(footnoted, 2, [every(footnoted, 2)[1]!]);
-  assert.deepEqual(Object.values(out.chapters), ['<p><sup>1</sup> Clerks said "weight &amp; <i>measure</i>" &lt;so&gt;&nbsp;then. back</p><p>Kept.</p>']);
+  assert.deepEqual(Object.values(out.chapters), ['<p><sup>1</sup> Clerks said "weight &amp; <i>measure</i>" &lt;so&gt;&nbsp;then. ↩</p><p>Kept.</p>']);
 });
 
-test("a note's own number and its back link are not part of it, and nothing else is taken off", () => {
-  const taken = (block: string, number = '1') => whole(`<p>a<sup><a href="#n">${number}</a></sup></p>${block}`);
+test("a note's marked number and its arrow back are not part of it, and no word of it is taken off", () => {
+  const taken = (block: string, number = '1') => whole(`<p>a<sup id="r"><a href="#n">${number}</a></sup></p>${block}`);
   const cases: [string, string, string?][] = [
     ['<p id="n">1. a year passed</p>', 'a year passed'],
+    ['<p id="n">1) a year passed</p>', 'a year passed'],
     ['<ol><li id="n">[1] a year passed <a href="#a">\u21a9\ufe0e</a></li></ol>', 'a year passed'],
     ['<p id="n"><sup>1</sup>a year passed</p>', 'a year passed'],
-    ['<div id="n"><p>first</p><p>[[Ro|second]] <a href="t.html">third</a> <a href="#else">see there</a></p></div>', 'first second third see there'],
-    ['<p id="n">1984. a year passed</p>', '1984. a year passed'],
-    ['<p id="n">1.5 miles</p>', '1.5 miles'],
+    ['<p id="n"><sup>1.</sup> a year passed</p>', 'a year passed'],
+    ['<p id="n"><sup><a href="#r">1</a></sup> a year passed</p>', 'a year passed'],
+    ['<p id="n"><b>1</b>. a year passed</p>', 'a year passed'],
     ['<p id="n">* starred</p>', 'starred', '*'],
+    // the number is one of the note's words
+    ['<p id="n">1 rope a day</p>', '1 rope a day'],
+    ['<p id="n">1984. a year passed</p>', '1984. a year passed'],
+    ['<p id="n"><sup>12</sup> a year passed</p>', '12 a year passed'],
+    ['<p id="n">1.5 miles</p>', '1.5 miles'],
+    // a link that says something is no way back, wherever it leads
+    ['<div id="n"><p>first</p><p>[[Ro|second]] <a href="t.html">third</a> <a href="#r">see there</a></p></div>', 'first second third see there'],
+    ['<p id="n">see<a href="#r"> </a>there</p>', 'see there'],
+    ['<p id="n">see<a href="#r"><b>\u21a9</b>\ufe0e</a>there<a href="#r">^</a></p>', 'see there'],
+    ['<p id="n">see <a href="#r"><b>\u21a9</b> there</a></p>', 'see \u21a9 there'],
+    ['<p id="n">see <a href="t.html">\u2191</a></p>', 'see \u2191'],
     ['<div id="n"><p>before</p><p>#</p><p>after</p></div>', 'before # after'],
   ];
   for (const [block, words, number] of cases) assert.equal(taken(block, number), `<p>a${fn(words)}</p>`, block);
-  // a back link in words, known by where it leads
-  assert.equal(whole('<p>a<sup id="r"><a href="#n">1</a></sup></p><p id="n">a year passed <a href="#r">back</a></p>'), `<p>a${fn('a year passed')}</p>`);
+});
+
+test("a footnote's number is found whatever its tags' attributes hold", () => {
+  for (const ref of ['<sup title="x>y"><a title="a>b" href="#n">1</a></sup>', "<sup><a href='#n' title='>'>1</a ></sup >"]) {
+    assert.equal(whole(`<p>a${ref}</p><p id="n">1. noted</p>`), `<p>a${fn('noted')}</p>`, ref);
+  }
+});
+
+test('a no-break space is no white space to fold or trim, and a paragraph of nothing else is empty', () => {
+  assert.equal(whole('<p>a</p><p>\u00a0</p><p> &nbsp; </p><p>\u00a0<em>x</em>&nbsp;</p>'), '<p>a</p><p>&nbsp;<i>x</i>&nbsp;</p>');
+  assert.deepEqual(bodies('<h2>One</h2><p>a</p><h2>\u00a0</h2><blockquote data-callout="n"><p>&nbsp;</p></blockquote><p>b</p>'), ['<p>a</p><p>b</p>']);
+});
+
+test('a br in a heading parts its words', () => {
+  const out = draft(read('<h2>Low<br>water</h2><h3>the<br>loft</h3>'), 2);
+  assert.deepEqual([out.meta.chapterTitles['ch-1'], out.stickies[0]!.text], ['Low water', 'the loft']);
 });
 
 test('a number that leads to a heading, to nothing with words, or round to itself stays a number', () => {

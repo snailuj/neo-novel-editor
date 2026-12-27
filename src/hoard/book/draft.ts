@@ -4,7 +4,7 @@
 import { escapeAttr, escapeHtml } from '../../librarian/html-note.ts';
 import type { BookDraft, Sticky } from '../../store/types.ts';
 import { countWords, inNote, noteIds, PageError, referring, rowsAt, runsOf, sectionsAt, type Page, type Section } from './page.ts';
-import { plain, type Run, type Unit } from './source.ts';
+import { fold, plain, without, type Run, type Unit } from './source.ts';
 
 export interface DraftOptions {
   /** The page's id, as pages.* names it. */
@@ -15,8 +15,8 @@ export interface DraftOptions {
 }
 
 const BREAK = '<p class="scene-break">***</p>';
-// an arrow back to the number, with or without the selector that keeps it from being an emoji
-const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)+$/;
+// arrows and carets, with or without the selector that keeps one from being an emoji; at least one of them
+const ARROWS = /^[ \u00a0]*(?:[\^\u2038\u23ce\u2190-\u21ff\u2900-\u297f\u2b00-\u2b11\u2b60-\u2bb8](?:\ufe0e|\ufe0f)?[ \u00a0]*)+$/;
 
 // the shape app/find.js gives a chapter; the time alone repeats within one draft
 function defaultIds(): (prefix: string) => string {
@@ -54,27 +54,36 @@ function inline(runs: readonly Run[], notes: ReadonlyMap<string, string> = new M
 
 // ---- footnotes ----------------------------------------------------------------------------
 
-/** The note's first line without the number that marked it: <sup>1</sup>, 1. or [1]. */
+/** The note's first line without its number, where a sign says it is one: <sup>1</sup>, 1. 1) or [1]. A bare number is a word. */
 function unnumbered(line: Run[], numbers: ReadonlySet<string>): Run[] {
-  const [first, ...rest] = line;
-  if (!first) return line;
-  if (first.tags.includes('sup') && numbers.has(first.text.trim().replace(/^\[|\]$/g, ''))) return rest;
+  const text = plain(line);
+  const after = line.findIndex((r) => !r.tags.includes('sup'));
+  const raised = plain(after === -1 ? line : line.slice(0, after));
   for (const n of numbers) {
-    const literal = n.replace(/[*]/g, '\\$&');
-    const found = new RegExp(`^(?:\\[${literal}\\]|${literal}${/^\d+$/.test(n) ? '\\.' : ''})(?= |$)`).exec(first.text);
-    if (found) return [{ ...first, text: first.text.slice(found[0].length) }, ...rest];
+    if ([n, `${n}.`, `${n})`, `[${n}]`].includes(raised.trim())) return without(line, new Set(raised.split('').keys()));
+    // a star or a dagger is no word, so it needs no sign
+    const signs = [`[${n}]`, `${n}.`, `${n})`, ...(/^\d/.test(n) ? [] : [n])];
+    const found = signs.find((sign) => `${text} `.startsWith(`${sign} `));
+    if (found) return without(line, new Set(found.split('').keys()));
   }
   return line;
 }
 
-/** A note's words for data-note: its block's, without its number and any link back. */
+/** The line without its ways back: links within the page that show an arrow and no word. The words round one stay parted. */
+function withoutArrows(line: readonly Run[]): Run[] {
+  const shown = new Map<number, string>();
+  for (const r of line) if (r.back !== undefined) shown.set(r.link!, (shown.get(r.link!) ?? '') + r.text);
+  return fold(line.map((r) => (r.back !== undefined && ARROWS.test(shown.get(r.link!)!) ? { tags: [], text: ' ' } : r)));
+}
+
+/** A note's words for data-note: its block's, without its number and any arrow back. */
 function noteValue(page: Page, id: string): string {
   // every number that leads here, wherever it stands
   const numbers = new Set(page.units.flatMap(runsOf)
     .flatMap((r) => (r.ref === id ? [r.text.replace(/^\[|\]$/g, '')] : [])));
   const lines = page.units.filter((u) => u.ids.includes(id))
     .flatMap((u) => (u.t === 'line' || (u.t === 'break' && u.runs.length) ? [u.runs] : u.t === 'callout' ? u.lines : []))
-    .map((runs) => runs.filter((r) => r.back === undefined || !(page.refIds.has(r.back) || ARROWS.test(r.text))));
+    .map(withoutArrows);
   if (lines[0]) lines[0] = unnumbered(lines[0], numbers);
   return lines.map((runs) => runs.map((r) => (r.raw ? r.text : escapeAttr(r.text))).join('')).join(' ')
     .replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $/g, '');

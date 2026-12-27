@@ -145,6 +145,10 @@ test('a chapter holding a table, a picture, a typed mark or an unknown element i
     ['<p>a <kbd>key</kbd></p>', 'unknown', 'kbd'],
     ['<figure><figcaption>c</figcaption></figure>', 'unknown', 'figure'],
     ['<script>alert(1)</script>', 'unknown', 'script'],
+    ['<title>drawing</title>', 'unknown', 'title'],
+    ['<style>p {}</style>', 'unknown', 'style'],
+    ['<template><p>x</p></template>', 'unknown', 'template'],
+    ['<noscript>x</noscript>', 'unknown', 'noscript'],
     ['<p><input type="text"></p>', 'unknown', 'input'],
     ['<h3>a <img src="x"> scene</h3>', 'picture', 'img'],
   ];

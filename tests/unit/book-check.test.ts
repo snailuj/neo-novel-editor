@@ -49,6 +49,26 @@ test('a faithful book passes, at every level and with any rows left out', () => 
   assert.equal(missingWords(accented, 3, rowsAt(accented, 3).map((r) => r.id), make(accented, 3)), null);
 });
 
+test('the check and the book read a note, its number and its way back alike', () => {
+  const notes = ['1 rope a day', '1. rope', '1) rope', '[1] rope', '<sup>1</sup>rope', '<sup>1.</sup> rope', '<sup>1 rope</sup>', '<sup>12</sup> rope', '<sup><a href="#r">1</a></sup>rope', '<a href="#r">1</a>. rope',
+    'rope<a href="#r">\u21a9</a>tar', 'rope <a href="#r">back</a>', 'rope<a href="#r"> </a>tar', 'rope <a href="#r"><b>\u21a9</b>\ufe0e</a>', '<a href="#r">\u21a9</a> 1. rope', '\u00a0', '\u00a0<b>rope</b>', '<a href="#r">***</a>', '<a href="#r"></a>'];
+  for (const inner of notes) {
+    for (const ref of ['<sup id="r"><a href="#n">1</a></sup>', '<sup id="r"><a title="a>b" href="#n">1</a></sup>']) {
+      const page = readPage(note(`<p>a${ref} b</p><p>\u00a0</p><p id="n">${inner}</p><p>c</p>`), 'x');
+      assert.equal(missingWords(page, null, ['lead-0'], make(page, null)), null, inner);
+    }
+  }
+});
+
+test('an element no book can hold leaves the chapters round it comparable', () => {
+  for (const tag of ['header', 'main', 'details', 'dl', 'figure', 'form']) {
+    const page = readPage(note(`<h2>One</h2><p>a</p><h2>Two</h2><${tag}><h2>within</h2></${tag}><h2>Three</h2><p>b</p>`), 'x');
+    const ids = rowsAt(page, 2).filter((r) => !r.refused).map((r) => r.id);
+    assert.equal(ids.length, 2, tag);
+    assert.equal(missingWords(page, 2, ids, make(page, 2, ids)), null, tag);
+  }
+});
+
 const picked = rowsAt(rich, 3).map((r) => r.id);
 const faithful = make(rich, 3);
 /** The chapter whose body holds these words. */
@@ -146,7 +166,7 @@ function random(seed: number) {
 
 function page(seed: number): string {
   const r = random(seed);
-  const WORDS = ['tide', 'rope', 'Vane', 'salt', '1.', 'a', '&amp;', '&lt;b&gt;', '&nbsp;', '&eacute;', '🌊', '"so"', '***', '#', '•', '…', '&#233;'];
+  const WORDS = ['\u00a0', '&nbsp;<i>x</i>', 'tide', 'rope', 'Vane', 'salt', '1.', 'a', '&amp;', '&lt;b&gt;', '&nbsp;', '&eacute;', '🌊', '"so"', '***', '#', '•', '…', '&#233;'];
   let notes = 0;
   const word = () => r.one(WORDS);
   const piece = (depth: number): string => {
@@ -197,7 +217,7 @@ function page(seed: number): string {
   // the notes the numbers lead to, some missing, set anywhere in the page
   for (let n = 1; n <= notes; n++) {
     if (r.next() < 0.2) continue;
-    const text = r.one([`<p id="n${n}"><sup>${n}</sup> ${words(1)} <a href="#r${n}">back</a></p>`, `<ol><li id="n${n}">${words(1)} <a href="#z">↩</a></li></ol>`, `<div id="n${n}"><p>[${n}] ${words(1)}</p><p>${words(1)}</p></div>`]);
+    const text = r.one([`<p id="n${n}"><sup>${n}</sup> ${words(1)} <a href="#r${n}">back</a></p>`, `<ol><li id="n${n}">${words(1)}<a href="#z">${r.one(['↩', ' ^ ', '', ' '])}</a>${words(1)}</li></ol>`, `<p id="n${n}">${n}${r.one(['', '.', ')', ' '])} ${words(1)}</p>`, `<div id="n${n}"><p>[${n}] ${words(1)}</p><p>${words(1)}</p></div>`]);
     body.splice(r.below(body.length + 1), 0, text);
   }
   return note(own + body.join('\n'));

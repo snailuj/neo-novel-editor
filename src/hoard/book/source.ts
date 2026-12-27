@@ -39,12 +39,6 @@ export type Unit = Heading | Line | Callout
   | (Placed & { t: 'list' })
   | (Placed & { t: 'bad'; bad: Refusal });
 
-export interface Source {
-  units: Unit[];
-  /** The ids on footnote numbers, which a note's back link leads to. */
-  refIds: Set<string>;
-}
-
 interface Open { tag: string; id: string; callout: boolean; /** an item's place in its list */ number: number; items: number; marked: boolean; box: string }
 
 interface Walk {
@@ -64,7 +58,6 @@ interface Walk {
   body: boolean;
   /** Everything before this offset has been read. */
   from: number;
-  refIds: Set<string>;
 }
 
 const FORMATS: Readonly<Record<string, string>> = { em: 'i', i: 'i', strong: 'b', b: 'b', u: 'u', s: 's', strike: 's', del: 's', sub: 'sub', sup: 'sup' };
@@ -76,15 +69,18 @@ const KNOWN = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li'
 const PICTURES = new Set(['img', 'picture', 'svg', 'video', 'audio', 'iframe', 'object', 'canvas']);
 const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'hr', 'pre', 'div', 'section', 'article',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'dl', 'dt', 'dd', 'header', 'footer', 'nav', 'main', 'aside', 'figure',
-  'figcaption', 'details', 'summary', 'address']);
+  'figcaption', 'details', 'summary', 'address', 'form', 'fieldset', 'legend', 'hgroup', 'center', 'menu', 'dialog', 'search']);
 /** A heading inside one of these still starts a section; inside anything else it is words of that block. */
 const WRAPPERS = new Set(['div', 'section', 'article']);
 /** A paragraph that says only one of these is a scene break, as <hr> is. */
 const BREAKS = new Set(['***', '* * *', '---', '#']);
 const HEADING = /^h[1-6]$/;
-const REF = /<sup\b[^>]*>\s*<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>\s*([^<]*?)\s*<\/a\s*>\s*<\/sup\s*>/iy;
+const REF = /<sup\b(?:[^>"']|"[^"]*"|'[^']*')*>\s*<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>\s*([^<]*?)\s*<\/a\s*>\s*<\/sup\s*>/iy;
 const NUMBER = /^\[?(?:\d+|\*+|[†‡§¶])\]?$/;
 const ENTITY = /(&[a-z][a-z0-9]*;)/i;
+
+/** Only what a browser folds: a no-break space is a character. */
+const blank = (text: string) => !/[^ \t\n\r\f]/.test(text);
 
 export const plain = (runs: readonly Run[]): string => runs.map((r) => r.text).join('');
 
@@ -104,7 +100,7 @@ function put(w: Walk, run: Omit<Run, 'tags'> & { tags?: string[] }, at: number):
 function putWords(w: Walk, words: string, at: number): void {
   for (const piece of words.split(ENTITY)) {
     if (!piece) continue;
-    const unknown = ENTITY.test(piece) && !(piece.slice(1, -1).toLowerCase() in ENTITIES);
+    const unknown = ENTITY.test(piece) && !Object.hasOwn(ENTITIES, piece.slice(1, -1).toLowerCase());
     put(w, unknown ? { text: piece, raw: true } : { text: decode(piece) }, at);
   }
 }
@@ -113,7 +109,7 @@ function putWords(w: Walk, words: string, at: number): void {
 function readText(w: Walk, to: number): void {
   if (to <= w.from) return;
   const words = w.html.slice(w.from, to);
-  if (words.trim()) w.body = true;
+  if (!blank(words)) w.body = true;
   else if (!w.runs.length && !inPre(w)) return;
   if (!inPre(w)) return putWords(w, words, w.from);
   words.split('\n').forEach((line, i) => {
@@ -123,7 +119,7 @@ function readText(w: Walk, to: number): void {
 }
 
 /** White space as a browser shows it: one space for any run, none at either end. A no-break space is a character. */
-function fold(runs: readonly Run[]): Run[] {
+export function fold(runs: readonly Run[]): Run[] {
   const out: Run[] = [];
   let spaced = true;
   for (const run of runs) {
@@ -140,7 +136,7 @@ function fold(runs: readonly Run[]): Run[] {
 }
 
 /** The runs without the characters in `cut`, offsets being into the runs' words. */
-function without(runs: readonly Run[], cut: ReadonlySet<number>): Run[] {
+export function without(runs: readonly Run[], cut: ReadonlySet<number>): Run[] {
   let at = 0;
   return runs.map((run) => {
     const from = at;
@@ -167,10 +163,11 @@ function unlink(runs: Run[]): { runs: Run[]; links: number } {
   return links ? { runs: fold(without(runs, cut)), links } : { runs, links };
 }
 
-/** The line gathered so far, as it goes in a book, and how many links it held. */
+/** The line gathered so far, as it goes in a book, and how many links it held. One of no-break spaces alone is empty. */
 function take(w: Walk): { runs: Run[]; links: number } {
   const { runs, links } = unlink(fold(w.runs));
   w.runs = [];
+  if (!/[^ \u00a0]/.test(plain(runs))) return { runs: [], links };
   return { runs, links: links + new Set(runs.flatMap((r) => r.link ?? [])).size };
 }
 
@@ -282,7 +279,7 @@ function checkbox(w: Walk, m: Markup): void {
   if (attr(m.attrs, 'type')?.toLowerCase() !== 'checkbox') return refuse(w, m.at, { why: 'unknown', what: m.tag });
   const box = /(?:^|\s)checked(?=[\s=/]|$)/i.test(m.attrs.replace(/"[^"]*"|'[^']*'/g, '""')) ? '\u2611' : '\u2610';
   const item = w.stack.findLast((o) => o.tag === 'li');
-  if (item && !item.marked && !w.callout && !w.heading && !plain(w.runs).trim()) item.box = box;
+  if (item && !item.marked && !w.callout && !w.heading && blank(plain(w.runs))) item.box = box;
   else put(w, { text: box }, m.at);
 }
 
@@ -293,7 +290,6 @@ function footnoteNumber(w: Walk, m: Markup): boolean {
   const href = found && attr(found[1]!, 'href');
   const number = found ? decode(found[2]!) : '';
   if (!href?.startsWith('#') || !NUMBER.test(number)) return false;
-  for (const id of [attr(m.attrs, 'id'), attr(found![1]!, 'id')]) if (id) w.refIds.add(id);
   const tags = [...new Set([...w.formats.map((name) => FORMATS[name]!), 'sup'])];
   put(w, { text: number, tags, ref: href.slice(1) }, m.at);
   w.from = m.at + found![0].length;
@@ -324,7 +320,7 @@ function element(w: Walk, m: Markup): void {
   if (!m.tag) return;
   if (m.silent) {
     // in the body it is something a book cannot hold; the head's are the page's own
-    if (w.body && m.tag !== 'title') refuse(w, m.at, { why: 'unknown', what: m.tag });
+    if (w.body) refuse(w, m.at, { why: 'unknown', what: m.tag });
   } else if (HEAD.has(m.tag)) w.body ||= m.tag === 'body';
   else if (m.closes) close(w, m);
   else open(w, m);
@@ -343,10 +339,10 @@ function addMarks(w: Walk): void {
   }
 }
 
-export function readSource(html: string): Source {
+export function readSource(html: string): Unit[] {
   const w: Walk = {
     html, units: [], stack: [], formats: [], runs: [], lineAt: 0, heading: null, callout: null,
-    link: null, links: 0, code: 0, body: false, from: 0, refIds: new Set(),
+    link: null, links: 0, code: 0, body: false, from: 0,
   };
   for (const m of markup(html)) {
     // inside a footnote's number, already read
@@ -360,7 +356,7 @@ export function readSource(html: string): Source {
   if (w.callout?.lines.length) w.units.push(w.callout);
   addMarks(w);
   // stable: things pushed late, a callout when it closes, go back to where they start
-  return { units: w.units.sort((a, b) => a.at - b.at), refIds: w.refIds };
+  return w.units.sort((a, b) => a.at - b.at);
 }
 
 /** The words of the page's <title>, or '' for none. */

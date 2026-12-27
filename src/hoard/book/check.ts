@@ -25,6 +25,8 @@ interface Item {
   /** A smaller heading or a callout: a flag's words, with no marker and no footnote. */
   flag: boolean;
   marker: string;
+  /** How the line opens when it opens in a <sup>, or ''. */
+  raised: string;
 }
 
 interface Open { tag: string; id: string; callout: boolean; number: number; items: number; marked: boolean; box: string }
@@ -37,17 +39,21 @@ interface Reading {
   heading: number;
   code: number;
   back: string | null;
-  refIds: Set<string>;
+  /** Where the <sup> that opens the line ends in it; null for none, Infinity while it is open. */
+  raised: number | null;
 }
 
-const BLOCK_TAGS = /^(?:p|h[1-6]|ul|ol|li|blockquote|pre|div|section|article|table|tr|td|th|figure|hr)$/;
+const BLOCK_TAGS = /^(?:p|h[1-6]|ul|ol|li|blockquote|pre|div|section|article|table|thead|tbody|tfoot|caption|tr|td|th|dl|dt|dd|header|footer|nav|main|aside|figure|figcaption|details|summary|address|form|fieldset|legend|hgroup|center|menu|dialog|search|hr)$/;
 const BREAK_WORDS = new Set(['***', '* * *', '---', '#']);
 // a footnote's number, held in the words as \uE001 number \uE002 id \uE003
-const REF = /<sup\b[^>]*>\s*<a\b[^>]*?\shref\s*=\s*["']?#([^"'\s>]*)[^>]*>\s*(\[?(?:\d+|\*+|[†‡§¶])\]?)\s*<\/a\s*>\s*<\/sup\s*>/gi;
+const ATTRS = `(?:[^>"']|"[^"]*"|'[^']*')*`;
+const REF = new RegExp(`<sup\\b${ATTRS}>\\s*<a\\b(${ATTRS})>\\s*([^<]*?)\\s*</a\\s*>\\s*</sup\\s*>`, 'gi');
+const NUMBER = /^\[?(?:\d+|\*+|[†‡§¶])\]?$/;
 const HELD_REF = /\uE001([^\uE002]*)\uE002([^\uE003]*)\uE003/g;
-// words of a link within the page, held as \uE006 id \uE002 words \uE007
-const HELD_BACK = /\uE006([^\uE002]*)\uE002([^\uE007]*)\uE007/g;
-const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)*$/;
+// a link within the page, its words held between \uE006 and \uE007
+const HELD_BACK = /\uE006([^\uE006\uE007]*)\uE007/g;
+const ARROW = '[\\^\\u2038\\u23ce\\u2190-\\u21ff\\u2900-\\u297f\\u2b00-\\u2b11\\u2b60-\\u2bb8]';
+const ARROWS = new RegExp(`^(?:[ \\u00a0]|\\ufe0e|\\ufe0f)*${ARROW}(?:[ \\u00a0]|\\ufe0e|\\ufe0f|${ARROW})*$`);
 
 const strip = (text: string) => text.replace(/[ \t\n\r\f]+/g, '');
 /** The words, one space between any two. */
@@ -61,10 +67,11 @@ const unmarked = (text: string) => text.replaceAll('\uE009', '&');
 
 function unlinked(text: string): string {
   return text.replace(/[ \t\n\r\f]+/g, ' ').replace(WIKILINK, (...found) => {
-    const { embed, target, anchor, display } = found.at(-1) as Record<string, string | undefined>;
-    if (embed) return found[0] as string;
-    const shown = display?.replace(/^\\?\|/, '') ?? '';
-    return shown.trim() ? shown : target! + (anchor ?? '');
+    const { embed, display = '' } = found.at(-1) as Record<string, string | undefined>;
+    const whole = found[0] as string;
+    if (embed) return whole;
+    const shown = display.replace(/^\\?\|/, '');
+    return shown.trim() ? shown : whole.slice(2, whole.length - 2 - display.length);
   }).replace(/^ +| +$/g, '');
 }
 
@@ -80,16 +87,19 @@ function takeMarker(reading: Reading): string {
 
 function endLine(reading: Reading): void {
   const text = unlinked(reading.line);
-  reading.line = '';
+  const raised = reading.raised === null ? '' : fold(reading.line.slice(0, reading.raised));
+  reading.raised = null;
+  // a link goes on into the next line
+  reading.line = reading.back === null ? '' : '\uE006';
   const level = reading.heading;
   reading.heading = 0;
-  if (!text) return;
+  if (/^[ \u00a0]*$/.test(words(text))) return;
   const ids = reading.stack.map((o) => o.id).filter(Boolean);
   const flag = reading.stack.some((o) => o.callout);
-  const item: Item = { kind: level ? 'head' : 'line', level, text, ids, flag, marker: '' };
+  const item: Item = { kind: level ? 'head' : 'line', level, text, ids, flag, marker: '', raised };
   if (!level && !flag) {
     item.marker = takeMarker(reading);
-    if (!item.marker && BREAK_WORDS.has(text)) item.kind = 'break';
+    if (!item.marker && BREAK_WORDS.has(fold(words(text)))) item.kind = 'break';
   }
   reading.items.push(item);
 }
@@ -100,18 +110,20 @@ function addText(reading: Reading, raw: string): void {
   const lines = pre ? raw.split('\n') : [raw];
   lines.forEach((line, i) => {
     if (i) endLine(reading);
-    let words = read(line);
+    const text = read(line);
     // brackets in code are not a link
-    if (pre || reading.code) words = words.replaceAll('[', '\uE004').replaceAll(']', '\uE005');
-    reading.line += reading.back !== null && words ? `\uE006${reading.back}\uE002${words}\uE007` : words;
+    reading.line += pre || reading.code ? text.replaceAll('[', '\uE004').replaceAll(']', '\uE005') : text;
   });
 }
+
+/** The line without what is held in it and no-one sees. */
+const bare = (line: string) => strip(line.replace(/[\uE006\uE007]/g, ''));
 
 function checkboxIn(reading: Reading, m: Markup): void {
   if (attr(m.attrs, 'type')?.toLowerCase() !== 'checkbox') return;
   const box = /(?:^|\s)checked(?=[\s=/]|$)/i.test(m.attrs.replace(/"[^"]*"|'[^']*'/g, '""')) ? '\u2611' : '\u2610';
   const item = reading.stack.findLast((o) => o.tag === 'li');
-  if (item && !item.marked && !reading.heading && !reading.line.trim() && !reading.stack.some((o) => o.callout)) item.box = box;
+  if (item && !item.marked && !reading.heading && !bare(reading.line) && !reading.stack.some((o) => o.callout)) item.box = box;
   else reading.line += box;
 }
 
@@ -127,7 +139,7 @@ function openTag(reading: Reading, m: Markup): void {
     if (stack[at]?.tag === 'li') popTo(reading, at);
   }
   if (m.tag === 'hr') {
-    if (!stack.some((o) => o.callout)) reading.items.push({ kind: 'break', level: 0, text: '', ids: stack.map((o) => o.id).filter(Boolean), flag: false, marker: '' });
+    if (!stack.some((o) => o.callout)) reading.items.push({ kind: 'break', level: 0, text: '', ids: stack.map((o) => o.id).filter(Boolean), flag: false, marker: '', raised: '' });
     return;
   }
   const list = stack.findLast((o) => o.tag === 'ul' || o.tag === 'ol');
@@ -139,13 +151,24 @@ function openTag(reading: Reading, m: Markup): void {
   });
 }
 
+function superscript(reading: Reading, m: Markup): void {
+  if (!m.closes && !fold(words(arrowless(reading.line)))) reading.raised = Infinity;
+  else if (m.closes && reading.raised === Infinity) reading.raised = reading.line.length;
+}
+
+function linkTag(reading: Reading, m: Markup): void {
+  if (reading.back !== null) reading.line += '\uE007';
+  const href = m.closes ? null : attr(m.attrs, 'href');
+  reading.back = href?.startsWith('#') ? href : null;
+  if (reading.back !== null) reading.line += '\uE006';
+}
+
 function inlineTag(reading: Reading, m: Markup): void {
   if (m.tag === 'code') reading.code = Math.max(0, reading.code + (m.closes ? -1 : 1));
   else if (m.tag === 'input' && !m.closes) checkboxIn(reading, m);
-  else if (m.tag === 'a') {
-    const href = m.closes ? null : attr(m.attrs, 'href');
-    reading.back = href?.startsWith('#') ? href.slice(1) : null;
-  } else if (m.tag === 'br') {
+  else if (m.tag === 'sup') superscript(reading, m);
+  else if (m.tag === 'a') linkTag(reading, m);
+  else if (m.tag === 'br') {
     if (reading.heading) reading.line += ' ';
     else endLine(reading);
   }
@@ -162,11 +185,12 @@ function readTag(reading: Reading, m: Markup): void {
 }
 
 /** The page's words in order, its footnote numbers held where they stand. */
-function readItems(html: string): Reading {
-  const reading: Reading = { items: [], stack: [], line: '', heading: 0, code: 0, back: null, refIds: new Set() };
-  const held = html.replace(REF, (whole, id: string, number: string) => {
-    for (const [, own] of whole.matchAll(/\sid\s*=\s*["']?([^"'\s>]+)/gi)) reading.refIds.add(own!);
-    return `\uE001${number}\uE002${id}\uE003`;
+function readItems(html: string): Item[] {
+  const reading: Reading = { items: [], stack: [], line: '', heading: 0, code: 0, back: null, raised: null };
+  const held = html.replace(REF, (whole, attrs: string, shown: string) => {
+    const href = attr(attrs, 'href');
+    const number = decode(shown);
+    return href?.startsWith('#') && NUMBER.test(number) ? `\uE001${number}\uE002${href.slice(1)}\uE003` : whole;
   });
   let from = 0;
   for (const m of markup(held)) {
@@ -176,7 +200,7 @@ function readItems(html: string): Reading {
   }
   addText(reading, held.slice(from));
   endLine(reading);
-  return reading;
+  return reading.items;
 }
 
 // ---- what the book should hold ------------------------------------------------------------
@@ -225,21 +249,26 @@ function noteBlocksOf(items: readonly Item[]): Set<string> {
 }
 
 const plainRefs = (text: string) => text.replace(HELD_REF, '$1').replaceAll('\uE004', '[').replaceAll('\uE005', ']');
-const words = (text: string) => plainRefs(text).replace(HELD_BACK, '$2');
+const words = (text: string) => plainRefs(text).replace(/[\uE006\uE007]/g, '');
+/** The text with no arrow back in it. */
+const arrowless = (text: string) => `${text}\uE007`.replace(HELD_BACK, (link, shown: string) => (ARROWS.test(shown) ? ' ' : link));
 
-/** A note's characters: its block's, less its number and the way back. */
-function noteChars(items: readonly Item[], id: string, refIds: ReadonlySet<string>): string {
+/** A note's words: its block's, less its number where a sign says it is one, and the arrow back. */
+function noteWords(items: readonly Item[], id: string): string {
   const numbers = items.flatMap((i) => [...i.text.matchAll(HELD_REF)]).filter((m) => m[2] === id).map((m) => m[1]!.replace(/^\[|\]$/g, ''));
-  const lines = items.filter((i) => i.ids.includes(id))
-    .map((i) => plainRefs(i.text).replace(HELD_BACK, (_, to: string, shown: string) => (refIds.has(to) || ARROWS.test(shown) ? '' : shown)).replace(/^ +/, ''));
+  const own = items.filter((i) => i.ids.includes(id));
+  const lines = own.map((i) => fold(words(arrowless(i.text))));
+  const first = lines[0] ?? '';
+  // the number stands in a <sup>, or as one itself
+  const number = /^[ \uE006\uE007]*\uE001[^\uE003]*\uE003/.exec(arrowless(own[0]?.text ?? ''))?.[0];
+  const raised = fold(words(arrowless(own[0]?.raised || (number ?? ''))));
   for (const n of numbers) {
-    const forms = /^\d+$/.test(n) ? [`[${n}]`, `${n}.`, n] : [`[${n}]`, n];
-    const first = lines[0] ?? '';
-    const found = forms.find((form) => first === form || first.startsWith(`${form} `));
-    if (found) {
-      lines[0] = first.slice(found.length);
-      break;
-    }
+    const signed = [`[${n}]`, `${n}.`, `${n})`];
+    const found = raised && [...signed, n].includes(raised) ? raised
+      : [...signed, ...(/^\d+$/.test(n) ? [] : [n])].find((form) => first === form || first.startsWith(`${form} `));
+    if (!found) continue;
+    lines[0] = first.slice(found.length);
+    break;
   }
   return fold(lines.join(' '));
 }
@@ -255,14 +284,14 @@ interface Expected {
   notes: string[];
 }
 
-interface Notes { blocks: ReadonlySet<string>; taken: ReadonlySet<string>; refIds: ReadonlySet<string>; items: readonly Item[] }
+interface Notes { blocks: ReadonlySet<string>; taken: ReadonlySet<string>; items: readonly Item[] }
 
 function addLine(out: Expected, item: Item, notes: Notes, plain: number): number {
   // a number in a flag's words or in a note stays a number
   const flag = item.flag || item.kind === 'head';
   const text = flag || item.ids.some((id) => notes.blocks.has(id)) ? item.text : item.text.replace(HELD_REF, (whole, _, id: string) => {
     if (!notes.taken.has(id)) return whole;
-    out.notes.push(noteChars(notes.items, id, notes.refIds));
+    out.notes.push(noteWords(notes.items, id));
     return '\uE000';
   });
   const line = item.marker + words(text);
@@ -287,13 +316,12 @@ function expectedOf(row: Row, notes: Notes): Expected {
 }
 
 function expected(page: Page, level: number | null, picked: ReadonlySet<string>): Expected[] {
-  const reading = readItems(page.html);
-  const items = withoutOwn(reading.items);
+  const items = withoutOwn(readItems(page.html));
   const rows = rowsOf(items, level ?? 0).filter((row) => picked.has(row.id));
   const blocks = noteBlocksOf(items);
   const referred = rows.filter((row) => !row.part).flatMap((row) => row.items)
     .filter((item) => !item.flag && item.kind === 'line' && !item.ids.some((id) => blocks.has(id))).flatMap(refsIn);
-  const notes: Notes = { blocks, taken: new Set(referred.filter((id) => blocks.has(id))), refIds: reading.refIds, items };
+  const notes: Notes = { blocks, taken: new Set(referred.filter((id) => blocks.has(id))), items };
   return rows.map((row) => expectedOf(row, notes));
 }
 
