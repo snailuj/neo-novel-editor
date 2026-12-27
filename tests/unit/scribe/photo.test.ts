@@ -85,14 +85,20 @@ async function calls(): Promise<string[]> {
   });
 }
 
-const READING = `Copy out the handwriting in the photo, exactly as written.
+const READING = `Copy out the handwriting in the photo, exactly as written. Put the copy between a line <page> and a line </page>, like this:
+<page>
+the writing
+</page>
 - Every word, in reading order.
 - Keep the writer's spelling, abbreviations, crossings-out you can still read, and mistakes. Do not correct or complete anything.
 - A word you are not sure of: write your best guess followed by [?]. A word you cannot read: [illegible]. Mark every doubt; an unmarked wrong word is the worst mistake you can make.
 - Words in a sketch or diagram: copy them, one label to a line, after the line "[diagram]".
 - Words cut off at the edge belong to the neighbouring page: leave them out.
 - Keep the writer's line breaks. Add nothing of your own: no title, summary or comment.
-- If there is no writing at all, answer exactly: [no writing]`;
+- If there is no writing at all, put exactly [no writing] between those two lines.
+- If you cannot copy the page out, answer exactly [cannot read] and nothing else.`;
+/** A page as claude is asked to give it. */
+const written = (text: string) => ({ answer: `<page>\n${text}\n</page>` });
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
 const layout = (turn: number, ...pages: object[]) => ({ answer: JSON.stringify({ turn, pages }) });
@@ -103,7 +109,7 @@ const SECOND_CUT = 'crop=w=iw*0.5200:h=ih*0.6400:x=iw*0.4800:y=ih*0.1800';
 test('a photo is laid out on a small copy, read page by page, and its text put beside it', async () => {
   await put('page.jpg', 'a spread');
   await utimes(path.join(dirs.drop, 'page.jpg'), 1_600_000_000, 1_600_000_000);
-  await script(steps, [SPREAD, { answer: 'Tueday, rain[?] agian\nsecond line [illegible]\n' }, { answer: 'the next page [?] [ILLEGIBLE] [?]' }]);
+  await script(steps, [SPREAD, written('Tueday, rain[?] agian\nsecond line [illegible]\n'), written('the next page [?] [ILLEGIBLE] [?]')]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await calls(), ['lay out a spread > upright > small', `read a spread > upright > ${FIRST_CUT}`, `read a spread > upright > ${SECOND_CUT}`]);
   assert.match((await askedOf(steps))[1].args.join(' '), /--model sonnet /);
@@ -121,7 +127,7 @@ test('a photo is laid out on a small copy, read page by page, and its text put b
 test('the model is the one set', async () => {
   config = { ...config, claudeModel: 'opus' };
   await put('page.png', 'a note');
-  await script(steps, [layout(0, box(0, 0, 1, 1)), { answer: 'words' }]);
+  await script(steps, [layout(0, box(0, 0, 1, 1)), written('words')]);
   await runOnce();
   assert.deepEqual((await askedOf(steps)).map(({ args }) => args[args.indexOf('--model') + 1]), ['opus', 'opus']);
 });
@@ -151,7 +157,7 @@ test('a layout that is no good means the whole picture unturned, as one page, an
     log = logged();
     await put(`${i}.jpg`, what);
     await rm(`${steps}.calls`, { force: true });
-    await script(steps, [{ answer }, { answer: 'words' }]);
+    await script(steps, [{ answer }, written('words')]);
     assert.equal(await runOnce(), 0, what);
     assert.deepEqual(await calls(), [`lay out ${what} > upright > small`, `read ${what} > upright > ${WHOLE}`], what);
     assert.equal(log.events().filter((e) => e === 'photo.layout-unusable').length, 1, what);
@@ -162,62 +168,101 @@ test('a layout that is no good means the whole picture unturned, as one page, an
 test('a good layout is taken as it is, fenced or not, up to six pages', async () => {
   const six = Array(6).fill(box(0.1, 0.1, 0.36, 0.3));
   await put('a.jpg', 'six pages');
-  await script(steps, [{ answer: `\`\`\`json\n${JSON.stringify({ turn: 270, pages: six })}\n\`\`\`` }, { answer: 'words' }]);
+  await script(steps, [{ answer: `\`\`\`json\n${JSON.stringify({ turn: 270, pages: six })}\n\`\`\`` }, written('words')]);
   assert.equal(await runOnce(), 0);
   assert.equal((await calls()).length, 7);
   assert.deepEqual([(await record('six pages')).photo.turn, (await record('six pages')).photo.pages.length], [270, 6]);
   assert.ok(!log.events().includes('photo.layout-unusable'));
 });
 
-test('an empty answer or a refusal is a failure, never a text', async () => {
-  const answers = [
-    '', '  \n ', 'I\'m sorry, but I can\'t transcribe the handwriting in this image.', 'I cannot help with that.',
-    'I’m unable to read this photo.', 'Sorry, I am not able to assist with this request.', 'Unfortunately, I can\'t make out this image.',
-  ];
+/** Reads one photo of one page with these answers for the page, and gives the exit code. */
+async function readWith(name: string, answers: object[]): Promise<number> {
+  log = logged();
+  await put(`${name}.jpg`, `photo ${name}`);
+  await rm(`${steps}.calls`, { force: true });
+  await script(steps, [layout(0, whole), ...answers]);
+  return runOnce();
+}
+
+test('an empty answer, or one that says the page cannot be read, is a failure and never a text', async () => {
+  const answers = ['', '  \n ', '<page>\n</page>', '<page>\n \n\n</page>\n', '[cannot read]', ' [cannot read]\n', '<page>\n[cannot read]\n</page>'];
   for (const [i, answer] of answers.entries()) {
-    await put(`${i}.jpg`, `refused ${i}`);
-    await rm(`${steps}.calls`, { force: true });
-    await script(steps, [layout(0, whole), { answer }]);
-    assert.equal(await runOnce(), 1, answer);
+    assert.equal(await readWith(`${i}`, [{ answer }]), 1, answer);
     assert.deepEqual((await listing()).filter((name) => name.startsWith(`${i}.`)), [`${i}.jpg`, `${i}.jpg.failed.txt`], answer);
-    assert.match(await read(`${i}.jpg.failed.txt`), /Claude (would not read it|gave an empty answer)\. It tried 3 times/, answer);
-    assert.equal((await record(`refused ${i}`)).photo.read.length, 0);
+    assert.match(await read(`${i}.jpg.failed.txt`), i < 4 ? /Claude gave an empty answer\. It tried 3 times/ : /Claude answered that it cannot read it\. It tried 3 times/, answer);
+    assert.equal((await record(`photo ${i}`)).photo.read.length, 0);
     assert.equal((await askedOf(steps)).length, 4, 'the layout is paid for once, and the page three times');
     await rm(path.join(dirs.drop, `${i}.jpg`));
   }
 });
 
-test('writing that only sounds like a refusal is a text', async () => {
-  const pages = [
-    'I\'m sorry I have not written since May.',
-    'I can\'t help thinking of you.',
-    `I'm sorry, but I can't help with that photograph of Mum, she said.\n${'and so the day went on. '.repeat(30)}`,
-    'She said: "I cannot read this image."',
+test('the page is what stands between the markers, whatever its words, and nothing outside them', async () => {
+  const pages: [string, string][] = [
+    ['I\'m sorry, but I can\'t transcribe the handwriting in this image.', '<page>\n@\n</page>'],
+    ['Unfortunately the image in my head never makes it to the page.', 'Here is the page:\n\n<page>\n@\n</page>\n\nI left nothing out.'],
+    ['  indented\n\nand spaced', '```\r\n <page> \r\n@\r\n</page>\r\n```'],
+    ['Notes on markup:\n</page>\nends one, and\n<page>\nstarts the next.\n</page>\nMust ring Mum.', '<page>\n@\n</page>'],
+    ['the sign <page> in a line of mine', '<page>\n@\n</page>'],
+    ['She wrote: [cannot read]', '<page>\n@\n</page>'],
   ];
-  for (const [i, page] of pages.entries()) {
-    await put(`${i}.jpg`, `diary ${i}`);
-    await rm(`${steps}.calls`, { force: true });
-    await script(steps, [layout(0, whole), { answer: page }]);
-    assert.equal(await runOnce(), 0, page);
-    assert.ok((await read(`${i}.jpg.txt`)).startsWith(page.trimEnd()), page);
+  for (const [i, [page, answer]] of pages.entries()) {
+    assert.equal(await readWith(`${i}`, [{ answer: answer.replace('@', () => page) }]), 0, page);
+    assert.equal((await read(`${i}.jpg.txt`)).split('\n\n---\n')[0], page);
+    assert.doesNotMatch(await read(`${i}.jpg.txt`), /may not be a copy/);
+    assert.equal((await askedOf(steps)).length, 2, page);
   }
+});
+
+const DOUBT = /Claude did not mark where (the page|page \d) begins and ends, so (its|that) text may not be a copy of it\./;
+
+test('an answer with no markers is a failed try, and the third in a row is kept with a remark', async () => {
+  const bare = ['Dear Mum,', '<page>\ncut off half way', 'and it ends\n</page>', '</page>\nthe wrong way round\n<page>'].map((answer) => ({ answer }));
+  assert.equal(await readWith('mended', [bare[0], bare[1], written('Dear Mum, at last')]), 0);
+  assert.equal(words(await read('mended.jpg.txt')), 'Dear Mum, at last');
+  assert.doesNotMatch(await read('mended.jpg.txt'), DOUBT);
+  assert.deepEqual(events('item.try-failed').map(({ error }) => error), Array(2).fill('Claude did not mark where the page begins and ends.'));
+
+  assert.equal(await readWith('kept', [bare[2], bare[3], bare[0]]), 0);
+  assert.equal(words(await read('kept.jpg.txt')), 'Dear Mum,');
+  assert.match(await read('kept.jpg.txt'), /\nClaude did not mark where the page begins and ends, so its text may not be a copy of it\.\n/);
+  assert.equal((await askedOf(steps)).length, 4);
+
+  // two of these and a fault of another kind are three failed tries, and nothing is kept
+  assert.equal(await readWith('mixed', [bare[0], { answer: '[cannot read]' }, bare[0], written('never asked for')]), 1);
+  assert.deepEqual((await listing()).filter((name) => name.startsWith('mixed')), ['mixed.jpg', 'mixed.jpg.failed.txt']);
+  // and another go starts from none
+  await rm(path.join(dirs.drop, 'mixed.jpg.failed.txt'));
+  await rm(`${steps}.calls`);
+  await script(steps, [bare[0], bare[0], written('in the end')]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('mixed.jpg.txt')), 'in the end');
+});
+
+test('only the page that was kept without its markers is said to be in doubt', async () => {
+  await put('page.jpg', 'a spread');
+  await script(steps, [SPREAD, { answer: 'one' }, { answer: 'one' }, { answer: 'one' }, { answer: 'two' }, written('two')]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('page.jpg.txt')), 'one\n\ntwo');
+  assert.deepEqual((await read('page.jpg.txt')).match(new RegExp(DOUBT, 'g')), ['Claude did not mark where page 1 begins and ends, so that text may not be a copy of it.']);
 });
 
 test('a page with no writing is said to have none', async () => {
   await put('blank.jpg', 'blank');
-  await script(steps, [layout(0, whole), { answer: '[no writing]' }]);
+  await script(steps, [layout(0, whole), written('[no writing]')]);
   assert.equal(await runOnce(), 0);
   assert.equal(words(await read('blank.jpg.txt')), 'There is no writing in this photo.');
   await put('half.jpg', 'half');
   await rm(`${steps}.calls`);
-  await script(steps, [SPREAD, { answer: 'left page' }, { answer: ' [no writing]\n' }]);
+  await script(steps, [SPREAD, written('left page'), written(' [no writing]\n')]);
   assert.equal(await runOnce(), 0);
   assert.equal(words(await read('half.jpg.txt')), 'left page\n\nThere is no writing on page 2.');
+  assert.equal(await readWith('bare', [{ answer: '[no writing]' }]), 0);
+  assert.equal(words(await read('bare.jpg.txt')), 'There is no writing in this photo.', 'said without the markers');
 });
 
 test('a finished page is never paid for twice', async () => {
   await put('page.jpg', 'a spread');
-  await script(steps, [layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8), box(0, 0, 1, 1)), { answer: 'one' }, { hang: true }, { answer: 'two' }, { answer: 'three' }]);
+  await script(steps, [layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8), box(0, 0, 1, 1)), written('one'), { hang: true }, written('two'), written('three')]);
   const first = start();
   while ((await askedOf(steps)).length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
   first.stop.abort();
@@ -237,7 +282,7 @@ test('a finished page is never paid for twice', async () => {
 test('tries are counted afresh after the layout and after each page', async () => {
   await put('page.jpg', 'a spread');
   const no = { error: 'invalid_request', status: 400 };
-  await script(steps, [no, no, SPREAD, no, no, { answer: 'one' }, no, no, { answer: 'two' }]);
+  await script(steps, [no, no, SPREAD, no, no, written('one'), no, no, written('two')]);
   assert.equal(await runOnce(), 0);
   assert.equal(words(await read('page.jpg.txt')), 'one\n\ntwo');
 });
@@ -245,7 +290,7 @@ test('tries are counted afresh after the layout and after each page', async () =
 test('a photo and a recording of one name, side by side, are both done', async () => {
   await put('memo.m4a', 'a recording');
   await put('memo.JPG', 'a photo');
-  await script(steps, [layout(0, whole), { answer: 'written' }]);
+  await script(steps, [layout(0, whole), written('written')]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), ['memo.JPG', 'memo.JPG.txt', 'memo.m4a', 'memo.m4a.txt']);
   assert.equal(words(await read('memo.JPG.txt')), 'written');
@@ -254,7 +299,7 @@ test('a photo and a recording of one name, side by side, are both done', async (
 
 test('every kind of photo is taken', async () => {
   for (const suffix of ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif']) await put(`a.${suffix}`, `a ${suffix}`);
-  await script(steps, [{ answer: 'words' }]);
+  await script(steps, [written('words')]);
   assert.equal(await runOnce(), 0);
   assert.equal((await listing()).filter((name) => name.endsWith('.txt')).length, 6);
 });
@@ -270,7 +315,7 @@ test('without --claude photos are left alone, with one line saying why, and are 
   const given = config.claude;
   config = { ...config, claude: null };
   for (const name of ['a.jpg', 'b.heic', 'memo.m4a']) await put(name, name);
-  await script(steps, [{ answer: 'words' }]);
+  await script(steps, [written('words')]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), ['a.jpg', 'b.heic', 'memo.m4a', 'memo.m4a.txt']);
   assert.deepEqual(await readdir(path.join(dirs.store, 'items')), [sha('memo.m4a')], 'no photo is taken into the store');
@@ -286,7 +331,7 @@ test('without --claude photos are left alone, with one line saying why, and are 
 
 test('a photo begun with --claude is left as it stands without it', async () => {
   await put('page.jpg', 'a spread');
-  await script(steps, [SPREAD, { hang: true }, { answer: 'words' }]);
+  await script(steps, [SPREAD, { hang: true }, written('words')]);
   const first = start();
   while ((await askedOf(steps)).length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
   first.stop.abort();
@@ -305,7 +350,7 @@ test('a photo begun with --claude is left as it stands without it', async () => 
 
 test('a text already in the store is delivered without --claude', async () => {
   await put('page.jpg', 'a photo');
-  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await script(steps, [layout(0, whole), written('words')]);
   await runOnce();
   await rm(path.join(dirs.drop, 'page.jpg.txt'));
   await writeFile(path.join(itemDir('a photo'), 'record.json'), JSON.stringify({ ...await record('a photo'), state: 'waiting', text: null }));
@@ -333,7 +378,7 @@ test('a photo that has lost its record and its name is called a photo', async ()
   await rm(path.join(itemDir('a photo'), 'record.json'));
   await rm(path.join(itemDir('a photo'), 'taken.json'));
   await rm(path.join(dirs.drop, 'page.jpg'));
-  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await script(steps, [layout(0, whole), written('words')]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), [`photo ${sha('a photo').slice(0, 12)}.jpg.txt`]);
 });
@@ -375,7 +420,7 @@ test('claude out of reach is waited for, five minutes and doubling to six hours,
 
 test('when claude answers again the waiting is over, and the next wait starts from five minutes', async () => {
   await put('page.jpg', 'a spread');
-  await script(steps, [LIMIT, LIMIT, LIMIT, SPREAD, LIMIT, LIMIT, { answer: 'one' }, { answer: 'two' }]);
+  await script(steps, [LIMIT, LIMIT, LIMIT, SPREAD, LIMIT, LIMIT, written('one'), written('two')]);
   const run = timed((minute) => { if (minute === 60) run.stop.abort(); }, 40);
   await run.done;
   assert.deepEqual(run.at, [0, 5, 15, 35, 35, 40, 50, 50]);
@@ -387,7 +432,7 @@ test('when claude answers again the waiting is over, and the next wait starts fr
 
 test('a photo\'s own fault is an answer too, and ends the wait', async () => {
   await put('page.jpg', 'a photo');
-  await script(steps, [LIMIT, LIMIT, { error: 'invalid_request', status: 400 }, LIMIT, layout(0, whole), { answer: 'words' }]);
+  await script(steps, [LIMIT, LIMIT, { error: 'invalid_request', status: 400 }, LIMIT, layout(0, whole), written('words')]);
   const run = timed((minute) => { if (minute === 60) run.stop.abort(); }, 40);
   await run.done;
   assert.deepEqual(run.at, [0, 5, 15, 20, 25, 25], 'the next wait is five minutes again');
@@ -428,7 +473,7 @@ test('after a day of waiting a note beside each photo says why, and goes once th
   assert.equal(events('waiting-note.written').length, 2);
   // a restart asks at once, and the texts take the notes' place
   await writeFile(path.join(dirs.drop, 'b.jpg.waiting.txt'), `${waitingNote('b.jpg')}I signed in again.\n`);
-  await script(steps, [layout(0, whole), { answer: 'one' }, layout(0, whole), { answer: 'two' }]);
+  await script(steps, [layout(0, whole), written('one'), layout(0, whole), written('two')]);
   await rm(`${steps}.calls`);
   config = { ...config, once: true };
   let atFirstSleep = 0;
@@ -461,7 +506,7 @@ test('a note that cannot be removed is tried again, and the text is not written 
   await script(steps, [LIMIT]);
   const first = timed((minute) => { if (minute === 1445) first.stop.abort(); }, 400);
   await first.done;
-  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await script(steps, [layout(0, whole), written('words')]);
   await rm(`${steps}.calls`);
   config = { ...config, once: true, everySeconds: 60 };
   const real = fs.promises.unlink;
@@ -489,7 +534,7 @@ test('a photo that alone is turned away does not hold the others back', async ()
   await put('a.jpg', 'first photo');
   await put('b.jpg', 'second photo');
   // the first call is the first photo's, and so is the last
-  await script(steps, [{ error: 'server_error', status: 500 }, layout(0, whole), { answer: 'two' }, { error: 'server_error', status: 500 }]);
+  await script(steps, [{ error: 'server_error', status: 500 }, layout(0, whole), written('two'), { error: 'server_error', status: 500 }]);
   const run = timed((minute) => { if (minute === 25) run.stop.abort(); }, 40);
   await run.done;
   assert.deepEqual(await listing(), ['a.jpg', 'b.jpg', 'b.jpg.txt']);
@@ -498,7 +543,7 @@ test('a photo that alone is turned away does not hold the others back', async ()
 
 test('--once goes on waiting for a photo, and ends when it is done', async () => {
   await put('page.jpg', 'a photo');
-  await script(steps, [LIMIT, LIMIT, layout(0, whole), { answer: 'words' }]);
+  await script(steps, [LIMIT, LIMIT, layout(0, whole), written('words')]);
   const run = start();
   assert.equal(await run.done, 0);
   assert.equal(run.sleeps(), 1 + 5 + 10, 'one look to settle, then five minutes of waiting and then ten');
@@ -581,7 +626,7 @@ test('whatever fails, over restarts too, claude is asked no more than five quest
   }
   // the person asks for another go
   await rm(path.join(dirs.drop, '4.jpg.failed.txt'));
-  await script(steps, [...Array((await calls()).length).fill({}), layout(0, whole), { answer: 'words' }]);
+  await script(steps, [...Array((await calls()).length).fill({}), layout(0, whole), written('words')]);
   await restarted(1);
   assert.equal(words(await read('4.jpg.txt')), 'words');
 });
@@ -589,7 +634,7 @@ test('whatever fails, over restarts too, claude is asked no more than five quest
 test('a question that cannot be counted is not asked: photos wait, and no photo is blamed', async () => {
   await put('a.jpg', 'first photo');
   await put('b.jpg', 'second photo');
-  await script(steps, [layout(0, whole), { answer: 'one' }, layout(0, whole), { answer: 'two' }]);
+  await script(steps, [layout(0, whole), written('one'), layout(0, whole), written('two')]);
   let room = false;
   let asked = 0;
   const taken = () => ['first photo', 'second photo'].every((content) => fs.existsSync(path.join(itemDir(content), 'record.json')));
@@ -614,7 +659,7 @@ test('an answer that cannot be saved is held, and only the saving is tried again
     log = logged();
     await put(name, name);
     await rm(`${steps}.calls`, { force: true });
-    await script(steps, [layout(0, whole), { answer: 'words' }]);
+    await script(steps, [layout(0, whole), written('words')]);
     let room = false;
     let asks = 0;
     const run: RunProgram = async (command, args, options) => {
@@ -648,7 +693,7 @@ test('a photo with nothing left to ask is finished while others wait for claude'
   const [first, second] = ['one photo', 'another photo'].sort((a, b) => sha(a).localeCompare(sha(b)));
   await put('first.jpg', first);
   await put('second.jpg', second);
-  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await script(steps, [layout(0, whole), written('words')]);
   let asks = 0;
   let room = false;
   const seen: Record<number, string[]> = {};

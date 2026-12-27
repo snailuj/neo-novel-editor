@@ -2,6 +2,9 @@
 // the note the person reads.
 import { ProgramError } from './exec.ts';
 
+/** How many failures in a row of one step end the work on a recording or a photo. */
+export const TRIES = 3;
+
 export class Failure extends Error {
   readonly plain: string;
   constructor(plain: string, detail = plain) {

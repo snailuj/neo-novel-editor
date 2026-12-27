@@ -5,7 +5,7 @@ import type { Log } from '../../server/log.ts';
 import { Unavailable } from './claude.ts';
 import type { Config } from './config.ts';
 import { ProgramError, runProgram, type RunProgram } from './exec.ts';
-import { Failure, LastFailure, logText, plainReason } from './failure.ts';
+import { Failure, LastFailure, logText, plainReason, TRIES } from './failure.ts';
 import { Hold } from './hold.ts';
 import { createIntake, type Look, type Present } from './intake.ts';
 import { takeLock } from './lock.ts';
@@ -14,7 +14,6 @@ import type { Answered, Context, Reader } from './reader.ts';
 import { exists, removeOwn, writeBeside } from './result.ts';
 import { hashFile, openStore, shortId, type Item, type Store } from './store.ts';
 
-const TRIES = 3;
 /** A photo that has waited this long for claude gets a note saying why. */
 const NOTE_AFTER = 24 * 60 * 60_000;
 /** With --once, how many looks in a row may find nothing to do but what cannot be done now. */
@@ -235,7 +234,7 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
     if (item?.state !== 'failed' || !item.note?.written) return;
     // it must be missing from the listing too: when the whole folder goes away, so does the note
     if (names?.has(item.note.file) || await exists(path.join(config.drop, item.note.file))) return;
-    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null, asked: 0 });
+    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null, asked: 0, photo: item.photo && { ...item.photo, unmarked: 0 } });
     await store.save(item);
     log('info', 'item.retry', { id: shortId(sha256) });
   });

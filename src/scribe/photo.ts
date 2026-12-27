@@ -5,16 +5,22 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ask, Unavailable } from './claude.ts';
 import { ProgramError } from './exec.ts';
-import { Failure, LastFailure, logText } from './failure.ts';
+import { Failure, LastFailure, logText, TRIES } from './failure.ts';
 import { cutPage, isLayout, shrink, upright, type Layout } from './pictures.ts';
 import type { Answered, Context, Kept, Reader } from './reader.ts';
-import { composePhoto } from './result.ts';
+import { BLANK, composePhoto } from './result.ts';
 import { discard, shortId } from './store.ts';
 
 export const PHOTO_SUFFIXES = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 
 /** A layout, and the text of each page read so far. */
-export interface Photo extends Layout { read: string[] }
+export interface Photo extends Layout {
+  read: string[];
+  /** Which of those pages were kept though claude did not mark them off, counted from 0. */
+  doubtful?: number[];
+  /** How many answers for the next page were not marked off. */
+  unmarked?: number;
+}
 
 const LAYOUT_PROMPT = `This is a photo of handwriting. Do not copy any of the writing out. Say how the photo must be turned, and where its pages are.
 Answer with JSON and nothing else, in this shape:
@@ -22,14 +28,18 @@ Answer with JSON and nothing else, in this shape:
 - turn: how far to turn the photo clockwise so that the writing is upright: 0, 90, 180 or 270.
 - pages: one box for each written page, as the picture is after that turn, in reading order. left, top, right and bottom are fractions of the turned picture's width and height, from 0 to 1, measured from its top left corner. Leave out blank pages and anything that is not a written page.`;
 
-const READ_PROMPT = `Copy out the handwriting in the photo, exactly as written.
+const READ_PROMPT = `Copy out the handwriting in the photo, exactly as written. Put the copy between a line <page> and a line </page>, like this:
+<page>
+the writing
+</page>
 - Every word, in reading order.
 - Keep the writer's spelling, abbreviations, crossings-out you can still read, and mistakes. Do not correct or complete anything.
 - A word you are not sure of: write your best guess followed by [?]. A word you cannot read: [illegible]. Mark every doubt; an unmarked wrong word is the worst mistake you can make.
 - Words in a sketch or diagram: copy them, one label to a line, after the line "[diagram]".
 - Words cut off at the edge belong to the neighbouring page: leave them out.
 - Keep the writer's line breaks. Add nothing of your own: no title, summary or comment.
-- If there is no writing at all, answer exactly: [no writing]`;
+- If there is no writing at all, put exactly [no writing] between those two lines.
+- If you cannot copy the page out, answer exactly [cannot read] and nothing else.`;
 
 const WHOLE: Layout = { turn: 0, pages: [{ left: 0, top: 0, right: 1, bottom: 1 }] };
 /** The layout in an answer, or null when there is none to go by. */
@@ -46,17 +56,22 @@ export function layoutIn(answer: string): Layout | null {
   return { turn, pages: pages.map(({ left, top, right, bottom }) => ({ left, top, right, bottom })) };
 }
 
-/** A refusal is short, opens by excusing itself and speaks of the picture or the job; writing that does all three is not to be expected. */
-const EXCUSE = /^\W*(i('|’| a)m (sorry|unable|not able)|i apologi[sz]e|i (can ?not|can('|’)t|won('|’)t|will not|am unable)|(sorry|unfortunately)\b)/i;
-const THE_JOB = /\b(image|photo|photograph|picture|request|handwriting|transcri\w*)\b|\b(help|assist)( you)? with (that|this)\b/i;
-const REFUSAL_LENGTH = 400;
+/** The lines between the first `<page>` and the last `</page>`, since the writing itself may hold either; or null. */
+function betweenMarkers(answer: string): string | null {
+  const lines = answer.split('\n');
+  const marks = lines.map((line) => line.trim());
+  const [from, to] = [marks.indexOf('<page>'), marks.lastIndexOf('</page>')];
+  return from !== -1 && from < to ? lines.slice(from + 1, to).join('\n') : null;
+}
 
-/** The page an answer gives, its own line breaks kept. */
-function pageIn(answer: string): string {
-  const text = answer.replaceAll('\r\n', '\n').replace(/^\s*\n/, '').trimEnd();
-  if (text === '') throw new Failure('Claude gave an empty answer.');
-  if (text.length <= REFUSAL_LENGTH && EXCUSE.test(text) && THE_JOB.test(text)) throw new Failure('Claude would not read it.', 'the answer is a refusal');
-  return text;
+/** What an answer gives as the page, its own line breaks kept, and whether it was marked off as asked. */
+function pageIn(answer: string): { text: string; marked: boolean } {
+  const whole = answer.replaceAll('\r\n', '\n');
+  const inside = betweenMarkers(whole);
+  const text = (inside ?? whole).replace(/^\s*\n/, '').trimEnd();
+  if (text.trim() === '') throw new Failure('Claude gave an empty answer.');
+  if (text.trim() === '[cannot read]') throw new Failure('Claude answered that it cannot read it.');
+  return { text, marked: inside !== null || text.trim() === BLANK };
 }
 
 interface Job extends Kept {
@@ -119,7 +134,14 @@ async function readPage(job: Job, photo: Photo): Promise<Photo> {
   const started = Date.now();
   try {
     await cutPage(config.ffmpeg, source, turn, pages[index], page, run);
-    const next: Photo = { ...photo, read: [...read, pageIn(await question(job, page, READ_PROMPT))] };
+    const { text, marked } = pageIn(await question(job, page, READ_PROMPT));
+    const unmarked = marked ? 0 : (photo.unmarked ?? 0) + 1;
+    if (unmarked > 0 && unmarked < TRIES) {
+      // saved with the failed try
+      item.photo = { ...photo, unmarked };
+      throw new Failure('Claude did not mark where the page begins and ends.');
+    }
+    const next: Photo = { ...photo, unmarked: 0, read: [...read, text], doubtful: [...photo.doubtful ?? [], ...(marked ? [] : [index])] };
     await bank(answered(next));
     log('info', 'page.done', { id: shortId(item.sha256), page: index + 1, of: pages.length, ms: Date.now() - started });
     return next;
@@ -143,6 +165,6 @@ export const photoReader: Reader = {
       let photo = item.photo ?? await layOut(job);
       while (photo.read.length < photo.pages.length) photo = await readPage(job, photo);
     }
-    return composePhoto({ name, modified: item.modified, pages: item.photo!.read });
+    return composePhoto({ name, modified: item.modified, pages: item.photo!.read, doubtful: item.photo!.doubtful });
   },
 };

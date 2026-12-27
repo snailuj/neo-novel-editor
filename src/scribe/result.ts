@@ -72,13 +72,15 @@ export function compose({ name, length, damage, modified, segments }: Transcript
   ].join('\n');
 }
 
-export interface PhotoTranscript { name: string; modified: number; pages: readonly string[] }
+/** `doubtful`: which pages, counted from 0, may hold something claude said instead of what is written. */
+export interface PhotoTranscript { name: string; modified: number; pages: readonly string[]; doubtful?: readonly number[] }
 
 /** What claude is asked to answer for a page with nothing written on it. */
-const BLANK = '[no writing]';
+export const BLANK = '[no writing]';
 
-export function composePhoto({ name, modified, pages }: PhotoTranscript): string {
+export function composePhoto({ name, modified, pages, doubtful = [] }: PhotoTranscript): string {
   const blank = (page: number) => (pages.length === 1 ? 'There is no writing in this photo.' : `There is no writing on page ${page}.`);
+  const doubt = (page: number) => `Claude did not mark where ${pages.length === 1 ? 'the page begins and ends, so its' : `page ${page} begins and ends, so that`} text may not be a copy of it.`;
   const marked = (mark: RegExp) => pages.join('\n').match(mark)?.length ?? 0;
   return [
     pages.map((text, i) => (text.trim() === BLANK ? blank(i + 1) : text)).join('\n\n'),
@@ -88,6 +90,7 @@ export function composePhoto({ name, modified, pages }: PhotoTranscript): string
     `Photo: ${name}`,
     `Date: ${day(modified)}`,
     'Claude read this; nobody has checked it. A word it was unsure of is followed by [?]. A word it could not read is [illegible].',
+    ...doubtful.map((i) => doubt(i + 1)),
     `Marked [?]: ${marked(/\[\?\]/g)}. Marked [illegible]: ${marked(/\[illegible\]/gi)}.`,
     '',
   ].join('\n');

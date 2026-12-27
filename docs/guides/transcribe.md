@@ -68,6 +68,8 @@ For each photo scribe asks Claude how to turn it and where its pages are, then h
 
 The text is beside the photo, as for a recording, one page after another. Where Claude was unsure of a word it writes [?] after it, and where it could not read one it writes [illegible]. The foot of the text counts both. **Nobody has checked it**, and a wrong word may carry no mark.
 
+Scribe asks Claude to mark where the page begins and ends, and takes only what stands between the marks. An answer without them counts as a failure. After three of those in a row scribe keeps the last answer, and the foot of the text says that it may not be a copy of the page. If Claude answers three times that it cannot read the page, you get a failure note instead.
+
 A HEIC photo needs a newer ffmpeg than 6.1. ffmpeg 9.0.2 read made-up ones when tried by hand. Versions 7 and 8 and a photo from a phone have not been tried. If scribe cannot read yours, send it as a JPG. A JPEG that was cut off part way may be read as if it were whole, so check that the end of the page is there.
 
 ### When Claude cannot be reached

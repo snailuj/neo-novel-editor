@@ -116,7 +116,7 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
     const steps = path.join(dirs.root, 'claude.json');
     // turned 90 more it is white, blue / green, red
     const pages = [{ left: 0, top: 0, right: 0.25, bottom: 0.25 }, { left: 0.75, top: 0.75, right: 1, bottom: 1 }, { left: 0.5, top: 0, right: 1, bottom: 0.5 }];
-    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: 'one' }, { answer: 'two' }, { answer: 'three' }]);
+    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: '<page>\none\n</page>' }, { answer: '<page>\ntwo\n</page>' }, { answer: '<page>\nthree\n</page>' }]);
 
     const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once'], logged().log), claude: fakeClaude(steps) };
     let clock = 0;
