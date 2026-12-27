@@ -41,7 +41,7 @@ import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { match } from '../names/match.ts';
-import type { NameRow, NamesAnswer } from '../names/types.ts';
+import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t } from '../say.ts';
 import { openOutside } from '../web-link.ts';
@@ -240,20 +240,24 @@ export function noteLinks(o: {
   outside(href: string): void;
 }): NoteLinks {
   const titlesOf = onceFor((pages: readonly Listed[]) => resolverOf(pages));
+  const idsOf = onceFor((pages: readonly Listed[]) => new Set(pages.map(({ id }) => id)));
   const aliasesOf = onceFor(aliasIndex);
+  const startedOf = onceFor((names: readonly NameRow[]) => new Set(names.filter(isStarted).map(({ id }) => id)));
   const named = (name: string): { id: string; alias?: string } | null => {
     const id = titlesOf(o.pages()).get(name);
     return id === undefined ? (aliasesOf(o.names()).get(key(name)) ?? null) : { id };
   };
-  const refTo = (id: string): NoteRef =>
-    ({ title: titleOf(id), href: hrefTo(o.from() ?? '', id), detail: id.split('/').slice(0, -1).join(' / ') });
+  const refTo = (id: string): NoteRef => ({
+    title: titleOf(id), href: hrefTo(o.from() ?? '', id), detail: id.split('/').slice(0, -1).join(' / '),
+    ...(startedOf(o.names()).has(id) && { started: true }),
+  });
   // no address is followed or checked until the editor has its note
   const pageAt = (href: string): string | null => {
     const from = o.from();
     const to = from === null ? null : noteHref(href);
     return to ? pathFrom(from!, to.file) : null;
   };
-  const listed = (id: string) => o.pages().some((page) => page.id === id);
+  const listed = (id: string) => idsOf(o.pages()).has(id);
   const linkExists = (href: string) => {
     const id = pageAt(href);
     return id === null || listed(id);
@@ -343,7 +347,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The notes there are, offered by title until their other names are read. */
   function know(list: readonly Listed[]) {
     pages = list;
-    if (revision === undefined) names = pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: 0, mtime: 0 }));
+    if (revision === undefined) names = pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: null, mtime: 0 }));
   }
 
   const readPages = async () => {

@@ -15,8 +15,8 @@ const page = (id: string): Listed => {
 };
 const PAGES = [page('sources/Keeper.html'), page('wiki/People/Keeper.html'), page('sources/Tide Tables.html'), page('wiki/Quay.html')];
 const NONE = 'There is no note at that link yet.';
-const row = (id: string, aliases: string[] = [], mtime = 0): NameRow =>
-  ({ id, title: page(id).title, folder: id.slice(0, id.lastIndexOf('/')), aliases, words: 1, mtime });
+const row = (id: string, aliases: string[] = [], mtime = 0, words: number | null = 40): NameRow =>
+  ({ id, title: page(id).title, folder: id.slice(0, id.lastIndexOf('/')), aliases, words, mtime });
 
 function setUp(pages = PAGES, names: readonly NameRow[] = [], recent: readonly string[] = []) {
   const seen = { opened: [] as string[], told: [] as string[] };
@@ -95,6 +95,17 @@ test('the notes offered are the matcher\'s, without the note being written in', 
   assert.deepEqual(links.suggestNotes('toll'), [{ title: 'Keeper', href: 'People/Keeper.html', detail: 'wiki / People', alias: 'Old Tollen', ranges: [[4, 8]] }]);
   // with nothing typed, those opened lately come first
   assert.deepEqual(links.suggestNotes('').map((n) => n.title), ['Keeper', 'Tide Tables']);
+});
+
+test('a note is only started when it is counted and has under 40 words, however a link or the list comes to it', () => {
+  const counts: [number | null, boolean][] = [[0, true], [39, true], [40, false], [900, false], [null, false]];
+  for (const [words, started] of counts) {
+    const { links } = setUp(PAGES, [row('wiki/People/Keeper.html', ['Old Tollen'], 0, words), row('sources/Tide Tables.html')]);
+    const found = [links.noteNamed('Keeper'), links.noteNamed('old tollen'), links.noteAt('People/Keeper.html#early'), ...links.suggestNotes('keep')];
+    assert.deepEqual(found.map((note) => [note?.title, note?.started ?? false]), found.map(() => ['Keeper', started]), `${words} words`);
+    assert.equal(found.length, 4);
+    assert.ok(!links.noteNamed('Tide Tables')?.started);
+  }
 });
 
 test('a link written as an address still opens the page at that address, from the note', () => {
