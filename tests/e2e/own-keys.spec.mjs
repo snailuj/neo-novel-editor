@@ -391,6 +391,30 @@ test('the shortcuts window shows the writer\'s key in the row of its command, an
   }
 });
 
+test('with a menu open, an own key does its command as with the menu closed, and the menu goes', async () => {
+  const { page, fixture } = await launch('notes');
+  try {
+    const menu = page.locator('.pop-menu');
+    const about = page.locator('.modal-backdrop:not([hidden])');
+    await give(page, { 'Help/About NEO': 'CmdOrCtrl+Alt+E', 'note/bold': 'Alt+B' });
+    const written = await noteText(page);
+    await choose(page, `${EDITOR} .cm-line`, 9, 15);
+    for (const key of ['Control+Alt+e', 'Control+b']) {
+      await row(page, 'Sources').click({ button: 'right' });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press(key);
+      // the twin: a key taken off its command does nothing to a menu either
+      await expect(menu).toHaveCount(key === 'Control+b' ? 1 : 0);
+      await expect(about).toHaveCount(key === 'Control+b' ? 0 : 1);
+      await page.keyboard.press('Escape');
+      await expect(about).toHaveCount(0);
+    }
+    expect(await noteText(page)).toBe(written);
+  } finally {
+    await fixture.close();
+  }
+});
+
 const PLAIN = 'The harbour floods twice a day.';
 test('straight after NEO has put typing right, a command is what the next undo takes back, and what was typed stays right', async () => {
   const { app, page, fixture } = await launch('book');
