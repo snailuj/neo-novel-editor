@@ -161,3 +161,16 @@ describe('a note only started says so where a link is chosen and where one leads
     }
   });
 });
+
+it('a name that finds no note is not said to have none until the notes are known by all their names', () => {
+  const there = town();
+  let known = false;
+  const { editor } = write('<p>by [[Night Ferry]] and <a href="Gone.html">gone</a></p>', { host: { ...hostOf(there), namesKnown: () => known }, extensions: [noteSigns('Harbour', () => {})] });
+  select(editor, 9);
+  const lead = () => editor.view.dom.ownerDocument.querySelector('.hne-link-strip .hne-strip-lead')!.textContent;
+  // an address needs no name
+  expect([linksIn(editor.view.contentDOM).map((l) => l.look), lead()]).toEqual([['', 'missing'], 'Leads to Night Ferry']);
+  known = true;
+  editor.notesChanged();
+  expect([linksIn(editor.view.contentDOM).map((l) => l.look), lead()]).toEqual([['missing', 'missing'], 'Leads to Night Ferry, no note yet']);
+});
