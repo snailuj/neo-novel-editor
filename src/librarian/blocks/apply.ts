@@ -1,7 +1,7 @@
-// Applies a reviewed sheet. The writing bound for the library becomes an import list for
-// Import List…: each page it names is cut from the vault's own file by line ranges, under
-// a `to: sources` or `to: wiki` line, so the import records where every page came from
-// and a source in sources/ lands in the folder its page is in. The included Morning Pages
+// Applies a reviewed sheet. The writing bound for the library becomes import-list.txt: each
+// page it names is cut from the vault's own file by line ranges, under a `to: sources` or
+// `to: wiki` line. The app read such a list with Import List, which was taken out in
+// December 2026, so nothing in the app reads one now. The included Morning Pages
 // become one Markdown book for NEO's own Import (a `# date` heading per day makes a
 // chapter each). The vault is only read. A block whose text no longer matches its id (the
 // page changed since review) is not listed.

@@ -19,7 +19,7 @@ import { fakeClock } from './clock.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { newNote } from '../../../src/librarian/html-note.ts';
-import { filesUnder, opDone, stopMerge } from './ops-support.ts';
+import { filesUnder, opDone, stopMerge, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const sidecar = (frontmatter: object) => JSON.stringify({
@@ -52,7 +52,7 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await library.close(); });
   const client = clientFor(server, 'tablet');
   t.after(() => ops.settled());
-  return { h, lib, library, client, lines, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
+  return { h, lib, library, ops, client, lines, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
 }
 
 test('Ripple-Writes-Through-The-Tree: a run, a judge\'s answer and an apply on the server leave nothing for a rescan to find', async (t) => {
@@ -111,15 +111,17 @@ test('Ripple-Writes-Through-The-Tree: a run, a judge\'s answer and an apply on t
   }
 });
 
-test('Ripple This Page answers at once with its packet\'s library path, and ripple.folder is not served', async (t) => {
+test('Ripple This Page answers at once with its packet\'s library path, and neither ripple.folder nor wiki.import is served', async (t) => {
   const { op } = await started(t);
   await op('ripple.run', {});
   const asked = await op('ripple.ask', { page: 'sources/Notes.html' });
   assert.equal(asked.job, null, 'asking for one page is quick, so it is no job');
   assert.equal(asked.json.result.made, true);
   assert.equal(asked.json.result.packet, `.neo/ripple/packets/${asked.json.result.job}.md`);
-  const folder = await op('ripple.folder', null);
-  assert.deepEqual([folder.status, folder.json.code], [404, 'unknown_op']);
+  for (const channel of ['ripple.folder', 'wiki.import']) {
+    const unserved = await op(channel, null);
+    assert.deepEqual([unserved.status, unserved.json.code], [404, 'unknown_op'], channel);
+  }
 });
 
 // Rule Embed-On-The-Server: ripple.embed tops up every waiting packet with the meaning
@@ -225,3 +227,137 @@ for (const long of ['ripple.embed', 'ripple.run'] as const) {
     assert.doesNotMatch(texts(s.lib), /Theirs|<{7}|&lt;{7}/, 'and nothing of the merge');
   });
 }
+
+type Started = Awaited<ReturnType<typeof started>>;
+
+/** A library Ripple watches, with a page the author has written since, so the next run makes a job. */
+async function withWork(t: Parameters<typeof tempHoard>[0]): Promise<Started> {
+  const s = await started(t);
+  assert.equal((await s.op('ripple.run', {})).status, 200);
+  assert.equal((await s.client.put('wiki/Storm.html', `<p data-block="s1">${STORM}</p>`, { 'If-None-Match': '*' })).status, 200);
+  assert.equal((await s.op('git.checkpoint', { reason: 'book-close' })).status, 200);
+  return s;
+}
+const rulings = (lib: string) => readFileSync(path.join(lib, '.neo', 'ripple', 'rulings.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
+
+// Rule Ripple-Run-Survives-A-Stuck-Rebase: a Ripple run that meets a stuck rebase part way
+// fails as 503 rebase_in_progress, its job record still reads, and the run again once the
+// rebase is gone leaves Ripple's files as one clean run does, with no job or packet doubled.
+test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a second run, with nothing doubled', async (t) => {
+  const left = (lib: string) => ({
+    rulings: rulings(lib).map((r) => JSON.stringify([r.type, r.state, r.origin, r.hop, r.source?.page])).sort(),
+    files: filesUnder(lib).filter((f) => f.startsWith('.neo/ripple/')).map((f) => f.replace(/j-[0-9a-f]{12}/, 'j-*')).sort(),
+  });
+  const clean = await withWork(t);
+  const counting = stuckAfter(clean.library, Number.POSITIVE_INFINITY);
+  assert.equal((await clean.op('ripple.run', {})).json.result.made, 1);
+  const writes = counting.seen;
+  const want = left(clean.lib);
+  assert.ok(want.files.some((f) => f.startsWith('.neo/ripple/packets/')), `the baseline: a clean run writes a packet: ${want.files.join(', ')}`);
+  assert.ok(writes >= 2, `the baseline: the run makes more than one write (${writes})`);
+  for (let at = 0; at < writes; at++) {
+    const s = await withWork(t);
+    const state = stuckAfter(s.library, at);
+    const refused = await s.op('ripple.run', {});
+    assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], `stuck after ${at} writes: ${JSON.stringify(refused.json)}`);
+    assert.ok(state.stuck, 'the baseline: the rebase stuck inside the run');
+    const record = await s.client.call('GET', `/v1/ops/jobs/${encodeURIComponent(refused.job!)}`);
+    assert.deepEqual([record.status, record.json.state, record.json.error.code], [200, 'failed', 'rebase_in_progress'], 'the job record reads');
+    state.stuck = false;
+    state.seen = Number.NEGATIVE_INFINITY;
+    const again = await s.op('ripple.run', {});
+    assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
+    assert.deepEqual(left(s.lib), want, `stuck after ${at} writes`);
+  }
+});
+
+const sendKeyed = (s: Started, channel: string, payload: unknown, key: string) => s.client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key } });
+async function jobEnd(s: Started, id: string) {
+  await s.ops.settled();
+  return (await s.client.call('GET', `/v1/ops/jobs/${id}`)).json;
+}
+const jobsMade = (s: Started) => new Set(rulings(s.lib).filter((r) => r.type === 'job').map((r) => r.id)).size;
+
+// Rule Long-Op-Key-Replays-Its-Job: a long op sent again under its Idempotency-Key gets the
+// job the first send started, never a second job, whether that job still runs or has ended.
+// Rule Long-Op-Keys-Join-The-Running-Job: a second key sent for a job already running joins
+// that job: it is answered with it as a replay, then and after it ends.
+test('Long-Op-Key-Replays-Its-Job and Long-Op-Keys-Join-The-Running-Job: a run sent again under its key, or another, is one job', async (t) => {
+  const s = await withWork(t);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const put = s.library.tree.put.bind(s.library.tree);
+  s.library.tree.put = async (...args) => { await held; return put(...args); };
+  const first = await sendKeyed(s, 'ripple.run', {}, 'run-a');
+  assert.deepEqual([first.status, first.json.replayed], [202, undefined], JSON.stringify(first.json));
+  for (const key of ['run-a', 'run-b']) {
+    const again = await sendKeyed(s, 'ripple.run', {}, key);
+    assert.deepEqual([again.status, again.json.job.id, again.json.job.state, again.json.replayed], [202, first.json.job.id, 'running', true], `${key}, while it runs`);
+  }
+  release();
+  assert.equal((await jobEnd(s, first.json.job.id)).state, 'done');
+  for (const key of ['run-a', 'run-b']) {
+    const again = await sendKeyed(s, 'ripple.run', {}, key);
+    assert.deepEqual([again.json.job.id, again.json.replayed], [first.json.job.id, true], `${key}, after it ended`);
+  }
+  assert.equal(jobsMade(s), 1);
+});
+
+// Rule Long-Op-Key-Runs-Again-When-It-Can-Pass: a long op refused under its key with a refusal
+// that passes on its own runs under that same key once it has passed: a stuck rebase met by the
+// job, or a merge stopped by hand, which refuses it before a job starts.
+test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a run a stuck rebase failed, and one a stopped merge refused, run under their key later', async (t) => {
+  const s = await withWork(t);
+  const state = stuckAfter(s.library, 0);
+  const stuck = await sendKeyed(s, 'ripple.run', {}, 'run-c');
+  assert.equal(stuck.status, 202);
+  assert.equal((await jobEnd(s, stuck.json.job.id)).error.code, 'rebase_in_progress');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const lift = stopMerge(s.h.repo);
+  const refused = await sendKeyed(s, 'ripple.run', {}, 'run-c');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+  lift();
+  const rerun = await sendKeyed(s, 'ripple.run', {}, 'run-c');
+  assert.deepEqual([rerun.status, rerun.json.replayed], [202, undefined], JSON.stringify(rerun.json));
+  assert.notEqual(rerun.json.job.id, stuck.json.job.id, 'a new job runs under the key');
+  assert.equal((await jobEnd(s, rerun.json.job.id)).state, 'done');
+  const again = await sendKeyed(s, 'ripple.run', {}, 'run-c');
+  assert.deepEqual([again.json.job.id, again.json.replayed], [rerun.json.job.id, true], 'and now the key answers with it');
+});
+
+// Rule One-Key-One-Op: a key names one op, short or long; using it for another is a 422.
+test('One-Key-One-Op: a key a short op used cannot start a long op, nor the other way', async (t) => {
+  const s = await withWork(t);
+  const ask = { page: 'sources/Notes.html' };
+  assert.equal((await sendKeyed(s, 'ripple.ask', ask, 'shared-1')).status, 200, 'the baseline: the short op ran under the key');
+  const long = await sendKeyed(s, 'ripple.run', {}, 'shared-1');
+  assert.deepEqual([long.status, long.json.code], [422, 'key_reused']);
+  const run = await sendKeyed(s, 'ripple.run', {}, 'shared-2');
+  assert.equal(run.status, 202, 'the baseline: the long op started under the key');
+  await jobEnd(s, run.json.job.id);
+  const short = await sendKeyed(s, 'ripple.ask', ask, 'shared-2');
+  assert.deepEqual([short.status, short.json.code], [422, 'key_reused']);
+});
+
+// Rule Long-Op-Reports-A-Stopped-Merge: whatever a job trips on while git is stopped, such as a
+// log that holds conflict markers, it reports as 503 rebase_in_progress, never as a server fault.
+test('Long-Op-Reports-A-Stopped-Merge: a run that trips on a merge stopped part way through says so', async (t) => {
+  const s = await withWork(t);
+  let lift: (() => void) | null = null;
+  const put = s.library.tree.put.bind(s.library.tree);
+  s.library.tree.put = async (...args) => {
+    lift ??= stopMerge(s.h.repo, path.join(s.lib, '.neo', 'ripple', 'rulings.jsonl'));
+    try {
+      return await put(...args);
+    } catch {
+      throw new Error('a log does not parse');
+    }
+  };
+  const refused = await s.op('ripple.run', {});
+  assert.ok(lift, 'the baseline: the merge stopped inside the run');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+  (lift as () => void)();
+  s.library.tree.put = put;
+  assert.equal((await s.op('ripple.run', {})).status, 200);
+});

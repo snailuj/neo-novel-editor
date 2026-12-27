@@ -1,4 +1,4 @@
-// The wiki in the window. Import to Wiki and Import List ask the main half, which runs the
+// The wiki in the window. Import to Wiki asks the main half, which runs the
 // file picker and the questions. [[links]] are drawn on the page of any book, as links when
 // a stored page has their title and as missing when none does, and followed with
 // Ctrl+click (Cmd+click on a Mac) or Follow Link: the page shows in the wiki pane beside the
@@ -72,14 +72,14 @@ export function startWiki(neo: NeoApiV5) {
     return place && typeof text === 'string' ? linkAt(text, place.off) : null;
   };
 
-  const runImport = async (from: 'pages' | 'list') => {
+  const runImport = async () => {
     if (importing) {
       say('An import is already running.');
       return;
     }
     importing = true;
     try {
-      await neo.invoke('wiki.import', { from });
+      await neo.invoke('wiki.import');
       await readPages();
       drawLinks();
       if (pane.currentPage()) await pane.reload();
@@ -87,8 +87,7 @@ export function startWiki(neo: NeoApiV5) {
       importing = false;
     }
   };
-  neo.addCommand('import-wiki', () => runImport('pages'));
-  neo.addCommand('import-wiki-list', () => runImport('list'));
+  neo.addCommand('import-wiki', runImport);
   neo.addCommand('follow-link', async () => {
     const target = linkHere();
     if (!target) {

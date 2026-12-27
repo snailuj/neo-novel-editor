@@ -44,7 +44,7 @@ The server comes with the source, but it has no setup guide yet.
 - **Follow a link.** Ctrl+click a `[[link]]` in a chapter and its page opens beside the book. Rename a page and the links to it follow.
 - **Search everything.** One box looks through every book and every page.
 - **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
-- **Bring your old notes.** Import Markdown files you pick, or a whole list of them from anywhere on your disk.
+- **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
 - **Chase a change through your notes.** Ripple lists the other pages a change may affect, and proposes edits for you to apply, reject or leave for later. This one needs an AI agent of your own to do the reading.
 - **Plain files.** Books and notes are web pages in a folder. Any browser can open them.
 
