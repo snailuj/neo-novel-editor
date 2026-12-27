@@ -19,7 +19,8 @@ export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & {
 
 export interface Remote {
   readonly url: string;
-  state(): Promise<{ epoch: string; seq: number }>;
+  /** `folders`: what the server says it serves (`readFolders`); left out by one that serves everything. */
+  state(): Promise<{ epoch: string; seq: number; folders?: unknown }>;
   changes(since: number, limit?: number): Promise<ChangesPage>;
   /** null when the server has no such file. */
   get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
@@ -46,12 +47,15 @@ export class SyncOffline extends Error {
   readonly refused: boolean;
   /** The status of an answer to an op that is not the library server's; absent where no answer came. */
   readonly status?: number;
-  constructor(message: string, { whole = false, refused = false, status, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number } = {}) {
+  /** The server does not serve this path: it is not in its list, or it goes through a link there. */
+  readonly notServed: boolean;
+  constructor(message: string, { whole = false, refused = false, status, notServed = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number; notServed?: boolean } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
     this.status = status;
+    this.notServed = notServed;
   }
 }
 
@@ -62,10 +66,12 @@ export interface RemoteOptions {
   fetch?: typeof fetch;
 }
 
-/** What a gateway says of the connection, the sign-in or the rate: the library server answers none of these. */
-const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
+/** What is said of the connection, the sign-in, the rate or the name the server was called by (421), and never of the op itself. */
+const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 421, 425, 429]);
 /** `fetch` failed before there was a connection. */
 const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+const NOT_A_STATE = "not a library server's state";
 
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -116,7 +122,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const res = await call('GET', '/v1/state');
       if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
       const body = await json(res);
-      return { epoch: String(body.epoch), seq: Number(body.seq) };
+      // taken for a state, it would say that the server lists nothing, and so serves everything
+      if (typeof body?.epoch !== 'string' || !Number.isInteger(body.seq)) throw new SyncOffline(`GET /v1/state: ${NOT_A_STATE}`);
+      return { epoch: body.epoch, seq: body.seq, ...('folders' in body ? { folders: body.folders } : {}) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
@@ -127,8 +135,11 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     async get(p) {
       const res = await call('GET', filePath(p));
       // only the library server's own word that the file is gone: a proxy's 404 page is no reason to delete it here
-      if (res.status === 404 && (await refused(res)).code === 'not_found') return null;
-      if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
+      if (!ok(res)) {
+        const { code } = await refused(res);
+        if (res.status === 404 && code === 'not_found') return null;
+        throw new SyncOffline(`GET ${p}: ${res.status}`, { notServed: code === 'not_served' });
+      }
       const version = (res.headers.get('etag') ?? '').replace(/^(W\/)?"|"$/g, ''); // a proxy that packs the answer weakens the tag
       const bytes = new Uint8Array(await res.arrayBuffer().catch((err) => { throw new SyncOffline(`GET ${p}: cut off`, { cause: err }); }));
       if (blobId(bytes) !== version) throw new SyncOffline(`GET ${p}: not the bytes of the version it names`);
@@ -153,7 +164,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) {
         const out = await refused(res);
-        const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
+        const verdict = out.code !== 'unknown' && out.message !== undefined && (out.code === 'not_served' || !ABOUT_THE_REQUEST.has(res.status));
         if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`, { status: res.status });
         return out;
       }
@@ -178,9 +189,9 @@ export async function checkServer(url: unknown, device: string, timeoutMs = 5000
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
   try {
     const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
-    if (!state.epoch || !Number.isInteger(state.seq)) return { ok: false, reason: 'not_hoard' };
+    if (!state.epoch) return { ok: false, reason: 'not_hoard' };
   } catch (err) {
-    return { ok: false, reason: err instanceof SyncOffline && /unreadable JSON|: [1-4]\d\d$/.test(err.message) ? 'not_hoard' : 'unreachable' };
+    return { ok: false, reason: err instanceof SyncOffline && (err.message.endsWith(NOT_A_STATE) || /unreadable JSON|: [1-4]\d\d$/.test(err.message)) ? 'not_hoard' : 'unreachable' };
   }
   return { ok: true, server: parsed.origin };
 }

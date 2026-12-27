@@ -72,3 +72,30 @@ test('no server answering throws SyncOffline', async () => {
   const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', timeoutMs: 2000 });
   await assert.rejects(remote.state(), SyncOffline);
 });
+
+// Rule: the list of served folders comes through as the server said it, and its absence as absence: judging it is the engine's.
+test('state carries the folders the server lists, whatever they are, and none when it lists none', async () => {
+  const saying = (more: object) => createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => Response.json({ epoch: 'e', seq: 4, ...more }) }).state();
+  assert.deepEqual(await saying({ folders: ['lore/'] }), { epoch: 'e', seq: 4, folders: ['lore/'] });
+  assert.deepEqual(await saying({ folders: null }), { epoch: 'e', seq: 4, folders: null });
+  assert.equal('folders' in await saying({ library: 'library/' }), false);
+});
+
+// Rule: an answer that is not a server's state says nothing of what it serves, so it is never taken for one that serves everything.
+test('a 200 to /v1/state without an epoch and a seq is no answer from the server', async () => {
+  for (const body of [{}, [], null, 'x', 7, { seq: 4 }, { epoch: 'e' }, { epoch: 7, seq: 4 }, { epoch: null, seq: 4 }, { epoch: 'e', seq: '4' }, { epoch: 'e', seq: 4.5 }, { epoch: 'e', seq: null }]) {
+    const answering = async () => Response.json(body);
+    await assert.rejects(createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: answering }).state(), SyncOffline, JSON.stringify(body));
+  }
+});
+
+// Rule: the library server's own word that it does not serve a path is told apart from a proxy's 403.
+test('a page the server does not serve is told as such, and a proxy\'s 403 is not', async () => {
+  const answering = (body: object | string) => createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 403 }) });
+  const own = answering({ code: 'not_served', message: 'not served: lore/a.html' });
+  const proxy = answering('<h1>Forbidden</h1>');
+  const told = (r: ReturnType<typeof answering>) => r.get('lore/a.html').then(() => null, (err: SyncOffline) => err.notServed);
+  assert.deepEqual([await told(own), await told(proxy)], [true, false]);
+  assert.deepEqual(await own.op('git.credit', {}), { ok: false, status: 403, code: 'not_served', message: 'not served: lore/a.html' });
+  await assert.rejects(proxy.op('git.credit', {}), SyncOffline);
+});

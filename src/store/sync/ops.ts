@@ -47,6 +47,10 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // pull and the file sends go on. An op that is done on the server and whose files cannot be
 // brought down yet (a locked page, a refused fetch) keeps only those files held: the ops behind it go up.
 
+// An op about a page the server does not list (`offList`) is no op: the server would say there is no
+// such page. It runs here, and its files wait for their names as any file does (engine.ts). The same
+// goes for one queued before the name came off the list, and what it wrote elsewhere goes up as files.
+
 /** How often a git.credit that gets no answer is sent, a push apart, before its page goes up without it. */
 const CREDIT_TRIES = 5;
 
@@ -64,11 +68,24 @@ const isWriters = (channel: string, payload: unknown): boolean =>
 const isLibrarianEdit = (channel: string, payload: unknown): payload is { page: string; before: string; after: string } =>
   channel === 'pages.edit' && !isWriters(channel, payload);
 
-/** The path of the page an op is about; null for one about something else. */
+/** The path of the page an op changes; null for one that makes a page, or is about something else. */
 const pageOf = (payload: unknown): string | null => {
   const { page, id } = (payload ?? {}) as { page?: unknown; id?: unknown };
   return typeof page === 'string' ? page : typeof id === 'string' ? id : null;
 };
+
+/** Every page and chapter an op names, in each way a channel names one (schemas/ipc). */
+function pagesNamed(payload: unknown): string[] {
+  const { tree, path: made, newPath, bookId, chId } = (payload ?? {}) as Record<string, unknown>;
+  const page = pageOf(payload);
+  return [
+    page,
+    typeof tree === 'string' && typeof made === 'string' ? `${tree}/${made}` : null,
+    // a rename stays inside the page's own tree
+    page !== null && typeof newPath === 'string' ? `${page.slice(0, page.indexOf('/'))}/${newPath}` : null,
+    typeof bookId === 'string' && typeof chId === 'string' ? `${bookId}/chapters/${chId}.html` : null,
+  ].filter((p) => p !== null);
+}
 
 /** A server that does not serve this op: one from before Librarian-Moves-To-Server, one not set up for ops (503 tool_unavailable), or a channel it leaves to the device. */
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || out.code === 'tool_unavailable' || (out.status === 404 && /^no route /.test(out.message ?? ''));
@@ -97,6 +114,10 @@ const failedResult = (result: unknown): string | null => {
   const reason = (result as { reason?: unknown }).reason;
   return typeof reason === 'string' ? reason : 'unknown';
 };
+/** Why an op did nothing on the server; null for one that ran. An answer of { ok: false } is a refusal by another name. */
+const turnedAway = (out: OpResult): string | null => (out.ok ? failedResult(out.result) : `${out.status} ${out.code}`);
+/** A refusal that a later send may not meet. */
+const mayPass = (out: OpResult): boolean => (out.ok ? RESULT_PUT_OFF.has(failedResult(out.result) ?? '') : PUT_OFF_CODES.has(out.code));
 const PUT_OFF_MS = 60 * 60_000;
 
 /** How long a learned id is kept: past this, no window still holds the local id. */
@@ -214,7 +235,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     for (const [k, v] of ids) if (now() - v.at > IDS_KEPT_MS || ids.size > IDS_MAX) ids.delete(k);
     // one whose page never went up (the server's copy took its place) is of no use later
     const waiting = new Set(sync.pending());
-    credits = credits.filter((c) => waiting.has(c.page) || now() - c.at <= IDS_KEPT_MS);
+    credits = credits.filter((c) => waiting.has(c.page) || sync.offList(c.page) || now() - c.at <= IDS_KEPT_MS);
     const kept = [...ids].map(([k, v]) => ({ ids: { [k]: v.to }, at: v.at }));
     const body = [...kept, ...credits, ...q.flatMap((op) => [{ ...op, sent: undefined, putOffs: undefined, firstPutOff: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
@@ -264,10 +285,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     if (out.ok) return null;
     if (WAIT_CODES.has(out.code)) throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { whole: true });
     if (out.status >= 500) throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { status: out.status });
+    // the page's name has just come off the list: the edit waits with it
+    if (out.code === 'not_served') throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { refused: true });
     return `${out.status} ${out.code}`;
   }
   async function withdraw(r: Remote): Promise<void> {
-    for (const c of credits.filter((x) => x.refused)) {
+    for (const c of credits.filter((x) => x.refused && !sync.offList(x.page))) {
       try {
         const why = await tell(r, c, true);
         if (why !== null) log('sync ops', `the server did not take back the librarian's edit of ${c.page}, whose page it refused: ${why}`);
@@ -318,60 +341,88 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return outcome;
   });
 
-  /** Sends the op if it is not done on the server yet; false when the server does not serve it, so there is nothing to bring down. */
-  async function send(r: Remote, op: Queued): Promise<boolean> {
-    if (!op.sent) {
-      // what it wrote here stands, and goes up as files
-      const letGo = (because: string): false => {
-        trace(`${op.channel} ${because}; what it wrote here goes up as files`);
-        credit(op.channel, op.payload, op.id);
-        sync.unhold(op.touched);
-        dropCopies(op);
-        append({ done: op.id });
-        return false;
-      };
-      /** One more try that did not do; true once the op has had its tries. */
-      const triedOut = (): boolean => {
-        const at = now();
-        putOff(op, at);
-        append({ putOff: op.id, at });
-        return op.putOffs! >= PUT_OFF_TRIES && at - op.firstPutOff! >= PUT_OFF_MS;
-      };
-      for (const a of op.ahead ?? []) {
-        if (a.went) continue;
-        try { await sync.sendAhead(r, a); } catch (err) {
-          // a page the way to the server never lets through must not hold the ops behind it for good
-          if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false)) || !triedOut()) throw err;
-          return letGo(`waited for ${a.path}, which could not be sent (${err.message})`);
-        }
-        a.went = true;
-        append({ went: op.id, path: a.path });
+  /** The page's new name, when the op is a rename; `out` is its answer here. */
+  const renamedTo = (channel: string, out: unknown): string | null => {
+    const id = channel === 'pages.rename' ? (out as { id?: unknown } | null)?.id : null;
+    return typeof id === 'string' ? id : null;
+  };
+
+  /** Whether an op names a page or a chapter off the server's list; `to`: the name a rename gave the page. */
+  const offList = (payload: unknown, to: string | null = null): boolean => [...pagesNamed(payload), ...(to === null ? [] : [to])].some(sync.offList);
+  /** The same, asked again of a server that turned an op away: its list may have changed since. */
+  async function nowOffList(r: Remote, payload: unknown, to?: string | null): Promise<boolean> {
+    await sync.askList(r);
+    return offList(payload, to);
+  }
+
+  /** The op is over without the server: what it wrote here stands, and goes up as files. */
+  function letGo(op: Queued, because: string): false {
+    trace(`${op.channel} ${because}; what it wrote here goes up as files`);
+    credit(op.channel, op.payload, op.id);
+    sync.unhold(op.touched);
+    dropCopies(op);
+    append({ done: op.id });
+    return false;
+  }
+
+  /** One more try that did not do; true once the op has had its tries. */
+  function triedOut(op: Queued): boolean {
+    const at = now();
+    putOff(op, at);
+    append({ putOff: op.id, at });
+    return op.putOffs! >= PUT_OFF_TRIES && at - op.firstPutOff! >= PUT_OFF_MS;
+  }
+
+  /** Sends the words kept to go before the op. Why it is to be let go, when they never can. */
+  async function sendWordsBefore(r: Remote, op: Queued): Promise<string | null> {
+    for (const a of op.ahead ?? []) {
+      if (a.went || sync.offList(a.path)) continue;
+      try { await sync.sendAhead(r, a); } catch (err) {
+        // a page the way to the server never lets through must not hold the ops behind it for good
+        if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false)) || !triedOut(op)) throw err;
+        return `waited for ${a.path}, which could not be sent (${err.message})`;
       }
-      const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
-      if (!out.ok && notServed(out)) return letGo('is not served by the server');
-      // an answer of { ok: false } did nothing on the server: a refusal by another name
-      const failed = out.ok ? failedResult(out.result) : null;
-      const why = !out.ok ? `${out.status} ${out.code}` : failed;
-      if (!out.ok && WAIT_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
-      if (why !== null && isWriters(op.channel, op.payload)) return letGo(`did not run on the server (${why})`);
-      // a stale page stays stale, and the writer's words on it would wait as long as the op does
-      if (why !== null && (failed ?? (out as { code?: string }).code) === 'stale' && sync.writtenSince(op.touched)) return letGo('is stale on the server, and the writer has written there since');
-      if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
-        if (!triedOut()) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
-        log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
-      }
-      op.sent = out.ok && failed === null ? { result: out.result } : { result: out.ok ? out.result : null, refused: why! };
-      if (op.sent.refused !== undefined) dropCopies(op);
-      append({ sent: op.id, ...op.sent });
-      if (op.sent.refused === undefined) {
-        const learned = learnedId(op.local, op.sent.result);
-        if (learned) {
-          const at = now();
-          ids.set(learned[0], { to: learned[1], at });
-          append({ ids: { [learned[0]]: learned[1] }, at });
-        }
-      } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
+      a.went = true;
+      append({ went: op.id, path: a.path });
     }
+    return null;
+  }
+
+  /** Writes down how the op ended on the server, and the id it gave there. */
+  function ended(op: Queued, sent: NonNullable<Queued['sent']>): void {
+    op.sent = sent;
+    if (sent.refused !== undefined) dropCopies(op);
+    append({ sent: op.id, ...sent });
+    if (sent.refused !== undefined) { log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`); return; }
+    const learned = learnedId(op.local, sent.result);
+    if (!learned) return;
+    const at = now();
+    ids.set(learned[0], { to: learned[1], at });
+    append({ ids: { [learned[0]]: learned[1] }, at });
+  }
+
+  /** Sends the op if it is not done on the server yet; false when it was let go, so there is nothing to bring down. */
+  async function send(r: Remote, op: Queued): Promise<boolean> {
+    if (op.sent) return true;
+    const to = renamedTo(op.channel, op.local);
+    if (offList(op.payload, to)) return letGo(op, 'is about a page the server does not list');
+    const never = await sendWordsBefore(r, op);
+    if (never !== null) return letGo(op, never);
+    const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
+    if (!out.ok && notServed(out)) return letGo(op, 'is not served by the server');
+    const failed = out.ok ? failedResult(out.result) : null;
+    const why = turnedAway(out);
+    if (why !== null && await nowOffList(r, op.payload, to)) return letGo(op, `was refused (${why}): its page has come off the server's list`);
+    if (!out.ok && WAIT_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
+    if (why !== null && isWriters(op.channel, op.payload)) return letGo(op, `did not run on the server (${why})`);
+    // a stale page stays stale, and the writer's words on it would wait as long as the op does
+    if (why !== null && (failed ?? (out as { code?: string }).code) === 'stale' && sync.writtenSince(op.touched)) return letGo(op, 'is stale on the server, and the writer has written there since');
+    if (mayPass(out)) {
+      if (!triedOut(op)) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
+      log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
+    }
+    const result = out.ok ? out.result : null;
+    ended(op, why === null ? { result } : { result, refused: why });
     return true;
   }
 
@@ -394,9 +445,19 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     if (dropped) compact();
   }
 
+  /** The files of an op done on the server whose names came off the list since are the queue's no more: they wait as they are. */
+  function leaveUnlisted(op: Queued): void {
+    const off = op.touched.filter((t) => sync.offList(t.path));
+    if (!off.length) return;
+    if (op.sent!.refused !== undefined && off.some((t) => t.path === pageOf(op.payload))) credit(op.channel, op.payload, op.id);
+    sync.unhold(off);
+    op.touched = op.touched.filter((t) => !off.includes(t));
+  }
+
   /** Brings the server's copy of the op's files down. False when some must wait; throws SyncOffline when asking on is no use. */
   async function bringDown(r: Remote, op: Queued, refusals: { inARow: number }): Promise<boolean> {
     const before = JSON.stringify(op.touched);
+    leaveUnlisted(op);
     const server = new Map<string, Fetched | null>();
     let stop: SyncOffline | null = null;
     for (const t of op.touched) {
@@ -467,11 +528,44 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
   const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
 
+  /** What an op changed here (`out` is its answer) travels inside its files instead of as an op. */
+  function inFiles(channel: string, payload: unknown, out: unknown): void {
+    if (failedResult(out) !== null) return;
+    credit(channel, payload);
+    const to = renamedTo(channel, out);
+    if (to !== null) creditsMoved(pageOf(payload)!, to);
+  }
+
+  /** Runs an op here alone: its page is not on the server's list. `payload`: as the server would have it. */
+  async function hereOnly(channel: string, payload: unknown, run: () => unknown): Promise<unknown> {
+    const out = await sync.write([''], run);
+    inFiles(channel, payload, out);
+    return out;
+  }
+
+  /** Runs an op here and queues it, unless it has to travel inside files that had unsent edits. */
+  async function queueUp(channel: string, payload: unknown, run: () => unknown, key: string, sentAt: Map<string, string | null> | undefined): Promise<unknown> {
+    const about = channel === 'pages.rename' ? pageOf(payload) ?? undefined : undefined;
+    const { out, touched, mixed, ahead } = await sync.writeHeld(run, sentAt, about);
+    if (mixed.length) {
+      log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
+      inFiles(channel, payload, out);
+      return out;
+    }
+    const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, ...(ahead.length ? { ahead } : {}), at: new Date().toISOString() };
+    next += 1;
+    append(op);
+    queue!.push(op);
+    sweepAhead();
+    return out;
+  }
+
   const ops: OpsQueue = {
     async call(channel, asked, local) {
       if (!channels.has(channel)) return local(asked);
       const here = atItsName(asked);
       const payload = inServersNames(here);
+      const run = () => local(here);
       const q = load();
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key
@@ -483,16 +577,18 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const isRename = channel === 'pages.rename';
       // the server has to have the words written on a page before an op on it, and a rename changes the links in other pages too
       if (!writers && r && q.length === 0 && (isRename ? sync.pending().length > 0 : unsent()) && await answers(r)) await sync.tick();
+      if (offList(payload)) return hereOnly(channel, payload, run);
       if (r && q.length === 0 && !unsent() && !(writers && sync.status().online === false)) {
         sentAt = sync.versions();
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
+          if (turnedAway(out) !== null && await nowOffList(r, payload)) return hereOnly(channel, payload, run);
           if (out.ok) {
             await sync.refresh().catch((err) => log('sync ops', err));
             return out.result;
           }
           // run here, and its files go up as files
-          if (notServed(out)) return local(here);
+          if (notServed(out)) return run();
           if (isFinal(out)) throw new OpRefused(channel, out);
           // any other refusal: queued as if offline, under the same key, since the send may have reached the server
           mayHaveRun = out.code === 'internal';
@@ -501,24 +597,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           mayHaveRun = !err.refused;
         }
       }
-      if (writers && !mayHaveRun) return sync.write([''], () => local(here));
-      const { out, touched, mixed, ahead } = await sync.writeHeld(() => local(here), sentAt, isRename ? pageOf(payload) ?? undefined : undefined);
-      if (mixed.length) {
-        // its change travels inside those files instead of as an op
-        log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
-        if (failedResult(out) === null) {
-          credit(channel, payload);
-          const to = isRename ? (out as { id?: unknown } | null)?.id : undefined;
-          if (typeof to === 'string') creditsMoved(pageOf(payload)!, to);
-        }
-        return out;
-      }
-      const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, ...(ahead.length ? { ahead } : {}), at: new Date().toISOString() };
-      next += 1;
-      append(op);
-      q.push(op);
-      sweepAhead();
-      return out;
+      if (writers && !mayHaveRun) return sync.write([''], run);
+      return queueUp(channel, payload, run, key, sentAt);
     },
     async flush(r) {
       const q = load();
