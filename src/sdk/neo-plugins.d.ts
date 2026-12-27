@@ -318,6 +318,10 @@ interface NeoNotesScreen {
   readonly page: HTMLElement;
   /** Whether it shows now: 'notes-open' and 'notes-close' tell when that changes. */
   isOpen(): boolean;
+  /** Where only one side fits, as on a phone, turns to the page. Elsewhere it changes nothing. */
+  showPage(): void;
+  /** The same, to the list. */
+  showList(): void;
 }
 
 /** What activate(neo) receives for API 7: API 6, with nav tabs, the page column and the Notes screen. */

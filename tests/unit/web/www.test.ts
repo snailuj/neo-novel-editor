@@ -32,7 +32,10 @@ test('the built pages name only files the build made', () => {
   const at = (file: string) => index.indexOf(`src="${file}"`);
   assert.ok(at('web-shell.js') > 0 && at('web-shell.js') < at('pocket-bridge.js'), 'the shell comes before the Pocket bridge');
   assert.ok(at('pocket-bridge.js') < at('web-bridge.js') && at('web-bridge.js') < at('app/core.js'), 'the web bridge comes after it, before the app');
-  for (const bundle of ['web-shell.js', 'web-bridge.js', 'capture.js']) {
+  for (const file of ['plugins.js', 'split-column.js', 'notes-screen.js']) assert.ok(at('web-bridge.js') < at(file) && at(file) < at('app/core.js'), `${file} comes after the bridge, before the app`);
+  for (const id of ['places', 'notes-view', 'notes-list', 'notes-page', 'notes-all', 'split-column', 'split-body']) assert.equal(index.split(` id="${id}"`).length, 2, `one #${id}`);
+  for (const file of ['renderer.js', 'style.css']) assert.ok(built(`plugins/hoard/${file}`).length > 1000, `the plugin's ${file}`);
+  for (const bundle of ['web-shell.js', 'web-bridge.js', 'capture.js', 'plugins/hoard/renderer.js']) {
     assert.doesNotMatch(fs.readFileSync(path.join(out, bundle), 'utf8'), /require\(|from ["']node:|import\(["']node:/, bundle);
   }
 });

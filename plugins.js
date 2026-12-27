@@ -49,7 +49,7 @@
 //                             element. { element, open(), close(), isOpen(),
 //                             onClose(fn), onResize(fn) } (see column)
 //   notes()                   the Notes screen's two sides, shown with no book
-//                             open: { list, page, isOpen() } (see notesOf).
+//                             open: { list, page, isOpen(), … } (see notesOf).
 //                             It opens and closes with notes-open and
 //                             notes-close
 // None of them writes a file: replace edits the page as typing does, and a
@@ -1276,7 +1276,8 @@
     if (entry.notes) return entry.notes;
     const notes = window.NeoNotes;
     if (!notes) throw new TypeError('this window has no Notes screen');
-    entry.notes = Object.freeze({ list: notes.list, page: notes.page, isOpen: () => !entry.disposed && notes.isOpen() });
+    entry.notes = Object.freeze({ list: notes.list, page: notes.page, isOpen: () => !entry.disposed && notes.isOpen(),
+      showPage: () => { if (!entry.disposed) notes.showPage(); }, showList: () => { if (!entry.disposed) notes.showList(); } });
     if (!entry.disposed) notes.setFilled(true);
     return entry.notes;
   }
