@@ -4,7 +4,7 @@
 import { chain } from './chain.ts';
 import { containerAt, deleteRange, insertMarkup, landing, splitPoint, type Edit } from './edits.ts';
 import { escapeText, lineBreak, openTag, openWithoutId, removeElem } from './markup.ts';
-import { isBare, parseModel, type Model, type Run } from './model.ts';
+import { isBare, isCell, type Model, type Run } from './model.ts';
 import { applyChanges, Patch } from './patch.ts';
 import { decodeEntity } from './render.ts';
 import { textBlocks, write, type Block } from './sanitise.ts';
@@ -107,10 +107,13 @@ function intoBlock(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
 function place(model: Model, aimed: number, blocks: Block[]): Edit {
   const pos = landing(model, aimed);
   const run = runAt(model, pos);
+  // A link cannot hold another: a browser would end the first where the second starts.
+  const inLink = !!run && openAt(run, pos).some((e) => e.tag === "a");
+  const inline = (html: string) => insertMarkup(model, pos, pos, inLink ? html.replace(/<\/?a\b(?:"[^"]*"|[^">])*>/g, "") : html);
   // Code takes the words and nothing else.
   if (run?.pre) return insertMarkup(model, pos, pos, escapeText(words(blocks.map(write).join("\n"))));
-  if (run?.block.tag === "figcaption") return insertMarkup(model, pos, pos, lines(blocks));
-  if (blocks.length === 1 && blocks[0]!.tag === "p") return insertMarkup(model, pos, pos, blocks[0]!.html);
+  if (run?.block.tag === "figcaption" || isCell(model)) return inline(lines(blocks));
+  if (blocks.length === 1 && blocks[0]!.tag === "p") return inline(blocks[0]!.html);
   if (run && run.block.tag === "li") return intoList(model, run, pos, blocks);
   if (run && !isBare(run.block)) return intoBlock(model, run, pos, blocks);
   const patch = new Patch(model.source);
@@ -127,7 +130,7 @@ export function insertBlocks(model: Model, from: number, to: number, blocks: Blo
   if (!blocks.length) return { changes: [], cursor: from };
   if (from === to) return place(model, snap(model, from, -1), blocks);
   const cleared = deleteRange(model, from, to);
-  const next = parseModel(applyChanges(model.source, cleared.changes));
+  const next = model.read(applyChanges(model.source, cleared.changes));
   return chain(model, cleared, place(next, cleared.cursor, blocks));
 }
 
