@@ -615,7 +615,7 @@ for (const ignores of [false, true]) {
     await a.sync.tick();
     assert.deepEqual(rows(), { staying: [mine, 'diary/Mine.html'].sort() }, 'a folder the server lists later');
     await server.restart(['.neo/']);
-    await a.sync.tick(); await a.sync.tick(); // the first hears the list after its scan
+    await a.sync.tick();
     assert.deepEqual(rows(), { 'not-served': [mine, 'diary/Mine.html'].sort() }, 'and one it lists no longer');
   });
 }

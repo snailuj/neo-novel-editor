@@ -212,6 +212,15 @@ test('what is only on this computer is a row that uploads once however often it 
     await expect(mark.locator('.sm-badge')).toBeHidden();
     await expect(page.locator('#sync-pop .syp-sec').first()).toContainText('Chapter 1');
     expect(await axe(page)).toEqual([]);
+
+    // the other row that can name more than it has room for: files off the server's list
+    const paths = ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => `diary/${n}.html`);
+    await page.evaluate((all) => syncMarkTake({ ...syncUi.state, items: [{ id: 'off', kind: 'not-served', path: '', paths: all, at: new Date().toISOString(), keptPath: null, detail: null, seen: false }] }), paths);
+    await expect(row.locator('.syp-item-title')).toHaveText('Not in the server’s folders');
+    await row.locator('button[data-act="list"]').click();
+    await expect(dialog.locator('h2')).toHaveText('Not in the server’s folders');
+    await expect(dialog.locator('.sk-text')).toHaveText(paths.map((p) => p.replace('.html', '')).join('\n'));
+    await dialog.locator('.sk-close').click();
   } finally {
     await fixture.close();
   }

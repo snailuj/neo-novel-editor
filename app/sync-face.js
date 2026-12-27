@@ -233,6 +233,7 @@ const SYNC_ROW_KINDS = {
       const more = paths.length > SYNC_WAITING_SHOWN ? ' ' + t('and {n} more', { n: paths.length - SYNC_WAITING_SHOWN }) : '';
       return t('{n} files are in folders the server does not serve, so they stay on this computer only: {names}.', { n: paths.length, names: names + more });
     },
+    more: ({ paths = [] }) => (paths.length > SYNC_WAITING_SHOWN ? { label: t('Show all {n}', { n: paths.length }), aria: t('Show all {n} that the server does not serve', { n: paths.length }) } : null),
     action: () => null
   },
   backup: {

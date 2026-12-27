@@ -317,8 +317,10 @@ test('files the server does not serve are one row: how many, then up to five nam
   assert.equal(row.title, 'Not in the server’s folders');
   assert.equal(row.sentence, '7 files are in folders the server does not serve, so they stay on this computer only: a, b, c, d, e and 2 more.');
   assert.equal(row.action, null);
+  assert.deepEqual({ ...row.more }, { label: 'Show all 7', aria: 'Show all 7 that the server does not serve' });
   const one = api.syncRowView(item({ kind: 'not-served', path: '', paths: ['diary/Mine.html'], keptPath: null }), ctx);
   assert.equal(one.sentence, '1 file is in a folder the server does not serve, so it stays on this computer only: Mine.');
+  assert.equal(one.more, null, 'the row names it all');
   assert.equal(api.syncAnnouncement([item({ kind: 'not-served', path: '', paths: ['diary/Mine.html'], keptPath: null })], ctx.nameOf), 'Sync: Not in the server’s folders needs a look.');
 });
 

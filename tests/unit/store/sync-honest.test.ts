@@ -72,6 +72,18 @@ test('a file off the server\'s list is in notServedPaths at every scan', async (
   assert.deepEqual(a.sync.status().notServedPaths, ['diary/Two.html']);
 });
 
+// Rule: what other programs leave in a library is no word of the writer's, so it is named nowhere.
+test('leftovers of other programs are not in notServedPaths', async (t) => {
+  const { a } = await two(t, ['.neo/', 'book-*/', 'lore/']);
+  for (const p of ['.obsidian/app.json', '.Trash/Old.html', '.stfolder/x', '.stversions/lore/T.html', 'diary/Thumbs.db', 'diary/desktop.ini', 'diary/Mine.html', 'trash/Mine.html']) {
+    fs.mkdirSync(path.dirname(path.join(a.root, p)), { recursive: true });
+    fs.writeFileSync(path.join(a.root, p), 'x');
+  }
+  await a.sync.tick();
+  assert.deepEqual(a.sync.status().notServedPaths, ['diary/Mine.html', 'trash/Mine.html']);
+  assert.equal(a.logs.some((l) => /obsidian|stfolder/i.test(l)), false);
+});
+
 // Rule: a send that goes while the server's changes cannot be read leaves the error standing; only a whole cycle clears it.
 test('a push alone after a failed list of changes keeps lastError', async (t) => {
   const { a } = await two(t);

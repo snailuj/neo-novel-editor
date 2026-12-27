@@ -9,7 +9,7 @@ import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
 import { besideNote, isNote, noteBeside, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
-import { foldKey, inListsCase, isSynced, localPath, readFolders, wirePath } from './paths.ts';
+import { foldKey, inListsCase, isLeftover, isSynced, localPath, readFolders, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type ChangesPage, type PutResult, type Refused, type Remote, type ServerSync } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
@@ -521,7 +521,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     saveNow();
     told.clear();
     // what was found under a spelling the list has another of goes by that one from here on, before anything is sent
-    if (ignoresCase) scanNow(['']);
+    // and what the list no longer has is told from now on, not from the next scan
+    if (ignoresCase) scanNow(['']); else filesIn('');
     trace('sync folders', `the server serves ${folders ? folders.join(', ') : 'everything'}; ${Object.keys(files).filter((p) => !travels(p)).length} files known here do not travel, ${journal.pending().size - sendable().length} with edits that wait for their name`);
   }
 
@@ -769,7 +770,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function sayWhatStays(left: string[]): void {
     const known = left.length ? spellings() : undefined;
     // the rest stays since the first connect (`staying`)
-    notServed = left.filter((p) => !isListed(p) && onlyHere(files[p] ? p : otherName(p, known) ?? p)).sort();
+    notServed = left.filter((p) => !isListed(p) && !isLeftover(p) && onlyHere(files[p] ? p : otherName(p, known) ?? p)).sort();
     const count = new Map<string, number>();
     for (const p of notServed) if (!told.has(topOf(p))) count.set(topOf(p), (count.get(topOf(p)) ?? 0) + 1);
     for (const [top, n] of count) {

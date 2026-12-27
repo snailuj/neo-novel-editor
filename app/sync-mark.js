@@ -387,14 +387,14 @@ async function syncUploadStaying(id) {
   syncMarkTake(after);
 }
 
-// Everything behind the row, to read before it is sent
-async function syncShowStaying(id, button) {
+// Everything a row names only the first few of
+async function syncShowList(item, button) {
   if (syncUi.keptBusy) return;
   syncUi.keptBusy = true;
-  let list = null;
-  try { list = await window.neo.syncStaying(id); } catch (err) { console.error('sync staying', err); }
+  let list = item.paths && item.paths.map((path) => ({ path }));
+  try { list ??= await window.neo.syncStaying(item.id); } catch (err) { console.error('sync staying', err); }
   if (!list) { syncUi.keptBusy = false; return; } // another list by now: the next snapshot draws its row
-  syncTextDialog({ title: t('Only on this computer'), about: t('The server does not have these. Read-only.'), text: syncStayingText(list, syncNameOf) }, () => {
+  syncTextDialog({ title: SYNC_ROW_KINDS[item.kind].title(), about: t('The server does not have these. Read-only.'), text: syncStayingText(list, syncNameOf) }, () => {
     syncUi.keptBusy = false;
     syncFocusRow(button.dataset.key);
   });
@@ -412,7 +412,7 @@ async function syncRowAction(kind, id, button) {
     if (chId) { switchTab('manuscript'); goToChapterTop(chId); }
     return;
   }
-  if (kind === 'list') { syncShowStaying(id, button); return; }
+  if (kind === 'list') { syncShowList(item, button); return; }
   if (kind === 'upload') { syncUploadStaying(id); return; }
   if (kind === 'copy') {
     const text = [name, item.detail, item.at].filter(Boolean).join('\n');
