@@ -1614,8 +1614,13 @@ body.sync-open #bottombar { opacity: 1; }
   max-block-size: calc(min(72vh, 600px) / var(--ui-zoom, 1)); overflow-y: auto;
   background: var(--sync-pop-bg); color: var(--sync-pop-text);
   border: 1px solid var(--sync-pop-line); border-radius: 8px; box-shadow: var(--sync-pop-shadow);
-  padding: 14px 16px 4px;
+  padding: 14px 16px 0; scroll-padding-block-end: 24px;
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; text-align: start;
+}
+/* what goes on below the edge fades out, so a row cut there reads as one to scroll to; at the end it lies under the last row */
+#sync-pop::after {
+  content: ""; display: block; position: sticky; inset-block-end: 0; block-size: 20px; margin-inline: -16px;
+  background: linear-gradient(to top, var(--sync-pop-bg), transparent); pointer-events: none;
 }
 #sync-pop button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 .syp-head { display: flex; align-items: center; gap: 8px; }
