@@ -184,7 +184,7 @@ const NAMING: Record<string, string> = {
   'lore/Harbour.html': note('Harbour', '<p>I am <a href="Harbour.html">Harbour</a>.</p>'),
   'lore/Bay.html': note('Bay', '<p>Past <a href="Harbour.html">Harbour</a> and [[Harbour|Harbour]].</p>'),
   'wiki/Kelp.html': '<p>[[Harbour|Harbour]]</p>',
-  'book-fox-1/chapters/c1.html': '<p>Down to [[Harbour|Harbour]] at [[Harbour|<b>Harbour</b>]].</p><p>[[Harbour|the port]]</p>',
+  'book-fox-1/chapters/c1.html': '<p>Down to [[Harbour|Harbour]] at [[Harbour|<b>Harbour</b>]].</p><p>[[Harbour|the port]] [[Harbour#Docks|Harbour]]</p>',
 };
 const fill = (put: (rel: string, text: string) => void) => { for (const [rel, text] of Object.entries(NAMING)) put(rel, text); };
 const rename = (store: PageStore, who?: 'author' | 'librarian') => store.rename('lore/Harbour.html', 'Quay.html', null, who);
@@ -202,6 +202,29 @@ test('words stay in an embed, on a root or web address, in a preformatted block 
   put('INDEX.html', note('Index', body('Harbour')));
   await rename(store);
   assert.equal(get('INDEX.html'), note('Index', body('Quay')));
+});
+
+test('words follow through a #place, after code has closed and beside a table\'s escaped pipe, and only an href is an address', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  put('lore/Harbour.html', note('Harbour', '<p>x</p>'));
+  const body = (name: string) => [
+    `<p><a href="${name}.html#Docks">${name}</a></p>`,
+    `<p><code>x</code> [[${name}|${name}]]</p>`,
+    `<table><tr><td>[[${name}\\|${name}]]</td></tr></table>`,
+    `<p><a title="${name}.html" href="Beacon.html">Harbour</a></p>`,
+  ].join('\n');
+  put('lore/Bay.html', note('Bay', body('Harbour')));
+  await rename(store);
+  assert.equal(get('lore/Bay.html'), note('Bay', body('Quay').replace('title="Quay.html"', 'title="Harbour.html"')));
+});
+
+test('a rename of case alone rewords a link already typed with the new case', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  put('lore/Ferry.html', note('Ferry', '<p>x</p>'));
+  put('wiki/Kelp.html', '<p>[[ferry|Ferry]] and [[ferry|the boat]]</p>');
+  const done = await store.rename('lore/Ferry.html', 'ferry.html', null);
+  assert.equal(get('wiki/Kelp.html'), '<p>[[ferry|ferry]] and [[ferry|the boat]]</p>');
+  assert.equal(done.rewrittenLinks, 1);
 });
 
 test('the name is matched however its accents are composed, and a move alone rewrites no word', async (t) => {
@@ -251,8 +274,8 @@ test('the open book\'s chapters are handed back with the same words as a closed 
   const chapter = 'book-fox-1/chapters/c1.html';
   assert.equal(get(chapter), NAMING[chapter], 'the open chapter is not written');
   const texts = [...get(chapter).matchAll(/<p>(.*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
-  assert.deepEqual(applyToText(texts, done.deferred[0]!.edits), ['Down to [[Quay|Quay]] at [[Quay|Harbour]].', '[[Quay|the port]]']);
-  assert.equal(closed.get(chapter), '<p>Down to [[Quay|Quay]] at [[Quay|<b>Harbour</b>]].</p><p>[[Quay|the port]]</p>');
+  assert.deepEqual(applyToText(texts, done.deferred[0]!.edits), ['Down to [[Quay|Quay]] at [[Quay|Harbour]].', '[[Quay|the port]] [[Quay#Docks|Quay]]']);
+  assert.equal(closed.get(chapter), '<p>Down to [[Quay|Quay]] at [[Quay|<b>Harbour</b>]].</p><p>[[Quay|the port]] [[Quay#Docks|Quay]]</p>');
 });
 
 // The writer's rename is the writer's commit: a line the librarian wrote whose link is
