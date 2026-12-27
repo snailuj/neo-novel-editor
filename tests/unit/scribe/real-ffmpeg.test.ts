@@ -1,5 +1,5 @@
-// The one test with the real ffmpeg, on synthetic audio. whisper-cli is the
-// fake one, which notes the start of each WAV it is given.
+// The tests of the whole program with the real ffmpeg, on synthetic audio and pictures.
+// whisper-cli and claude are the fake ones, which note what they are given.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -8,11 +8,12 @@ import { test } from 'node:test';
 import { decode } from '../../../src/scribe/audio.ts';
 import { parseConfig } from '../../../src/scribe/config.ts';
 import { runProgram } from '../../../src/scribe/exec.ts';
+import { photoReader } from '../../../src/scribe/photo.ts';
 import { audioReader } from '../../../src/scribe/reader.ts';
 import { watch } from '../../../src/scribe/run.ts';
-import { callsOf, FAKE_WHISPER, folder, logged, sha } from './support.ts';
+import { askedOf, callsOf, cornersOf, FAKE_WHISPER, fakeClaude, folder, hasFfmpeg, logged, quadrants, script, sha, turnedJpeg } from './support.ts';
 
-const missing = spawnSync('ffmpeg', ['-version']).status !== 0;
+const missing = !hasFfmpeg();
 
 const make = (...args: string[]) => {
   const run = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' });
@@ -99,6 +100,34 @@ test('real ffmpeg: a WAV never told its length, and a video with broken pictures
     const said = spawnSync('ffmpeg', ['-loglevel', 'level+info', '-i', at('video.mov'), '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
     assert.match(said, /^\[mjpeg @ .*\[(error|fatal)\]/m, 'a picture is broken');
     assert.equal(await damageOf('video.mov'), null);
+  } finally {
+    await dirs.remove();
+  }
+});
+
+test('real ffmpeg: claude is shown the photo upright, and each page turned and cut as it said', { skip: missing && 'ffmpeg is not installed here' }, async () => {
+  const dirs = await folder();
+  try {
+    const photo = path.join(dirs.drop, 'page.jpg');
+    // stored red, green / blue, white; the camera's turn of 6 shows it as blue, red / white, green
+    quadrants(photo, 400, 200);
+    const taken = turnedJpeg(await readFile(photo), 6);
+    await writeFile(photo, taken);
+    const steps = path.join(dirs.root, 'claude.json');
+    // turned 90 more it is white, blue / green, red
+    const pages = [{ left: 0, top: 0, right: 0.25, bottom: 0.25 }, { left: 0.75, top: 0.75, right: 1, bottom: 1 }, { left: 0.5, top: 0, right: 1, bottom: 0.5 }];
+    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: 'one' }, { answer: 'two' }, { answer: 'three' }]);
+
+    const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once'], logged().log), claude: fakeClaude(steps) };
+    let clock = 0;
+    const code = await watch(config, { now: () => clock, sleep: async (ms) => { clock += ms; }, log: logged().log, readers: [audioReader, photoReader], signal: new AbortController().signal });
+
+    assert.equal(code, 0);
+    const shown = (await askedOf(steps)).map(({ stdin }) => Buffer.from(JSON.parse(stdin).message.content[0].source.data, 'base64'));
+    assert.deepEqual(shown.map(cornersOf), ['200x400 BR/WG', '108x54 WW/WW', '108x54 RR/RR', '208x104 WB/GR']);
+    assert.deepEqual(shown.filter((picture) => picture.includes('Exif')), []);
+    assert.match(await readFile(path.join(dirs.drop, 'page.jpg.txt'), 'utf8'), /^one\n\ntwo\n\nthree\n/);
+    assert.deepEqual(await readFile(photo), taken);
   } finally {
     await dirs.remove();
   }
