@@ -4,6 +4,7 @@
 import { attr, decode, ENTITIES, markup, textOf, type Markup } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
+import { itemNumbers } from './numbers.ts';
 
 /** A stretch of words that share their formatting. */
 export interface Run {
@@ -43,10 +44,11 @@ export type Unit = Heading | Line | Callout
   | (Placed & { t: 'list' })
   | (Placed & { t: 'bad'; bad: Refusal });
 
-interface Open { tag: string; id: string; callout: boolean; /** an item's place in its list */ number: number; items: number; marked: boolean; box: string }
+interface Open { tag: string; id: string; callout: boolean; /** what a browser numbers an item with, "3.", or '' outside a numbered list */ number: string; marked: boolean; box: string }
 
 interface Walk {
   html: string;
+  numbers: ReadonlyMap<number, string>;
   units: Unit[];
   stack: Open[];
   /** The formatting tags open, by their own names. */
@@ -184,7 +186,7 @@ function marker(w: Walk): string {
   if (!item || item.marked) return '';
   item.marked = true;
   const lists = w.stack.slice(0, at).filter(isList);
-  if (lists.at(-1)?.tag === 'ol') return `${item.number}. ${item.box && `${item.box} `}`;
+  if (item.number) return `${item.number} ${item.box && `${item.box} `}`;
   return `${item.box || (lists.length > 1 ? '\u25e6' : '\u2022')} `;
 }
 
@@ -239,11 +241,9 @@ function settle(w: Walk, tag: string): void {
 }
 
 function opened(w: Walk, m: Markup): Open {
-  const list = w.stack.findLast(isList);
-  if (m.tag === 'li' && list) list.items++;
   return {
     tag: m.tag, id: attr(m.attrs, 'id') ?? '', callout: m.tag === 'blockquote' && attr(m.attrs, 'data-callout') !== null,
-    number: list?.items ?? 1, items: 0, marked: false, box: '',
+    number: w.numbers.get(m.at) ?? '', marked: false, box: '',
   };
 }
 
@@ -349,7 +349,7 @@ function addMarks(w: Walk): void {
 
 export function readSource(html: string): Unit[] {
   const w: Walk = {
-    html, units: [], stack: [], formats: [], runs: [], lineAt: 0, heading: null, callout: null,
+    html, numbers: itemNumbers(html), units: [], stack: [], formats: [], runs: [], lineAt: 0, heading: null, callout: null,
     link: null, links: 0, sups: 0, code: 0, body: false, from: 0,
   };
   for (const m of markup(html)) {

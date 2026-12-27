@@ -52,6 +52,27 @@ test('a page of ordinary markup is never refused, whatever it holds that a book 
   ]) expect(await misreadOf(body), body).toBeNull();
 });
 
+test('an item is numbered as the browser numbers it, whatever its list and its own tag say', async () => {
+  const cdp = await fixture.page.context().newCDPSession(fixture.page);
+  const seen = new Set();
+  for (let seed = 1; seed <= 60; seed++) {
+    const { html, ours } = await fixture.page.evaluate((n) => {
+      const html = globalThis.bookPages.randomLists(n);
+      return { html, ours: globalThis.bookPages.showLists(html) };
+    }, seed);
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    // the tree comes a level at a time, and is wanted in reading order
+    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+    const inOrder = (node) => [node, ...(node.childIds ?? []).flatMap((id) => (byId.has(id) ? inOrder(byId.get(id)) : []))];
+    const shown = inOrder(nodes[0]).filter((node) => node.role?.value === 'ListMarker').map((node) => node.name.value.trim()).filter((name) => name.endsWith('.'));
+    expect(ours, html).toEqual(shown);
+    for (const number of ours) seen.add(number);
+  }
+  // letters, numerals and figures below nought are among them
+  for (const number of ['zz.', 'MCMXCIV.', 'mmmcmxcix.', '-2.', '4000.']) expect([...seen]).toContain(number);
+  await cdp.detach();
+});
+
 test('every page is refused, or the book of all its rows holds each word a browser shows, once, in order and parted as there', async () => {
   const run = (from, count, hostile) => fixture.page.evaluate((args) => globalThis.bookPages.tryPages(...args), [from, count, hostile]);
   const plain = await run(1, 3000, false);

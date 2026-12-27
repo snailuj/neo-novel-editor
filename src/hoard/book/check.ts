@@ -1,9 +1,11 @@
 // Whether a book holds what was picked from its page: the same words, in order, parted
 // where the page parts them. It reads the raw page again in its own way and shares no reading with
-// page.ts or draft.ts, so a mistake there cannot hide itself here. Pure.
+// page.ts or draft.ts, so a mistake there cannot hide itself here. Only a list's numbers come from
+// one place, numbers.ts, which is held against a browser instead. Pure.
 import { attr, decode, ENTITIES, markup, type Markup } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
 import type { BookDraft } from '../../store/types.ts';
+import { itemNumbers } from './numbers.ts';
 import type { Page } from './page.ts';
 
 export interface Difference {
@@ -29,9 +31,10 @@ interface Item {
   raised: string;
 }
 
-interface Open { tag: string; id: string; callout: boolean; number: number; items: number; marked: boolean; box: string }
+interface Open { tag: string; id: string; callout: boolean; number: string; marked: boolean; box: string }
 
 interface Reading {
+  numbers: ReadonlyMap<number, string>;
   items: Item[];
   stack: Open[];
   line: string;
@@ -82,7 +85,7 @@ function takeMarker(reading: Reading): string {
   if (!item || item.marked) return '';
   item.marked = true;
   const lists = reading.stack.slice(0, at).filter((o) => o.tag === 'ul' || o.tag === 'ol');
-  if (lists.at(-1)?.tag === 'ol') return `${item.number}. ${item.box} `;
+  if (item.number) return `${item.number} ${item.box} `;
   return `${item.box || (lists.length > 1 ? '\u25e6' : '\u2022')} `;
 }
 
@@ -145,12 +148,10 @@ function openTag(reading: Reading, m: Markup): void {
     if (!stack.some((o) => o.callout)) reading.items.push({ kind: 'break', level: 0, text: '', ids: stack.map((o) => o.id).filter(Boolean), flag: false, marker: '', raised: '' });
     return;
   }
-  const list = stack.findLast((o) => o.tag === 'ul' || o.tag === 'ol');
-  if (m.tag === 'li' && list) list.items++;
   if (/^h[1-6]$/.test(m.tag) && stack.every((o) => /^(?:div|section|article)$/.test(o.tag))) reading.heading = Number(m.tag[1]);
   stack.push({
     tag: m.tag, id: attr(m.attrs, 'id') ?? '', callout: m.tag === 'blockquote' && attr(m.attrs, 'data-callout') !== null,
-    number: list?.items ?? 1, items: 0, marked: false, box: '',
+    number: reading.numbers.get(m.at) ?? '', marked: false, box: '',
   });
 }
 
@@ -189,12 +190,12 @@ function readTag(reading: Reading, m: Markup): void {
 
 /** The page's words in order, its footnote numbers held where they stand. */
 function readItems(html: string): Item[] {
-  const reading: Reading = { items: [], stack: [], line: '', heading: 0, code: 0, back: null, raised: null };
   const held = html.replace(REF, (whole, attrs: string, shown: string) => {
     const href = attr(attrs, 'href');
     const number = decode(shown);
     return href?.startsWith('#') && NUMBER.test(number) ? `\uE001${number}\uE002${href.slice(1)}\uE003` : whole;
   });
+  const reading: Reading = { numbers: itemNumbers(held), items: [], stack: [], line: '', heading: 0, code: 0, back: null, raised: null };
   let from = 0;
   for (const m of markup(held)) {
     addText(reading, held.slice(from, m.at));

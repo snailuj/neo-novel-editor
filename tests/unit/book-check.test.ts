@@ -198,8 +198,8 @@ function page(seed: number): string {
   const words = (depth: number): string => r.some(5, () => piece(depth + 1)).join(' ');
   const list = (depth: number): string => {
     const tag = r.one(['ul', 'ol']);
-    const items = r.some(3, () => `<li>${r.next() < 0.3 ? `<input type="checkbox"${r.next() < 0.5 ? ' checked' : ''}> ` : ''}${words(0)}${depth < 2 && r.next() < 0.3 ? list(depth + 1) : ''}</li>`);
-    return `<${tag}>${items.join('')}</${tag}>`;
+    const items = r.some(3, () => `<li${r.one(['', '', '', ' value="12"'])}>${r.next() < 0.3 ? `<input type="checkbox"${r.next() < 0.5 ? ' checked' : ''}> ` : ''}${words(0)}${depth < 2 && r.next() < 0.3 ? list(depth + 1) : ''}</li>`);
+    return `<${tag}${r.one(['', '', ' start="4"', ' type="i" reversed'])}>${items.join('')}</${tag}>`;
   };
   const heading = () => `<h${1 + r.below(5)}>${words(0)}</h${1 + r.below(5)}>`;
   const paragraph = () => `<p>${words(0)}</p>`;

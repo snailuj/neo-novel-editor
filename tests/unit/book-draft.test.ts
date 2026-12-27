@@ -1,6 +1,7 @@
 // The files a page becomes. Every page is made up, and every expected byte is written here by hand.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { missingWords } from '../../src/hoard/book/check.ts';
 import { draftBook } from '../../src/hoard/book/draft.ts';
 import { PageError, readPage, rowsAt, type Page } from '../../src/hoard/book/page.ts';
 
@@ -60,6 +61,36 @@ test("an item's first line carries its bullet, its number or its box", () => {
     + '<p><input type="checkbox"> loose</p>';
   assert.equal(whole(body), '<p>\u2022 one</p><p>more</p><p>\u25e6 deeper</p><p>\u25e6 deepest</p><p>\u2022 two</p><p>still two</p>'
     + '<p>1. first</p><p>3. third</p><p>\u2610 open</p><p>\u2611 done</p><p>1. \u2611 numbered</p><p>\u2610 loose</p>');
+});
+
+test('an item is numbered as a browser counts it: from start, on from a value, down where reversed, in letters or numerals', () => {
+  const markers = (list: string) => [...whole(list)!.matchAll(/<p>(\S+) x/g)].map((m) => m[1]!).join(' ');
+  const items = (n: number) => '<li>x</li>'.repeat(n);
+  for (const [list, shown] of [
+    ['<ol start="3"><li>x</li></ol>', '3.'],
+    [`<ol start=" +7z">${items(2)}</ol>`, '7. 8.'],
+    [`<ol start="-1">${items(3)}</ol>`, '-1. 0. 1.'],
+    ...['', 'x', '3000000000'].map((start) => [`<ol start="${start}">${items(2)}</ol>`, '1. 2.']),
+    ['<ol title="a start=9 reversed" start=\'2\'><li>x</li></ol>', '2.'],
+    ['<ol><li>x</li><li value="9">x</li><li>x</li><li value="no">x</li></ol>', '1. 9. 10. 11.'],
+    [`<ol reversed>${items(3)}</ol>`, '3. 2. 1.'],
+    ['<ol reversed><li>x<ol><li>x</li><li>x</li></ol></li><li>x</li></ol>', '2. 1. 2. 1.'],
+    ['<ol reversed start="9"><li>x</li><li value="4">x</li><li>x</li></ol>', '9. 4. 3.'],
+    ['<ol type="a" start="26"><li>x</li><li>x</li></ol>', 'z. aa.'],
+    ['<ol type="A" start="703"><li>x</li></ol>', 'AAA.'],
+    ['<ol type="a" start="0"><li>x</li><li>x</li></ol>', '0. a.'],
+    ['<ol type="i" start="4"><li>x</li><li value="1994">x</li><li value="4000">x</li></ol>', 'iv. mcmxciv. 4000.'],
+    ['<ol type="I" start="9"><li>x</li><li type="1">x</li></ol>', 'IX. 10.'],
+    ['<ol type="x"><li>x</li></ol>', '1.'],
+    ['<ol start="5"><li>x<ol><li>x</li></ol></li><li>x<ul><li>x</li></ul></li><li>x</li></ol>', '5. 1. 6. \u25e6 7.'],
+    ['<ol start="4"><li></li><li><p>x</p><p>more</p></li></ol>', '5.'],
+  ] as [string, string][]) assert.equal(markers(list), shown, list);
+  // the check counts them too
+  const page = read('<ol start="3" type="a"><li>x</li><li value="9">x</li></ol>');
+  assert.equal(missingWords(page, null, every(page, null), draft(page, null)), null);
+  const wrong = draft(page, null);
+  wrong.chapters['ch-1'] = wrong.chapters['ch-1']!.replace('c. ', 'a. ');
+  assert.notEqual(missingWords(page, null, every(page, null), wrong), null);
 });
 
 test('a plain quotation is ordinary paragraphs, and each line of a pre is a paragraph', () => {

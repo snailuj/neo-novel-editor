@@ -2,6 +2,7 @@
 // seeded generator, and what of a page's words the book made from it holds.
 import { missingWords } from '../../src/hoard/book/check.ts';
 import { draftBook } from '../../src/hoard/book/draft.ts';
+import { itemNumbers } from '../../src/hoard/book/numbers.ts';
 import { readPage, rowsAt, type Page } from '../../src/hoard/book/page.ts';
 import { misread, type Misreading } from '../../src/hoard/book/reference.ts';
 import type { BookDraft } from '../../src/store/types.ts';
@@ -10,6 +11,29 @@ const note = (body: string) => `<!doctype html>\n<title>T</title>\n<body>\n${bod
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html').body;
 
 export const misreadOf = (body: string): Misreading | null => misread(readPage(note(body), 'x'), parse(note(body)));
+
+/** The page's lists drawn away from NEO's own styles, for the browser to number; resolves with our numbers. */
+export function showLists(body: string): string[] {
+  document.getElementById('lists')?.remove();
+  const host = document.body.appendChild(document.createElement('div'));
+  host.id = 'lists';
+  host.attachShadow({ mode: 'open' }).innerHTML = `<style>:host { all: initial }</style>${body}`;
+  return [...itemNumbers(body)].sort(([a], [b]) => a - b).map(([, number]) => number);
+}
+
+/** Numbered lists in lists, with every attribute that counts and values a browser drops. */
+export function randomLists(seed: number): string {
+  const r = random(seed);
+  const value = () => r.one(['1', '3', '0', '-2', '26', '27', '702', '703', '1994', '3999', '4000', ' +8x', 'x', '', '2147483648', '1.5']);
+  const type = () => r.one(['', '', ` type="${r.one(['a', 'A', 'i', 'I', '1', 'x'])}"`]);
+  const list = (depth: number): string => {
+    const tag = r.one(['ol', 'ol', 'ol', 'ul']);
+    const attrs = tag === 'ul' ? '' : r.one(['', ` start="${value()}"`]) + r.one(['', '', ' reversed']) + type() + r.one(['', ' title="start=9"']);
+    const item = () => `<li${tag === 'ul' ? '' : r.one(['', '', ` value="${value()}"`]) + type()}>x${depth < 3 && r.next() < 0.3 ? list(depth + 1) : ''}${r.one(['</li>', ''])}`;
+    return `<${tag}${attrs}>${item()}${r.some(4, item)}</${tag}>`;
+  };
+  return Array.from({ length: 10 }, () => list(0)).join('\n');
+}
 
 // ---- pages --------------------------------------------------------------------------------
 
@@ -71,7 +95,7 @@ export function randomPage(seed: number, hostile: boolean): string {
   const blocks: ((depth: number) => string)[] = [
     heading, heading,
     (depth) => `<ul>${r.some(3, () => `<li>${r.one(['', '<input type=checkbox checked> '])}${inlines()}${r.next() < 0.4 ? block(depth + 1) : ''}${r.one(['</li>', ''])}`)}</ul>`,
-    (depth) => `<ol>${r.some(3, () => `<li>${inlines()}${r.next() < 0.4 ? block(depth + 1) : ''}</li>`)}</ol>`,
+    (depth) => `<ol${r.one(['', ' start="3"', ' type="a" reversed'])}>${r.some(3, () => `<li>${inlines()}${r.next() < 0.4 ? block(depth + 1) : ''}</li>`)}</ol>`,
     (depth) => `<blockquote>${within(depth)}</blockquote>`,
     (depth) => `<blockquote data-callout="note"><p class="callout-title">${word()}</p>${within(depth)}</blockquote>`,
     () => `<pre>${word()}\n${r.one(['***', word()])}\r\n\n${inlines()}</pre>`,
