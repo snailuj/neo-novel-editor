@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from './note-editor/kit.ts';
 import { EditorView } from '@codemirror/view';
 import { copy, mount, paste, press, select, type } from './note-editor/mount.ts';
+import { cellEditors } from '../../src/note-editor/cell-state.ts';
 import { noteSigns, shownField } from '../../src/hoard/marks/note-signs.ts';
 import { settleTyped, typedMarks } from '../../src/librarian/typed-marks.ts';
 import { textOf } from '../../src/librarian/html-note.ts';
@@ -31,6 +32,9 @@ type Opened = ReturnType<typeof open>;
 /** The note without its suggestions: any sign left in it belongs to none. */
 const strays = (doc: string) => typedMarks(doc).reduceRight((text, m) => text.slice(0, m.start) + text.slice(m.end), doc).match(/author=|ripple=|[+~=-]{2}|\{|\}|&gt;&gt;|&lt;&lt;/g) ?? [];
 
+/** The words a piece of a note's source shows. */
+const seenIn = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\{author="Quill" ripple="rp_1"|&[gl]t;/g, '').replace(/[+~=>{}-]+/g, '');
+
 /** The suggestions of a note that cannot be accepted, or cannot be declined. */
 const stuck = (doc: string) => typedMarks(doc).filter((m) => (['accept', 'decline'] as const).some((verdict) => 'why' in settleTyped(doc, m, verdict))).map((m) => m.raw);
 
@@ -54,14 +58,71 @@ function typeOver({ editor: { view } }: Opened, text: string) {
   }
 }
 
-/** Each place the caret comes to from the note's first letter to its last. */
-function stops({ editor, caret }: Opened): number[] {
+/** Each place the caret comes to from where it is, by one arrow. */
+function stops({ editor, caret }: Opened, arrow = 'ArrowRight'): number[] {
   const seen = [caret()];
   for (;;) {
-    press(editor, 'ArrowRight');
+    press(editor, arrow);
     if (caret() === seen.at(-1)) return seen;
     seen.push(caret());
   }
+}
+
+/** Each place the caret can stand: by either arrow, and by a click on either side of a sign. */
+function reached(doc = NOTE): number[] {
+  const opened = open(doc);
+  const { view } = opened.editor;
+  const places = new Set([...stops(opened), ...stops(opened, 'ArrowLeft')]);
+  for (const pos of view.state.field(shownField).signs.flatMap((s) => [s.from, s.to])) {
+    select(opened.editor, pos);
+    places.add(opened.caret());
+  }
+  return [...places].sort((a, b) => a - b);
+}
+
+type Typed = { view: EditorView };
+/** The editor of the cell that holds a place. */
+function inCell(doc: string, pos: number): Typed {
+  const { editor } = open(doc);
+  select(editor, pos);
+  return { view: cellEditors.get(editor.view)! };
+}
+const shownIn = ({ view }: Typed) => [...view.contentDOM.querySelectorAll('.cm-line')].map((line) => line.textContent).join('\n');
+
+/** Each place the caret can stand in one editor: by either arrow from its first letter or its last, and by a click on either side of a sign. */
+function placesIn(start: () => Typed): number[] {
+  const places = new Set<number>();
+  const count = shownIn(start()).length;
+  for (const [arrow, first] of [['ArrowRight', true], ['ArrowLeft', false]] as const) {
+    const typed = start();
+    const { view } = typed;
+    if (!first) for (let i = 0; i < count; i++) press(typed, 'ArrowRight');
+    for (let i = 0; i <= count; i++) {
+      places.add(view.state.selection.main.head);
+      if (i < count) press(typed, arrow);
+    }
+  }
+  const { view } = start();
+  for (const pos of view.state.field(shownField).signs.flatMap((s) => [s.from, s.to])) {
+    view.dispatch({ selection: { anchor: pos } });
+    places.add(view.state.selection.main.head);
+  }
+  return [...places];
+}
+
+/** What a key at a place does, where that is not to take the one letter beside it, a line end being one. */
+function notOneLetter(typed: Typed, pos: number, key: string): string[] {
+  const { view } = typed;
+  const before = shownIn(typed);
+  const source = view.state.sliceDoc();
+  const off = seenIn(source.slice(0, pos).replace(/^[^]*<\/h1>\n/, '')).replace(/\n+/g, '\n').length;
+  const taken = key === 'Backspace' ? off - 1 : off;
+  view.dispatch({ selection: { anchor: pos } });
+  press(typed, key);
+  const got = shownIn(typed);
+  // an item of a list becomes a paragraph first
+  const unlisted = got === before && source.includes('<li>') && !view.state.sliceDoc().includes('<li>');
+  return got === before.slice(0, Math.max(taken, 0)) + before.slice(taken + 1) || unlisted ? [] : [`${key} at ${source.slice(pos - 8, pos)}|${source.slice(pos, pos + 8)}: ${got}`];
 }
 
 describe('a note with suggestions typed in it', () => {
@@ -102,12 +163,15 @@ describe('a note with suggestions typed in it', () => {
     ...['b', 'i', 'e'].map((key) => [`Ctrl+${key.toUpperCase()}`, ({ editor }: Opened) => press(editor, key, { ctrlKey: true })] as const),
     ...[['a heading', '2', { altKey: true, code: 'Digit2', keyCode: 50 }], ['a list', '*', { shiftKey: true, code: 'Digit8', keyCode: 56 }]].map(([name, key, mods]) => [name as string, ({ editor }: Opened) => press(editor, key as string, { ctrlKey: true, ...mods as KeyboardEventInit })] as const)];
   const HEAD = NOTE.slice(0, NOTE.indexOf('</h1>') + 5);
-  /** Whether a key has nothing to do: it goes past an end of the note, cuts with nothing selected, or waits for the letter it is to format; or has only a line end to put a line end in place of, or to format. */
-  const idle = (name: string, places: readonly number[], from: number, to: number) => (from < to
-    ? /^(?:Enter|Ctrl\+[BIE])$/.test(name) && /^(?:[+=~-]+\}|<[^>]*>|\s)*$/.test(NOTE.slice(from, to)) : /^Ctrl\+[XBIE]$/.test(name) || (/Backspace/.test(name) && from === places[0]) || (/Delete/.test(name) && from === places.at(-1)));
+  /** Whether nothing the writer sees is between two places, a line end among them. */
+  const none = (from: number, to: number) => !/<\/(?:p|li)>/.test(NOTE.slice(from, to)) && !seenIn(NOTE.slice(from, to)).trim();
+  /** Whether a key has nothing to do: it goes past an end of the note, acts on nothing the writer sees, or waits for the letter it is to format; or has only a line end to put a line end in place of, or to format. */
+  const idle = (name: string, from: number, to: number) => (from < to
+    ? none(from, to) || (/^(?:Enter|Ctrl\+[BIE])$/.test(name) && /^(?:[+=~-]+\}|<[^>]*>|\s)*$/.test(NOTE.slice(from, to)))
+    : /^Ctrl\+[XBIE]$/.test(name) || (/Backspace/.test(name) && none(HEAD.length, from)) || (/Delete/.test(name) && none(from, NOTE.lastIndexOf('</li>'))));
   for (const [name, edit] of EDITS) {
     it(`${name}, at every place and over every stretch, leaves each suggestion one that can be settled, or gone, or says why not`, () => {
-      const places = stops(open());
+      const places = reached();
       const seen = { changed: 0, told: 0 };
       const wrong: string[] = [];
       for (const [i, from] of places.entries()) {
@@ -123,7 +187,7 @@ describe('a note with suggestions typed in it', () => {
             'tags unpaired': defects(doc) === defects(NOTE),
             'the heading changed': doc.startsWith(HEAD),
             'a suggestion that cannot be settled': stuck(doc).length === 0,
-            'refused, and nothing said': doc !== NOTE || told.length === 1 || idle(name, places, from, to),
+            'refused, and nothing said': doc !== NOTE || told.length === 1 || idle(name, from, to),
             'done, and said not to be': doc === NOTE || !told.length || / and /.test(name),
             'more than a letter gone': from !== to || !/^(?:Backspace|Delete)$/.test(name) || words(NOTE) - words(doc) < 1100,
           })) if (!so) wrong.push(`${what}: ${JSON.stringify(NOTE.slice(from, to))} at ${from}`);
@@ -137,6 +201,17 @@ describe('a note with suggestions typed in it', () => {
       expect(seen.changed).toBeGreaterThan(90);
       // only what begins a line, or formats, has any it cannot make
       expect(seen.told > 0).toBe(/^(?:Enter|two paragraphs|Ctrl\+[BIE]\b)/.test(name));
+    });
+  }
+
+  // in the text, and in a cell with the caret, which has an editor of its own
+  const CELL = note(`<p>One.</p>\n<table>\n<tr><td>Dup {${BY}~~there~>here~~}{${BY}++ now++}</td><td>two</td></tr>\n</table>`);
+  for (const [where, doc] of [['the text', NOTE], ['a table\'s cell', CELL]] as const) {
+    it(`Backspace and Delete in ${where} take the one letter beside the caret, at every place it can stand`, () => {
+      const start = () => (doc === NOTE ? open(doc).editor : inCell(doc, doc.indexOf('Dup')));
+      const places = placesIn(start);
+      expect(places.length).toBeGreaterThan(shownIn(start()).length);
+      expect(places.flatMap((pos) => ['Backspace', 'Delete'].flatMap((key) => notOneLetter(start(), pos, key)))).toEqual([]);
     });
   }
 

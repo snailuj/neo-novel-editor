@@ -281,7 +281,7 @@ function withEmptied(model: Model, edit: Edit): Edit {
 
 /** A delete that takes only hidden signs, made of the letter past them that the writer sees. */
 function pastSigns(model: Model, { signs }: Shown, all: Span, forward: boolean): Edit | null {
-  const sign = signsAt(signs, all.from + 1);
+  const sign = signsAt(signs, forward ? all.from + 1 : all.to - 1);
   if (!sign || !within(sign, all)) return null;
   return forward ? deleteForward(model, sign.to) : backspace(model, sign.from);
 }
