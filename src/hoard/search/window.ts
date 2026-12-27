@@ -4,7 +4,7 @@
 // stand (which can be ahead of its file), and every page and other book through the main
 // half's worker, from their files. Results come in groups: the Wiki pages, then the
 // Sources pages, then the open book, then the other books by title, titles that hold the
-// phrase first in each.
+// phrase first in each. With no book open, on a phone's Notes screen, there is none to choose.
 //
 // A result goes where it says. In the open book it selects the words. A page shows in the
 // Wiki section beside the book, at the words, so the writer keeps their place. Another
@@ -42,9 +42,26 @@ const frames = (n: number) => new Promise<void>((resolve) => {
 
 /** What a failed library search left unsearched, by scope. The book scope never asks the main half. */
 export const notSearched = (s: 'all' | 'pages' | 'book', why: string) =>
-  `The wiki and sources pages${s === 'all' ? ' and other books' : ''} were not searched: ${why}`;
+  `Your pages${s === 'all' ? ' and other books' : ''} were not searched: ${why}. Search again to retry.`;
 
 const count = (n: number) => n.toLocaleString('en');
+
+const whereIs = (s: Scope) => (s === 'all' ? 'the library' : s === 'pages' ? 'your pages' : 'this book');
+
+/** What a search came to. Where a part of the library was not searched, it is not said to have nothing. */
+export function outcome(s: Scope, text: string, groups: Group[], found: LibraryFound | null, failed: string): string {
+  const total = groups.reduce((n, g) => n + g.total, 0);
+  const shown = groups.reduce((n, g) => n + g.hits.length, 0);
+  const lines: string[] = [];
+  if (total) {
+    lines.push(`${found?.capped || total >= CAP ? `${count(CAP)} or more` : count(total)} match${total === 1 ? '' : 'es'} in ${groups.length} group${groups.length === 1 ? '' : 's'}.`);
+    if (shown < total) lines.push(`The first ${count(shown)} are shown.`);
+  } else if (!failed) lines.push(`Nothing in ${whereIs(s)} has “${text}”.`);
+  if (found?.cloud) lines.push(`${count(found.cloud)} file${found.cloud === 1 ? ' is' : 's are'} in iCloud and not on this computer yet, so not searched.`);
+  if (found?.unreadable) lines.push(`${count(found.unreadable)} book${found.unreadable === 1 ? '' : 's'} could not be read.`);
+  if (failed && s !== 'book') lines.push(notSearched(s, failed));
+  return lines.join(' ');
+}
 
 // The selection on the page, when it lies in one paragraph of the manuscript.
 function selectedWords(): string {
@@ -79,6 +96,11 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     option.value = value;
     scope.append(option);
   }
+  const thisBook = scope.options[2]!;
+  const offer = (book: unknown) => {
+    if (!book) thisBook.remove();
+    else if (!thisBook.isConnected) scope.append(thisBook);
+  };
   form.append(label, field, scope);
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
@@ -174,22 +196,16 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     }));
   };
 
-  const whereIs = (s: Scope) => (s === 'all' ? 'the library' : s === 'pages' ? 'the wiki and sources' : 'this book');
-
   const run = async (): Promise<void> => {
     clearTimeout(timer);
+    const book = neo.book();
+    offer(book);
     const text = field.value.trim();
     const s = scope.value as Scope;
     const mine = ++asked;
     if ([...text].length < MIN_LETTERS) {
       draw([]);
       status.textContent = text ? 'Type two letters or more.' : 'Type words to find them in your books and pages.';
-      return;
-    }
-    const book = neo.book();
-    if (!book) {
-      draw([]);
-      status.textContent = 'Open a book to search.';
       return;
     }
     const live = s === 'book' || s === 'all' ? openGroup(text) : null;
@@ -199,7 +215,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
       status.textContent = 'Searching…';
       try {
         found = (await neo.invoke('search.query', {
-          text, scope: s, open: book.id, limit: Math.max(1, LIMIT - (live?.hits.length ?? 0)), cap: CAP,
+          text, scope: s, open: book?.id ?? null, limit: Math.max(1, LIMIT - (live?.hits.length ?? 0)), cap: CAP,
         })) as LibraryFound;
       } catch (err) {
         failed = err instanceof Error ? err.message : String(err);
@@ -209,19 +225,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const others = found?.groups ?? [];
     const groups = [...others.filter((g) => 'tree' in g), ...(live ? [live] : []), ...others.filter((g) => 'bookId' in g)];
     draw(groups);
-    const total = groups.reduce((n, g) => n + g.total, 0);
-    const shown = groups.reduce((n, g) => n + g.hits.length, 0);
-    const capped = (found?.capped ?? false) || total >= CAP;
-    const lines: string[] = [];
-    if (total === 0) lines.push(`Nothing in ${whereIs(s)} has “${text}”.`);
-    else {
-      lines.push(`${capped ? `${count(CAP)} or more` : count(total)} match${total === 1 ? '' : 'es'} in ${groups.length} group${groups.length === 1 ? '' : 's'}.`);
-      if (shown < total) lines.push(`The first ${count(shown)} are shown.`);
-    }
-    if (found?.cloud) lines.push(`${count(found.cloud)} file${found.cloud === 1 ? ' is' : 's are'} in iCloud and not on this computer yet, so not searched.`);
-    if (found?.unreadable) lines.push(`${count(found.unreadable)} book${found.unreadable === 1 ? '' : 's'} could not be read.`);
-    if (failed) lines.push(notSearched(s, failed));
-    status.textContent = lines.join(' ');
+    status.textContent = outcome(s, text, groups, found, failed);
   };
 
   field.addEventListener('input', () => {

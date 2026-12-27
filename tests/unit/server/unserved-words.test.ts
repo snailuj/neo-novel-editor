@@ -260,3 +260,25 @@ test('an edit told of by a device is credited, noted and withdrawn only for a pa
   await s.op('git.checkpoint', { reason: 'book-close' });
   assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', TIDE).trim(), LIBRARIAN.name);
 });
+
+test('a search finds the words of the pages and books that are served, and no others', async (t) => {
+  const words = 'Zebrawood piles stand.';
+  const h = cloneOf(t, {
+    [WHARF]: note(words), [TIDE]: note(words),
+    'book-1/book.json': JSON.stringify({ id: 'book-1', title: 'Pilings', chapterOrder: ['c1', 'c2'], chapterTitles: {} }),
+    'book-1/chapters/c1.html': `<p>${words}</p>`, 'secret.txt': `<p>${words}</p>`,
+  });
+  symlinkSync('../../secret.txt', path.join(h.repo, 'book-1/chapters/c2.html'));
+  const asked = { text: 'zebrawood', scope: 'all', open: null, limit: 50, cap: 100 };
+  const found = async (s: Awaited<ReturnType<typeof serving>>) => {
+    const { status, json } = await s.op('search.query', asked);
+    assert.equal(status, 200, JSON.stringify(json));
+    return json.result.groups.flatMap((g: { hits: { page?: string; chId?: string }[] }) => g.hits.map((hit) => hit.page ?? hit.chId));
+  };
+  const s = await serving(t, h, ['lore']);
+  assert.deepEqual(await found(s), [TIDE, 'c1']);
+  write(h.repo, TIDE, note('Pine piles.'));
+  assert.deepEqual(await found(s), ['c1'], 'each search reads what changed');
+  await s.stop();
+  assert.deepEqual(await found(await serving(t, h, ['lore', 'wiki'])), [WHARF, 'c1']);
+});

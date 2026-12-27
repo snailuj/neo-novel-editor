@@ -28,12 +28,14 @@ import { match } from '../names/match.ts';
 import type { NameRow, NamesAnswer } from '../names/types.ts';
 import { openOutside } from '../web-link.ts';
 import { titleOf } from '../pages/identity.ts';
+import { onLeaving } from './leaving.ts';
 import { resolverOf } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
+import { saveWarning, type Warnings } from './save-warning.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
@@ -46,7 +48,7 @@ interface Pane {
   held(): Promise<void>;
 }
 
-export interface NoteEditOptions {
+export interface NoteEditOptions extends Warnings {
   /** The library's name, which words are kept under (vault.ts). */
   vault: string;
   page(): ShownPage | null;
@@ -56,7 +58,6 @@ export interface NoteEditOptions {
   /** The editor opened or closed. */
   changed(editing: boolean): void;
   tell(text: string): void;
-  warn(text: string): void;
 }
 
 interface Session {
@@ -129,21 +130,28 @@ export function keptWords<T>(name: string, vault: string) {
   };
   // those under the bare name were kept before a library had one of its own
   const drafts = new Map<string, T>([...read(own), ...read(name)]);
-  const write = () => {
+  // another tab keeps the words of other notes in the same place, so what is there now takes this note's alone
+  const write = (ids: Iterable<string>) => {
     try {
-      if (drafts.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(drafts)));
+      const now = new Map(read(own));
+      for (const id of ids) {
+        const draft = drafts.get(id);
+        if (draft === undefined) now.delete(id);
+        else now.set(id, draft);
+      }
+      if (now.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(now)));
       else localStorage.removeItem(own);
       localStorage.removeItem(name);
     } catch (err) {
       console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
-  if (localStorage.getItem(name) !== null) write();
+  if (localStorage.getItem(name) !== null) write(drafts.keys());
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
-    keep(id: string, draft: T) { drafts.set(id, draft); write(); },
-    drop(id: string) { if (drafts.delete(id)) write(); },
+    keep(id: string, draft: T) { drafts.set(id, draft); write([id]); },
+    drop(id: string) { if (drafts.delete(id)) write([id]); },
   };
 }
 
@@ -480,6 +488,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (at.editor.getSettled() !== html) later();
   }
 
+  const warning = saveWarning(o);
+  const notSaved = (why: string) => warning.failed(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
+
   async function round() {
     const at = session;
     if (!at) return;
@@ -492,6 +503,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const sent = at.editor.getSettled();
     if (sent === at.base) {
       keep(at);
+      warning.saved();
       return;
     }
     at.sent = sent;
@@ -504,11 +516,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.sent = undefined;
     if ('html' in saved) {
       at.putBack = false;
+      warning.saved();
       take(at, sent, saved.html);
     } else if ('conflict' in saved) stand(at, saved.conflict);
     else {
       keep(at);
-      o.warn(`Your change was not saved: ${saved.why}. It is still in the editor; type again to retry.`);
+      notSaved(saved.why);
     }
   }
 
@@ -521,7 +534,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
         session.sent = undefined;
         keep(session);
       }
-      o.warn(`Your change was not saved: ${err instanceof Error ? err.message : String(err)}. It is still in the editor; type again to retry.`);
+      notSaved(err instanceof Error ? err.message : String(err));
     });
     return saving;
   }
@@ -638,7 +651,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   window.addEventListener('blur', () => { if (timer) flush(); });
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
-  window.addEventListener('beforeunload', () => {
+  onLeaving(() => {
     if (!session) return;
     keep(session);
     if (nothingToSave(session)) return;

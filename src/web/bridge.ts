@@ -1,10 +1,13 @@
 // Runs after pocket-bridge.js and before the app: the calls on window.neo that touch the library go
 // to the server instead of the phone's folder. Spelling, language and menus stay Pocket's.
+import { createRemote } from '../store/sync/remote.ts';
 import { appHeld } from './app-held.ts';
 import { installBack } from './back.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
+import { installSections, type NotesScreen } from './notes-sections.ts';
+import { pluginCalls } from './plugin.ts';
 import { createWebStore } from './store.ts';
 import type { Say } from './status.ts';
 import { keepTyping } from './typing.ts';
@@ -26,6 +29,10 @@ const win = window as unknown as {
   NeoI18n?: { t: Say };
   toast?(message: string, ms?: number): void;
   pocketBack?(): boolean;
+  NeoNotes: NotesScreen & { onlyPage(): boolean; back(): void };
+  /** The plugin's window half, for what was typed in a note (src/hoard/renderer.ts). */
+  hoard?: { paneMarks: { flush(): Promise<void> }; ripple: { draw(): Promise<void> }; search: { field: HTMLInputElement; run(): Promise<void> } };
+  NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
 
@@ -55,19 +62,38 @@ function deviceName(storage: Storage | null): string {
   return name;
 }
 
+/** From a note that has the screen to itself to what it was opened from; false when none has. */
+function toList(): boolean {
+  if (!win.NeoNotes.onlyPage()) return false;
+  win.NeoNotes.back();
+  return true;
+}
+
 /** Closes the first thing that is open, as Back does; false when there is nothing to close. */
 function closeOne(): boolean {
   const shown = (id: string) => { const el = document.getElementById(id); return el && !el.hidden ? el : null; };
   if (shown('web-down') || shown('firstrun')) return false; // neither is something to be closed
   const menu = shown('pocket-menu');
   if (menu) { menu.hidden = true; return true; }
-  return win.pocketBack?.() ?? false;
+  // the page beside the book lies under the panes, and over the book
+  if (win.NeoSplit?.isOpen() && !document.querySelector('#nav-pane.open, #side-pane.open, .modal-backdrop:not([hidden])')) {
+    win.NeoSplit.close();
+    return true;
+  }
+  if (win.pocketBack?.()) return true;
+  return toList() || sections?.close() === true;
+}
+
+/** What was typed in the note shown, sent now. The editor keeps what does not go, and says so. */
+function saveNote(): void {
+  win.hoard?.paneMarks.flush().catch((err) => console.error('the note was not saved', err));
 }
 
 const storage = browserStorage();
 const session = random();
 const unsent = createUnsent(storage, { session });
-const files = createServerFiles({ url: location.origin, device: deviceName(storage), onOnline: () => line.render() });
+const device = deviceName(storage);
+const files = createServerFiles({ url: location.origin, device, onOnline: (now) => { line.render(); if (now) saveNote(); } });
 const line = createStatusLine({
   t,
   storage,
@@ -84,6 +110,26 @@ const extras = extraCalls({
   save: download,
   zip: () => new JSZip(),
   post: (path, init) => fetch(path, init),
+});
+
+const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000 });
+/** Tells the line at the top, and has the page look out for the server's return. */
+const unanswered = (err: unknown): never => { files.answers(); throw err; };
+const plugin = pluginCalls({
+  op: (channel, payload, key) => remote.op(channel, payload, key).catch(unanswered),
+  job: (id) => remote.job(id).catch(unanswered),
+  t,
+  newKey: () => `${device}-${random()}`,
+  wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  // with noopener the answer is null whether or not it opened, so the tab is cut loose by hand
+  openAddress: (href) => {
+    if (href.startsWith('mailto:')) { location.href = href; return true; } // the phone's mail app takes it, and the page stays
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) return false;
+    tab.opener = null;
+    tab.location.href = href;
+    return true;
+  },
 });
 
 window.addEventListener('storage', (event) => {
@@ -104,12 +150,12 @@ async function readLibrary(): Promise<unknown> {
 }
 
 // tellsUnsent: the line at the top says where unsent words are, so the app raises no notice of its own
-Object.assign(win.neo, store, extras, { readLibrary, tellsUnsent: true });
+Object.assign(win.neo, store, extras, plugin, { readLibrary, tellsUnsent: true });
 
 function send(): void {
   writes.resend().catch((err) => console.error('waiting words were not sent', err));
 }
-/** The page is going out of sight, and on a phone may never come back. */
+/** The page is going out of sight, and on a phone may never come back. What was typed in a note is the plugin's to keep. */
 function leaving(): void {
   if (!appHeld()) return;
   flushAllSaves();
@@ -125,9 +171,24 @@ function followTheme(): void {
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
+let sections: ReturnType<typeof installSections> | undefined;
+// the Notes screen's own script runs after this one
+document.addEventListener('DOMContentLoaded', () => {
+  sections = installSections({ notes: win.NeoNotes, sections: [
+    { id: 'ripple', read: async () => { await win.hoard?.ripple.draw(); } },
+    { id: 'search', read: async () => { if (!win.hoard?.search.field.value) win.hoard?.search.field.focus(); await win.hoard?.search.run(); } },
+  ] });
+});
+
 followTheme();
 installBack(window, closeOne);
-window.addEventListener('online', send);
+document.getElementById('notes-all')?.addEventListener('click', toList);
+// a page picked in the Pages tab opens behind the pane, which steps aside as it does for a chapter (app/nav.js)
+document.getElementById('nav-pane')?.addEventListener('click', ({ currentTarget, target }) => {
+  const pane = currentTarget as HTMLElement;
+  if ((target as Element).closest('.hoard-tree-name[data-key$=".html"]') && pane.dataset.pinned !== '1') pane.classList.remove('open');
+});
+window.addEventListener('online', () => { send(); saveNote(); });
 window.addEventListener('offline', () => line.render());
 window.addEventListener('pagehide', () => { leaving(); unsent.rest(); });
 window.addEventListener('pageshow', () => unsent.beat());

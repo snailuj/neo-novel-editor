@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardGitCreditV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
+import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardGitCreditV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1, validateHoardSearchQueryV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
 import { CompanionFileError } from '../src/hoard/companion/store.ts';
 import { startCompanion } from '../src/hoard/companion/main.ts';
@@ -23,6 +23,7 @@ import { topUp } from '../src/hoard/ripple/embed-cli.ts';
 import { EmbedderMissing, GEMMA, loadEmbedder, type EmbedOptions } from '../src/hoard/ripple/embedder.ts';
 import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
+import { LibraryIndex } from '../src/hoard/search/library.ts';
 import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
 import { refuseLinked } from './folders.ts';
@@ -63,6 +64,7 @@ type Check = (payload: unknown) => unknown;
 const READS: ReadonlySet<string> = new Set([
   'ping', 'git.status', 'git.blame', 'git.findings', 'marks.list', 'pages.list', 'pages.read', 'pages.typed', 'review.owners', 'companion.state',
   'ripple.overview', 'pages.names', 'pages.backlinks', 'pages.dead-names',
+  'search.query',
 ]);
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
@@ -233,6 +235,13 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     return ripple.decide(id, decision);
   });
   host.handle('ripple.overview', () => ripple.overviewOfPart());
+  // the library's text is read at the first search and stays in memory; each search after reads what changed
+  const index = new LibraryIndex({ serves, log });
+  host.handle('search.query', async (payload) => {
+    const found = await index.search(dir, checked('search.query', validateHoardSearchQueryV1, payload));
+    log('debug', 'search.query', { ...index.stats(), total: found.total });
+    return found;
+  });
 
   await asDevice('server', () => recovery);
   const keys = await openOpKeys({ state: options.state, scope: tree.scope, log: options.log, ...options.keys });

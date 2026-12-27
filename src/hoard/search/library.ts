@@ -1,4 +1,4 @@
-// The library's books as search reads them, in the search worker. Each search first
+// The library's books as search reads them, in the search worker or on the server. Each search first
 // looks over the library: the books (folders holding a book.json), each one's chapters
 // in its order, and a stamp (mtime and size) for every file, so only what changed since
 // the last look is read again, whoever changed it (NEO, or a sync from another device,
@@ -106,6 +106,7 @@ const stampOf = (s: Stat) => `${s.mtimeMs}:${s.size}`;
 export class LibraryIndex {
   readonly #platform: NodeJS.Platform;
   readonly #stat: (file: string) => Promise<Stat>;
+  readonly #serves: (path: string) => boolean;
   #root = '';
   #books = new Map<string, Book>();
   #pages = new Map<string, Page>();
@@ -117,11 +118,13 @@ export class LibraryIndex {
   #searchMs = 0;
   #looking: Promise<void> | null = null;
 
-  constructor(o: { platform?: NodeJS.Platform; stat?: (file: string) => Promise<Stat>; log?: (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void } = {}) {
+  /** `serves`: whether a path below the library may be read (the server's); absent, all of it. */
+  constructor(o: { platform?: NodeJS.Platform; stat?: (file: string) => Promise<Stat>; serves?: (path: string) => boolean; log?: (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void } = {}) {
     this.#platform = o.platform ?? process.platform;
     this.#stat = o.stat ?? ((file) => statFile(file));
+    this.#serves = o.serves ?? (() => true);
     // the store only lists and reads here; it takes its root from the look in progress
-    this.#store = new PageStore({ library: () => this.#root, log: o.log ?? (() => {}) });
+    this.#store = new PageStore({ library: () => this.#root, log: o.log ?? (() => {}), serves: this.#serves });
   }
 
   // A placeholder iCloud has taken off this Mac: a size, but no blocks on disk.
@@ -259,6 +262,7 @@ export class LibraryIndex {
   // true when the book is there to search
   async #lookAtBook(root: string, id: string): Promise<boolean> {
     const dir = path.join(root, id);
+    if (!this.#serves(`${id}/book.json`)) return false;
     let meta: Stat;
     try {
       meta = await this.#stat(path.join(dir, 'book.json'));
@@ -295,6 +299,10 @@ export class LibraryIndex {
     const file = path.join(dir, 'chapters', `${chId}.html`);
     const title = typeof book.titles[chId] === 'string' ? book.titles[chId]! : '';
     const label = title || `Chapter ${n + 1}`;
+    if (!this.#serves(`${book.id}/chapters/${chId}.html`)) {
+      book.chapters.delete(chId);
+      return;
+    }
     const known = book.chapters.get(chId);
     let s: Stat;
     try {

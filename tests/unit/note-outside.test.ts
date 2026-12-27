@@ -34,7 +34,7 @@ async function open(html: string) {
       disk.file = now;
       return { html: now };
     },
-    changed: () => {}, tell: () => {}, warn: (text) => { warned.push(text); },
+    changed: () => {}, tell: () => {}, warn: (text) => { warned.push(text); }, unwarn: () => {},
   };
   const neo = { invoke: async (name: string) => (name === 'pages.names' ? { revision: 1, rows: [] } : []), on: () => {} };
   const held = { body: pane, root: pane, held: async () => {}, open: async () => {}, wide: () => {}, reload: async () => {}, beforeLeave: () => {} };
