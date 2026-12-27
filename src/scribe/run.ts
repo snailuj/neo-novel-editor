@@ -98,7 +98,7 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
   try {
     const reader = readers.find((r) => r.suffixes.includes(item.ext));
     if (!reader) throw new Failure('This kind of file is not one scribe can read.', `no reader for ${item.ext}`);
-    const context: Context = { config, run, log, signal, save: () => store.save(item) };
+    const context: Context = { config, run, log, signal, save: () => store.save(item), answered: () => {} };
     await store.saveText(item.sha256, await reader.read({ item, name, original: store.original(item), work: store.work(item.sha256) }, context));
   } catch (e) {
     if (signal.aborted || (e instanceof ProgramError && e.fault === 'stopped')) {

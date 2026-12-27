@@ -28,6 +28,7 @@ beforeEach(async () => {
   clock = Date.UTC(2026, 4, 3, 1);
   config = {
     drop: dirs.drop, store: dirs.store, model: dirs.model, whisper: FAKE_WHISPER, ffmpeg: FFMPEG,
+    claude: null, claudeModel: 'sonnet',
     hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
   };
 });

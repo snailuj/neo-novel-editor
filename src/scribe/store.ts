@@ -9,8 +9,13 @@ import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type SyncDi
 import type { Log } from '../../server/log.ts';
 import type { Damage, Span } from './audio.ts';
 import { logText } from './failure.ts';
+import type { Photo } from './photo.ts';
+import { isLayout } from './pictures.ts';
 import { exists, type Output } from './result.ts';
 import type { Segment } from './whisper.ts';
+
+/** The note that says a photo is waiting, and every byte of it, by which it is known to be untouched. */
+export type WaitNote = Output & { body: string };
 
 export interface Item {
   sha256: string;
@@ -30,6 +35,11 @@ export interface Item {
   plan: Span[] | null;
   /** What was heard in each finished piece, in order, timed from the start of the recording. */
   finished: Segment[][];
+  /** Null for a recording, and for a photo until claude has said where its pages are. */
+  photo: Photo | null;
+  /** When a photo began to wait for claude, in ms, or null when it is not waiting. */
+  waiting: number | null;
+  waitNote: WaitNote | null;
   tries: number;
   state: 'waiting' | 'done' | 'failed';
   /** The sentence for the failure note. */
@@ -101,6 +111,17 @@ const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null
 const isDamage = (v: unknown) => nullOr((v as Damage | undefined)?.stated, (ms) => typeof ms === 'number');
 const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean' && nullOr((v as Output).made, (made) => typeof made === 'string');
 
+function isPhoto(value: unknown): boolean {
+  if (!isLayout(value)) return false;
+  const { pages, read } = value as Photo;
+  return Array.isArray(read) && read.length <= pages.length && read.every((text) => typeof text === 'string');
+}
+const isWaitNote = (v: unknown) => isOutput(v) && typeof (v as WaitNote).body === 'string';
+
+/** A record written before photos were taken has none of these. */
+const photoFieldsFit = (v: Record<string, unknown>) =>
+  nullOr(v.photo ?? null, isPhoto) && nullOr(v.waiting ?? null, (ms) => typeof ms === 'number') && nullOr(v.waitNote ?? null, isWaitNote);
+
 const isFacts = (v: unknown): v is Facts => typeof (v as Facts | null)?.name === 'string' && typeof (v as Facts).size === 'number' && typeof (v as Facts).modified === 'number';
 
 /** Whether a parsed record has what the work relies on. */
@@ -115,6 +136,7 @@ function isItem(value: unknown, sha256: string): value is Item {
     nullOr(v.duration, (d) => typeof d === 'number') && nullOr(v.damage, isDamage) && nullOr(v.plan, Array.isArray) && Array.isArray(v.finished),
     typeof v.tries === 'number' && STATES.includes(v.state as string) && nullOr(v.reason, (r) => typeof r === 'string'),
     nullOr(v.text, isOutput) && nullOr(v.note, isOutput),
+    photoFieldsFit(v),
   ].every(Boolean);
 }
 
@@ -225,7 +247,7 @@ export class Store {
   #fresh(sha256: string, ext: string, { size, modified }: Omit<Facts, 'name'>): Item {
     return {
       sha256, ext, names: [], size, modified, firstSeen: new Date(this.#now()).toISOString(),
-      duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+      duration: null, damage: null, plan: null, finished: [], photo: null, waiting: null, waitNote: null, tries: 0, state: 'waiting', reason: null, text: null, note: null,
     };
   }
 

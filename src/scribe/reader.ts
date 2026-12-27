@@ -1,4 +1,5 @@
-// A reader turns one kept original into its text. Recordings are the only kind for now.
+// A reader turns one kept original into its text. The one for recordings is here, and the
+// one for photos is in photo.ts.
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
@@ -26,10 +27,16 @@ export interface Context {
   signal: AbortSignal;
   /** Saves the item, so that a restart goes on from here. */
   save: () => Promise<void>;
+  /** Claude has answered, so it can be reached again. */
+  answered: () => void;
 }
 
 export interface Reader {
   suffixes: readonly string[];
+  /** Whether the settings let it be used. Without this it always may. */
+  usable?: (config: Config) => boolean;
+  /** Reading asks claude, which can be out of reach for a time. */
+  asksClaude?: boolean;
   read: (kept: Kept, context: Context) => Promise<string>;
 }
 

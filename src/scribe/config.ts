@@ -15,6 +15,9 @@ export interface Config {
   model: string;
   whisper: Command;
   ffmpeg: Command;
+  /** Null leaves photos alone. */
+  claude: Command | null;
+  claudeModel: string;
   /** Names and words Whisper should expect. */
   hint: string | null;
   language: string;
@@ -38,7 +41,7 @@ function flagsOf(argv: readonly string[]) {
       args: [...argv],
       options: {
         drop: { type: 'string' }, store: { type: 'string' }, model: { type: 'string' },
-        whisper: { type: 'string' }, ffmpeg: { type: 'string' },
+        whisper: { type: 'string' }, ffmpeg: { type: 'string' }, claude: { type: 'string' }, 'claude-model': { type: 'string' },
         'hint-file': { type: 'string' }, language: { type: 'string' }, threads: { type: 'string' },
         'vad-model': { type: 'string' }, every: { type: 'string' }, once: { type: 'boolean' },
       },
@@ -114,6 +117,8 @@ export async function parseConfig(argv: readonly string[], log: Log): Promise<Co
     model: await needed('--model', flags.model, 'file'),
     whisper: await command('--whisper', flags.whisper, 'whisper-cli'),
     ffmpeg: await command('--ffmpeg', flags.ffmpeg, 'ffmpeg'),
+    claude: flags.claude === undefined ? null : await command('--claude', flags.claude, 'claude'),
+    claudeModel: flags['claude-model'] ?? 'sonnet',
     hint: await hintFrom(flags['hint-file']),
     language: flags.language ?? 'en',
     threads: flags.threads === undefined ? null : positive('--threads', flags.threads),

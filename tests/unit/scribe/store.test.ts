@@ -75,7 +75,7 @@ test('a recording is copied into the store and recorded, and the dropped file is
   assert.equal(store.original(item), path.join(itemDir(), 'original.m4a'));
   assert.deepEqual(await record(), {
     sha256: sha(AUDIO), ext: 'm4a', names: ['Memo.M4A'], size: AUDIO.length, modified: 1000, firstSeen: '2026-05-03T01:00:00.000Z',
-    duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+    duration: null, damage: null, plan: null, finished: [], photo: null, waiting: null, waitNote: null, tries: 0, state: 'waiting', reason: null, text: null, note: null,
   });
   assert.equal(await readFile(file, 'utf8'), AUDIO);
   assert.equal((await stat(file)).mtimeMs, before.mtimeMs);
@@ -124,6 +124,29 @@ test('a record that cannot be read is set aside, never deleted, and reported wit
   assert.doesNotMatch(log.lines.join(''), /Kessendry/);
   // the recording is taken afresh the next time it is seen
   assert.equal((await keep('a.wav')).state, 'waiting');
+});
+
+const PHOTO = { turn: 90, pages: [{ left: 0, top: 0.1, right: 0.5, bottom: 0.9 }], read: ['a page'] };
+
+test('a record keeps a photo\'s layout and pages, and one whose are spoilt is set aside', async () => {
+  const item = await keep('a.jpg');
+  const good = { ...item, photo: PHOTO, waiting: 5000 };
+  const write = (value: object) => writeFile(path.join(itemDir(), 'record.json'), JSON.stringify(value));
+  await write(good);
+  assert.deepEqual(await store.load(sha(AUDIO)), good);
+  // a record written before photos were taken has none of these
+  const { photo: _photo, waiting: _waiting, waitNote: _waitNote, ...older } = item;
+  await write(older);
+  assert.equal((await store.load(sha(AUDIO)))?.state, 'waiting');
+  const spoilt = [
+    { photo: 'x' }, { photo: { ...PHOTO, turn: 45 } }, { photo: { ...PHOTO, pages: 'x' } }, { photo: { ...PHOTO, pages: [{ left: 0 }] } },
+    { photo: { ...PHOTO, read: [1] } }, { photo: { ...PHOTO, read: ['a', 'b'] } }, { waiting: 'x' }, { waitNote: { file: 1 } },
+  ];
+  for (const part of spoilt) {
+    await write({ ...good, ...part });
+    assert.equal(await store.load(sha(AUDIO)), null, JSON.stringify(part));
+  }
+  assert.doesNotMatch(log.lines.join(''), /a page/);
 });
 
 test('a kept recording whose record is lost waits to be done again', async () => {

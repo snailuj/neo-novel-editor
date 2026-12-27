@@ -27,8 +27,16 @@ test('the three required options give a config with the defaults', async () => {
   assert.deepEqual(config, {
     drop: at('drop'), store: at('store'), model: at('model.bin'),
     whisper: { program: 'whisper-cli', lead: [] }, ffmpeg: { program: 'ffmpeg', lead: [] },
-    hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: false,
+    claude: null, claudeModel: 'sonnet', hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: false,
   });
+});
+
+test('claude is used only when its path is given, and may be a bare name', async () => {
+  assert.deepEqual((await parseConfig([...usual(), '--claude', 'claude'], log.log)).claude, { program: 'claude', lead: [] });
+  await writeFile(at('claude.exe'), 'x');
+  const config = await parseConfig([...usual(), '--claude', at('claude.exe'), '--claude-model', 'claude-opus-4'], log.log);
+  assert.deepEqual([config.claude, config.claudeModel], [{ program: at('claude.exe'), lead: [] }, 'claude-opus-4']);
+  assert.equal((await parseConfig([...usual(), '--claude-model', 'opus'], log.log)).claude, null);
 });
 
 test('every option is read', async () => {
@@ -69,7 +77,7 @@ test('a missing folder or file is refused', async () => {
   await refuses(swap('--drop', at('model.bin')), /--drop .*folder/);
   await refuses(swap('--model', at('nowhere')), /--model .*file/);
   await refuses(swap('--model', at('drop')), /--model .*file/);
-  for (const flag of ['--whisper', '--ffmpeg', '--hint-file', '--vad-model']) {
+  for (const flag of ['--whisper', '--ffmpeg', '--claude', '--hint-file', '--vad-model']) {
     await refuses([...usual(), flag, at('nowhere')], new RegExp(`${flag} .*file`));
   }
 });

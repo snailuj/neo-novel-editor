@@ -10,6 +10,26 @@ export type Turn = 0 | 90 | 180 | 270;
 /** Part of a picture, in fractions of its width and height from the top left. */
 export interface Box { left: number; top: number; right: number; bottom: number }
 
+export interface Layout { turn: Turn; pages: Box[] }
+
+const MOST_PAGES = 6;
+const SMALLEST_BOX = 0.05;
+
+const fraction = (value: unknown) => typeof value === 'number' && value >= 0 && value <= 1;
+
+function isBox(value: unknown): value is Box {
+  const box = value as Box | null;
+  return box !== null && typeof box === 'object' && [box.left, box.top, box.right, box.bottom].every(fraction)
+    && box.right > box.left && box.bottom > box.top && (box.right - box.left) * (box.bottom - box.top) >= SMALLEST_BOX;
+}
+
+/** Whether a turn and its boxes can be gone by: not inside out, past an edge, tiny or too many. */
+export function isLayout(value: unknown): value is Layout {
+  const { turn, pages } = (value ?? {}) as Partial<Layout>;
+  if (![0, 90, 180, 270].includes(turn as number) || !Array.isArray(pages)) return false;
+  return pages.length >= 1 && pages.length <= MOST_PAGES && pages.every(isBox);
+}
+
 /** The longest edge of the upright picture and of a page, and of the copy the pages are found on. */
 const LARGEST = 2576;
 const SMALL = 1000;

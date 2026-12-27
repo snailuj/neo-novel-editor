@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import type { Config } from '../../../src/scribe/config.ts';
+import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/exec.ts';
+import { photoReader } from '../../../src/scribe/photo.ts';
+import { audioReader } from '../../../src/scribe/reader.ts';
+import { watch } from '../../../src/scribe/run.ts';
+import { askedOf, FAKE_WHISPER, fakeClaude, folder, logged, script, sha, stampedWav } from './support.ts';
+
+// A synthetic photo is a line of text. The fake ffmpeg writes what it was asked to do
+// after what it was given, so that each picture claude is shown says how it was made.
+const FFMPEG = { program: 'fake-ffmpeg', lead: [] };
+
+let dirs: Awaited<ReturnType<typeof folder>>;
+let log: ReturnType<typeof logged>;
+let config: Config;
+let steps: string;
+let clock: number;
+
+beforeEach(async () => {
+  dirs = await folder();
+  log = logged();
+  steps = path.join(dirs.root, 'claude.json');
+  clock = Date.UTC(2026, 4, 3, 1);
+  config = {
+    drop: dirs.drop, store: dirs.store, model: dirs.model, whisper: FAKE_WHISPER, ffmpeg: FFMPEG,
+    claude: fakeClaude(steps), claudeModel: 'sonnet',
+    hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
+  };
+});
+afterEach(() => dirs.remove());
+
+const fakeRun: RunProgram = async (command, args, options) => {
+  if (command !== FFMPEG) return runProgram(command, args, options);
+  const out = args.at(-1)!;
+  if (out.endsWith('decoded.wav.part')) await stampedWav(out, 10);
+  else {
+    const filters = args.includes('-vf') ? args[args.indexOf('-vf') + 1] : 'as it is';
+    const crop = /crop=[^,]*/.exec(filters)?.[0];
+    const made = filters.includes('1000') ? 'small' : crop ?? 'upright';
+    await writeFile(out, `${await readFile(args[args.indexOf('-i') + 1], 'utf8')} > ${made}`);
+  }
+  return { stdout: '', stderr: '' };
+};
+
+function start(run: RunProgram = fakeRun) {
+  const stop = new AbortController();
+  let sleeps = 0;
+  const done = watch(config, {
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      sleeps += 1;
+      if (sleeps > 40) stop.abort();
+    },
+    log: log.log,
+    readers: [audioReader, photoReader],
+    run,
+    signal: stop.signal,
+  });
+  return { done, stop };
+}
+const runOnce = () => start().done;
+
+const put = (name: string, content: string) => writeFile(path.join(dirs.drop, name), content);
+const read = (name: string) => readFile(path.join(dirs.drop, name), 'utf8');
+const listing = async () => (await readdir(dirs.drop)).sort();
+const itemDir = (content: string) => path.join(dirs.store, 'items', sha(content));
+const record = async (content: string) => JSON.parse(await readFile(path.join(itemDir(content), 'record.json'), 'utf8'));
+const words = (text: string) => text.split('\n---\n')[0].trim();
+
+/** What claude was sent on each call: how the picture was made, and which of the two questions. */
+async function calls(): Promise<string[]> {
+  return (await askedOf(steps)).map(({ stdin }) => {
+    const [image, text] = JSON.parse(stdin).message.content;
+    const picture = Buffer.from(image.source.data, 'base64').toString();
+    return `${text.text === READING ? 'read' : 'lay out'} ${picture}`;
+  });
+}
+
+const READING = `Copy out the handwriting in the photo, exactly as written.
+- Every word, in reading order.
+- Keep the writer's spelling, abbreviations, crossings-out you can still read, and mistakes. Do not correct or complete anything.
+- A word you are not sure of: write your best guess followed by [?]. A word you cannot read: [illegible]. Mark every doubt; an unmarked wrong word is the worst mistake you can make.
+- Words in a sketch or diagram: copy them, one label to a line, after the line "[diagram]".
+- Words cut off at the edge belong to the neighbouring page: leave them out.
+- Keep the writer's line breaks. Add nothing of your own: no title, summary or comment.
+- If there is no writing at all, answer exactly: [no writing]`;
+
+const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+const layout = (turn: number, ...pages: object[]) => ({ answer: JSON.stringify({ turn, pages }) });
+const SPREAD = layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8));
+const FIRST_CUT = 'crop=w=iw*0.5200:h=ih*0.8400:x=iw*0.0000:y=ih*0.0800';
+const SECOND_CUT = 'crop=w=iw*0.5200:h=ih*0.6400:x=iw*0.4800:y=ih*0.1800';
+
+test('a photo is laid out on a small copy, read page by page, and its text put beside it', async () => {
+  await put('page.jpg', 'a spread');
+  await utimes(path.join(dirs.drop, 'page.jpg'), 1_600_000_000, 1_600_000_000);
+  await script(steps, [SPREAD, { answer: 'Tueday, rain[?] agian\nsecond line [illegible]\n' }, { answer: 'the next page [?] [ILLEGIBLE] [?]' }]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await calls(), ['lay out a spread > upright > small', `read a spread > upright > ${FIRST_CUT}`, `read a spread > upright > ${SECOND_CUT}`]);
+  assert.match((await askedOf(steps))[1].args.join(' '), /--model sonnet /);
+  assert.equal((await askedOf(steps))[0].cwd.endsWith(path.join(sha('a spread'), 'work')), true);
+  assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt']);
+  assert.equal(await read('page.jpg'), 'a spread');
+  assert.equal((await stat(path.join(dirs.drop, 'page.jpg'))).mtimeMs, 1_600_000_000_000);
+  assert.match(await read('page.jpg.txt'), /^Tueday, rain\[\?\] agian\nsecond line \[illegible\]\n\nthe next page \[\?\] \[ILLEGIBLE\] \[\?\]\n\n---\n\nPhoto: page\.jpg\nDate: 2020-09-1[34]\nClaude read this; nobody has checked it\. A word it was unsure of is followed by \[\?\]\. A word it could not read is \[illegible\]\.\nMarked \[\?\]: 3\. Marked \[illegible\]: 2\.\n$/);
+  assert.equal(await readFile(path.join(itemDir('a spread'), 'text.txt'), 'utf8'), await read('page.jpg.txt'));
+  assert.deepEqual(await readdir(path.join(itemDir('a spread'), 'work')), []);
+  assert.equal((await record('a spread')).state, 'done');
+  for (const line of log.lines) assert.doesNotMatch(line, /Tueday|rain|next page|spread|page\.jpg/i);
+});
+
+test('the model is the one set', async () => {
+  config = { ...config, claudeModel: 'opus' };
+  await put('page.png', 'a note');
+  await script(steps, [layout(0, box(0, 0, 1, 1)), { answer: 'words' }]);
+  await runOnce();
+  assert.deepEqual((await askedOf(steps)).map(({ args }) => args[args.indexOf('--model') + 1]), ['opus', 'opus']);
+});
+
+const WHOLE = 'crop=w=iw*1.0000:h=ih*1.0000:x=iw*0.0000:y=ih*0.0000';
+const whole = box(0, 0, 1, 1);
+const good = box(0.1, 0.1, 0.9, 0.9);
+
+test('a layout that is no good means the whole picture unturned, as one page, and that is logged', async () => {
+  const bad: Record<string, string> = {
+    'not JSON': 'It is sideways.',
+    'broken JSON': '{"turn": 90, "pages": [',
+    'no turn': JSON.stringify({ pages: [good] }),
+    'a turn that is no quarter': JSON.stringify({ turn: 45, pages: [good] }),
+    'no pages': JSON.stringify({ turn: 90, pages: [] }),
+    'pages that are no list': JSON.stringify({ turn: 90, pages: good }),
+    'seven pages': JSON.stringify({ turn: 90, pages: Array(7).fill(good) }),
+    'a box under 5%': JSON.stringify({ turn: 90, pages: [good, box(0.1, 0.1, 0.3, 0.3)] }),
+    'a box past the edge': JSON.stringify({ turn: 90, pages: [box(0.1, 0.1, 1.2, 0.9)] }),
+    'a box before the edge': JSON.stringify({ turn: 90, pages: [box(-0.1, 0.1, 0.9, 0.9)] }),
+    'a box inside out both ways': JSON.stringify({ turn: 90, pages: [box(0.9, 0.9, 0.1, 0.1)] }),
+    'a box in words': JSON.stringify({ turn: 90, pages: [{ ...good, left: '0.1' }] }),
+    'a box that is nothing': JSON.stringify({ turn: 90, pages: [null] }),
+    'an empty answer': '',
+  };
+  for (const [i, [what, answer]] of Object.entries(bad).entries()) {
+    log = logged();
+    await put(`${i}.jpg`, what);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [{ answer }, { answer: 'words' }]);
+    assert.equal(await runOnce(), 0, what);
+    assert.deepEqual(await calls(), [`lay out ${what} > upright > small`, `read ${what} > upright > ${WHOLE}`], what);
+    assert.equal(log.events().filter((e) => e === 'photo.layout-unusable').length, 1, what);
+    assert.deepEqual([(await record(what)).photo.turn, (await record(what)).photo.pages], [0, [whole]], what);
+  }
+});
+
+test('a good layout is taken as it is, fenced or not, up to six pages', async () => {
+  const six = Array(6).fill(box(0.1, 0.1, 0.36, 0.3));
+  await put('a.jpg', 'six pages');
+  await script(steps, [{ answer: `\`\`\`json\n${JSON.stringify({ turn: 270, pages: six })}\n\`\`\`` }, { answer: 'words' }]);
+  assert.equal(await runOnce(), 0);
+  assert.equal((await calls()).length, 7);
+  assert.deepEqual([(await record('six pages')).photo.turn, (await record('six pages')).photo.pages.length], [270, 6]);
+  assert.ok(!log.events().includes('photo.layout-unusable'));
+});
+
+test('an empty answer or a refusal is a failure, never a text', async () => {
+  const answers = [
+    '', '  \n ', 'I\'m sorry, but I can\'t transcribe the handwriting in this image.', 'I cannot help with that.',
+    'I’m unable to read this photo.', 'Sorry, I am not able to assist with this request.', 'Unfortunately, I can\'t make out this image.',
+  ];
+  for (const [i, answer] of answers.entries()) {
+    await put(`${i}.jpg`, `refused ${i}`);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [layout(0, whole), { answer }]);
+    assert.equal(await runOnce(), 1, answer);
+    assert.deepEqual((await listing()).filter((name) => name.startsWith(`${i}.`)), [`${i}.jpg`, `${i}.jpg.failed.txt`], answer);
+    assert.match(await read(`${i}.jpg.failed.txt`), /Claude (would not read it|gave an empty answer)\. It tried 3 times/, answer);
+    assert.equal((await record(`refused ${i}`)).photo.read.length, 0);
+    assert.equal((await askedOf(steps)).length, 4, 'the layout is paid for once, and the page three times');
+    await rm(path.join(dirs.drop, `${i}.jpg`));
+  }
+});
+
+test('writing that only sounds like a refusal is a text', async () => {
+  const pages = [
+    'I\'m sorry I have not written since May.',
+    'I can\'t help thinking of you.',
+    `I'm sorry, but I can't help with that photograph of Mum, she said.\n${'and so the day went on. '.repeat(30)}`,
+    'She said: "I cannot read this image."',
+  ];
+  for (const [i, page] of pages.entries()) {
+    await put(`${i}.jpg`, `diary ${i}`);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [layout(0, whole), { answer: page }]);
+    assert.equal(await runOnce(), 0, page);
+    assert.ok((await read(`${i}.jpg.txt`)).startsWith(page.trimEnd()), page);
+  }
+});
+
+test('a page with no writing is said to have none', async () => {
+  await put('blank.jpg', 'blank');
+  await script(steps, [layout(0, whole), { answer: '[no writing]' }]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('blank.jpg.txt')), 'There is no writing in this photo.');
+  await put('half.jpg', 'half');
+  await rm(`${steps}.calls`);
+  await script(steps, [SPREAD, { answer: 'left page' }, { answer: ' [no writing]\n' }]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('half.jpg.txt')), 'left page\n\nThere is no writing on page 2.');
+});
+
+test('a finished page is never paid for twice', async () => {
+  await put('page.jpg', 'a spread');
+  await script(steps, [layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8), box(0, 0, 1, 1)), { answer: 'one' }, { hang: true }, { answer: 'two' }, { answer: 'three' }]);
+  const first = start();
+  while ((await askedOf(steps)).length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+  first.stop.abort();
+  assert.equal(await first.done, 0);
+  const stopped = await record('a spread');
+  assert.deepEqual([stopped.state, stopped.tries, stopped.photo.read], ['waiting', 0, ['one']]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await calls(), [
+    'lay out a spread > upright > small', `read a spread > upright > ${FIRST_CUT}`, `read a spread > upright > ${SECOND_CUT}`,
+    `read a spread > upright > ${SECOND_CUT}`, `read a spread > upright > ${WHOLE}`,
+  ]);
+  assert.equal(words(await read('page.jpg.txt')), 'one\n\ntwo\n\nthree');
+  assert.equal(await runOnce(), 0);
+  assert.equal((await askedOf(steps)).length, 5);
+});
+
+test('tries are counted afresh after the layout and after each page', async () => {
+  await put('page.jpg', 'a spread');
+  const no = { error: 'invalid_request', status: 400 };
+  await script(steps, [no, no, SPREAD, no, no, { answer: 'one' }, no, no, { answer: 'two' }]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('page.jpg.txt')), 'one\n\ntwo');
+});
+
+test('a photo and a recording of one name, side by side, are both done', async () => {
+  await put('memo.m4a', 'a recording');
+  await put('memo.JPG', 'a photo');
+  await script(steps, [layout(0, whole), { answer: 'written' }]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['memo.JPG', 'memo.JPG.txt', 'memo.m4a', 'memo.m4a.txt']);
+  assert.equal(words(await read('memo.JPG.txt')), 'written');
+  assert.equal(words(await read('memo.m4a.txt')), 'words of call 1');
+});
+
+test('every kind of photo is taken', async () => {
+  for (const suffix of ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif']) await put(`a.${suffix}`, `a ${suffix}`);
+  await script(steps, [{ answer: 'words' }]);
+  assert.equal(await runOnce(), 0);
+  assert.equal((await listing()).filter((name) => name.endsWith('.txt')).length, 6);
+});
+
+test('a claude that is not there ends the run and counts against no photo', async () => {
+  await put('page.jpg', 'a photo');
+  config = { ...config, claude: { program: path.join(dirs.root, 'no-claude'), lead: [] } };
+  await assert.rejects(runOnce(), (e: unknown) => e instanceof ProgramError && e.fault === 'missing');
+  assert.equal((await record('a photo')).tries, 0);
+});

@@ -100,7 +100,7 @@ async function live({ drop, store, model }: Dirs, until: Stop | null): Promise<{
   const ended = new AbortController();
   const config: Config = {
     drop, store, model, whisper: { program: 'whisper', lead: [] }, ffmpeg: { program: 'ffmpeg', lead: [] },
-    hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
+    claude: null, claudeModel: 'sonnet', hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
   };
   let clock = Date.UTC(2026, 4, 3);
   let looks = 0;
