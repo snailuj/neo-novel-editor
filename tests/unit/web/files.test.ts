@@ -230,12 +230,12 @@ test('a save that lands while the new index is being read is in it', async (t) =
 
 test('a long save has the time a slow line needs, and one that runs out of it is not the server gone', async (t) => {
   const server = await testServer(t);
+  // By reckoning, not by the clock: a busy machine takes longer over a request than the line would.
+  const given = new WeakMap<AbortSignal, number>();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { const { signal } = new AbortController(); given.set(signal, ms); return signal; });
   const slowly = (bytesPerSecond: number): typeof fetch => async (input, init) => {
     const size = (init?.body as Uint8Array | undefined)?.byteLength ?? 0;
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, (size / bytesPerSecond) * 1000);
-      init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal!.reason as Error); });
-    });
+    if ((size / bytesPerSecond) * 1000 > given.get(init!.signal!)!) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
     return fetch(input, init);
   };
   const line = (rate: number) => createServerFiles({ url: server.url, device: 'phone', fetch: slowly(rate), timeoutMs: 100 });

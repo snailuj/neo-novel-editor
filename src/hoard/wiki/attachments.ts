@@ -54,12 +54,10 @@ export function attachmentsIn(markdown: string): string[] {
 /** Finds a page's attachments inside one vault; the vault is walked once, when first needed. */
 export class AttachmentFinder {
   readonly #root: string;
-  readonly #further: AttachmentFinder[];
   #byName: Map<string, string> | null = null;
 
-  constructor(vaultRoot: string, further: readonly string[] = []) {
+  constructor(vaultRoot: string) {
     this.#root = path.resolve(vaultRoot);
-    this.#further = further.map((dir) => new AttachmentFinder(dir));
   }
 
   #inside(file: string): boolean {
@@ -101,13 +99,7 @@ export class AttachmentFinder {
 
   /** The file a page's target names, or null when the vault has none. */
   find(target: string, page: string): string | null {
-    const found = this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
-    if (found) return found;
-    for (const other of this.#further) {
-      const there = other.#own(target, [other.#root]);
-      if (there) return there;
-    }
-    return null;
+    return this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
   }
 
   #own(target: string, bases: string[]): string | null {
