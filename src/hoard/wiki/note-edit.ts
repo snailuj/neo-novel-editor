@@ -52,7 +52,7 @@ import { leaveDraft } from '../../note-editor/leaving.ts';
 import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
-import { isWritten, wordsIn } from '../names/facts.ts';
+import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { linkedName, namesFile } from '../pages/file-name.ts';
@@ -1042,7 +1042,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     },
     starts: () => [
       ...(session?.unmade ? [{ id: session.id, name: session.unmade.name, typed: hasWords(session) }] : []),
-      ...kept.ids().flatMap((id) => { const { unmade } = kept.get(id)!; return unmade && id !== session?.id ? [{ id, name: unmade.name, typed: true }] : []; }),
+      // one with a file before is shown by its link as gone, not begun again
+      ...kept.ids().filter((id) => id !== session?.id).flatMap((id) => {
+        const { unmade, base } = kept.get(id)!;
+        return (unmade ? [unmade.name] : [titleOf(id), ...readNote(id, base).aliases]).map((name) => ({ id, name, typed: true }));
+      }),
     ],
     focus: () => { session?.editor.focus(); },
   });
