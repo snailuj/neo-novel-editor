@@ -2894,7 +2894,8 @@ ipcMain.handle('update:openRelease', () => {
 // a trial (npm run try) keeps its settings apart from the real NEO's
 if (TRY_DIR) app.setPath('userData', path.join(TRY_DIR, 'settings'));
 
-// Two copies of NEO editing the same library is how words get eaten
+// Two copies of NEO editing the same library is how words get eaten. The lock is per settings
+// folder, so it doesn't stop upstream NEO, or a Neohoard from before it had its own folder.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -2905,6 +2906,36 @@ if (!app.requestSingleInstanceLock()) {
       win.focus();
     }
   });
+}
+
+// Neohoard's first open on a computer that has NEO: its settings are copied over here,
+// under the lock and before Electron is ready (src/store/settings-from-neo.ts).
+const settingsFromNeo = app.hasSingleInstanceLock?.() ? store.bringSettingsFromNeo(app.getPath('userData')) : { outcome: 'not needed' };
+
+// False when they couldn't be copied and the writer didn't choose to open without them.
+// Opening anyway would show another library, or none, and stop syncing without a word.
+function settledSettings() {
+  if (settingsFromNeo.outcome !== 'failed') return true;
+  try { initLanguage(); } catch (err) { logError('language', err); }
+  let { error } = settingsFromNeo;
+  for (;;) {
+    logError('settings from NEO', error);
+    const answer = ['retry', 'without', 'quit'][dialog.showMessageBoxSync({
+      type: 'warning',
+      message: t('Neohoard couldn\'t copy your settings from NEO'),
+      detail: t('NEO keeps them in {dir}, and nothing there was changed. If NEO is open, close it and try again.\n\nWithout them, Neohoard may open another library folder, and won\'t sync until you set your server again.', { dir: settingsFromNeo.from }) + '\n\n' + error.message,
+      buttons: [t('Try Again'), t('Open Without Them'), t('Quit')],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true
+    })];
+    if (answer === 'without') {
+      try { store.declineSettingsFromNeo(app.getPath('userData')); return true; } catch (err) { error = err; continue; }
+    }
+    // Chromium has read its part of the folder by now, so a second try needs a new start
+    if (answer === 'retry') app.relaunch();
+    return false;
+  }
 }
 
 // The background look: a few seconds after launch, every hour after that
@@ -2960,6 +2991,9 @@ function scheduleLibraryChores() {
 }
 
 app.whenReady().then(() => {
+  let settled = false;
+  try { settled = settledSettings(); } catch (err) { logError('settings from NEO', err); }
+  if (!settled) { app.exit(0); return; }
   // Packaged builds get name/icon from electron-builder; this covers `npm start`.
   try {
     const devIcon = path.join(__dirname, 'build', 'icon.png');
@@ -3001,6 +3035,7 @@ app.whenReady().then(() => {
 
     try { initLanguage(); } catch (err) { logError('language', err); }
     openLibrary();
+    if (settingsFromNeo.outcome === 'copied') logError('settings from NEO', `copied from ${settingsFromNeo.from}: ${settingsFromNeo.items.join(', ')}`);
     createWindow();
     // after the window; the main halves start a turn after it has its plugin
     // list (or 5 s on), so no plugin's code runs before its first requests are answered
