@@ -64,7 +64,7 @@ node src/scribe/main.ts --drop "C:\Recordings" --store "C:\ScribeStore" --model 
 
 Scribe reads jpg, jpeg, png, webp, heic and heif files. Without `--claude` it leaves them where they are, says so once in its log, and does them when you next start it with `--claude`. `--claude-model` names the model, `sonnet` unless you say otherwise. In a trial Sonnet read handwriting well enough and Haiku did not.
 
-For each photo scribe asks Claude how to turn it and where its pages are, then has it copy out one page at a time. So a photo of two pages is three questions, charged to your plan or your key. Pages that were read are kept, and are not asked about again after a restart.
+For each photo scribe asks Claude how to turn it and where its pages are, then has it copy out one page at a time. A photo it says to turn is shown to it again, turned, until it says the writing is upright. So a photo of two pages is three questions when it is upright and four when it is sideways, charged to your plan or your key. If the third look still finds it the wrong way up, scribe reads nothing and asks you to turn the photo and send it again. Pages that were read are kept, and are not asked about again after a restart.
 
 The text is beside the photo, as for a recording, one page after another. Where Claude was unsure of a word it writes [?] after it, and where it could not read one it writes [illegible]. The foot of the text counts both. **Nobody has checked it**, and a wrong word may carry no mark.
 

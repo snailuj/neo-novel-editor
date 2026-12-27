@@ -79,7 +79,7 @@ test('the upright picture is at most 2576 px on its long edge, and a small one i
   assert.equal(cornersOf(await uprightOf('wide.jpg', 'jpg')), '2576x1288 RG/BW');
   await writeFile(at('tall.jpg'), turnedJpeg(await readFile(at('wide.jpg')), 6));
   assert.equal(cornersOf(await uprightOf('tall.jpg', 'jpg')), '1288x2576 BR/WG');
-  await shrink(FFMPEG, at('wide.jpg'), path.join(work, 'small.jpg'), runProgram);
+  await shrink(FFMPEG, at('wide.jpg'), 0, path.join(work, 'small.jpg'), runProgram);
   assert.equal(cornersOf(await readFile(path.join(work, 'small.jpg'))), '1000x500 RG/BW');
   quadrants(at('little.jpg'), 640, 320);
   assert.equal(cornersOf(await uprightOf('little.jpg', 'jpg')), '640x320 RG/BW');

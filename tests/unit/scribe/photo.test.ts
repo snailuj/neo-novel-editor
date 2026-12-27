@@ -41,7 +41,9 @@ const fakeRun: RunProgram = async (command, args, options) => {
   else {
     const filters = args.includes('-vf') ? args[args.indexOf('-vf') + 1] : 'as it is';
     const crop = /crop=[^,]*/.exec(filters)?.[0];
-    const made = filters.includes('1000') ? 'small' : crop ?? 'upright';
+    const turned = { 'transpose=clock': 'turned 90 ', 'hflip,vflip': 'turned 180 ', 'transpose=cclock': 'turned 270 ' };
+    const turn = Object.entries(turned).find(([filter]) => filters.startsWith(`${filter},`))?.[1] ?? '';
+    const made = turn + (filters.includes('1000') ? 'small' : crop ?? 'upright');
     await writeFile(out, `${await readFile(args[args.indexOf('-i') + 1], 'utf8')} > ${made}`);
   }
   return { stdout: '', stderr: '' };
@@ -102,7 +104,7 @@ const written = (text: string) => ({ answer: `<page>\n${text}\n</page>` });
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
 const layout = (turn: number, ...pages: object[]) => ({ answer: JSON.stringify({ turn, pages }) });
-const SPREAD = layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8));
+const SPREAD = layout(0, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8));
 const FIRST_CUT = 'crop=w=iw*0.5200:h=ih*0.8400:x=iw*0.0000:y=ih*0.0800';
 const SECOND_CUT = 'crop=w=iw*0.5200:h=ih*0.6400:x=iw*0.4800:y=ih*0.1800';
 
@@ -168,11 +170,59 @@ test('a layout that is no good means the whole picture unturned, as one page, an
 test('a good layout is taken as it is, fenced or not, up to six pages', async () => {
   const six = Array(6).fill(box(0.1, 0.1, 0.36, 0.3));
   await put('a.jpg', 'six pages');
-  await script(steps, [{ answer: `\`\`\`json\n${JSON.stringify({ turn: 270, pages: six })}\n\`\`\`` }, written('words')]);
+  await script(steps, [{ answer: `\`\`\`json\n${JSON.stringify({ turn: 0, pages: six })}\n\`\`\`` }, written('words')]);
   assert.equal(await runOnce(), 0);
   assert.equal((await calls()).length, 7);
-  assert.deepEqual([(await record('six pages')).photo.turn, (await record('six pages')).photo.pages.length], [270, 6]);
+  assert.deepEqual([(await record('six pages')).photo.turn, (await record('six pages')).photo.pages.length], [0, 6]);
   assert.ok(!log.events().includes('photo.layout-unusable'));
+});
+
+// Rule: no page is read until claude has been shown the photo as it will be read, and has said that it is upright.
+test('a turned photo is looked at again, and the boxes are those of the picture that was upright', async () => {
+  const wrong = [box(0.5, 0, 1, 1), box(0, 0, 0.5, 1)];
+  const right = [box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8)];
+  const cases: [name: string, turns: number[], looks: string[], turn: number][] = [
+    ['right at once', [90, 0], ['small', 'turned 90 small'], 90],
+    ['upside down after the first turn', [270, 180, 0], ['small', 'turned 270 small', 'turned 90 small'], 90],
+    ['back to where it began', [90, 270, 0], ['small', 'turned 90 small', 'small'], 0],
+  ];
+  for (const [name, turns, looks, turn] of cases) {
+    await put(`${name}.jpg`, name);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [...turns.map((t) => layout(t, ...(t === 0 ? right : wrong))), written('words')]);
+    assert.equal(await runOnce(), 0, name);
+    const by = turn === 0 ? '' : `turned ${turn} `;
+    assert.deepEqual(await calls(), [
+      ...looks.map((look) => `lay out ${name} > upright > ${look}`),
+      `read ${name} > upright > ${by}${FIRST_CUT}`, `read ${name} > upright > ${by}${SECOND_CUT}`,
+    ], name);
+  }
+});
+
+test('a photo that is never called upright is not read, and its note says to turn it', async () => {
+  await put('page.jpg', 'a spinner');
+  await script(steps, [layout(90, whole)]);
+  assert.equal(await runOnce(), 1);
+  assert.deepEqual(await calls(), ['small', 'turned 90 small', 'turned 180 small'].map((look) => `lay out a spinner > upright > ${look}`));
+  assert.match(await read('page.jpg.failed.txt'), /Claude could not tell which way up the photo is\. Turn it upright and send it again\./);
+});
+
+test('a look that was answered is not paid for again after a stop', async () => {
+  await put('page.jpg', 'a sideways one');
+  await script(steps, [layout(90, good), { error: 'rate_limit', status: 429 }]);
+  await runOnce();
+  assert.deepEqual([(await record('a sideways one')).photo.turn, (await record('a sideways one')).photo.looks], [90, 1]);
+  await rm(`${steps}.calls`);
+  await script(steps, [layout(0, whole), written('words')]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await calls(), ['lay out a sideways one > upright > turned 90 small', `read a sideways one > upright > turned 90 ${WHOLE}`]);
+});
+
+test('a second look with no usable answer keeps the turn and reads the whole picture', async () => {
+  await put('page.jpg', 'a sideways one');
+  await script(steps, [layout(90, good), { answer: 'It looks fine.' }, written('words')]);
+  assert.equal(await runOnce(), 0);
+  assert.equal((await calls()).at(-1), `read a sideways one > upright > turned 90 ${WHOLE}`);
 });
 
 /** Reads one photo of one page with these answers for the page, and gives the exit code. */
@@ -262,7 +312,7 @@ test('a page with no writing is said to have none', async () => {
 
 test('a finished page is never paid for twice', async () => {
   await put('page.jpg', 'a spread');
-  await script(steps, [layout(90, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8), box(0, 0, 1, 1)), written('one'), { hang: true }, written('two'), written('three')]);
+  await script(steps, [layout(0, box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8), box(0, 0, 1, 1)), written('one'), { hang: true }, written('two'), written('three')]);
   const first = start();
   while ((await askedOf(steps)).length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
   first.stop.abort();

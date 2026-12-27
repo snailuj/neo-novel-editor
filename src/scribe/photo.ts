@@ -1,12 +1,12 @@
 // The reader of photos: claude finds how a picture is turned and where its pages are,
-// then copies out one page at a time. What it has answered is saved as it arrives, so no
-// question is paid for twice.
+// is shown it turned to check that, then copies out one page at a time. What it has
+// answered is saved as it arrives, so no question is paid for twice.
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ask, Unavailable } from './claude.ts';
 import { ProgramError } from './exec.ts';
 import { Failure, LastFailure, logText, TRIES } from './failure.ts';
-import { cutPage, isLayout, shrink, upright, type Layout } from './pictures.ts';
+import { cutPage, isLayout, shrink, upright, type Layout, type Turn } from './pictures.ts';
 import type { Answered, Context, Kept, Reader } from './reader.ts';
 import { BLANK, composePhoto } from './result.ts';
 import { discard, shortId } from './store.ts';
@@ -16,6 +16,8 @@ export const PHOTO_SUFFIXES = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 /** A layout, and the text of each page read so far. */
 export interface Photo extends Layout {
   read: string[];
+  /** While claude has not yet been shown the picture turned like this: how many looks it has had. No page is read until this is gone. */
+  looks?: number;
   /** Which of those pages were kept though claude did not mark them off, counted from 0. */
   doubtful?: number[];
   /** How many answers for the next page were not marked off. */
@@ -42,6 +44,9 @@ the writing
 - If you cannot copy the page out, answer exactly [cannot read] and nothing else.`;
 
 const WHOLE: Layout = { turn: 0, pages: [{ left: 0, top: 0, right: 1, bottom: 1 }] };
+/** One look finds the turn, one checks it, and one more is for a first answer that was wrong. */
+const MOST_LOOKS = 3;
+
 /** The layout in an answer, or null when there is none to go by. */
 export function layoutIn(answer: string): Layout | null {
   let found: unknown;
@@ -113,16 +118,24 @@ async function question({ item, work, context }: Job, picture: string, prompt: s
 /** The next step starts with nothing counted against it. */
 const answered = (photo: Photo): Answered => ({ photo, asked: 0, tries: 0, waiting: null });
 
-async function layOut(job: Job): Promise<Photo> {
+/**
+ * One look at the picture, turned as the last look said. Claude can name a turn that leaves the writing
+ * upside down, and then makes up much of the text, so only a picture it calls upright is settled.
+ */
+async function look(job: Job, before: Photo | null): Promise<Photo> {
   const { item, work, source, context: { config, run, log, bank } } = job;
   const small = path.join(work, 'small.jpg');
   const started = Date.now();
-  await shrink(config.ffmpeg, source, small, run);
-  const layout = layoutIn(await question(job, small, LAYOUT_PROMPT));
-  if (!layout) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
-  const photo: Photo = { ...(layout ?? WHOLE), read: [] };
+  const looks = (before?.looks ?? 0) + 1;
+  await shrink(config.ffmpeg, source, before?.turn ?? 0, small, run);
+  const found = layoutIn(await question(job, small, LAYOUT_PROMPT));
+  if (!found) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
+  const { turn: more, pages } = found ?? WHOLE;
+  if (more !== 0 && looks >= MOST_LOOKS) throw new LastFailure('Claude could not tell which way up the photo is. Turn it upright and send it again.', looks);
+  const turn = ((before?.turn ?? 0) + more) % 360 as Turn;
+  const photo: Photo = { turn, pages, read: [], ...(more === 0 ? {} : { looks }) };
   await bank(answered(photo));
-  log('info', 'photo.laid-out', { id: shortId(item.sha256), turn: photo.turn, pages: photo.pages.length, ms: Date.now() - started });
+  log('info', more === 0 ? 'photo.laid-out' : 'photo.turned', { id: shortId(item.sha256), look: looks, turn, pages: pages.length, ms: Date.now() - started });
   return photo;
 }
 
@@ -162,7 +175,8 @@ export const photoReader: Reader = {
       await mkdir(work, { recursive: true });
       const job: Job = { ...kept, context: stoppable, source: path.join(work, 'upright.jpg') };
       await upright(stoppable.config.ffmpeg, original, item.ext, job.source, stoppable.run);
-      let photo = item.photo ?? await layOut(job);
+      let photo = item.photo;
+      while (!photo || photo.looks !== undefined) photo = await look(job, photo);
       while (photo.read.length < photo.pages.length) photo = await readPage(job, photo);
     }
     return composePhoto({ name, modified: item.modified, pages: item.photo!.read, doubtful: item.photo!.doubtful });

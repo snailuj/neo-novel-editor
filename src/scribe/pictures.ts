@@ -139,9 +139,11 @@ export async function upright(ffmpeg: Command, original: string, ext: string, ou
   }
 }
 
-/** A copy of the upright picture small enough to find the pages on. */
-export async function shrink(ffmpeg: Command, source: string, out: string, run: RunProgram): Promise<void> {
-  await asStored(ffmpeg, source, out, run, [fitted(SMALL)]);
+const turning = (turn: Turn) => (TURN[turn] ? [TURN[turn]] : []);
+
+/** A copy of the picture, turned, small enough to find the pages on. */
+export async function shrink(ffmpeg: Command, source: string, turn: Turn, out: string, run: RunProgram): Promise<void> {
+  await asStored(ffmpeg, source, out, run, [...turning(turn), fitted(SMALL)]);
 }
 
 /** One page of the upright picture: turned, then cut with a little spare. */
@@ -149,7 +151,6 @@ export async function cutPage(ffmpeg: Command, source: string, turn: Turn, { lef
   const [x, y] = [Math.max(0, left - SPARE), Math.max(0, top - SPARE)];
   const [width, height] = [Math.min(1, right + SPARE) - x, Math.min(1, bottom + SPARE) - y];
   const part = (fraction: number) => fraction.toFixed(4);
-  const turned = TURN[turn];
   const crop = `crop=w=iw*${part(width)}:h=ih*${part(height)}:x=iw*${part(x)}:y=ih*${part(y)}`;
-  await asStored(ffmpeg, source, out, run, [...(turned ? [turned] : []), crop, fitted(LARGEST)]);
+  await asStored(ffmpeg, source, out, run, [...turning(turn), crop, fitted(LARGEST)]);
 }

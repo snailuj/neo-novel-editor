@@ -115,9 +115,9 @@ const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'str
 
 function isPhoto(value: unknown): boolean {
   if (!isLayout(value)) return false;
-  const { pages, read, doubtful = [], unmarked = 0 } = value as Photo;
+  const { pages, read, doubtful = [], unmarked = 0, looks = 0 } = value as Photo;
   return Array.isArray(read) && read.length <= pages.length && read.every((text) => typeof text === 'string')
-    && Array.isArray(doubtful) && doubtful.every((page) => Number.isInteger(page)) && typeof unmarked === 'number';
+    && Array.isArray(doubtful) && doubtful.every((page) => Number.isInteger(page)) && typeof unmarked === 'number' && typeof looks === 'number';
 }
 const isWaitNote = (v: unknown) => isOutput(v) && typeof (v as WaitNote).body === 'string';
 

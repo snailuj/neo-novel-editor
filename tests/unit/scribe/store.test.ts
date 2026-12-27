@@ -139,7 +139,7 @@ test('a record keeps a photo\'s layout and pages, and one whose are spoilt is se
   await write(older);
   assert.equal((await store.load(sha(AUDIO)))?.state, 'waiting');
   const spoilt = [
-    { photo: 'x' }, { photo: { ...PHOTO, turn: 45 } }, { photo: { ...PHOTO, pages: 'x' } }, { photo: { ...PHOTO, pages: [{ left: 0 }] } },
+    { photo: 'x' }, { photo: { ...PHOTO, turn: 45 } }, { photo: { ...PHOTO, looks: 'x' } }, { photo: { ...PHOTO, pages: 'x' } }, { photo: { ...PHOTO, pages: [{ left: 0 }] } },
     { photo: { ...PHOTO, read: [1] } }, { photo: { ...PHOTO, read: ['a', 'b'] } }, { waiting: 'x' }, { waitNote: { file: 1 } },
   ];
   for (const part of spoilt) {

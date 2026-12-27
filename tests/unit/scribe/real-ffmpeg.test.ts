@@ -116,7 +116,7 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
     const steps = path.join(dirs.root, 'claude.json');
     // turned 90 more it is white, blue / green, red
     const pages = [{ left: 0, top: 0, right: 0.25, bottom: 0.25 }, { left: 0.75, top: 0.75, right: 1, bottom: 1 }, { left: 0.5, top: 0, right: 1, bottom: 0.5 }];
-    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: '<page>\none\n</page>' }, { answer: '<page>\ntwo\n</page>' }, { answer: '<page>\nthree\n</page>' }]);
+    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: JSON.stringify({ turn: 0, pages }) }, { answer: '<page>\none\n</page>' }, { answer: '<page>\ntwo\n</page>' }, { answer: '<page>\nthree\n</page>' }]);
 
     const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once'], logged().log), claude: fakeClaude(steps) };
     let clock = 0;
@@ -124,7 +124,7 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
 
     assert.equal(code, 0);
     const shown = (await askedOf(steps)).map(({ stdin }) => Buffer.from(JSON.parse(stdin).message.content[0].source.data, 'base64'));
-    assert.deepEqual(shown.map(cornersOf), ['200x400 BR/WG', '108x54 WW/WW', '108x54 RR/RR', '208x104 WB/GR']);
+    assert.deepEqual(shown.map(cornersOf), ['200x400 BR/WG', '400x200 WB/GR', '108x54 WW/WW', '108x54 RR/RR', '208x104 WB/GR']);
     assert.deepEqual(shown.filter((picture) => picture.includes('Exif')), []);
     assert.match(await readFile(path.join(dirs.drop, 'page.jpg.txt'), 'utf8'), /^one\n\ntwo\n\nthree\n/);
     assert.deepEqual(await readFile(photo), taken);
