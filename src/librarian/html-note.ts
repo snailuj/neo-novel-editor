@@ -10,7 +10,7 @@
 import { type Frontmatter, split } from './frontmatter.ts';
 
 /** Named entities a note may hold; any other stays as written. */
-export const ENTITIES: Readonly<Record<string, string>> = {
+const ENTITIES: Readonly<Record<string, string>> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', hellip: '\u2026',
   mdash: '\u2014', ndash: '\u2013', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d',
 };
@@ -24,9 +24,9 @@ export function decode(text: string): string {
   });
 }
 
-/** The text of a fragment of HTML, as textContent reads it. */
+/** The text of a fragment of HTML, as textContent reads it. A `<` with no name after it opens no tag. */
 export function textOf(html: string): string {
-  return decode(html.replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>/g, ''));
+  return decode(html.replace(/<(?=[a-z/!?])(?:(?:[^>"']|"[^"]*"|'[^']*')*>|[^>]*>)/gi, ''));
 }
 
 export function escapeHtml(text: string): string {
@@ -151,6 +151,32 @@ export function* markup(html: string): Generator<Markup> {
     if (silent) tags.lastIndex = pastSilent(html, tag, tags.lastIndex);
     yield { at: m.index, end: tags.lastIndex, tag, closes, attrs: m[3] ?? '', silent, block: !tag || silent || BLOCK.has(tag) };
   }
+}
+
+/** A fragment's text as it was read, and where in the fragment the bytes of each UTF-16 unit of it start and end. */
+export interface Units { text: string; start: number[]; end: number[] }
+
+/** A fragment's text unit by unit, tags left out. `read` reads an entity or a line end. */
+export function unitsOf(html: string, read: (piece: string) => string = decode): Units {
+  const units: Units = { text: '', start: [], end: [] };
+  const put = (from: number, to: number) => {
+    for (const m of html.slice(from, to).matchAll(/&(?:#\w+|\w+);?|\r\n?|[^&\r]+|&/g)) {
+      const text = read(m[0]);
+      const asWritten = text === m[0];
+      for (let i = 0; i < text.length; i++) {
+        units.start.push(from + m.index + (asWritten ? i : 0));
+        units.end.push(from + m.index + (asWritten ? i + 1 : m[0].length));
+      }
+      units.text += text;
+    }
+  };
+  let at = 0;
+  for (const m of markup(html)) {
+    put(at, m.at);
+    at = m.end;
+  }
+  put(at, html.length);
+  return units;
 }
 
 /** Each tag that opens in the note, with where its attributes begin; none in a comment, a script or a style. */

@@ -1,7 +1,7 @@
 // Where the letters of an ordinary HTML note's paragraphs are in its file, and back. Comments
 // are placed by the letters a reader sees (anchor.ts), and the note's editor works on the
 // file's own text, tags and entities included. Pure, but for readText.
-import { noteBlocks, textOf, type NoteBlock } from '../../librarian/html-note.ts';
+import { noteBlocks, textOf, unitsOf, type NoteBlock } from '../../librarian/html-note.ts';
 import type { ReadText } from '../../librarian/typed-marks.ts';
 import type { Spot } from '../wiki/edit.ts';
 
@@ -31,18 +31,10 @@ function paragraphs(html: string, read: ReadText) {
 /** The text of each of the note's paragraphs, in order. */
 export const noteTexts = (html: string, read: ReadText = textOf): string[] => paragraphs(html, read).texts;
 
-// a tag, an entity, a line end, or a run of letters that are one byte each
-const PIECE = /<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>|&(?:#\w+|\w+);?|\r\n|[^<&\r]+|[\s\S]/g;
-
 /** Where in a fragment its letter `off` starts, past any tag; or with `end`, where the letter before it ends. */
 export function byteAt(html: string, off: number, end: boolean, read: ReadText): number {
-  let seen = 0;
-  for (const m of html.matchAll(PIECE)) {
-    const n = m[0].length > 1 && m[0][0] === '<' ? 0 : lettersOf(m[0], read).length;
-    if (end ? seen + n >= off : seen + n > off) return m.index + (n === m[0].length ? off - seen : off > seen ? m[0].length : 0);
-    seen += n;
-  }
-  return html.length;
+  const units = unitsOf(html, (piece) => lettersOf(piece, read));
+  return (end ? off ? units.end[off - 1] : 0 : units.start[off]) ?? html.length;
 }
 
 /** The bytes of a stretch of a paragraph's letters, or null when the note has no such letters. */

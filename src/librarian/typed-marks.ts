@@ -10,7 +10,7 @@
 // A mark that cuts through a tag, so that the note's tags would no longer pair up, is
 // refused, and so is one that is no longer where it was read. Offsets are into the file's
 // text, unless they are called a line's. Pure.
-import { decode, markup, textOf, type Markup } from './html-note.ts';
+import { markup, textOf, unitsOf, type Markup } from './html-note.ts';
 import { marksInWords, paragraphBreaks, type Mark, type MarkKind } from './marks.ts';
 
 export type Span = readonly [from: number, to: number];
@@ -50,33 +50,25 @@ const TAG_CHAR = '\ufffc';
 /** A mark may run on from one list item into the next, and no further than the list. */
 const LISTS = new Set(['ul', 'ol', 'li']);
 const CODE = new Set(['code', 'pre']);
-const ENTITY = /&(?:#x[0-9a-f]+|#\d+|[a-z]+);/gi;
 
 /** The note's words with where each one's bytes start and end, and the offsets no mark crosses. */
 interface Words { text: string; from: number[]; to: number[]; breaks: number[] }
 
 function wordsOf(html: string): Words {
   const words: Words = { text: '', from: [], to: [], breaks: [] };
-  const put = (chars: string, from: number, to: number) => {
-    words.text += chars;
-    for (let i = 0; i < chars.length; i++) { words.from.push(from); words.to.push(to); }
-  };
-  const plain = (from: number, to: number) => { for (let i = from; i < to; i++) put(html[i]!, i, i + 1); };
   const read = (from: number, to: number) => {
-    let at = from;
-    for (const m of html.slice(from, to).matchAll(ENTITY)) {
-      const start = from + m.index;
-      plain(at, start);
-      at = start + m[0].length;
-      put(decode(m[0]), start, at);
-    }
-    plain(at, to);
+    const units = unitsOf(html.slice(from, to));
+    words.text += units.text;
+    for (const at of units.start) words.from.push(from + at);
+    for (const at of units.end) words.to.push(from + at);
   };
   let at = 0;
   for (const m of solid(html)) {
     read(at, m.at);
     if (m.block && !LISTS.has(m.tag)) words.breaks.push(words.text.length);
-    put(TAG_CHAR, m.at, m.end);
+    words.text += TAG_CHAR;
+    words.from.push(m.at);
+    words.to.push(m.end);
     at = m.end;
   }
   read(at, html.length);

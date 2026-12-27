@@ -28,6 +28,19 @@ for (const [name, spot, bytes] of [
   });
 }
 
+test('a < that opens no tag is a letter, as a page reads it, and what follows it is placed by it', () => {
+  const inner = 'If 5 < 6 and <b>bold</b> then <3 &lt; words > here.';
+  const html = `<!doctype html>\n<body>\n<p>${inner}</p>\n</body>\n`;
+  const text = 'If 5 < 6 and bold then <3 < words > here.';
+  assert.deepEqual(noteTexts(html), [text]);
+  for (const words of ['5 < 6', 'bold', 'then <3', 'words', 'here.']) {
+    const spot = { pIdx: 0, off: text.indexOf(words), len: words.length };
+    const span = spanOf(html, spot)!;
+    assert.equal(html.slice(span.from, span.to), words);
+    assert.deepEqual(spotAt(html, span.from, span.to), spot);
+  }
+});
+
 test('a place between two letters is one place, and words of two paragraphs are none', () => {
   const caret = at(' the tide.');
   assert.deepEqual(spotAt(NOTE, caret, caret), { pIdx: 1, off: 14, len: 0 });
