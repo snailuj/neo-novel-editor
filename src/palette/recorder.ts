@@ -74,6 +74,7 @@ export function recorder(command: Keyed, all: readonly Keyed[], heard: Heard): R
       button.addEventListener('click', (e) => { if (e.detail < 2) act(); });
       return button;
     }));
+    input.focus({ preventScroll: true }); // the button that had it may be gone
     heard.state(hints, taken?.by ?? []);
   }
 

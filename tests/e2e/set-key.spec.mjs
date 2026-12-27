@@ -345,6 +345,11 @@ test('the keyboard reaches each control and never leaves the palette', async () 
     await page.keyboard.press('Control+Enter');
     expect(await ring('Tab')).toEqual(['palette-record', 'Cancel', 'Clear the key']);
     expect(await ring('Shift+Tab')).toEqual(['palette-record', 'Clear the key', 'Cancel']);
+    // a key pressed on a button is one for the command too, and the button may go for it
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Control+c');
+    await expect(page.locator(KEYS)).toHaveValue('Ctrl+C');
+    await expect(page.locator(KEYS)).toBeFocused();
     await page.keyboard.press('Control+i');
     expect(await ring('Tab')).toEqual(['palette-record', 'Replace', 'Cancel']);
     await page.keyboard.press('Tab');
