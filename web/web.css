@@ -13,7 +13,7 @@
 #notes-top h1 { letter-spacing: 2px; }
 #notes-all { display: none; }
 /* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
-#notes-view :is(input, textarea) { font-size: 16px; }
+#notes-view :is(input, textarea, select) { font-size: 16px; }
 
 /* The bar at the foot of the list's side, and the plugin's section it can put in the list's place
    (src/web/notes-sections.ts). The section is the one beside a book, so its colours are the pane's. */
@@ -23,7 +23,11 @@
 #notes-section .plugin-side { margin-top: 0; padding-inline: 14px; }
 #notes-section .plugin-side-title { margin-inline: 12px 4px; }
 #notes-section .plugin-side-body :is(p, li, h4, button, blockquote, .hoard-who) { font-size: 14px; }
-#notes-section .hoard-search-where { font-size: 12px; }
+#notes-section .hoard-search { margin-inline: 12px; }
+#notes-section .hoard-search :is(input, select, .hoard-search-hit) { min-block-size: 44px; }
+#notes-section .hoard-search-field { min-inline-size: 0; }
+#notes-section .hoard-search .hoard-status { margin-block: 10px; }
+#notes-section :is(.hoard-search-where, .hoard-search-label) { font-size: 12px; }
 #notes-section :is(.hoard-status, .hoard-alert) { margin-inline: 0; }
 #notes-tabs { display: flex; flex: none; border-block-start: 1px solid var(--notes-line); }
 #notes-tabs button {

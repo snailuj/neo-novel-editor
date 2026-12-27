@@ -31,7 +31,7 @@ const win = window as unknown as {
   pocketBack?(): boolean;
   NeoNotes: NotesScreen & { onlyPage(): boolean; back(): void };
   /** The plugin's window half, for what was typed in a note (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void> }; ripple: { draw(): Promise<void> } };
+  hoard?: { paneMarks: { flush(): Promise<void> }; ripple: { draw(): Promise<void> }; search: { field: HTMLInputElement; run(): Promise<void> } };
   NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
@@ -174,7 +174,10 @@ function followTheme(): void {
 let sections: ReturnType<typeof installSections> | undefined;
 // the Notes screen's own script runs after this one
 document.addEventListener('DOMContentLoaded', () => {
-  sections = installSections({ notes: win.NeoNotes, sections: [{ id: 'ripple', read: async () => { await win.hoard?.ripple.draw(); } }] });
+  sections = installSections({ notes: win.NeoNotes, sections: [
+    { id: 'ripple', read: async () => { await win.hoard?.ripple.draw(); } },
+    { id: 'search', read: async () => { if (!win.hoard?.search.field.value) win.hoard?.search.field.focus(); await win.hoard?.search.run(); } },
+  ] });
 });
 
 followTheme();

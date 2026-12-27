@@ -112,7 +112,7 @@ test('what only the desktop does is answered here and never sent', async () => {
   await ask('link.open', { href: 'https://example.invalid/a' });
   assert.deepEqual(addresses, ['https://example.invalid/a']);
   await assert.rejects(ask('link.open', { href: 'javascript:alert(1)' }), /not a web or email address/);
-  for (const channel of ['git.keep-history', 'wiki.import', 'ripple.folder', 'search.query']) await assert.rejects(ask(channel), { message: 'that is done in Neohoard on your computer' }, channel);
+  for (const channel of ['git.keep-history', 'wiki.import', 'ripple.folder']) await assert.rejects(ask(channel), { message: 'that is done in Neohoard on your computer' }, channel);
   assert.deepEqual(addresses, ['https://example.invalid/a']);
   assert.deepEqual(sent, []);
 });

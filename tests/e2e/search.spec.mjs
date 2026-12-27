@@ -93,7 +93,7 @@ test('a phrase is found in the pages, the open book and other books, and each re
     await pane.locator('.hoard-search-scope').selectOption('pages');
     await expect.poll(() => groups(pane)).toEqual(['Wiki · 2', 'Sources · 1']);
     await pane.locator('.hoard-search-field').fill('kraken');
-    await expect(pane.locator('.hoard-status')).toHaveText('Nothing in the wiki and sources has “kraken”.');
+    await expect(pane.locator('.hoard-status')).toHaveText('Nothing in your pages has “kraken”.');
     await expect(pane.locator('.hoard-search-hit')).toHaveCount(0);
 
     // Enter goes to the first result
