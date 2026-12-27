@@ -9,10 +9,12 @@ import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { cellEditors, editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
+import { settledDoc } from './draft-edits.ts';
+import { draftField, readDraft } from './draft.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
-import { leaving } from './leaving.ts';
+import { leaveDraft, leaving } from './leaving.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { PHONE, shownIn } from './phone.ts';
@@ -34,6 +36,7 @@ export interface EditorOptions {
   readOnly?: boolean;
   /** The text box's name for assistive technology. */
   label?: string;
+  /** The text has changed, or what the file is to have of it. */
   onChange?(doc: string): void;
   onSelectionChange?(): void;
   extensions?: Extension[];
@@ -47,6 +50,8 @@ export interface Caret {
 export interface HtmlEditor {
   view: EditorView;
   getDoc(): string;
+  /** The note as it would be were the link being typed left now, which is what the file is to have. */
+  getSettled(): string;
   /** Opens another note: a new history, the cursor at its first text. */
   setDoc(doc: string): void;
   /**
@@ -92,6 +97,20 @@ function firstText(state: EditorState): number {
   return state.field(modelField, false)?.runs[0]?.from ?? 0;
 }
 
+/** Whether the link being typed has its note, which changes what the file is to have. */
+const taken = (state: EditorState): boolean => !!state.field(draftField, false)?.chosen?.taken;
+
+/** Where the caret in a link being typed goes in a new text of the note, when that has the link's characters in one place. */
+function withDraft(state: EditorState, doc: string): Caret | null {
+  const r = readDraft(state);
+  if (!r || r.part === "outside") return null;
+  const typed = state.sliceDoc(r.draft.from, r.draft.to);
+  const at = doc.indexOf(typed);
+  if (at < 0 || doc.includes(typed, at + 1)) return null;
+  const { anchor, head } = state.selection.main;
+  return { anchor: anchor - r.draft.from + at, head: head - r.draft.from + at };
+}
+
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
@@ -119,7 +138,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) options.onChange?.(update.state.sliceDoc());
+          if (update.docChanged || taken(update.state) !== taken(update.startState)) options.onChange?.(update.state.sliceDoc());
           if (update.selectionSet) options.onSelectionChange?.();
         }),
         options.extensions ?? [],
@@ -147,14 +166,16 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   return {
     view,
     getDoc: () => view.state.sliceDoc(),
+    getSettled: () => settledDoc(view.state),
     setDoc(doc) {
       // A new state, so undo cannot reach back into the previous note.
       keepingFocus(() => { view.setState(newState(doc)); });
     },
-    update(doc, caret) {
+    update(doc, known) {
       const { state } = view;
       const [was, { main }] = [state.sliceDoc(), state.selection];
       if (was === doc) return;
+      const caret = known ?? withDraft(state, doc);
       const changes = state.changes(caret ? differencesRound(was, doc, main.head, caret.head) : differences(was, doc));
       const goes = main.map(changes);
       // in a table cell it is said even so, or the cell is looked for again (keep-place.ts)
@@ -168,10 +189,12 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     setMode(next) {
       if (next === mode) return;
       mode = next;
+      leaveDraft(view);
       keepingFocus(() => { view.dispatch({ effects: modes.reconfigure(mode === "live" ? page : source) }); });
     },
     setReadOnly(on) {
       readOnly = on;
+      leaveDraft(view);
       view.dispatch({ effects: locks.reconfigure(locked(on)) });
     },
     run(command) {

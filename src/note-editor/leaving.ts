@@ -2,7 +2,7 @@
 // the page are one event, and it is the note's own editor that answers it for its table cells
 // too: it is there when the cell's small editor has gone.
 
-import type { Extension } from '@codemirror/state';
+import type { Extension, TransactionSpec } from '@codemirror/state';
 import { EditorView, ViewPlugin, type PluginValue } from '@codemirror/view';
 import { editorAtCaret, placeOf } from './cell-state.ts';
 import { leave, take } from './draft-edits.ts';
@@ -10,6 +10,18 @@ import { readDraft, type Reading } from './draft.ts';
 import { toName } from './links.ts';
 import { letGo } from './mend.ts';
 import { throughCell } from './state.ts';
+
+/** The note's own edit of a draft, held to the cell that is in like any edit made there. */
+function edit(note: EditorView, { draft }: Reading, spec: TransactionSpec): void {
+  const place = spec.changes ? placeOf(note.state, draft.from, draft.to) : null;
+  note.dispatch(spec, ...(place ? [{ effects: throughCell.of(place.from) }] : []));
+}
+
+/** Leaves the link being typed in a note, if there is one. */
+export function leaveDraft(note: EditorView): void {
+  const r = readDraft(note.state);
+  if (r) edit(note, r, leave(note.state, r));
+}
 
 class Leaving implements PluginValue {
   /** The button is down on the note. A draft that got shorter then would move the text from under it. */
@@ -47,15 +59,7 @@ class Leaving implements PluginValue {
 
   private goElsewhere(): void {
     letGo(editorAtCaret(this.view));
-    const r = readDraft(this.view.state);
-    if (r) this.settle(r, leave(this.view.state, r));
-  }
-
-  /** The note's own edit of a draft, held to the cell it is in like any edit made there. */
-  private settle({ draft }: Reading, spec: ReturnType<typeof leave>): void {
-    const { view } = this;
-    const place = spec.changes ? placeOf(view.state, draft.from, draft.to) : null;
-    view.dispatch(spec, ...(place ? [{ effects: throughCell.of(place.from) }] : []));
+    leaveDraft(this.view);
   }
 
   /** The caret has moved, or what is around it. A draft that undo has brought back is returned to, not left again. */
@@ -65,9 +69,9 @@ class Leaving implements PluginValue {
     if (!r || this.pressing || editorAtCaret(view).compositionStarted) return;
     const strayed = r.part === "words" && !r.draft.chosen?.taken;
     if (undone && (strayed || r.part === "outside")) toName(view);
-    else if (r.part === "outside") this.settle(r, leave(view.state, r));
+    else if (r.part === "outside") leaveDraft(view);
     // going into the words takes the highlighted note, as "|" does
-    else if (strayed) this.settle(r, take(view.state, r, "stay") ?? {});
+    else if (strayed) edit(view, r, take(view.state, r, "stay") ?? {});
   }
 }
 

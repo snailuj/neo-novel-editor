@@ -98,8 +98,8 @@ export const PLACES: [name: string, before: string, after: string][] = [
 ];
 
 /** An editor over a note whose caret is at "^", or whose selection is between two of them. */
-export function writeAt(marked: string, [, before, after] = PLACES[0]!): Written {
-  const written = write(before + marked.replaceAll("^", "") + after);
+export function writeAt(marked: string, [, before, after] = PLACES[0]!, options: Partial<EditorOptions> = {}): Written {
+  const written = write(before + marked.replaceAll("^", "") + after, options);
   const from = before.length + marked.indexOf("^");
   select(written.editor, from, Math.max(from, before.length + marked.lastIndexOf("^") - 1));
   return written;
