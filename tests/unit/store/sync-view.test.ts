@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createSync } from '../../../src/store/sync/engine.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device } from './sync-support.ts';
 
@@ -77,7 +78,6 @@ for (const [name, remote, kind, status] of [
 // Rule: the times of the last try and the next are those of the clock and the tick.
 test('lastAttemptAt is when the cycle began, and nextAttemptAt one interval on while started', async (t) => {
   let clock = Date.parse('2026-01-01T00:00:00.000Z');
-  const { createSync } = await import('../../../src/store/sync/engine.ts');
   const a = device(t, null);
   const sync = createSync({ root: a.root, log: () => {}, remote: unreachable(), now: () => clock });
   t.after(() => sync.stop());
@@ -113,3 +113,42 @@ test('tryNow says why it failed, and that there is no server', async (t) => {
   const b = device(t, null);
   assert.deepEqual(await b.sync.tryNow(), { ok: false, reason: 'no server is set' });
 });
+
+// Rule: while the whole library is read again, the status counts the files listed, and drops the count when the read ends.
+for (const [name, broken] of [['ends', false], ['fails', true]] as const) {
+  test(`resync progress shows for the first read and for a changed index, and is gone when the read ${name}`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const writer = device(t, client.url);
+    for (const n of [1, 2, 3, 4, 5]) await writer.write(`f${n}.html`, `${n}`);
+    await writer.sync.tick();
+    const real = createRemote({ url: client.url, device: 'b' });
+    let epoch: string | null = null;
+    let fail = false;
+    let asked = 0;
+    const b = device(t, null, {
+      remote: {
+        ...real,
+        changes: async (since) => {
+          asked += 1;
+          if (fail && asked === 3) throw new SyncOffline('cut'); // the changed index, one page of the full read, then this
+          const page = await real.changes(since, 2);
+          return epoch === null ? page : { ...page, epoch };
+        },
+      },
+    });
+    const seen: (number | null)[] = [];
+    b.sync.onChange(() => { const n = b.sync.status().resync?.checked ?? null; if (seen.at(-1) !== n) seen.push(n); });
+    await b.sync.tick();
+    assert.deepEqual(seen, [null, 0, 2, 4, 5, null]);
+    seen.length = 0;
+    await b.sync.tick();
+    assert.deepEqual(seen.filter((n) => n !== null), [], 'an ordinary pull is no resync');
+    seen.length = 0;
+    epoch = 'another';
+    fail = broken;
+    asked = 0;
+    await b.sync.tick();
+    assert.deepEqual(seen.filter((n) => n !== null), broken ? [0, 2] : [0, 2, 4, 5]);
+    assert.equal(b.sync.status().resync, null);
+  });
+}

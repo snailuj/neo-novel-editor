@@ -115,6 +115,8 @@ export interface SyncStatus {
   /** The next tick, counted from the last try; null unless started. */
   nextAttemptAt: string | null;
   lastError: SyncError | null;
+  /** The whole library being read again: files listed so far. The server does not say how many there are. */
+  resync: { running: true; checked: number; total: number | null } | null;
 }
 
 /** What became of a file sent: `whole` is on the server with every word, `part` was merged with words left out, `none` was refused. */
@@ -251,6 +253,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let lastAttemptAt: string | null = null;
   let lastError: SyncError | null = null;
   let inFlight = 0;
+  let resync: SyncStatus['resync'] = null;
+  /** A full read starting, or starting over. */
+  const resyncing = (): void => { resync = { running: true, checked: 0, total: null }; changed(); };
   let interval = 0;
   const listeners = new Set<() => void>();
   function changed(): void {
@@ -1366,6 +1371,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     let since = full ? 0 : state.seq;
     let epoch = state.epoch;
     const live = new Set<string>();
+    if (full) resyncing();
     for (;;) {
       const page = await r.changes(since);
       const why = !full && page.epoch !== state.epoch ? `the server's index changed (epoch ${state.epoch} to ${page.epoch})`
@@ -1375,6 +1381,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (why) {
         log('sync pull', `${why}: reading the whole library again`);
         full = true; since = 0; epoch = null; live.clear();
+        resyncing();
         continue;
       }
       for (const c of page.changes) {
@@ -1389,6 +1396,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         await pullOne(r, c.path, () => applyChange(r, c, page.seq));
       }
       await lock(() => { if (journal.due()) journal.compact(); });
+      if (resync) { resync = { ...resync, checked: resync.checked + page.changes.length }; changed(); }
       epoch = page.epoch;
       since = page.seq;
       if (!full) { state.seq = page.seq; state.epoch = page.epoch; await lock(dirty); }
@@ -1408,6 +1416,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         trace('sync pull', 'full read done');
         state.epoch = epoch; state.seq = since; dirty();
       });
+      resync = null;
+      changed();
     }
     for (const p of gone) {
       // a list still on its way, either way, may name the chapter: the delete waits for the next pull
@@ -1446,6 +1456,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const kind = err.status === undefined ? 'network' : err.status === 503 && err.code === 'rebase_in_progress' ? 'paused' : 'http';
       lastError = { kind, status: err.status ?? null, message: err.message };
     } finally {
+      resync = null; // a read that failed is not still running
       inFlight -= 1;
       changed();
     }
@@ -1639,6 +1650,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         lastAttemptAt,
         nextAttemptAt: timer && lastAttemptAt ? new Date(Date.parse(lastAttemptAt) + interval).toISOString() : null,
         lastError,
+        resync,
       };
     },
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
