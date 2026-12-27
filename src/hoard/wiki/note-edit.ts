@@ -157,7 +157,11 @@ function missingFrom(html: string, lines: readonly TypedLine[]): TypedLine[] {
   });
 }
 
-/** Words of a note's that are not in its file, by the note's id, kept on this computer for one library past a restart. */
+/**
+ * Words of a note's that are not in its file, by the note's id, kept on this computer for one
+ * library past a restart. Another window may keep its own in the same place, so each write
+ * reads what is there and changes only the notes this one kept or dropped.
+ */
 export function keptWords<T>(name: string, vault: string) {
   const own = `${name} ${vault}`;
   const read = (key: string): [string, T][] => {
@@ -169,12 +173,21 @@ export function keptWords<T>(name: string, vault: string) {
     }
   };
   // those under the bare name were kept before a library had one of its own
-  const drafts = new Map<string, T>([...read(own), ...read(name)]);
+  const old = read(name);
+  const drafts = new Map<string, T>([...read(own), ...old]);
+  // the notes changed here since the store last took a write
+  const due = new Set(old.map(([id]) => id));
   const write = () => {
     try {
-      if (drafts.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(drafts)));
+      const there = new Map(read(own));
+      for (const id of due) {
+        if (drafts.has(id)) there.set(id, drafts.get(id)!);
+        else there.delete(id);
+      }
+      if (there.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(there)));
       else localStorage.removeItem(own);
       localStorage.removeItem(name);
+      due.clear();
     } catch (err) {
       console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
@@ -183,8 +196,8 @@ export function keptWords<T>(name: string, vault: string) {
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
-    keep(id: string, draft: T) { drafts.set(id, draft); write(); },
-    drop(id: string) { if (drafts.delete(id)) write(); },
+    keep(id: string, draft: T) { drafts.set(id, draft); due.add(id); write(); },
+    drop(id: string) { if (drafts.delete(id)) { due.add(id); write(); } },
   };
 }
 
@@ -381,7 +394,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // words taken out again after their save failed are not kept from then
   const keep = (at: Session) => (nothingToSave(at) ? kept.drop(at.id) : kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent }));
   // NEO is closing: each save's words are kept before it goes, as its answer may never come
-  let leaving = false;
+  /** How many saves sent on leaving have no answer yet. */
+  let leaving = 0;
 
   const CHANGED = 'This note was changed somewhere else, in the same place you were typing. Nothing has been written over. Choose which text to keep.';
   const GONE = 'NEO closed as this note was being saved, and what you typed last is not in it now. Nothing has been written over. Choose which text to keep.';
@@ -657,15 +671,29 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   });
   box.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
-  // NEO is closing, or the window is: the save goes now, but its answer may never come, so
-  // the words are kept as well. A save that does answer drops them.
-  window.addEventListener('beforeunload', () => {
+  // NEO is closing, or the window is, or it is out of sight, which on a phone may be the last
+  // word a page gets: the save goes now, but its answer may never come, so the words are kept as
+  // well. A save that does answer drops them. A window that closes says so in more than one of
+  // these ways, and only the first has anything to do.
+  let left: { at: Session; words: string } | null = null;
+  const leave = () => {
     if (!session) return;
-    keep(session);
-    if (nothingToSave(session)) return;
-    leaving = true;
-    flush().finally(() => { leaving = false; });
-  });
+    const at = session;
+    const words = at.editor.getDoc();
+    if (left?.at === at && left.words === words) return;
+    keep(at);
+    if (nothingToSave(at)) return;
+    const mine = { at, words };
+    left = mine;
+    leaving++;
+    flush().finally(() => {
+      leaving--;
+      if (left === mine) left = null;
+    });
+  };
+  window.addEventListener('beforeunload', leave);
+  window.addEventListener('pagehide', leave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave(); });
   pane.beforeLeave(() => (session ? flush() : saving));
   neo.on('book-close', () => (session ? flush() : saving));
 
