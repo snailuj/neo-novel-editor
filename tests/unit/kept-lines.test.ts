@@ -133,7 +133,7 @@ class Neo {
     } as unknown as Parameters<typeof startPaneMarks>[0], {
       place, seen: () => true, parts: { fields: () => [], holds: () => false, inList: () => false, keyboard: () => null }, listStatus: document.createElement('p'), root, body,
       shown: () => null, open: show, reload: () => show(current), took: () => {},
-      onShown: (fn: never) => { shown.push(fn); }, beforeLeave: (fn: never) => { leaving.push(fn); }, onRenamed: (fn: never) => { renamed.push(fn); }, library: () => [], held: async () => {}, noteView: () => {},
+      onShown: (fn: never) => { shown.push(fn); }, beforeLeave: (fn: never) => { leaving.push(fn); }, onRenamed: (fn: never) => { renamed.push(fn); }, library: () => [], head: () => {}, held: async () => {}, noteView: () => {},
     } as unknown as Parameters<typeof startPaneMarks>[1], { vault: 'v', pages: () => ({ get: () => undefined }) });
     window.addEventListener = listen;
     this.open = show;

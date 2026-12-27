@@ -42,7 +42,10 @@ async function open(page, id) {
   await row(page, id).tap();
   await expect(body(page)).toBeVisible();
 }
+/** A note opens to read on a phone, and is typed in once Edit is pressed. */
+const edit = (page) => page.getByRole('button', { name: 'Edit', exact: true }).tap();
 async function typeIn(page, words) {
+  await edit(page);
   await page.locator('.hoard-note-editor').getByText('The last line.').tap();
   await page.keyboard.press('End');
   await page.keyboard.type(words);
@@ -103,6 +106,7 @@ test('nothing reaches past the sides of a small screen, and every control is big
 test('no letter of a note lies under a control while the caret is nowhere in it', async () => {
   const { page } = await v.phone();
   await open(page, PIECES);
+  await edit(page);
   await expect(page.locator('.hoard-note-editor .hne-block')).toHaveCount(4);
   for (const width of [390, 1200]) {
     await page.setViewportSize({ width, height: 844 });
@@ -183,6 +187,7 @@ for (const [kind, id, line, lines] of [['a note', HARBOUR, 'The last line.', '.h
   test(`in ${kind}, the warning that a save failed goes with the save that makes it good, and no other goes with it`, async () => {
     const { context, page } = await v.phone();
     await open(page, id);
+    if (id === HARBOUR) await edit(page);
     await body(page).locator(lines, { hasText: line }).tap();
     await page.keyboard.press('End');
     for (const [words, other] of [[' One.', ''], [' Two.', 'Something else to know.']]) {
@@ -245,6 +250,7 @@ for (const [name, answer] of [['a server that hangs', () => {}], ['no connection
       await page.unrouteAll({ behavior: 'ignoreErrors' });
       await open(page, id);
       await page.route('**/v1/ops/pages.edit', answer);
+      if (id === HARBOUR) await edit(page);
       await body(page).locator(id === HARBOUR ? '.hoard-note-editor .cm-line' : 'p', { hasText: line }).tap();
       await page.keyboard.press('End');
       await page.keyboard.type(' One');
@@ -294,6 +300,7 @@ test('a line added, or a comment made, whose answers are lost is there once when
   await all(page).tap();
   await open(page, HARBOUR);
   await loseAnswers(page, 'marks.add', 3);
+  await edit(page);
   await page.locator('.hoard-note-editor').getByText('The last line.').tap();
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
