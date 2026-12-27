@@ -131,11 +131,20 @@ export function noteWords(o: NoteWordsOptions) {
     o.chose(next);
   }
 
+  /** Where nothing is typed a finger's tap moves no caret, and the card of the words tapped goes by it. */
+  function point(view: EditorView, { clientX: x, clientY: y }: MouseEvent) {
+    const at = getSelection()?.isCollapsed === false ? null : view.posAtCoords({ x, y });
+    if (at !== null) view.dispatch({ selection: { anchor: at }, userEvent: 'select.pointer' });
+  }
+
   /** A press on words that no editor draws, which none hears. */
   function pressed(view: EditorView, e: MouseEvent) {
     const target = e.target as Element;
     const el = target.closest('.hne-block > :last-child, .hne-cell-read');
-    if (!el) return;
+    if (!el) {
+      if (view.state.readOnly) point(view, e);
+      return;
+    }
     const link = target.closest('.hne-block') && linkAt(target);
     if (link && Math.hypot(e.clientX - began.x, e.clientY - began.y) < DRAG) {
       e.preventDefault();

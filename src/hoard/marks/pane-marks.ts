@@ -60,6 +60,7 @@ interface Pane {
   go(target: string, missing: () => void): Promise<void>;
   library(): readonly Listed[];
   noteView(view: NoteView): void;
+  head(control: HTMLElement): void;
   reload(): Promise<void>;
   took(html: string): void;
   onShown(fn: (page: ShownPage | null) => void): void;

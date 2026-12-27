@@ -1219,6 +1219,8 @@
   "Your books can't be saved in:\n{dir}": "",
   "Your books live in:\n{dir}": "",
   "Your books weren’t moved": "",
+  "Your change was not saved: {why}. It is still in the editor; type again to retry.": "",
+  "Your change was not saved: {why}. It is still in the note. NEO tries again when the connection returns, when you type more and when you leave the note.": "",
   "Your details, for the title page": "",
   "Your Documents folder can't be written to, so your books will live in:\n{dir}\n\nFile → Library Folder… changes it.": "",
   "Your edits reach the server a few seconds after you stop typing.": "",

@@ -210,6 +210,8 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       });
     },
     setReadOnly(on) {
+      // it ends a link being typed, so it does nothing where nothing is to change
+      if (on === readOnly) return;
       readOnly = on;
       leaveDraft(view);
       view.dispatch({ effects: locks.reconfigure(locked(on)) });
