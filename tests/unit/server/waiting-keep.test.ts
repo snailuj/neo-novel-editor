@@ -143,15 +143,16 @@ test('Keep sent again gives the same page, at once or later, with other words, a
   const h = tempHoard(t);
   const { dir, ids } = await scribeStore(h, [one]);
   const first = await tray(t, h, dir);
-  const replies = await Promise.all([1, 2, 3, 4].map((n) => keep(first.client, ids[0], 'Once', 'Words.', `press-${n}`)));
-  assert.deepEqual(replies.map((r) => [r.status, r.json.path]), replies.map(() => [200, 'inbox/Once.html']));
-  assert.equal((await keep(first.client, ids[0], 'Other', 'Other words.', 'press-9')).json.path, 'inbox/Once.html');
-  assert.deepEqual(pages(h), ['Once.html']);
+  // four presses at once, each with words of its own: whichever is heard first is the page
+  const replies = await Promise.all([1, 2, 3, 4].map((n) => keep(first.client, ids[0], `Press ${n}`, `Words ${n}.`, `press-${n}`)));
+  const [made] = pages(h);
+  assert.deepEqual([pages(h).length, replies.map((r) => [r.status, r.json.path])], [1, replies.map(() => [200, `inbox/${made}`])]);
+  unlinkSync(path.join(h.repo, 'library', 'inbox', made));
+  assert.equal((await keep(first.client, ids[0], 'Other', 'Other words.', 'press-9')).json.path, `inbox/${made}`);
+  assert.deepEqual(pages(h), []);
   await first.stop();
   const second = await tray(t, h, dir);
-  assert.equal((await keep(second.client, ids[0], 'Other', 'Other words.')).json.path, 'inbox/Once.html');
-  unlinkSync(path.join(h.repo, 'library', 'inbox/Once.html'));
-  assert.equal((await keep(second.client, ids[0], 'Once', 'Words.')).json.path, 'inbox/Once.html');
+  assert.equal((await keep(second.client, ids[0], 'Other', 'Other words.')).json.path, `inbox/${made}`);
   assert.deepEqual(pages(h), []);
 });
 
@@ -195,6 +196,42 @@ test('a Keep cut off before the page is written writes it, once, when sent again
   const second = await tray(t, h, dir);
   assert.equal((await keep(second.client, ids[0], 'Once', 'Words.')).json.path, 'inbox/Once.html');
   assert.deepEqual(pages(h), ['Once.html']);
+});
+
+test('a Keep cut off while the page was saved, then edited, is known by the page\'s own last line', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [one]);
+  // the page is on the disk and the server never heard that it was
+  const writeFile: WriteDurable = async (file, data, how) => {
+    await writeFileDurable(file, data, async () => {}, how);
+    if (file.endsWith('Once.html')) throw new Error('the server stopped here');
+  };
+  const first = await tray(t, h, dir, { tree: { writeFile } });
+  assert.equal((await keep(first.client, ids[0], 'Once', 'Words.')).status, 500);
+  assert.deepEqual(pages(h), ['Once.html']);
+  await first.stop();
+  const page = path.join(h.repo, 'library', 'inbox/Once.html');
+  writeFileSync(page, `${readFileSync(page, 'utf8')}<p>More.</p>\n`);
+  const second = await tray(t, h, dir);
+  assert.equal((await keep(second.client, ids[0], 'Once', 'Words.')).json.path, 'inbox/Once.html');
+  assert.deepEqual(pages(h), ['Once.html']);
+  assert.match(read(h, 'inbox/Once.html'), /<p>More\.<\/p>/);
+});
+
+test('a refusal while an earlier Keep is being finished does not let go of its page', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [one]);
+  const first = await tray(t, h, dir, { mark: atTheMark });
+  await keep(first.client, ids[0], 'Once', 'Words.');
+  await first.stop();
+  renameSync(path.join(h.repo, 'library', 'inbox/Once.html'), path.join(h.repo, 'library', 'inbox/Filed.html'));
+  let held = true;
+  const hold = () => (held ? new ApiError('rebase_in_progress', 503, 'git is stopped') : null);
+  const second = await tray(t, h, dir, { tree: { hold } });
+  assert.equal((await keep(second.client, ids[0], 'Renamed', 'Other words.')).status, 503);
+  held = false;
+  assert.equal((await keep(second.client, ids[0], 'Renamed', 'Other words.')).json.path, 'inbox/Once.html');
+  assert.deepEqual(pages(h), ['Filed.html']);
 });
 
 test('a Keep the server refused leaves nothing behind, so the next one takes its own words', async (t) => {
