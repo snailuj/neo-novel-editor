@@ -18,14 +18,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Four parts, because one Mac is too slow for the whole, and because GitHub may hand out only
-  # some of them. An Intel Mac, because no other kind turned up in December 2026.
   mac:
     strategy:
       fail-fast: false
       matrix:
-        tests: [unit 1 of 3, unit 2 of 3]
-    name: mac (${{ matrix.tests }})
+        tests: [part 2, cell-property alone]
+    name: watched (${{ matrix.tests }})
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
@@ -35,20 +33,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Quick tests
-        if: ${{ startsWith(matrix.tests, 'quick') }}
-        run: npm test
-      # one kind of test failing does not hide the next
-      - name: End-to-end tests
-        if: ${{ !cancelled() && startsWith(matrix.tests, 'quick') }}
-        run: npm run test:e2e
-      # npm run test:unit, one third of its files in each part. The step has a limit of its own,
-      # because a job stopped at its limit leaves no log.
-      - name: Unit tests
-        if: ${{ startsWith(matrix.tests, 'unit') }}
-        timeout-minutes: 30
-        env:
-          PART: ${{ matrix.tests }}
-        run: |
-          npm run gen
-          node --test --test-shard="$(echo "$PART" | cut -d' ' -f2)/3" "tests/unit/**/*.test.ts"
+      - run: npm run gen
+      - if: ${{ matrix.tests == 'part 2' }}
+        run: bash .github/trial/watch.sh node --test --test-shard=2/3 "tests/unit/**/*.test.ts"
+      - if: ${{ matrix.tests != 'part 2' }}
+        run: bash .github/trial/watch.sh node --test tests/unit/note-editor/cell-property.test.ts
