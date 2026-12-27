@@ -462,11 +462,15 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'ripple.embed': { good: {}, got: (r) => assert.equal(r.waiting, r.written) },
   'ripple.ask': { aim: (p) => [{ page: p }], good: { page: 'lore/Ref.html' }, got: (r) => assert.equal(r.made, true) },
   'ripple.decide': { aim: (p) => (p === 'lore/FileLink.html' ? [0, 1] : p === `wiki/${NAME}.html` ? [3, 4, 5, 6] : []).map((n) => ({ id: `r-00000000000${n}`, decision: 'apply' })), good: { id: 'r-000000000002', decision: 'reject' }, got: (r) => assert.equal(r.proposal.status, 'rejected') },
+  'search.query': {
+    good: { text: 'tide', scope: 'all', open: null, limit: 200, cap: 1000 },
+    got: (r, w) => servedAlone(r.groups.flatMap((g: { hits: { page?: string; bookId?: string; chId?: string }[] }) => g.hits).map((hit: { page?: string; bookId?: string; chId?: string }) => ({ id: hit.page ?? `${hit.bookId}/chapters/${hit.chId}.html` })), w),
+  },
   'ripple.overview': { good: null, got: (r) => assert.ok(r.brief) },
 };
 
 /** Payload fields that name no file. */
-const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'withdrawn', 'shown', 'since']);
+const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'withdrawn', 'shown', 'since', 'text', 'scope', 'open', 'limit', 'cap']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
   const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');

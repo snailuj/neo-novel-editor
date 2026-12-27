@@ -41,12 +41,14 @@ import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { t } from '../say.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
+import { onLeaving } from './leaving.ts';
 import { resolverOf, type Resolver } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
+import { saveWarning, type Warnings } from './save-warning.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
@@ -71,7 +73,7 @@ interface Pane {
   held(): Promise<void>;
 }
 
-export interface NoteEditOptions {
+export interface NoteEditOptions extends Warnings {
   /** The library's name, which words are kept under (vault.ts). */
   vault: string;
   page(): ShownPage | null;
@@ -86,7 +88,6 @@ export interface NoteEditOptions {
   /** Where a card standing over the text begins, in the window; null for none. */
   covered(): number | null;
   tell(text: string): void;
-  warn(text: string): void;
 }
 
 interface Session {
@@ -486,12 +487,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     o.changed();
   }
 
-  // the last save failed and the writer was told, which is no longer so once one goes through
-  let toldNotSaved = false;
-  function notSaved(why: string) {
-    toldNotSaved = true;
-    o.warn(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
-  }
+  const warning = saveWarning(o);
+  const notSaved = (why: string) => warning.failed(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
 
   async function round() {
     const at = session;
@@ -505,6 +502,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const sent = at.editor.getDoc();
     if (sent === at.base) {
       keep(at);
+      warning.saved();
       return;
     }
     at.sent = sent;
@@ -517,8 +515,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.sent = undefined;
     if ('html' in saved) {
       at.putBack = false;
-      if (toldNotSaved) o.warn('');
-      toldNotSaved = false;
+      warning.saved();
       take(at, sent, saved.html);
     } else if ('conflict' in saved) stand(at, saved.conflict);
     else {
@@ -671,20 +668,17 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   });
   box.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
-  // NEO is closing, or the window is, or it is out of sight, which on a phone may be the last
-  // word a page gets: the save goes now, but its answer may never come, so the words are kept as
-  // well. A save that does answer drops them. A window that closes says so in more than one of
-  // these ways: the saves wait for each other, so a later one finds nothing left to write.
-  const leave = () => {
+  // NEO is closing, or the window is, or it is out of sight: the save goes now, but its answer may
+  // never come, so the words are kept as well. A save that does answer drops them. A window that
+  // closes says so in more than one way: the saves wait for each other, so a later one finds
+  // nothing left to write.
+  onLeaving(() => {
     if (!session) return;
     keep(session);
     if (nothingToSave(session)) return;
     leaving++;
     flush().finally(() => { leaving--; });
-  };
-  window.addEventListener('beforeunload', leave);
-  window.addEventListener('pagehide', leave);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave(); });
+  });
   pane.beforeLeave(() => (session ? flush() : saving));
   neo.on('book-close', () => (session ? flush() : saving));
 

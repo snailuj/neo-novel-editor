@@ -79,6 +79,11 @@ export function startRipple(neo: NeoApiV4, o: {
   root.append(head, status, alert, list, nothing, typed.element);
 
   let busy = false;
+  /** One thing at a time: while the main half answers, the buttons that ask it for more wait. */
+  const hold = (on: boolean) => {
+    busy = on;
+    for (const b of [runButton, ...list.querySelectorAll('button')]) b.setAttribute('aria-disabled', String(on));
+  };
   const say = (text: string, bad = false) => {
     status.textContent = bad ? '' : text;
     alert.textContent = bad ? text : '';
@@ -151,6 +156,7 @@ export function startRipple(neo: NeoApiV4, o: {
       list.append(el('h4', 'hoard-ripple-group', `Set aside (${deferred.length})`));
       for (const p of deferred) list.append(card(p));
     }
+    hold(busy);
     nothing.textContent = view.applied || view.rejected
       ? `Nothing waits. ${view.applied} applied and ${view.rejected} rejected so far.`
       : 'Nothing waits. Run Ripple after importing or changing pages, or use Ripple This Page.';
@@ -159,21 +165,21 @@ export function startRipple(neo: NeoApiV4, o: {
 
   const decide = async (id: string, decision: 'apply' | 'reject' | 'defer') => {
     if (busy) return;
-    busy = true;
+    hold(true);
     try {
       const done = await neo.invoke('ripple.decide', { id, decision }) as Decided;
       say(done.said);
     } catch (err) {
       say(err instanceof Error ? err.message : String(err), true);
     } finally {
-      busy = false;
+      hold(false);
     }
     await draw();
   };
 
   const run = async () => {
     if (busy) return;
-    busy = true;
+    hold(true);
     const book = neo.book();
     say('Ripple is running…');
     try {
@@ -182,7 +188,7 @@ export function startRipple(neo: NeoApiV4, o: {
     } catch (err) {
       say(`Ripple stopped: ${err instanceof Error ? err.message : String(err)}`, true);
     } finally {
-      busy = false;
+      hold(false);
     }
     if (book) pane.show();
     await draw();
@@ -190,7 +196,7 @@ export function startRipple(neo: NeoApiV4, o: {
 
   const ripplePage = async () => {
     if (busy) return;
-    busy = true;
+    hold(true);
     const shown = pane.show();
     try {
       const said = await rippleThisPage(neo, o.currentPage);
@@ -198,7 +204,7 @@ export function startRipple(neo: NeoApiV4, o: {
       // on the Notes screen this section is out of sight, so the foot of the list says it
       if (!shown) foot(said.text);
     } finally {
-      busy = false;
+      hold(false);
     }
     await draw();
   };

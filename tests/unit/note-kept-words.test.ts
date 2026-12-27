@@ -47,7 +47,7 @@ function open() {
   const note = startNoteEdit({ invoke: async () => null, on: () => {} } as unknown as Parameters<typeof startNoteEdit>[0], {
     body, go: async () => {}, library: () => [], noteView: () => {}, beforeLeave: () => {}, held: async () => {},
   }, {
-    vault: 'v', page: () => page, isLibrarians: () => false, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {},
+    vault: 'v', page: () => page, isLibrarians: () => false, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {}, unwarn: () => {},
     save: (_id, _before, after) => new Promise((resolve) => {
       writes.push(after);
       answers.push(() => { file = after; resolve({ html: after }); });
