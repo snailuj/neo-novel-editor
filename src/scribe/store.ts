@@ -211,6 +211,5 @@ export class Store {
 
 export async function openStore(root: string, log: Log, now: () => number): Promise<Store> {
   await mkdir(path.join(root, 'items'), { recursive: true });
-  await mkdir(path.join(root, 'work'), { recursive: true });
   return new Store(root, log, now);
 }

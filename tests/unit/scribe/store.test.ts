@@ -104,6 +104,7 @@ test('a saved record is read back', async () => {
 
 test('only what is in a work folder can be discarded', async () => {
   const inWork = path.join(dirs.store, 'work', 'x');
+  await mkdir(path.dirname(inWork));
   await writeFile(inWork, '');
   await discard(inWork);
   assert.deepEqual(await readdir(path.join(dirs.store, 'work')), []);

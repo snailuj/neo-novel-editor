@@ -140,9 +140,9 @@ async function loop(scribe: Scribe): Promise<Set<string>> {
 
 /** Runs until the signal aborts, or with `once` until nothing is left to do. Returns the exit code. */
 export async function watch(config: Config, deps: Deps): Promise<number> {
-  const store = await openStore(config.store, deps.log, deps.now);
   const release = await takeLock(config.store, deps.log);
   try {
+    const store = await openStore(config.store, deps.log, deps.now);
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
     const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram };
     const touched = await loop(scribe);

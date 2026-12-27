@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -66,6 +66,5 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       program.kill('SIGKILL');
     }
     assert.equal((await store.load(sha('synthetic')))!.tries, 0);
-    assert.deepEqual(await readdir(path.join(dirs.store, 'work')), [], 'the lock is let go');
   });
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { existsSync } from 'node:fs';
+import fs from 'node:fs';
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -99,7 +99,6 @@ test('a recording dropped in gets its text beside it, and the drop is left as it
   assert.equal(await readFile(path.join(itemDir('len=42'), 'text.txt'), 'utf8'), text);
   assert.equal((await record('len=42')).state, 'done');
   assert.deepEqual(await readdir(path.join(itemDir('len=42'), 'work')), []);
-  assert.deepEqual(await readdir(path.join(dirs.store, 'work')), [], 'the lock is let go');
 });
 
 test('a long recording is done in pieces, timed from its start', async () => {
@@ -326,7 +325,6 @@ test('a program that is not there stops the run and counts against no recording'
   await assert.rejects(start({}, { whisper }).done, (e: unknown) => e instanceof ProgramError && e.fault === 'missing');
   assert.equal((await record('len=10')).tries, 0);
   assert.deepEqual(await listing(), ['memo.wav']);
-  assert.deepEqual(await readdir(path.join(dirs.store, 'work')), [], 'the lock is let go');
 });
 
 test('without --once it goes on looking, and takes what is dropped later', async () => {
@@ -358,15 +356,15 @@ test('--once with nothing to do ends at once', async () => {
 });
 
 test('a second scribe on one store is refused while the first is running', async () => {
-  await put('memo.wav', 'len=10');
-  const first = start({}, { once: false });
-  const held = path.join(dirs.store, 'work', 'lock');
-  while (!existsSync(held)) await new Promise((resolve) => setTimeout(resolve, 5));
-  // the two runs share a process here, so the lock is given to another that is running
-  await writeFile(held, String(process.ppid));
-  await assert.rejects(runOnce(), (e: unknown) => e instanceof Locked);
-  first.stop.abort();
+  let second: Promise<unknown> = Promise.resolve();
+  const first = start({ onSleep: async () => {
+    second = assert.rejects(runOnce(), (e: unknown) => e instanceof Locked);
+    await second;
+    first.stop.abort();
+  } }, { once: false });
   await first.done;
+  await second;
+  assert.equal(await runOnce(), 0, 'and let in once the first has ended');
 });
 
 test('the log holds no words, and only the end of what whisper-cli said on stderr', async () => {

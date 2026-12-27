@@ -1,60 +1,101 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Locked, takeLock } from '../../../src/scribe/lock.ts';
 import { folder, logged } from './support.ts';
 
+const HOLDER = fileURLToPath(new URL('lock-holder.ts', import.meta.url));
+
 let dirs: Awaited<ReturnType<typeof folder>>;
-let lock: string;
+let children: ChildProcess[];
 beforeEach(async () => {
   dirs = await folder();
-  lock = path.join(dirs.store, 'work', 'lock');
-  await mkdir(path.dirname(lock));
+  children = [];
 });
-afterEach(() => dirs.remove());
-
-const held = async () => Number(await readFile(lock, 'utf8'));
-
-test('the lock holds this process id, and release removes it', async () => {
-  const log = logged();
-  const release = await takeLock(dirs.store, log.log);
-  assert.equal(await held(), process.pid);
-  await release();
-  assert.equal(existsSync(lock), false);
-  assert.deepEqual(log.lines, []);
-});
-
-test('a lock whose process is running is refused', async () => {
-  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
-  try {
-    await writeFile(lock, String(other.pid));
-    await assert.rejects(takeLock(dirs.store, logged().log), (e: unknown) => e instanceof Locked && e.message.includes(String(other.pid)));
-    assert.equal(await held(), other.pid);
-  } finally {
-    other.kill('SIGKILL');
-    await once(other, 'exit');
+afterEach(async () => {
+  for (const child of children.filter((c) => c.exitCode === null && c.signalCode === null)) {
+    child.kill('SIGKILL');
+    await once(child, 'exit');
   }
+  await dirs.remove();
 });
 
-test('a lock whose process is gone is taken over, and that is logged', async () => {
-  const gone = spawnSync(process.execPath, ['-e', '']).pid;
-  for (const left of [String(gone), '', 'garbage']) {
-    await writeFile(lock, left);
-    const log = logged();
-    const release = await takeLock(dirs.store, log.log);
-    assert.equal(await held(), process.pid, `over ${JSON.stringify(left)}`);
-    assert.deepEqual(log.events(), ['lock.taken-over']);
-    await release();
-  }
-});
+const isLocked = (e: unknown) => e instanceof Locked;
 
-test('release leaves a lock that another process has since taken', async () => {
+/** Another process that says it is ready, tries for the lock on `go`, says "held" or "refused", and holds on until it is killed. */
+function rival() {
+  const child = spawn(process.execPath, [HOLDER], { stdio: ['pipe', 'pipe', 'inherit'] });
+  children.push(child);
+  const said: string[] = [];
+  child.stdout.setEncoding('utf8').on('data', (text: string) => { said.push(...text.split('\n').filter(Boolean)); });
+  const line = async (n: number) => {
+    while (said.length <= n) await once(child.stdout, 'data');
+    return said[n];
+  };
+  let asked = 0;
+  return {
+    child,
+    ready: () => line(0),
+    go: (store: string, at = 0) => {
+      child.stdin.write(`${JSON.stringify({ store, at })}\n`);
+      asked += 1;
+      return line(asked);
+    },
+  };
+}
+
+test('one at a time holds a store, and it can be taken again once let go', async () => {
   const release = await takeLock(dirs.store, logged().log);
-  await writeFile(lock, '999999');
+  await assert.rejects(takeLock(dirs.store, logged().log), isLocked);
   await release();
-  assert.equal(await held(), 999999);
+  await (await takeLock(dirs.store, logged().log))();
+  assert.deepEqual(await readdir(dirs.store), [], 'nothing is left in the store');
+});
+
+test('two stores do not get in each other\'s way', async () => {
+  const other = path.join(dirs.root, 'other');
+  await mkdir(other);
+  const releases = [await takeLock(dirs.store, logged().log), await takeLock(other, logged().log)];
+  for (const release of releases) await release();
+});
+
+test('one store reached by two paths is one store', async (t) => {
+  const linked = path.join(dirs.root, 'linked');
+  try {
+    await symlink(dirs.store, linked, 'junction');
+  } catch (e) {
+    t.skip(`links cannot be made here: ${(e as NodeJS.ErrnoException).code}`);
+    return;
+  }
+  const release = await takeLock(dirs.store, logged().log);
+  await assert.rejects(takeLock(linked, logged().log), isLocked);
+  await release();
+});
+
+test('a store held by another process is refused, and free the moment that process is killed', async () => {
+  const holder = rival();
+  for (let trial = 0; trial < 5; trial += 1) {
+    const other = trial === 0 ? holder : rival();
+    await other.ready();
+    assert.equal(await other.go(dirs.store), 'held');
+    await assert.rejects(takeLock(dirs.store, logged().log), isLocked);
+    other.child.kill('SIGKILL');
+    await once(other.child, 'exit');
+    await (await takeLock(dirs.store, logged().log))();
+  }
+});
+
+test('of two processes that start together, exactly one holds the store', async () => {
+  const pair = [rival(), rival()];
+  await Promise.all(pair.map((one) => one.ready()));
+  for (let trial = 0; trial < 60; trial += 1) {
+    const store = path.join(dirs.root, `store-${trial}`);
+    await mkdir(store);
+    const at = Date.now() + 15;
+    assert.deepEqual((await Promise.all(pair.map((one) => one.go(store, at)))).sort(), ['held', 'refused'], `trial ${trial}`);
+  }
 });

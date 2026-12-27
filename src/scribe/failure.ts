@@ -11,6 +11,13 @@ export class Failure extends Error {
   }
 }
 
+/** An error as it may stand in the log. The file system's own messages hold the path, so only its code and call are given. */
+export function logText(error: unknown): string {
+  const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+  if (typeof code === 'string') return syscall ? `${code} (${syscall})` : code;
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function plainReason(error: unknown): string {
   if (error instanceof Failure) return error.plain;
   if (error instanceof ProgramError) {
