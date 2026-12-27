@@ -25,7 +25,7 @@ const theirs = (source: string): string[] => [greek(source), greek(source.replac
 const LETTERS = ["k", "e", "t", "h", "a", "l", "s", " ", " ", ".", "2"];
 /** The keys that do not put something in place of a selection. A "[" does over more than one paragraph. */
 const KEEPS = ["<Mod-k>", "<Left>", "<Right>", "<Escape>"];
-const ONE_LINE = [...KEEPS, "[", "[", "["];
+const ONE_LINE = [...KEEPS, "[", "[", "[", "[", "[", "["];
 const ANYWHERE = [...LETTERS, ...LETTERS, "[", "[", "[", "[", "|", "|", "]", "]", "<Enter>", "<Enter>", "<Escape>", "<Tab>", "<Left>", "<Left>", "<Right>", "<Right>", "<Right>", "<Mod-k>", "<Mod-k>"];
 const CHOOSING = [...ANYWHERE, "<Down>", "<Down>", "<Up>", "<Backspace>", "<Backspace>", "|", "<Enter>", "<Tab>", "ke", "tid", "old tollen", "nobody", "https://example.org/b"];
 
@@ -37,7 +37,7 @@ function somewhere(editor: HtmlEditor, rng: Random): void {
   document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   const { length } = editor.getDoc();
   const from = rng.int(length + 1);
-  const to = rng.int(3) ? from : Math.min(length, from + rng.int(40));
+  const to = rng.int(2) ? from : Math.min(length, from + rng.int(80));
   select(editor, from, to);
 }
 
@@ -47,22 +47,22 @@ function step({ editor, town }: Written, rng: Random): string {
   const { from, to } = editor.view.state.selection.main;
   const oneLine = atCaret(editor) !== editor || editor.view.state.field(modelField).runs.some((run) => run.from <= from && to <= run.to);
   const roll = rng.int(40);
-  if (roll < 3) {
+  if (roll < 4) {
     somewhere(editor, rng);
     return `(${editor.view.state.selection.main.from}, ${editor.view.state.selection.main.to})`;
   }
-  if (roll < 6) {
-    editor.run(roll < 5 ? "undo" : "redo");
-    return roll < 5 ? "(undo)" : "(redo)";
-  }
   if (roll < 7) {
+    editor.run(roll < 6 ? "undo" : "redo");
+    return roll < 6 ? "(undo)" : "(redo)";
+  }
+  if (roll < 8) {
     town.notes.reverse();
     if (rng.int(2)) town.notes.push(...town.notes.splice(0, 1).map((note) => ({ ...note, title: note.title.replace(/^(New )?/, "New ") })));
     editor.notesChanged();
     return "(notes)";
   }
   // no other delete is made outside a name, as it could take one of the writer's letters
-  const mends = from === to && /[a-z]<\/a>$/.test(editor.getDoc().slice(0, from)) && !rng.int(3);
+  const mends = from === to && /[a-z]<\/a>$/.test(editor.getDoc().slice(0, from)) && rng.int(3) > 0;
   const pressed = mends ? "<Backspace>" : rng.pick(state === NAME ? CHOOSING : from === to ? (state === IN_LINK ? IN_A_LINK : ANYWHERE) : oneLine ? ONE_LINE : KEEPS);
   keys(editor, pressed);
   return pressed;
@@ -81,7 +81,7 @@ function allTheWay(editor: HtmlEditor, command: "undo" | "redo", ran: string): v
 
 describe("keys in any order", () => {
   it("lose none of the writer's words, keep the note sound, and undo to the byte", () => {
-    const met: Record<State | "made" | "in a cell", number> = { [NONE]: 0, [NAME]: 0, [WORDS]: 0, [IN_LINK]: 0, [MENDING]: 0, made: 0, "in a cell": 0 };
+    const met: Record<State | "made" | "in a cell" | "of words" | "of a link", number> = { [NONE]: 0, [NAME]: 0, [WORDS]: 0, [IN_LINK]: 0, [MENDING]: 0, made: 0, "in a cell": 0, "of words": 0, "of a link": 0 };
     for (let round = 0; round < 120; round++) {
       const rng = random(round);
       const { editor, town } = write(START);
@@ -101,6 +101,8 @@ describe("keys in any order", () => {
         if (!note) expect(settled, at).toBe(editor.getDoc());
         met[stateOf(editor)] += 1;
         met["in a cell"] += Number(!!note && atCaret(editor) !== editor);
+        met["of words"] += Number(note?.origin.kind === "words");
+        met["of a link"] += Number(note?.origin.kind === "link");
         met.made += Number(links() > had);
       }
       const ran30 = ran.join(" ");

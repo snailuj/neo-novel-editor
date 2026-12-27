@@ -339,6 +339,9 @@ async function inPlace(page, what) {
   expect(sideways, what).toBe(0);
 }
 
+/** Words that take more than one line, which what hangs has to keep clear of. */
+const SEVERAL_LINES = 'what the guild still wants from her for the cart she took out by the north gate last winter';
+
 /** The links there are to look at, by where they are typed. Each leaves the caret where `[` can be typed. */
 const SPOTS = {
   'in a line': async (page) => { await line(page, 'She goes by').click(); await page.keyboard.press('End'); },
@@ -373,7 +376,7 @@ for (const [name, ready] of Object.entries({
         await page.keyboard.type('[salt');
         await expect(chosen(page)).toContainText('Salt Tax');
         await look(spot, 'list');
-        await page.keyboard.type('|dues');
+        await page.keyboard.type(`|${SEVERAL_LINES}`);
         await expect(words(page)).toBeVisible();
         await look(spot, 'words');
         await page.keyboard.press('Enter');
@@ -385,7 +388,7 @@ for (const [name, ready] of Object.entries({
         await look(spot, 'reopened');
         await page.keyboard.press('Escape');
       }
-      await expect.poll(() => saved().match(/<a href="Salt%20Tax.html">dues<\/a>/g)?.length).toBe(3);
+      await expect.poll(() => saved().split(`<a href="Salt%20Tax.html">${SEVERAL_LINES}</a>`)).toHaveLength(Object.keys(SPOTS).length + 1);
     });
   });
 }
