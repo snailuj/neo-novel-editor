@@ -3,6 +3,7 @@
 import type { Reply } from './http.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
+import { originalReply } from './waiting-original.ts';
 import { transcriptOf } from './waiting-page.ts';
 import { ID, readScribeStore, type Recorded, type ScribeStore } from './waiting-store.ts';
 
@@ -16,7 +17,7 @@ export interface WaitingOptions {
 }
 
 /** One request under `/v1/waiting`. */
-export interface Asked { method: string }
+export interface Asked { method: string; range?: string }
 
 export interface Waiting {
   /** `rest` is the path after `/v1/waiting`. */
@@ -49,17 +50,17 @@ export async function openWaiting(options: WaitingOptions): Promise<Waiting> {
   const store = readScribeStore(options.store, options.log);
 
   return {
-    async handle(rest, { method }) {
+    async handle(rest, { method, range }) {
       if (rest === '') {
         if (method !== 'GET') throw methodNotAllowed();
         return list(store);
       }
-      const [, id = '', action] = ROUTE.exec(rest) ?? [];
+      const [, id = ''] = ROUTE.exec(rest) ?? [];
       if (!ID.test(id)) throw noRoute(method, rest);
       if (method !== 'GET') throw methodNotAllowed();
       const item = await store.get(id);
       if (!item) throw new ApiError('not_found', 404, 'no such item');
-      return { status: 200, json: { action } };
+      return originalReply(item, range);
     },
   };
 }

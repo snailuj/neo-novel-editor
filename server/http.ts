@@ -1,6 +1,7 @@
 // The HTTP face of the tree, under `/v1`. Each route maps to one tree call; this layer
 // parses the request, reports errors as `{ code, message, ...extra }`, and logs the request.
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { pipeline, type Readable } from 'node:stream';
 import { ApiError } from './errors.ts';
 import { refusal, type GuardOptions } from './guard.ts';
 import type { History } from './history.ts';
@@ -24,7 +25,8 @@ export interface HttpOptions {
   history?: Pick<History, 'saving'>;
 }
 
-export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
+/** A `stream` is sent as it is read, so its headers must say its type and length. */
+export interface Reply { status: number; json?: unknown; bytes?: Buffer; stream?: Readable; headers?: Record<string, string> }
 
 /** An error report from the page is a message and a few lines of stack, no more. */
 const PAGE_LOG_LIMIT = 8 * 1024;
@@ -193,9 +195,9 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
 const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.startsWith('/v1/waiting/');
 
-async function waitingRoute({ waiting }: HttpOptions, rest: string, method: string): Promise<Reply> {
+async function waitingRoute({ waiting }: HttpOptions, rest: string, req: IncomingMessage): Promise<Reply> {
   if (!waiting) throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
-  return waiting.handle(rest, { method });
+  return waiting.handle(rest, { method: req.method ?? 'GET', range: req.headers.range });
 }
 
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
@@ -220,11 +222,20 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
   if (pathname === '/v1/log') return pageLog(log, req, method);
-  if (isWaiting(pathname)) return waitingRoute(options, pathname.slice('/v1/waiting'.length), method);
+  if (isWaiting(pathname)) return waitingRoute(options, pathname.slice('/v1/waiting'.length), req);
   return route(tree, options, req, limit);
 }
 
-function send(res: ServerResponse, reply: Reply): void {
+function sendStream(res: ServerResponse, log: Log, { status, headers }: Reply, stream: Readable): void {
+  res.writeHead(status, headers);
+  pipeline(stream, res, (e) => {
+    // a player that seeks drops the reply it was reading, which is no fault
+    if (e) log(e.code === 'ERR_STREAM_PREMATURE_CLOSE' ? 'debug' : 'error', 'request.stream_ended', { status, code: e.code });
+  });
+}
+
+function send(res: ServerResponse, log: Log, reply: Reply): void {
+  if (reply.stream) { sendStream(res, log, reply, reply.stream); return; }
   // a 304 has no body, so no length or type of one either
   if (reply.status === 304) { res.writeHead(304, reply.headers).end(); return; }
   const body = reply.bytes ?? Buffer.from(JSON.stringify(reply.json));
@@ -247,7 +258,7 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
     }).then((reply) => {
-      send(res, reply);
+      send(res, log, reply);
       const pathname = (req.url ?? '').split('?')[0];
       // a page load is dozens of files, and the logger writes every level it is given
       if (reply.status < 400 && !isApi(pathname)) return;

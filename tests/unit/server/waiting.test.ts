@@ -3,7 +3,9 @@
 // whatever stops in between; and no log line holds a word of a transcript.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer, type HttpOptions } from '../../../server/http.ts';
@@ -107,4 +109,79 @@ test('a store that cannot be reached is 503, and one scribe has put nothing in y
   }
   mkdirSync(dir);
   assert.deepEqual(await list(client), { items: [], unreadable: 0 });
+});
+
+const SOUND = '0123456789abcdefghij';
+
+test('the original is streamed whole or by one range, under its own type and a safe name', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [
+    // a name no Windows disk would take, as the record of a store filled elsewhere may hold
+    { name: 'quay.M4A', bytes: SOUND, work: { names: ['the "quay" \u00e9t\u00e9 (1)\n.M4A'] } }, { name: 'empty.wav', bytes: '' },
+  ]);
+  const { client } = await tray(t, h, dir);
+  const ask = (id: string, range?: string) => client.call('GET', `/v1/waiting/${id}/original`, { headers: range === undefined ? {} : { Range: range } });
+  const whole = await ask(ids[0]);
+  assert.deepEqual([whole.status, whole.body.toString(), whole.headers['content-type'], whole.headers['content-length'], whole.headers['accept-ranges'], whole.headers['x-content-type-options'], whole.headers['content-range']],
+    [200, SOUND, 'audio/mp4', '20', 'bytes', 'nosniff', undefined]);
+  assert.equal(whole.headers['content-disposition'], "inline; filename=\"the _quay_ _t_ (1)_.M4A\"; filename*=UTF-8''the%20_quay_%20%C3%A9t%C3%A9%20%281%29_.M4A");
+  for (const [range, body, span] of [
+    ['bytes=2-5', '2345', '2-5/20'], ['bytes=15-', 'fghij', '15-19/20'], ['bytes=-4', 'ghij', '16-19/20'], ['bytes=18-99', 'ij', '18-19/20'], ['bytes=-99', SOUND, '0-19/20'], ['bytes=0-0', '0', '0-0/20'],
+  ]) {
+    const part = await ask(ids[0], range);
+    assert.deepEqual([range, part.status, part.body.toString(), part.headers['content-range'], part.headers['content-length']], [range, 206, body, `bytes ${span}`, String(body.length)]);
+  }
+  for (const range of ['bytes=20-', 'bytes=25-30', 'bytes=-0']) {
+    const none = await ask(ids[0], range);
+    assert.deepEqual([range, none.status, none.json.code, none.headers['content-range'], none.headers['accept-ranges']], [range, 416, 'range_not_satisfiable', 'bytes */20', 'bytes']);
+  }
+  // what is not one range of bytes is not one the tray answers, so the whole is given
+  for (const range of ['bytes=0-1,4-5', 'bytes=5-2', 'items=0-1', 'bytes=-', 'bytes=a-b']) {
+    const all = await ask(ids[0], range);
+    assert.deepEqual([range, all.status, all.body.toString()], [range, 200, SOUND]);
+  }
+  const empty = await ask(ids[1]);
+  assert.deepEqual([empty.status, empty.headers['content-length'], empty.body.length], [200, '0', 0]);
+  assert.equal((await ask(ids[1], 'bytes=0-')).status, 416);
+  assert.equal((await client.call('POST', `/v1/waiting/${ids[0]}/original`)).status, 405);
+  rmSync(path.join(dir, 'items', ids[0], 'original.m4a'));
+  const gone = await ask(ids[0]);
+  assert.deepEqual([gone.status, gone.json.code], [404, 'not_found']);
+});
+
+/** Every way the server could look at the file system, watched. */
+function watchDisk(t: Parameters<Parameters<typeof test>[1] & object>[0]): () => string[] {
+  const spies = [
+    ...(['readFile', 'readdir', 'stat', 'lstat', 'open', 'access', 'realpath', 'writeFile', 'mkdir', 'rename', 'unlink'] as const).map((name) => [name, t.mock.method(fsp, name)] as const),
+    ...(['createReadStream', 'existsSync', 'statSync', 'readFileSync'] as const).map((name) => [name, t.mock.method(fs, name)] as const),
+  ];
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return () => spies.flatMap(([name, spy]) => spy.mock.calls.map((call) => `${name} ${String(call.arguments[0])}`));
+}
+
+test('an id that is no sha256 is 404 and never reaches the file system, and one not in the store is 404', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [{ name: 'here.m4a', text: 'Words.\n' }]);
+  // records that a path built from the id would find
+  const bad = [ids[0].toUpperCase(), ids[0].slice(1), `${ids[0]}a`, `g${ids[0].slice(1)}`, '..%2Fbait', '%2e%2e', '..', ''];
+  for (const id of [ids[0].toUpperCase(), ids[0].slice(1), `${ids[0]}a`, `g${ids[0].slice(1)}`, '..']) {
+    const folder = path.join(dir, 'items', id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'record.json'), JSON.stringify({ sha256: id, ext: 'm4a', names: [], size: 1, modified: 0, duration: null, reason: null, state: 'done' }));
+    writeFileSync(path.join(folder, 'original.m4a'), 'x');
+  }
+  const { client } = await tray(t, h, dir);
+  const calls = watchDisk(t);
+  const routes = (id: string) => [['GET', `/v1/waiting/${id}/original`], ['POST', `/v1/waiting/${id}/keep`], ['POST', `/v1/waiting/${id}/set-aside`], ['POST', `/v1/waiting/${id}/put-back`]];
+  for (const [method, route] of bad.flatMap(routes)) {
+    const reply = await client.call(method, route, { body: method === 'POST' ? '{"title":"t","text":"x"}' : undefined, headers: { 'Idempotency-Key': 'k1' } });
+    assert.deepEqual([method, route, reply.status, reply.json.code], [method, route, 404, 'not_found']);
+  }
+  assert.deepEqual(calls(), []);
+  for (const [method, route] of routes('ab'.repeat(32))) {
+    const reply = await client.call(method, route, { body: method === 'POST' ? '{"title":"t","text":"x"}' : undefined, headers: { 'Idempotency-Key': 'k1' } });
+    assert.deepEqual([method, route, reply.status, reply.json.code], [method, route, 404, 'not_found']);
+  }
+  assert.ok(calls().some((call) => call.includes('ab'.repeat(32))), 'the watch sees what the server reads');
 });
