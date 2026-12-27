@@ -112,7 +112,7 @@ test('a long op answers with its job, and a look at it says running, done, faile
   assert.equal((await look(200, { id: 'j 1', state: 'running' })).state, 'running');
   assert.deepEqual((await look(200, { id: 'j 1', state: 'done', result: { n: 1 } })).result, { n: 1 });
   assert.deepEqual(await look(404, { code: 'unknown_job', message: 'no job j 1' }), { state: 'failed', error: { message: 'no job j 1' } });
-  await assert.rejects(look(404, 'a page of the network\'s own'), SyncOffline);
+  await assert.rejects(look(502, { error: 'the way there is down' }), SyncOffline);
   await assert.rejects(look(403, { code: 'forbidden', message: 'sign in' }), SyncOffline);
   assert.equal(routes[1], 'http://127.0.0.1:9/v1/ops/jobs/j%201');
 });
