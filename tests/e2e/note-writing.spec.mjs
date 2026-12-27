@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { EDITOR, launchVault, note, onDisk, openNote, PAGE, unfold } from '../support/notes-vault.mjs';
+import { EDITOR, launchVault, note, onDisk, openNote, PAGE } from '../support/notes-vault.mjs';
 import { clickOn, dragOver, marked, readMarks } from '../support/pane-page.mjs';
 
 // What a writer's own keys, pointer and clipboard do to an ordinary HTML note
@@ -126,10 +126,11 @@ test('words copied beside a suggestion are the words shown, and leave no signs w
   });
 });
 
-test('words dragged from beside a suggestion to another line leave both as they read', async () => {
+test('words dragged from beside a suggestion are the words shown, and leave both lines as they read', async () => {
   await using('Wall', async ({ page, file }) => {
     const before = file();
     await dragOver(page, 'stone wall');
+    await page.evaluate(() => { document.addEventListener('dragstart', (e) => { window.taken = e.dataTransfer.getData('text'); }); });
     const { from, to } = await page.evaluate(() => {
       const [a, b] = [getSelection().getRangeAt(0).getBoundingClientRect(), [...document.querySelectorAll('.hoard-note-editor .cm-line')].at(-1).getBoundingClientRect()];
       return { from: { x: a.right - 8, y: a.top + a.height / 2 }, to: { x: b.left + 1, y: b.top + b.height / 2 } };
@@ -139,6 +140,7 @@ test('words dragged from beside a suggestion to another line leave both as they 
     await page.mouse.move(from.x + 5, from.y + 5, { steps: 3 });
     await page.mouse.move(to.x, to.y, { steps: 8 });
     await page.mouse.up();
+    expect(await page.evaluate(() => window.taken)).toBe('stone wall');
     // what would go is part of a suggestion's words, so the move is made whole or not at all, and says so
     await expect(said(page)).toHaveText(/cut a suggestion in two/);
     await page.waitForTimeout(1000);
