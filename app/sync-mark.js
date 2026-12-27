@@ -5,8 +5,9 @@
 /* ================================================================== */
 
 // Are my words safe, and where are they? One quiet mark answers, last in the
-// bottom bar and last in the shelf header, and a click opens a popover with
-// the detail (port-plan/plans/sync-state-design.md). Both marks share this
+// bottom bar, last in the shelf header and at the foot of the Notes screen's
+// list, and a click opens a popover with the detail
+// (port-plan/plans/sync-state-design.md). All three share this
 // one controller and the one popover. The rules for what they say are in
 // app/sync-face.js; this file draws them and wires the actions. The mark
 // never opens by itself, never takes the focus and never moves.
@@ -20,7 +21,7 @@
 
 const syncUi = {
   state: null, // the last SyncViewState from the main process
-  marks: [], // the bar's mark and the shelf's
+  marks: [], // the bar's mark, the shelf's and the Notes screen's
   pop: null,
   opener: null, // the mark the popover opened from
   trying: false,
@@ -296,10 +297,10 @@ function syncPopDraw(force) {
   (again && again.offsetParent ? again : pop.querySelector('.syp-title')).focus({ preventScroll: true });
 }
 
-// Above the bar's mark; below the shelf's, whose header is at the top
+// Above the bar's mark and the Notes screen's; below the shelf's, whose header is at the top
 function syncPopPlace(mark) {
   const st = syncUi.pop.style;
-  st.insetBlockStart = st.insetBlockEnd = st.insetInlineEnd = '';
+  st.insetBlockStart = st.insetBlockEnd = st.insetInlineStart = st.insetInlineEnd = '';
   if (mark.id === 'sync-mark') {
     st.insetBlockEnd = '46px'; // the bar's 40px and a 6px gap, in the interface size's own pixels
     st.insetInlineEnd = '8px';
@@ -307,6 +308,12 @@ function syncPopPlace(mark) {
   }
   const zoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
   const r = mark.getBoundingClientRect();
+  // the Notes screen's is at the foot of the list, at the window's start
+  if (mark.id === 'sync-mark-notes') {
+    st.insetBlockEnd = (window.innerHeight - r.top + 6) / zoom + 'px';
+    st.insetInlineStart = '8px';
+    return;
+  }
   const rtl = getComputedStyle(mark).direction === 'rtl';
   st.insetBlockStart = (r.bottom + 6) / zoom + 'px';
   st.insetInlineEnd = Math.max(8, rtl ? r.left : window.innerWidth - r.right) / zoom + 'px';
