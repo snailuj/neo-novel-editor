@@ -27,6 +27,21 @@ async function seedLibrary(profile) {
   }));
 }
 
+// Longer than any close takes on a busy machine, and well under the 45 s a test has.
+const CLOSE_MS = 15_000;
+
+/** Closes the app. One that does not close is killed and named, so that it fails its own test and not the whole run. */
+async function closeApp(app) {
+  const child = app.process();
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, CLOSE_MS, 'late'); });
+  try {
+    if (await Promise.race([app.close(), late]) !== 'late') return;
+  } finally { clearTimeout(timer); }
+  child.kill('SIGKILL');
+  throw new Error(`the app did not close within ${CLOSE_MS / 1000} s, and was killed`);
+}
+
 export async function launchProfile(existingProfile, options = {}) {
   const profile = existingProfile ?? await mkdtemp(path.join(tmpdir(), 'neo-test-'));
   let app;
@@ -54,12 +69,12 @@ export async function launchProfile(existingProfile, options = {}) {
     await page.waitForFunction(() => !!window.neo && document.readyState === 'complete' && typeof openBook === 'function');
     console.log(JSON.stringify({ testProfile: profile, startupMs: performance.now() - startedAt }));
     return { app, page, profile, async close({ remove = true } = {}) {
-      await app.close();
+      await closeApp(app);
       if (remove) await rm(profile, { recursive: true, force: true });
     } };
   } catch (error) {
     try {
-      await app?.close();
+      if (app) await closeApp(app);
       if (!existingProfile) await rm(profile, { recursive: true, force: true });
     } catch (cleanupError) {
       console.warn(JSON.stringify({ event: 'test.profile-cleanup-refused', profile, message: cleanupError.message }));

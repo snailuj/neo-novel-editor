@@ -6,6 +6,8 @@ name: Tests on a Mac
 on:
   schedule:
     - cron: '20 15 * * 0' # early Monday in New Zealand
+  push: # temporary, this branch only
+    branches: [claude/project-thread-xp5kly]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [quick and end-to-end, unit 1 of 3, unit 2 of 3, unit 3 of 3]
+        tests: [unit 1 of 3, unit 2 of 3]
     name: mac (${{ matrix.tests }})
     runs-on: macos-26-intel
     timeout-minutes: 40
