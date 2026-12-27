@@ -256,6 +256,23 @@ test('what a cut-off run left in the work folder of a finished recording is clea
   assert.deepEqual(await readdir(path.join(itemDir('len=10'), 'work')), []);
 });
 
+test('what a cut-off run left in the work folder is cleared once the text is in the store, delivered or not', async () => {
+  for (const writable of [true, false]) {
+    await put('memo.wav', 'len=10');
+    await runOnce();
+    const work = path.join(itemDir('len=10'), 'work');
+    await writeFile(path.join(itemDir('len=10'), 'record.json'), JSON.stringify({ ...await record('len=10'), state: 'waiting', text: null }));
+    await rm(path.join(dirs.drop, 'memo.wav.txt'));
+    await writeFile(path.join(work, 'decoded.wav'), 'left over');
+    if (!writable) failing('open', (file, flag) => file.endsWith('.txt') && flag === 'wx', 'EACCES');
+    assert.equal(await runOnce(), writable ? 0 : 1);
+    stopFailing();
+    assert.deepEqual(await readdir(work), []);
+    assert.equal((await callsOf(dirs.model)).length, 1);
+    await fresh();
+  }
+});
+
 test('a recording that could be read only in part is transcribed, and the text says so', async () => {
   await put('memo.wav', 'damaged len=42');
   assert.equal(await runOnce(), 0);

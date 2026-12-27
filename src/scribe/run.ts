@@ -115,7 +115,6 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
     return false;
   }
   log('info', 'item.read', { id, ms: now() - started });
-  await store.clearWork(item.sha256);
   return true;
 }
 
@@ -183,7 +182,12 @@ async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<P
         ready = await read(scribe, item, name);
         worked = true;
       }
-      if (ready) return deliver(scribe, item, name);
+      if (ready) {
+        const delivered = await deliver(scribe, item, name);
+        // the text is safe in the store, whether or not it could be put beside the recording
+        await store.clearWork(item.sha256);
+        return delivered;
+      }
     }
     if (item.state === 'failed') await writeNote(scribe, item, name);
     return true;
