@@ -30,6 +30,7 @@
 //   again, which does no harm, and the words above the page are true of it too;
 // - Opened-Is-Not-Changed: a note opened and left untouched is not written, and opening it takes no
 //   focus and moves nothing on the page.
+import { closeCompletion } from '@codemirror/autocomplete';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type Mode, type NoteHost } from '../../note-editor/index.ts';
@@ -648,6 +649,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     }
     const chord = (e.metaKey || (e.ctrlKey && !MAC)) && !/^(?:Arrow|Home|End|Page)/.test(e.key);
     if (e.key !== 'Escape' && !chord) return;
+    // a list still being looked for, as after any letter, is none to close
+    if (e.key === 'Escape' && !session.editor.view.dom.querySelector('.cm-tooltip-autocomplete')) {
+      closeCompletion(session.editor.view);
+      return;
+    }
     if (!runScopeHandlers(session.editor.view, e, 'editor')) return;
     e.preventDefault();
     e.stopPropagation();
