@@ -1,4 +1,4 @@
-const { BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isolate, stubbed } = require('../../scripts/isolate-test-app.js');
@@ -22,4 +22,6 @@ shell.trashItem = stubbed(async (target) => {
 });
 // Only an expressly requested manual session shows a labelled synthetic window.
 configureTestWindows(BrowserWindow, path.resolve(__dirname, '../..'), process.env.NEO_TEST_VISIBLE === '1');
+// The window can say it is another browser, since the editor takes text in differently in some.
+if (process.env.NEO_TEST_USER_AGENT) app.userAgentFallback = process.env.NEO_TEST_USER_AGENT;
 require('../../main.js');

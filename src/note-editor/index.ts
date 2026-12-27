@@ -14,7 +14,8 @@ import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
-import { differences } from './patch.ts';
+import { shownIn } from './phone.ts';
+import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
@@ -37,13 +38,22 @@ export interface EditorOptions {
   extensions?: Extension[];
 }
 
+export interface Caret {
+  anchor: number;
+  head: number;
+}
+
 export interface HtmlEditor {
   view: EditorView;
   getDoc(): string;
   /** Opens another note: a new history, the cursor at its first text. */
   setDoc(doc: string): void;
-  /** Takes in a change made to this note's file elsewhere, keeping the cursor and the undo history. */
-  update(doc: string): void;
+  /**
+   * Takes in a change made to this note's file elsewhere, keeping the cursor and the undo history.
+   * `caret` is where the text at the cursor stands in `doc`, when that is known: the cursor goes
+   * there, and the text round it is not touched, so that a word still being composed goes on.
+   */
+  update(doc: string, caret?: Caret | null): void;
   getMode(): Mode;
   setMode(mode: Mode): void;
   setReadOnly(on: boolean): void;
@@ -82,6 +92,7 @@ function firstText(state: EditorState): number {
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
+  const shown: { view: EditorView | null } = { view: null };
   const modes = new Compartment();
   const locks = new Compartment();
 
@@ -95,6 +106,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         drawSelection(),
         EditorView.lineWrapping,
         noteHost.of(options.host),
+        shownIn.of(shown),
         theme,
         linkState,
         // in HTML view too, where an undo reaches the same edits
@@ -114,6 +126,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   };
 
   const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldToCell(trs))) });
+  shown.view = view;
 
   /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */
   const formatted = (): EditorView | null => {
@@ -135,9 +148,15 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       // A new state, so undo cannot reach back into the previous note.
       keepingFocus(() => { view.setState(newState(doc)); });
     },
-    update(doc) {
-      const changes = differences(view.state.sliceDoc(), doc);
-      if (changes.length) view.dispatch({ changes, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
+    update(doc, caret) {
+      const { state } = view;
+      const [was, { main }] = [state.sliceDoc(), state.selection];
+      if (was === doc) return;
+      const changes = state.changes(caret ? differencesRound(was, doc, main.head, caret.head) : differences(was, doc));
+      const goes = main.map(changes);
+      // in a table cell it is said even so, or the cell is looked for again (keep-place.ts)
+      const said = caret && (state.field(placeField, false) || goes.anchor !== caret.anchor || goes.head !== caret.head);
+      view.dispatch({ changes, selection: said ? caret : undefined, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
     },
     getMode: () => mode,
     setMode(next) {
