@@ -1,0 +1,38 @@
+// Entry point: `node src/scribe/main.ts --drop <folder> --store <folder> --model <file>`.
+// docs/guides/transcribe.md has the options.
+import { setTimeout as delay } from 'node:timers/promises';
+import { createLogger } from '../../server/log.ts';
+import { parseConfig } from './config.ts';
+import { audioReader } from './reader.ts';
+import { watch } from './run.ts';
+
+const log = createLogger();
+
+const sleep = async (ms: number, signal: AbortSignal) => {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (e) {
+    // shutdown ends the wait early, which is what it is for
+    if (!signal.aborted) throw e;
+  }
+};
+
+async function main(): Promise<number> {
+  const config = await parseConfig(process.argv.slice(2));
+  const stop = new AbortController();
+  for (const name of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(name, () => {
+      log('info', 'closing', { signal: name });
+      stop.abort();
+    });
+  }
+  return watch(config, { now: Date.now, sleep, log, readers: [audioReader], signal: stop.signal });
+}
+
+main().then(
+  (code) => { process.exitCode = code; },
+  (e: unknown) => {
+    log('error', 'failed', { message: e instanceof Error ? e.message : String(e) });
+    process.exitCode = 1;
+  },
+);
