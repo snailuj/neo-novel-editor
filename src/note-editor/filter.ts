@@ -6,7 +6,7 @@ import { EditorSelection, EditorState, Prec, Transaction, type Extension, type T
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
 import { composition, unsettled } from './compose.ts';
-import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
+import { backspace, deleteForward, deleteRange, insertText, newLineOver, splitBlock, type Edit } from './edits.ts';
 import { held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
 import type { Model } from './model.ts';
 import { insertPlain } from './paste.ts';
@@ -60,8 +60,10 @@ function route(drawn: Model, from: number, to: number, text: string, tr: Transac
     return deleteRange(model, from, to);
   }
   if (text === "\n" && !tr.isUserEvent("input.paste")) {
+    const fresh = newLineOver(model, from, to);
+    if (fresh) return fresh;
     if (from === to) return splitBlock(forTyping(model, from), from);
-    const cleared = deleteRange(model, from, to);
+    const cleared = deleteRange(model, from, to, true);
     const next = forTyping(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor);
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
