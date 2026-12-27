@@ -335,7 +335,7 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
   async '/v1/files/'({ call, aims, lib }) {
     const raw = [...aims.map(filePath), ...aims.map((p) => `/v1/files/${encodeURIComponent(p)}`), `/v1/files/lore/%2e%2e/%2e%2e/wiki/${NAME}.html`];
     for (const url of raw) {
-      for (const [method, headers] of [['GET', {}], ['PUT', quoted(blobId(TRUTH))], ['PUT', { 'If-None-Match': '*' }], ['DELETE', quoted(blobId(TRUTH))]] as const) {
+      for (const [method, headers] of [['GET', {}], ['PUT', quoted(blobId(TRUTH))], ['PUT', { 'If-None-Match': '*' }], ['PUT', { ...quoted(blobId(TRUTH)), 'Idempotency-Key': 'save-1' }], ['PUT', { 'If-None-Match': '*', 'Idempotency-Key': 'save-2' }], ['DELETE', quoted(blobId(TRUTH))]] as const) {
         assert.match(String((await call(method, url, { headers, ...(method === 'PUT' ? { body: 'new words' } : {}) })).status), /^40[03]$/, `${method} ${url}`);
       }
     }
@@ -425,6 +425,13 @@ const list = (...rows: string[]) => ({ name: 'list.txt', text: rows.join('\n') }
 const MARKED = { page: 'lore/Marked.html' };
 const CHANGED = OPEN.replace('slow', 'quick');
 
+/** A list of pages has the served one and none that is a link or behind one. */
+const servedAlone = (pages: { id: string }[], { links }: World) => {
+  const ids = pages.map((p) => p.id);
+  assert.ok(ids.includes('lore/Tide.html'));
+  assert.deepEqual(ids.filter((id) => Object.keys(links).some((l) => id === l || id.startsWith(`${l}/`))), []);
+};
+
 /** Each channel: what is asked of it for a path no request may reach, one good request, and what that must answer. */
 const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; got: (result: any, w: World) => unknown }> = {
   ping: { good: { n: 7 }, got: (r) => assert.equal(r.n, 7) },
@@ -433,20 +440,16 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'git.credit': { aim: (p) => [{}, { withdrawn: true }].map((more) => ({ page: p, before: TRUTH, after: '<p>x</p>', ...more })), good: { page: 'lore/Tide.html', before: OPEN, after: CHANGED }, got: (r) => assert.equal(r, null) },
   'git.blame': { aim: (p) => [target(p), { page: p }], good: { page: 'lore/Tide.html' }, got: (r) => assert.equal(r.length, 2) },
   'git.findings': { good: null, got: (r) => assert.deepEqual(r.held, []) },
-  'marks.list': { aim: (p) => [{ page: p }, { bookId: target(p).bookId ?? p }], good: MARKED, got: (r) => assert.equal(r.length, 2) },
+  'marks.list': { aim: (p) => [{ page: p }, { bookId: target(p).bookId ?? p }, { bookId: target(p).bookId ?? p, stamp: '' }], good: MARKED, got: (r) => assert.equal(r.length, 2) },
   'marks.add': { aim: (p) => [{ ...target(p), kind: 'comment', anchor, body: 'x' }], good: { ...MARKED, kind: 'comment', anchor, body: 'Which tide?' }, got: (r) => assert.equal(r.marks.length, 3) },
   'marks.reply': { aim: (p) => [{ ...target(p), markId: 'm-one1', body: 'x' }], good: { ...MARKED, markId: 'm-one1', body: 'This one.' }, got: (r) => assert.equal(r.marks[0].thread.length, 2) },
-  'marks.state': { aim: (p) => [{ ...target(p), markId: 'm-one1', state: 'resolved' }], good: { ...MARKED, markId: 'm-one1', state: 'resolved' }, got: (r) => assert.equal(r.marks[0].state, 'resolved') },
+  'marks.state': { aim: (p) => [{ ...target(p), markId: 'm-one1', state: 'resolved' }, { ...target(p), markId: 'm-two2', state: 'accepted', on: target(p).chId ?? p }], good: { ...MARKED, markId: 'm-one1', state: 'resolved' }, got: (r) => assert.equal(r.marks[0].state, 'resolved') },
   'review.verdict': { aim: (p) => [{ ...target(p), markId: 'm-two2', state: 'flagged', reason: 'x' }], good: { ...MARKED, markId: 'm-two2', state: 'flagged', reason: 'No.' }, got: (r) => assert.ok(r) },
   'review.owners': { aim: (p) => [{ pages: [p] }, { tree: inTree(p).tree }], good: { pages: ['lore/Tide.html'] }, got: (r) => assert.deepEqual(r, { librarian: ['lore/Tide.html'] }) },
-  'pages.list': {
-    good: null,
-    got: (r, { links }) => {
-      const ids = r.map((p: { id: string }) => p.id);
-      assert.ok(ids.includes('lore/Tide.html'));
-      assert.deepEqual(ids.filter((id: string) => Object.keys(links).some((l) => id === l || id.startsWith(`${l}/`))), []);
-    },
-  },
+  'pages.list': { good: null, got: servedAlone },
+  'pages.names': { good: {}, got: (r, w) => servedAlone(r.rows, w) },
+  'pages.backlinks': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.ok(Array.isArray(r)) },
+  'pages.dead-names': { good: null, got: (r) => assert.ok(Array.isArray(r)) },
   'pages.typed': { good: null, got: (r) => assert.ok(r.some((n: { id: string }) => n.id === 'lore/Tide.html')) },
   'pages.read': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.equal(r.html, OPEN) },
   'pages.write': { aim: (p) => [{ id: p, before: TRUTH, after: '<p>x</p>' }], good: { id: 'lore/Written.html', before: OPEN, after: CHANGED }, got: (r) => assert.deepEqual(r, { ok: true }) },
@@ -481,7 +484,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
 };
 
 /** Payload fields that name no file. */
-const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply', 'withdrawn']);
+const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply', 'withdrawn', 'shown', 'since']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
   const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');

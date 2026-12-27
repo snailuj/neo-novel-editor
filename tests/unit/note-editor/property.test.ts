@@ -4,10 +4,10 @@ import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { writeFileSync } from 'node:fs';
 import { history, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
-import { parseModel } from '../../../src/note-editor/model.ts';
-import { modelField } from '../../../src/note-editor/state.ts';
+import { assertHeld } from './held.ts';
 import { copy, mount, paste, press } from './mount.ts';
 import { NOTES } from './notes.ts';
+import { CHARS, MARKERS, PASTES, random, typeChar, type Random } from './random.ts';
 import { find, strictParse, type Node } from './strict.ts';
 
 const STEPS = 450;
@@ -17,44 +17,10 @@ afterEach(() => {
   document.body.textContent = "";
 });
 
-function random(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const int = (n: number) => Math.floor(next() * n);
-  return { next, int, pick: <T>(list: readonly T[]): T => list[int(list.length)]! };
-}
-
-type Random = ReturnType<typeof random>;
-
-const CHARS = ["a", "b", "c", "e", "o", " ", " ", " ", "<", ">", "&", "*", "*", "`", "[", "]", "-", "-", "#", "1", ".", '"', "é", "🚢"];
 const COMMANDS: CommandName[] = [
   "bold", "italic", "strike", "code", "link", "paragraph", "heading1", "heading2", "heading3",
   "bulletList", "numberedList", "taskList", "quote", "rule",
 ];
-const PASTES: { html?: string; text?: string }[] = [
-  { text: "plain" },
-  { text: "two\n\nparas <&>" },
-  { text: "line\nbreak" },
-  { html: "<p><strong>rich</strong> bit</p>" },
-  { html: "<h2>head</h2><ul><li>x</li><li><em>y</em><ul><li>z</li></ul></li></ul><p>tail</p>" },
-  { html: "<ol><li>n</li></ol>" },
-  { html: "<blockquote><p>q</p></blockquote>" },
-  { html: '<div><a href="k.html">k</a><br>after<table><tr><td>cell</td></tr></table></div>' },
-  { text: "https://example.org/x" },
-];
-const MARKERS = ["# ", "## ", "- ", "1. ", "> ", "[] ", "---", "**w**", "*w*", "`w`", "[["];
-
-function typeChar(editor: HtmlEditor, char: string): void {
-  const { from, to } = editor.view.state.selection.main;
-  editor.view.dispatch({ changes: { from, to, insert: char }, selection: { anchor: from + char.length }, userEvent: "input.type" });
-}
-
 /** A position anywhere in the file, tags and head included, mostly in the body. */
 function anywhere(editor: HtmlEditor, rng: Random): number {
   const length = editor.view.state.doc.length;
@@ -183,8 +149,7 @@ function hammer(name: string, start: string, seed: number, tally: Tally): void {
       try {
         strictParse(after);
         // The model moved along by plain typing must equal a fresh read.
-        const model = editor.view.state.field(modelField);
-        expect(model.runs.map((r) => [r.from, r.to, r.block.from, r.block.to])).toEqual(parseModel(after).runs.map((r) => [r.from, r.to, r.block.from, r.block.to]));
+        assertHeld(editor);
         // Several separate keystrokes (a marker) or a two-ended drag are not one local edit.
         if (op !== "marker" && op !== "drag") assertLocal(before, after, touched[0], touched[1]);
         else if (start.includes("<head>")) expect(after.slice(0, after.indexOf("<body>"))).toBe(start.slice(0, start.indexOf("<body>")));
@@ -220,6 +185,63 @@ describe("random live-mode editing", () => {
   it("actually changed the notes it was given", () => {
     expect(tally.operations).toBeGreaterThanOrEqual(2000);
     expect(tally.changed).toBeGreaterThan(tally.operations / 3);
+  });
+});
+
+const BLOCKS = [
+  "<p>ab</p>", "<h2>cd</h2>", "<hr>", "<hr>", "<table>\n<tr><td>t</td></tr>\n</table>", "<ul>\n<li>e</li>\n<li>fg</li>\n</ul>",
+  "<ol>\n<li>h</li>\n</ol>", "<blockquote>\n<p>ij</p>\n<hr>\n<h3>k</h3>\n</blockquote>", "<pre>lm</pre>", "<p></p>",
+];
+
+/** A note of a few blocks and a selection in it, its ends mostly on block edges. */
+function selection(rng: Random): { source: string; anchor: number; head: number } {
+  const picked = Array.from({ length: 3 + rng.int(5) }, () => rng.pick(BLOCKS));
+  const source = `<body>\n${picked.join("\n")}\n</body>`;
+  const edges = topBlocks(source).flatMap((b) => [b.from, b.to]);
+  const end = () => (rng.next() < 0.8 ? rng.pick(edges) : "<body>".length + rng.int(source.length - "<body></body>".length));
+  return { source, anchor: end(), head: end() };
+}
+
+const isList = (block: Node): boolean => /^[uo]l$/.test(block.name);
+
+describe("Enter and a letter over random selections", () => {
+  it.each([["Enter"], ["x"]])("%s changes no byte of a block the selection does not touch, and one undo puts all back", (key) => {
+    const rng = random(BASE_SEED);
+    let between = 0;
+    let beside = 0;
+    for (let trial = 0; trial < 600; trial++) {
+      const { source, anchor, head } = selection(rng);
+      const [from, to] = anchor < head ? [anchor, head] : [head, anchor];
+      const blocks = topBlocks(source);
+      // A selection inside a table is a caret in one of its cells.
+      if (from === to || blocks.some((b) => b.name === "table" && b.from < from && to < b.to)) continue;
+      // The layout between blocks may change; the untouched blocks may not.
+      const low = blocks.findLast((b) => b.to <= from)?.to ?? "<body>".length;
+      const high = blocks.find((b) => b.from >= to)?.from ?? source.lastIndexOf("</body>");
+      if (blocks.some((b) => b.from === from) && blocks.some((b) => b.to === to)) between++;
+      if (blocks.some((b, i) => isList(b) && b.from >= low && b.to <= high && [blocks[i - 1], blocks[i + 1]].some((n) => n && isList(n)))) beside++;
+      const editor = mount(source, { extensions: [history()] });
+      editor.view.dispatch({ selection: { anchor, head } });
+      if (key === "Enter") press(editor, key);
+      else typeChar(editor, key);
+      const after = editor.getDoc();
+      const told = `trial ${trial}, ${anchor}-${head}: ${JSON.stringify(source)} became ${JSON.stringify(after)}`;
+      expect(() => strictParse(after), told).not.toThrow();
+      expect(after.slice(0, low), told).toBe(source.slice(0, low));
+      const changed = after.length - (source.length - high);
+      expect(after.slice(changed), told).toBe(source.slice(high));
+      expect(after.slice(low, changed).split("x").length, told).toBe(key === "x" ? 2 : 1);
+      undo(editor.view);
+      const back = editor.view.state.selection.main;
+      expect([editor.getDoc(), back.anchor, back.head], told).toEqual([source, anchor, head]);
+      redo(editor.view);
+      const again = editor.view.state.selection.main;
+      expect([editor.getDoc(), again.from <= again.to], told).toEqual([after, true]);
+      editor.destroy();
+      document.body.textContent = "";
+    }
+    expect(between, "too few selections ran from the start of a block to the end of one").toBeGreaterThan(100);
+    expect(beside, "too few selections touched a list with another beside it").toBeGreaterThan(30);
   });
 });
 
