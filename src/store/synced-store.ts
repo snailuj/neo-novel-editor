@@ -98,7 +98,17 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     if (seen.includes(text) || !text.replace(/<[^>]*>|&nbsp;/g, ' ').trim()) return;
     sync.keepAside(`${libName(bookId)}/chapters/${libName(chapterId)}.html`, 'deleted here before the window had seen these words');
   }
+  const chapterPath = (bookId: string, chapterId: string) => `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC');
+  // The library file that takes the words of each Unsaved/ copy this process made. The server keeps
+  // a copy removed here until it has that file, since the words may be saved on this disk alone.
+  const copyOf = new Map<string, string>();
+  const keep = async (heldBy: string, fn: () => Promise<string | null>): Promise<string | null> => {
+    const file = await sync.write(['Unsaved'], fn);
+    if (file !== null) copyOf.set(file, heldBy);
+    return file;
+  };
   const sidecarKey = (bookId: string, name: string) => `${libName(bookId)}/${libName(name)}.json`;
+  const sidecarPath = (bookId: string, name: string) => sidecarKey(bookId, name).normalize('NFC');
 
   return {
     root: sync.root,
@@ -124,15 +134,22 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     readChapter: async (bookId, chapterId) => {
       try { return await local.readChapter(bookId, chapterId); } catch (err) {
         if (!(err instanceof StoreError) || err.code !== 'not_found') throw err;
-        const at = `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC');
+        const at = chapterPath(bookId, chapterId);
         if (await sync.onItsWay(at)) throw new StoreError('not_here', `${at}: its file has not arrived yet`, { cause: err });
         return local.readChapter(bookId, chapterId); // it may have come since
       }
     },
     // a chapter's save removes the Unsaved/ copy of its words; the server keeps that copy until it has the chapter
-    writeChapter: (bookId, chapterId, html, expected) => sync.write(book(bookId), () => local.writeChapter(bookId, chapterId, html, expected), { folder: 'Unsaved', heldBy: `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC') }),
+    writeChapter: (bookId, chapterId, html, expected) => sync.write(book(bookId), () => local.writeChapter(bookId, chapterId, html, expected), { folder: 'Unsaved', heldBy: chapterPath(bookId, chapterId) }),
     // words a refused save left only in the window: they go up too, so they outlast this device
-    keepUnsaved: (bookId, chapterId, html) => sync.write(['Unsaved'], () => local.keepUnsaved(bookId, chapterId, html)),
+    keepUnsaved: (bookId, chapterId, html) => keep(chapterPath(bookId, chapterId), () => local.keepUnsaved(bookId, chapterId, html)),
+    keepUnsavedList: (bookId, name, data) => keep(sidecarPath(bookId, name), () => local.keepUnsavedList(bookId, name, data)),
+    dropUnsaved: async (file) => {
+      const heldBy = copyOf.get(file);
+      const gone = await sync.write(heldBy ? [] : ['Unsaved'], () => local.dropUnsaved(file), heldBy ? { folder: 'Unsaved', heldBy } : undefined);
+      if (gone) copyOf.delete(file);
+      return gone;
+    },
     deleteChapter: (bookId, chapterId, seen) => onBook(bookId, async () => {
       if (seen) await keepUnseen(bookId, chapterId, seen);
       return local.deleteChapter(bookId, chapterId);
@@ -152,7 +169,8 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
       // no file yet: the window saw the fallback, so a file a pull brings in is merged with
       return saw(sidecarKey(bookId, name), value === null ? fallback : value);
     }),
-    writeJSON: (bookId, name, data) => onBook(bookId, () => againstDisk(sidecarKey(bookId, name), data, () => local.readJSON(bookId, name, null), (out) => local.writeJSON(bookId, name, out))),
+    // (it removes the Unsaved/ copy of its words, as a chapter's does)
+    writeJSON: (bookId, name, data) => sync.write(book(bookId), () => againstDisk(sidecarKey(bookId, name), data, () => local.readJSON(bookId, name, null), (out) => local.writeJSON(bookId, name, out)), { folder: 'Unsaved', heldBy: sidecarPath(bookId, name) }),
 
     setCover: (bookId, sourcePath) => onBook(bookId, () => local.setCover(bookId, sourcePath)),
     removeCover: (bookId) => onBook(bookId, () => local.removeCover(bookId)),

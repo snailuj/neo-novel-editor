@@ -1136,7 +1136,7 @@ test('the answer to the words sent before a rename is lost, and the app restarts
   await one.call('pages.rename', { id: NOTE, path: SURF });
   const put = one.s.tree.put.bind(one.s.tree);
   let lost = 0;
-  one.s.tree.put = async (...args) => { const out = await put(...args); if (args[0] === NOTE && lost++ === 0) await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  one.s.tree.put = (async (...args: Parameters<Tree['put']>) => { const out = await put(...args); if (args[0] === NOTE && lost++ === 0) await new Promise((resolve) => setTimeout(resolve, 800)); return out; }) as typeof one.s.tree.put;
   one.online.on = true;
   await one.d.sync.tick();
   assert.equal(lost, 1);
@@ -1173,7 +1173,7 @@ test('words that can never be sent do not hold the ops behind their rename for g
   await call('pages.rename', { id: NOTE, path: SURF });
   await call('notes.add', { page: 'p', text: 'behind' });
   const put = s.tree.put.bind(s.tree);
-  s.tree.put = async (...args) => { if (args[0] === NOTE) throw new Error('not this one'); return put(...args); };
+  s.tree.put = (async (...args: Parameters<Tree['put']>) => { if (args[0] === NOTE) throw new Error('not this one'); return put(...args); }) as typeof s.tree.put;
   online.on = true;
   await d.sync.tick();
   assert.deepEqual([ops.pending(), s.calls], [2, []], 'the rename waits for the words');
@@ -1235,7 +1235,7 @@ function merges(s: Awaited<ReturnType<typeof opsServer>>): void {
   const put = s.tree.put.bind(s.tree);
   const had = new Map<string, string>();
   const keep = (bytes: Uint8Array) => had.set(createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'), Buffer.from(bytes).toString('utf8'));
-  s.tree.put = async (p, bytes, pre) => {
+  s.tree.put = (async (...[p, bytes, pre]: Parameters<Tree['put']>) => {
     keep(bytes);
     const now = await s.tree.read(p).catch(() => null);
     if (now) keep(now.bytes);
@@ -1245,7 +1245,7 @@ function merges(s: Awaited<ReturnType<typeof opsServer>>): void {
     assert.ok(b.length === theirs.length && b.length === ours.length, 'the toy merge takes changed paragraphs only');
     const out = await put(p, Buffer.from(b.map((line, i) => (ours[i] === line ? theirs[i] : ours[i])).join('\n')), { ifMatch: now.version });
     return { ...out, merged: true };
-  };
+  }) as typeof s.tree.put;
 }
 
 // Rule: words typed on top of a queued op meet what other devices put on the page as any two edits do: they are merged with it.
@@ -1902,7 +1902,7 @@ test('the answer to a save is lost and the librarian then edits the page: the se
   online.on = false;
   await edit(p3('one A', 'two', 'three'));
   const put = s.tree.put.bind(s.tree);
-  s.tree.put = async (...args) => { const out = await put(...args); await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  s.tree.put = (async (...args: Parameters<Tree['put']>) => { const out = await put(...args); await new Promise((resolve) => setTimeout(resolve, 800)); return out; }) as typeof s.tree.put;
   online.on = true;
   await d.sync.tick();
   assert.deepEqual([d.sync.pending(), await there()], [[NOTE], p3('one A', 'two', 'three')], 'the save landed, and this device does not know');

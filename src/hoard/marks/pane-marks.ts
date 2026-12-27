@@ -1,4 +1,4 @@
-// Marks in the Wiki pane: the stored page shown beside the book (wiki/... or sources/...)
+// Marks in the Wiki pane: the stored page shown beside the book (wiki/..., lore/...)
 // carries its comments and suggestions, drawn on its lines and listed under it, so a page
 // looked up can be talked over without leaving the manuscript. They are kept by the page's
 // id (marks.* with {page}, in .neo/marks/<tree>/<path>.json). From here the writer comments
@@ -17,7 +17,9 @@
 // plugin's own (hoard-pane-*), not the host's, which mark the open book only. Nothing
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
+import { isHtmlNote } from '../../librarian/html-note.ts';
 import type { Settled } from '../../librarian/typed-marks.ts';
+import { paragraphHtml } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -25,9 +27,11 @@ import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
-import { anchorAt, anchorPoint } from './anchor.ts';
+import { pointIn, rangeIn } from '../wiki/points.ts';
+import { anchorAt, anchorPoint, locate } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
+import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
@@ -68,31 +72,6 @@ const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
-
-/** The range of a line's text from off to off + len, counted as textContent counts. */
-export function rangeIn(line: Element, off: number, len: number): Range | null {
-  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
-  let at = 0;
-  let started = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const n = node.textContent?.length ?? 0;
-    if (!started && off <= at + n) { range.setStart(node, off - at); started = true; }
-    if (started && off + len <= at + n) { range.setEnd(node, off + len - at); return range; }
-    at += n;
-  }
-  return null;
-}
-
-// Where a point of the selection falls: its line and offset in that line's text.
-function pointIn(lines: Element[], node: Node, offset: number): { pIdx: number; off: number } | null {
-  const pIdx = lines.findIndex((line) => line.contains(node));
-  if (pIdx === -1) return null;
-  const before = document.createRange();
-  before.setStart(lines[pIdx], 0);
-  before.setEnd(node, offset);
-  return { pIdx, off: before.toString().length };
-}
 
 export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
   let page: ShownPage | null = null;
@@ -158,6 +137,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
 
   const lines = () => [...pane.body.querySelectorAll<HTMLElement>(':scope > p')];
   const paragraphs = () => lines().map((line) => line.textContent ?? '');
+  // A note is not typed in on these lines, and they leave out its line breaks, so its file is read.
+  const lettersNow = () => pageLetters(page && isHtmlNote(page.html) ? paragraphHtml(page.html) : lines().map((line) => line.innerHTML));
 
   // ---- drawing ---------------------------------------------------------------------
   const paint = () => {
@@ -176,7 +157,9 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     const closed = mark.state !== 'open' && mark.state !== 'flagged';
     root.classList.toggle('stale', stale);
     root.classList.toggle('resolved', closed);
+    root.classList.toggle('waiting', isSuggestion(mark.kind) && !closed);
     root.append(el('div', 's-ch hoard-quote', `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : mark.state === 'flagged' ? ' · flagged' : ''}`));
+    root.append(el('p', 'hoard-note', flow.cardNote(mark, page!.id)));
     const thread = el('div', 'hoard-thread');
     for (const entry of mark.thread) {
       const p = el('p', 'hoard-entry');
@@ -230,7 +213,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   };
 
   const redraw = () => {
-    drawn = page ? drawChapter(page.id, marks, paragraphs()) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: lettersNow }) : null;
     paint();
     render();
   };
@@ -313,7 +296,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   const edit = (id: string, before: string, after: string, as: 'librarian' | 'author') => neo.invoke('pages.edit', { page: id, before, after, as }) as Promise<Written>;
 
   // The page written with one change, as whose it is; resolves with why not, or null.
-  async function write(id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author'): Promise<string | null> {
+  const write = (id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author') => rewrite(id, (html) => editPage(html, at, expected, text), as);
+  async function rewrite(id: string, change: (html: string) => string | null, as: 'librarian' | 'author'): Promise<string | null> {
     // what is being typed in a note goes first, so the change is made to the note as it stands
     const was = page?.html;
     await notes.flush();
@@ -322,7 +306,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (why) return why;
     const shown = page!;
     if (shown.id !== id) return 'another page is shown';
-    const after = editPage(shown.html, at, expected, text);
+    const after = change(shown.html);
     if (after === null) return REFUSED.words;
     const written = await edit(id, shown.html, after, as);
     if (written.ok || written.reason === 'stale') await pane.reload();
@@ -340,26 +324,35 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   // again once the round of saves is done (settle). A change from elsewhere is never
   // written over.
   let readAgain = false;
+  // The page as its lines show it: a save that takes in a change made elsewhere puts it in
+  // the page's HTML, and the lines are without it until the page is shown again.
+  let inLines = '';
   async function saveBlocks(id: string, now: NowBlock[]): Promise<string | null> {
     const why = cannotWrite();
     if (why) return why;
     const shown = page!;
     if (shown.id !== id) return 'another page is shown';
     let before = shown.html;
-    let after = patchBlocks(before, now);
-    if (after === null) return 'the page\'s paragraphs could not be told apart in its file, so the pane does not write it';
+    const mine = patchBlocks(inLines, now);
+    if (mine === null) return 'the page\'s paragraphs could not be told apart in its file, so the pane does not write it';
+    const CHANGED = 'a paragraph you changed was changed elsewhere meanwhile, so the page is shown as it is now';
+    let after = patchBlocks(before, now, inLines);
+    if (after === null) return CHANGED;
     let written = await edit(id, before, after, 'author');
     if (!written.ok && written.reason === 'stale') {
       readAgain = true;
       const fresh = await neo.invoke('pages.read', { id }) as { html: string } | null;
       if (!fresh) return REFUSED.missing;
-      after = patchBlocks(fresh.html, now, before);
-      if (after === null) return 'a paragraph you changed was changed elsewhere meanwhile, so the page is shown as it is now';
+      after = patchBlocks(fresh.html, now, inLines);
+      if (after === null) return CHANGED;
       before = fresh.html;
       written = await edit(id, before, after, 'author');
     }
     if (!written.ok) return refusal(written);
-    if (page === shown) shown.html = after;
+    if (page === shown) {
+      shown.html = after;
+      inLines = mine;
+    }
     o.saved?.({ page: id, before, after });
     return null;
   }
@@ -390,6 +383,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   function wrote(id: string, from: string, to: string) {
     if (page?.id === id && page.html !== to) {
       page.html = to;
+      inLines = to;
       // its comments and suggestions are placed by the lines as they now read
       pane.took(to);
       redraw();
@@ -427,7 +421,21 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     marksOf: (id) => (page?.id === id ? marks : []),
     isLibrarians: (id) => librarians.has(id),
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
-    applyAsWriter: (id, at, expected, text) => write(id, at, expected, text, 'author'),
+    stands: (id, mark) => {
+      if (page?.id !== id) return null;
+      if (isSwap(mark)) return aim(lettersNow(), mark)?.how ?? null;
+      return locate(paragraphs(), mark.anchor) ? 'same' : null;
+    },
+    standsOn: (id) => id,
+    saved: () => notes.flush(),
+    addsAt: 'at the end of the page',
+    applyAsWriter: async (id, mark) => {
+      if (isSwap(mark)) return rewrite(id, (html) => swapIn(html, mark), 'author');
+      const at = locate(paragraphs(), mark.anchor);
+      return at ? write(id, at, mark.anchor.exact, mark.proposed ?? '', 'author') : REFUSED.words!;
+    },
+    add: async (id, mark) => (isSwap(mark) ? rewrite(id, (html) => swapIn(html, mark, true), 'author') : REFUSED.words!),
+    fresh: load,
     settle: (id, answer) => {
       if (page?.id !== id) return;
       generation++;
@@ -600,6 +608,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     cannotWrite,
     isLibrarians: (id) => librarians.has(id),
     suggest: (typed) => suggestChange(typed),
+    inLines: () => inLines,
     saveBlocks,
     redraw: () => redraw(),
     settle: async () => {
@@ -641,15 +650,20 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   pane.onShown((shown) => {
     const samePage = !!shown && page?.id === shown.id;
     page = shown;
+    inLines = shown?.html ?? '';
     readAgain = false;
-    if (!samePage) ownerKnown = false;
+    if (!samePage) {
+      ownerKnown = false;
+      // the last page's warning goes before this one gives its own
+      alert.textContent = '';
+    }
     editing.shown();
     notes.shown();
     typed.shown();
-    stopComposing();
+    // the same page drawn again leaves what the writer is typing about it in its box
+    if (!samePage) stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
-      alert.textContent = '';
       status.textContent = '';
     }
     suggestButton.hidden = true;

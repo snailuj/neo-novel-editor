@@ -130,8 +130,13 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   const gesture = (e: Event) => { lastGestureInPane = e.target instanceof Node && host.paneRoot.contains(e.target); };
   document.addEventListener('pointerdown', gesture, true);
   document.addEventListener('keydown', gesture, true);
-  const focusInPane = () => host.paneRoot.contains(document.activeElement)
-    || (lastGestureInPane && (!document.activeElement || document.activeElement === document.body));
+  // the writer typing in the page, or in a note or a comment on it, keeps the keyboard
+  const writing = () => {
+    const at = document.activeElement;
+    return at instanceof HTMLElement && !element.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
+  };
+  const focusInPane = () => !writing() && (host.paneRoot.contains(document.activeElement)
+    || (lastGestureInPane && (!document.activeElement || document.activeElement === document.body)));
   const rowButton = (key: string) => list.querySelector<HTMLButtonElement>(`.hoard-tree-name[data-key="${CSS.escape(key)}"]`);
   // the row of a key, or of the nearest folder above it that is drawn
   const nearestRow = (key: string | null): HTMLButtonElement | null => {

@@ -2,6 +2,8 @@
 // Block-Patch-Keeps-Untouched-Bytes: a block patch changes the bytes of the blocks the
 //   writer touched and of no other, and is refused when a touched block is not as it was
 //   when the pane read the page.
+// Blocks-From-Elsewhere-Stay: a block the page took in since the pane read it is kept, after
+//   the block it follows; and one removed in the pane but changed elsewhere refuses the patch.
 // Join-Keeps-Both-Ids: the ids of a block an edit removed go to the nearest block above
 //   still there (below when none is), as aliases; a block with words joined into an empty
 //   one brings its own id, and the empty one's id becomes the alias. Only ids the page has
@@ -44,6 +46,40 @@ test('a touched block that changed since the pane read the page is refused, an u
   assert.equal(patchBlocks(now, [keep('h'), keep('a'), touch('b', 'Five.')], PAGE), null);
   // a block the pane still holds that is gone from the page now
   assert.equal(patchBlocks(PAGE.replace('<p data-block="b">Three.</p>', ''), [keep('h'), keep('a'), keep('b')], PAGE), null);
+});
+
+test('a block that came from elsewhere since the pane read the page stays where it was put', () => {
+  const p = (id: string, text: string) => `<p data-block="${id}">${text}</p>`;
+  const read = p('a', 'One.') + p('b', 'Two.') + p('c', 'Three.');
+  const patch = (html: string, now: NowBlock[]) => patchBlocks(html, now, read);
+  const [A, B, C, N, M] = [p('a', 'One.'), p('b', 'Two.'), p('c', 'Three.'), p('n', 'New.'), p('m', 'Newer.')];
+  const typed = [keep('a'), touch('b', 'Two, typed.'), keep('c')];
+  const B2 = p('b', 'Two, typed.');
+  assert.equal(patch(N + A + B + C, typed), N + A + B2 + C, 'first');
+  assert.equal(patch(A + N + M + B + C, typed), A + N + M + B2 + C, 'two before the one typed in');
+  assert.equal(patch(A + B + N + C + M, typed), A + B2 + N + C + M, 'after it, and last');
+  // the writer split the block it follows: both halves come first
+  assert.equal(patch(A + N + B + C, [touch('a', 'One'), made('x', '.'), keep('b'), keep('c')]), `${p('a', 'One')}<p data-block="x">.</p>${N}${B}${C}`);
+  // the writer removed the block it follows: it goes after the one before that
+  assert.equal(patch(A + B + N + C, [keep('a'), keep('c')]), A + N + C);
+  assert.equal(patch(A + N + B + C, [keep('c')]), N + C);
+  // the page's own order is the writer's to change
+  assert.equal(patch(A + N + B + C, [keep('c'), keep('a'), keep('b')]), C + A + N + B);
+});
+
+test('a block removed in the pane goes only while it is as the pane read it', () => {
+  assert.equal(patchBlocks(PAGE.replace('Vell', 'Port'), [keep('h'), keep('a')], PAGE), PAGE.replace('Vell', 'Port').replace('<p data-block="b">Three.</p>', ''));
+  assert.equal(patchBlocks(PAGE.replace('Three.', 'Four.'), [keep('h'), keep('a')], PAGE), null);
+  // removed on both sides
+  const gone = PAGE.replace('<p data-block="b">Three.</p>', '');
+  assert.equal(patchBlocks(gone, [keep('h'), touch('a', 'One.')], PAGE), gone.replace('One &amp; two.', 'One.'));
+});
+
+test('a block with no id that came from elsewhere stays, and one removed is refused', () => {
+  const read = '<p>1</p><p>2</p>';
+  const now = '<p>1</p><p>new</p><p>2</p>';
+  assert.equal(patchBlocks(now, [keep('@0'), keep('@1')], read), now);
+  assert.equal(patchBlocks(now, [keep('@0')], read), null);
 });
 
 test('a repeated id is addressed by its turn and a block with none by its place', () => {

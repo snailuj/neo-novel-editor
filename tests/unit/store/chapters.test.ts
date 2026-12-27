@@ -210,3 +210,85 @@ test('keepUnsaved copies nothing the chapter file already holds, and a copy goes
   assert.equal(fs.existsSync(landing!), false, 'the copy whose words landed goes');
   assert.equal(fs.readFileSync(other!, 'utf8'), '<p>never saved</p>', 'the other stays');
 });
+
+// Rule: dropUnsaved removes a copy this process wrote with keepUnsaved and nothing else.
+// Every other path, in the Unsaved folder or out of it, stays and is logged.
+test('dropUnsaved removes only a copy this process wrote', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const mine = (await h.store.keepUnsaved(book.id, 'c1', '<p>mine</p>'))!;
+  const stays = (await h.store.keepUnsaved(book.id, 'c2', '<p>stays</p>'))!;
+  // a copy an earlier run left, the book's own chapter, and a file outside the library
+  h.write(['Unsaved', 'earlier-run.html'], '<p>earlier</p>');
+  await h.store.writeChapter(book.id, 'c1', '<p>chapter</p>');
+  const outside = path.join(path.dirname(h.dir), path.basename(h.dir) + '-outside.html');
+  fs.writeFileSync(outside, '<p>outside</p>');
+  try {
+    const others = [h.at('Unsaved', 'earlier-run.html'), h.at(book.id, 'chapters', 'c1.html'), outside, path.join(h.dir, 'Unsaved', '..', book.id, 'book.json')];
+    for (const file of others) {
+      assert.equal(await h.store.dropUnsaved(file), false, `${file} is not ours to remove`);
+      assert.ok(fs.existsSync(file), `${file} stays`);
+    }
+    assert.equal(h.logs.filter((l) => l.includes('not removed')).length, others.length, 'each refusal is logged');
+    assert.equal(await h.store.dropUnsaved(mine), true);
+    assert.equal(fs.existsSync(mine), false, 'our own copy goes');
+    assert.equal(fs.readFileSync(stays, 'utf8'), '<p>stays</p>', 'the other copy stays');
+    assert.equal(await h.store.dropUnsaved(mine), true, 'a copy already gone needs nothing more');
+    assert.equal(h.logs.filter((l) => l.includes('not removed')).length, others.length, 'and is no refusal');
+  } finally { fs.rmSync(outside, { force: true }); }
+});
+
+// Rule: what is kept of a list (Darlings, the sticky notes) is every entry whose words the
+// list on disk lacks, readable as it stands, and nothing when there are no such words.
+test('keepUnsavedList copies only entries with words the list on disk lacks', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const old = { id: 'd-1', html: '<p>Old line.</p>', text: 'Old line.', chapterId: 'c1', chapterLabel: 'One' };
+  await h.store.writeJSON(book.id, 'darlings', [old]);
+  const fresh = { id: 'd-2', html: '<p><em>New</em> line.</p>', text: 'New line.', chapterLabel: 'Two <& more>' };
+  const note = { id: 's-1', chapterId: 'c1', text: 'a <b> & c\nsecond', resolved: false };
+
+  const file = (await h.store.keepUnsavedList(book.id, 'darlings', [fresh, old, note]))!;
+  assert.ok(file.startsWith(h.at('Unsaved') + path.sep), file);
+  assert.match(path.basename(file), new RegExp(`^${book.id}-darlings-.*\\.html$`));
+  const page = fs.readFileSync(file, 'utf8');
+  assert.ok(page.includes('<meta charset="utf-8">'), page);
+  assert.ok(page.includes('<p><em>New</em> line.</p>'), 'html as it is');
+  assert.ok(page.includes('Two &lt;&amp; more&gt;'), 'its label, escaped');
+  assert.ok(page.includes('a &lt;b&gt; &amp; c\nsecond'), 'plain text, escaped, its lines kept');
+  assert.ok(!page.includes('Old line.'), 'what the file holds is not copied');
+
+  const none = [
+    ['the same list', [old]],
+    ['a deletion', []],
+    ['a moved chapter and a resolved flag', [{ ...old, chapterId: 'c9', resolved: true }]],
+    ['an entry with no words', [old, { id: 's-2', chapterId: 'c1', text: '  ' }]],
+  ] as const;
+  for (const [what, list] of none) assert.equal(await h.store.keepUnsavedList(book.id, 'darlings', list as never), null, what);
+  assert.equal(fs.readdirSync(h.at('Unsaved')).length, 1);
+
+  const changed = (await h.store.keepUnsavedList(book.id, 'darlings', [{ ...old, html: '<p>Old line, longer.</p>' }]))!;
+  assert.ok(fs.readFileSync(changed, 'utf8').includes('Old line, longer.'), 'an entry with other words is copied');
+
+  // no list on disk, or one that cannot be read: every entry is new
+  await h.store.writeJSON(book.id, 'stickies', [note]);
+  fs.writeFileSync(h.at(book.id, 'stickies.json'), '{ cut off');
+  for (const name of ['stickies', 'never-written']) {
+    const all = (await h.store.keepUnsavedList(book.id, name, [{ ...note, text: 'still here' }]))!;
+    assert.ok(fs.readFileSync(all, 'utf8').includes('still here'), name);
+  }
+});
+
+test('a list copy goes once exactly its data is written, and stays for any other', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const one = [{ id: 's-1', text: 'one' }];
+  const two = [{ id: 's-1', text: 'two' }];
+  const first = (await h.store.keepUnsavedList(book.id, 'stickies', one))!;
+  const second = (await h.store.keepUnsavedList(book.id, 'stickies', two))!;
+  await h.store.writeJSON(book.id, 'darlings', one);
+  assert.ok(fs.existsSync(first), 'another list');
+  await h.store.writeJSON(book.id, 'stickies', two);
+  assert.equal(fs.existsSync(second), false, 'the copy of what was written goes');
+  assert.ok(fs.existsSync(first), 'the other stays');
+});

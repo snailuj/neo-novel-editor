@@ -1,7 +1,7 @@
 // The probe: a plugin that writes down everything the host tells it, for
-// scripts/plugins.e2e.js to read back. It is written for API 5, so what it
-// keeps as neo has where, go, replace, highlight, hold and open too, for
-// scripts/plugin-edits.e2e.js, and it has a section in the right-hand pane
+// scripts/plugins.e2e.js to read back. It is written for API 6, so what it
+// keeps as neo has where, go, replace, highlight, hold, open, paragraphHTML,
+// replaceParagraphs and saveChapter too, for scripts/plugin-edits.e2e.js, and it has a section in the right-hand pane
 // that can widen it;
 // its style.css styles its claims highlight.
 
@@ -17,7 +17,7 @@ document.addEventListener('securitypolicyviolation', (e) => {
 
 NeoPlugins.register({
   id: 'probe',
-  apiVersion: 5,
+  apiVersion: 6,
   activate(neo) {
     window.__probe.activated = true;
     window.__probe.neo = neo;

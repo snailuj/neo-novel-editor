@@ -1,9 +1,14 @@
-// Shares the clone with its remote on a timer: commit what is waiting, `pull --rebase`,
-// `push`. The commit, pull and rescan run inside the tree's exclusive hold, so no client
-// write or read meets a library that is half way through a pull. What the pull changed, and
-// what was changed by hand since the last cycle, is re-hashed through the tree, which raises
-// the seq, so clients see both like any other change. A rebase that conflicts is aborted before its markers can be read.
-import { rm, writeFile } from 'node:fs/promises';
+// Shares the clone with its remote on a timer: commit what is waiting, fetch, work out the
+// commit that holds both sides, move the clone to it, push. Only the move writes files: a
+// fast-forward to the remote's commit, or to a merge already made in git's object store
+// (settle.ts), and one that stops part way is undone (recovery.ts). All but the push runs
+// inside the tree's exclusive hold, so no client write or read meets a library that is half
+// way through it. What it changed, and what was changed by hand since the last cycle, is
+// re-hashed through the tree, which raises the seq, so clients see both like any other change.
+// The state is `conflict` only for a clash that cannot be settled: nothing is written, and
+// nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
+// checked once at open.
+import { access } from 'node:fs/promises';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
 import { stoppedOperation } from './history/commit.ts';
@@ -11,6 +16,7 @@ import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspe
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
+import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
 
 export type SyncState = 'ok' | 'conflict' | 'error' | 'rebase_in_progress' | 'off';
@@ -39,24 +45,26 @@ export interface Sync {
 }
 
 class Conflict extends Error {}
-/** A conflicted rebase that could not be aborted: the library may hold markers until it is gone. */
+/** The library may be half way to a new commit, and could not be put back. */
 class Stuck extends Error {}
 
 /** How many blocking files a sync error names; the rest are counted. */
 const LISTED = 10;
 
+/** The first git whose merge-tree takes -X, which settle.ts needs. */
+const NEEDS = [2, 43];
+
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
   const clock = options.clock ?? systemClock;
-  const { git, repo } = history;
+  const { git, repo, recovery } = history;
   const timeoutMs = options.gitTimeoutMs ?? 120_000;
-  const identityEnv: Record<string, string> = history.author
-    ? { GIT_COMMITTER_NAME: history.author.name, GIT_COMMITTER_EMAIL: history.author.email }
-    : {};
-  const run = (args: string[]) => git.run(repo.top, args, { timeoutMs, env: identityEnv });
+  const run = (args: string[]) => git.run(repo.top, args, { timeoutMs });
 
   let current: SyncStatus = { state: 'ok', at: null, message: 'no cycle has run yet' };
   let lastKey = '';
+  /** What a cycle that ran clean says: the last clash settled, so a person who looks later still hears of it. */
+  let clean = 'in sync with the remote';
   const set = (state: SyncState, message: string): SyncStatus => {
     current = { state, at: new Date().toISOString(), message };
     return current;
@@ -75,11 +83,21 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     if (!(err instanceof GitError && err.kind === 'exit')) throw err;
     origin = false;
   }
+  const idle = (state: SyncState, why: string): Sync => {
+    set(state, why);
+    return { status: () => current, runOnce: async () => current, start() {}, stop() {}, settled: async () => {} };
+  };
   if (options.intervalMs === 0 || !origin) {
     const why = options.intervalMs === 0 ? 'the sync period is 0' : 'the clone has no origin';
     log('warn', `sync.off: ${why}, so nothing is pulled or pushed`);
-    set('off', why);
-    return { status: () => current, runOnce: async () => current, start() {}, stop() {}, settled: async () => {} };
+    return idle('off', why);
+  }
+  const found = (await run(['version'])).stdout.replace('git version', '').trim();
+  const [major, minor] = found.split('.').map(Number);
+  if (!(major > NEEDS[0] || (major === NEEDS[0] && minor >= NEEDS[1]))) {
+    const why = `the sync needs git ${NEEDS.join('.')} or later and found ${found}, so nothing is pulled or pushed until git is updated and the server started again`;
+    log('error', 'sync.git_too_old', { message: why });
+    return idle('error', why);
   }
 
   const rebaseInProgress = () => rebaseInProgressIn(git, repo.top);
@@ -94,9 +112,9 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   }
 
   /**
-   * Tracked files with changes the history did not commit, which `pull --rebase` refuses
-   * over: outside the library, inside it and matching the ignore patterns, or inside it and
-   * held back for another reason (the gate refused a librarian edit). They are the person's
+   * Tracked files with changes the history did not commit, which the move to a new commit
+   * could meet: outside the library, inside it and matching the ignore patterns, or inside it
+   * and held back for another reason (the gate refused a librarian edit). They are the person's
    * to deal with, so they are named and never touched.
    */
   async function blockers(): Promise<{ outside: string[]; ignored: string[]; held: string[] }> {
@@ -124,6 +142,65 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     return why.join('; ');
   }
 
+  const holds = async (commit: string, other: string) => (await run(['rev-list', '-n1', other, `^${commit}`])).stdout.trim() === '';
+
+  /**
+   * Fetches, and gives the commit that holds both sides, or null when HEAD does already. No file
+   * is touched. A commit the server has is never dropped: one that a force-push withdrew is merged
+   * back, and an unrelated history is a Conflict. A page is withdrawn by a revert or a delete.
+   */
+  async function target(branch: string): Promise<Settled | null> {
+    try {
+      await run(['fetch', 'origin', branch]);
+    } catch (err) {
+      // A remote with no such branch yet has nothing to bring in; the push creates it.
+      if (err instanceof GitError && /couldn't find remote ref/i.test(err.stderr)) return null;
+      throw err;
+    }
+    const remote = (await run(['rev-parse', 'FETCH_HEAD^{commit}'])).stdout.trim();
+    const server = await history.head();
+    if (server && await holds(server, remote)) return null;
+    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [] };
+    try {
+      return await settle({ git, repo, author: history.author, timeoutMs, server, remote });
+    } catch (err) {
+      if (!(err instanceof Unsettled)) throw err;
+      throw new Conflict(`the remote and the server ${err.paths.length ? `both changed ${err.paths.join(', ')}` : 'could not be merged'}; the server's version stays until the remote's is merged by hand`, { cause: err });
+    }
+  }
+
+  /** Undoes a move that stopped part way, or answers true when it was whole after all. Where that fails the library is held. */
+  async function undo(ended: boolean): Promise<boolean> {
+    try {
+      return await recovery.recover(ended);
+    } catch (err) {
+      // Set before the hold ends, so no read waiting on it reaches the files.
+      set('rebase_in_progress', `${err instanceof Error ? err.message : String(err)}; library reads and writes are refused until it is undone`);
+      throw new Stuck(current.message);
+    }
+  }
+
+  /** The next commit would bring back a file that was deleted on the other side and is still on disk. */
+  function assertGone(left: string[]): void {
+    if (left.length) throw new Error(`files deleted on the other side are held open by a program on the server, so nothing is committed or synced until it closes them: ${left.join(', ')}`);
+  }
+
+  /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
+  async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
+    await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
+    await recovery.mark(commit);
+    try {
+      await run(['merge', '--ff-only', '-q', commit]);
+    } catch (err) {
+      // A git that ran out of time may have a process still at work.
+      if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
+    }
+    if (!paths.length) return;
+    log('warn', 'sync.clash_settled', { paths, copies, server, remote, commit });
+    const count = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
+    clean = `in sync with the remote; ${count} clashed with GitHub at ${new Date().toISOString()}, and ${copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept'}`;
+  }
+
   async function cycle(): Promise<void> {
     const start = performance.now();
     const branch = (await run(['symbolic-ref', '--short', 'HEAD']).catch(() => ({ stdout: '' }))).stdout.trim();
@@ -142,39 +219,16 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // After the commit above, whatever is still changed is a file the server leaves alone.
       const why = blockedBy(await blockers());
       if (why) throw new Error(why);
-      let pulled = true;
-      // A rebase found at the next start with the marker is this pull's, and is aborted there.
-      await writeFile(history.pullMarker, '');
-      try {
-        await run(['pull', '--rebase', 'origin', branch]);
-        await rm(history.pullMarker, { force: true });
-      } catch (err) {
-        if (!(err instanceof GitError)) throw err;
-        if (await rebaseInProgress()) {
-          // Aborting puts the library back as it was before the pull, so no client reads conflict markers.
-          const files = (await run(['diff', '--name-only', '--diff-filter=U']).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean);
-          try {
-            await run(['rebase', '--abort']);
-          } catch (abortErr) {
-            // Set before the hold ends, so no read waiting on it reaches the markers. The
-            // marker stays: a restart aborts the rebase as the server's own.
-            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
-            throw new Stuck(current.message);
-          }
-          await rm(history.pullMarker, { force: true });
-          throw new Conflict(`the remote and the server both changed ${files.length ? files.join(', ') : 'the same lines'}; the server's version stays until the remote's is merged by hand`);
-        }
-        await rm(history.pullMarker, { force: true });
-        // A remote with no such branch yet has nothing to pull; the push below creates it.
-        if (!/couldn't find remote ref/i.test(err.stderr)) throw err;
-        pulled = false;
-      }
-      const head = (await run(['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+      const next = await target(branch);
+      if (next) await move(next);
+      const left = next ? await recovery.finish() : [];
+      const head = await history.head();
       let changed = 0;
-      if (pulled) {
+      if (head) {
         if (head !== before) changed = await held.rescan(await changedPaths(before, head));
         history.setLastCommit(head);
       }
+      assertGone(left);
       return { committed, before, head, outside, changed };
     });
     await run(['push', 'origin', `HEAD:${branch}`]);
@@ -208,18 +262,19 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
         once('rebase', () => log('warn', 'sync.skipped: a rebase is in progress in the clone, so no cycle runs until it is finished or aborted'));
         return set('rebase_in_progress', 'a rebase is in progress in the clone');
       }
+      if (recovery.pending()) await tree.exclusive(async () => (await undo(false) ? assertGone(await recovery.finish()) : log('info', 'sync.undone: the sync that stopped part way is undone')));
       await cycle();
       if (lastKey !== '' && lastKey !== 'ok') log('info', 'sync.recovered: the cycle ran clean', { after: lastKey.split(':')[0] });
       lastKey = 'ok';
-      return set('ok', 'in sync with the remote');
+      return set('ok', clean);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof Stuck) {
-        once(`stuck:${message}`, () => log('error', 'sync.rebase_stuck: a conflicted rebase could not be aborted', { message }));
+        once(`stuck:${message}`, () => log('error', 'sync.stuck: a sync stopped part way could not be undone', { message }));
         return current;
       }
       if (err instanceof Conflict) {
-        once(`conflict:${message}`, () => log('error', 'sync.conflict', { message }));
+        once(`conflict:${message}`, () => log('error', 'sync.conflict', { message, why: err.cause instanceof Error ? err.cause.message : undefined }));
         return set('conflict', message);
       }
       once(`error:${message}`, () => log('error', 'sync.failed', { message }));

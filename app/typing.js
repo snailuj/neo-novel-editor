@@ -668,10 +668,12 @@ function chapterStartBackspace(e, body, chId) {
   // both texts first, then book.json without this chapter, and only then
   // this chapter's file. A save that fails stops the sequence there.
   const bookId = book.id;
+  const left = leftSince();
   (async () => {
     await persistChapter(prevId);
-    if (!book || book.id !== bookId) return;
+    if (left()) return;
     await saveMeta();
+    if (left()) return;
     await deleteChapterFile(bookId, chId);
   })().catch((err) => window.neo.logError('merge: ' + (err && err.message || err)));
   renderChapters();

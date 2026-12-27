@@ -446,10 +446,13 @@ test('undo of a split typed in since, with Darlings refused: nothing is undone a
 test('undo of a merge while the merge is still saving: the chapter keeps its file', async () => {
   const id = await openInBoth();
   await paragraph(a, 'Charlie line').click(); await a.page.keyboard.press('Home');
-  await a.app.evaluate(({ ipcMain }) => { const all = ipcMain._invokeHandlers; const real = all.get('book:writeMeta'); all.set('book:writeMeta', async (...args) => { all.set('book:writeMeta', real); await new Promise((resolve) => setTimeout(resolve, 600)); return real(...args); }); });
+  // the answer is late, not the save: the store does a book's saves in the order they were asked for
+  await a.app.evaluate(({ ipcMain }) => { const all = ipcMain._invokeHandlers; const real = all.get('book:writeMeta'); all.set('book:writeMeta', async (...args) => { all.set('book:writeMeta', real); const answer = await real(...args); await new Promise((resolve) => setTimeout(resolve, 600)); return answer; }); });
   await a.page.keyboard.press('Backspace');
   await a.page.waitForTimeout(150);
   await a.page.evaluate(() => structuralUndo());
+  await a.page.waitForTimeout(700); // the merge has its answer, and would take the file away now
+  expect(await onDisk(a.library, id)).toEqual(BEFORE); // before a look, which would put the file back
   await stays(id, BEFORE);
 });
 
@@ -587,6 +590,9 @@ for (const name of ['split', 'merge', 'delete']) {
 // chapter meanwhile. Its first save reached the server here, and the line went before the answer.
 test('a new book whose last chapter the other window sent to Darlings before this one heard it was there', async () => {
   await clock(a, { online: false });
+  // the first save tried offline goes again as it was, and the rest wait behind it: not the book's list, whose chapters are not in it yet
+  await a.page.evaluate(() => { library.penNames = ['Synthetic pen']; return neo.writeLibrary(library); });
+  await expect.poll(() => readFile(path.join(a.library, '.neo-sync/sync.log'), 'utf8')).toContain('PUT /v1/files/library.json: no network');
   const id = await a.page.evaluate(async (chapters) => {
     const meta = await neo.createBook({ title: 'Synthetic book', author: 'Test author' });
     for (const [c, html] of Object.entries(chapters)) await neo.writeChapter(meta.id, c, html);
@@ -595,7 +601,11 @@ test('a new book whose last chapter the other window sent to Darlings before thi
     return meta.id;
   }, CHAPTERS);
   const type = async (words) => { await paragraph(a, 'Delta line').click(); await a.page.keyboard.press('End'); await a.page.keyboard.insertText(words); await a.page.evaluate(() => flushAllSaves()); };
-  await type(' Kiwi.'); // typed last, so it goes up last
+  await type(' Ki');
+  await expect.poll(async () => [JSON.parse(await readFile(path.join(a.library, id, 'book.json'), 'utf8')).lastPosition?.chapterId, (await onDisk(a.library, id))[2]]).toEqual(['ch-three', 'Delta line. Ki']);
+  // saved alone, after the book's list, so it goes up last
+  await a.page.keyboard.insertText('wi.');
+  await a.page.evaluate(() => { Object.values(saveTimers).forEach(clearTimeout); return persistChapter('ch-three'); });
   await clock(a, { online: true, cut: `${id}/chapters/ch-three` });
   await expect.poll(() => onDisk(b.library, id).catch(() => null), { timeout: 20_000 }).toEqual([...BEFORE.slice(0, 2), 'Delta line. Kiwi.']);
   await b.page.evaluate((bookId) => openBook(bookId), id);

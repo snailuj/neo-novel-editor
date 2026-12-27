@@ -179,7 +179,6 @@ async function moveSelectionToDarlings(html, text) {
   } catch {
     // (if something else came in meanwhile the cut stands, and Darlings are tried again)
     if (!book || book.id !== bookId || !(await structuralUndo(step))) return;
-    delete sidecarPending[bookId + '/darlings'];
     toast(t('NEO couldn’t save to Darlings, so the passage stays where it was'));
     return;
   }

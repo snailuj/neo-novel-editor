@@ -314,6 +314,51 @@ test('a file written outside the store is found by the next tick and sent', asyn
   assert.deepEqual(await serverFiles(client), { '.neo/marks/m.json': '{}' });
 });
 
+// Rule: an edit is sent even if the disk's clock did not move on since the sync last looked at the file.
+test('an edit of the same length, saved in place in the same tick of the disk\'s clock, is still sent', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const file = path.join(a.root, 'c.html');
+  await a.write('c.html', '<p>three L</p>');
+  await a.sync.tick();
+  const stat = fs.statSync;
+  const at = BigInt(Date.now()) * 1_000_000n;
+  t.mock.method(fs, 'statSync', (p: fs.PathLike, o?: fs.StatSyncOptions) => {
+    const st = stat(p, o);
+    return p === file && st ? Object.assign(st, { mtimeNs: at, ctimeNs: at }) : st;
+  });
+  const look = () => { const { size, ino, mtimeNs, ctimeNs } = fs.statSync(file, { bigint: true }); return [size, ino, mtimeNs, ctimeNs]; };
+  await a.sync.tick();
+  const before = look();
+  fs.writeFileSync(file, '<p>three M</p>');
+  assert.deepEqual(look(), before);
+  await a.sync.tick();
+  assert.deepEqual(await serverFiles(client), { 'c.html': '<p>three M</p>' });
+});
+
+// Rule: a file whose times did not change is not taken for an edit because it cannot be read for a moment.
+test('a file just written here, then locked for a moment, is not taken for an edit when the server has a newer one', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [device(t, client.url), device(t, client.url)];
+  await a.write('c.html', 'one');
+  await a.sync.tick();
+  await b.sync.tick();
+  await b.write('c.html', 'two');
+  await b.sync.tick();
+  const file = path.join(a.root, 'c.html');
+  const read = fs.readFileSync;
+  let locked = 0;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === file) { locked += 1; throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); }
+    return read(...args);
+  });
+  await a.sync.tick();
+  t.mock.restoreAll();
+  assert.ok(locked > 0);
+  assert.equal(a.read('c.html'), 'two');
+  assert.deepEqual([a.sync.pending(), a.sync.clashes()], [[], []]);
+});
+
 // Rule: losing the index (a crash before it was saved) costs nothing: no clash, same files.
 test('a stale index after a crash heals without a clash', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
@@ -850,7 +895,7 @@ test('an edit after a crash that lost a send\'s reply goes up with no clash', as
   assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
 });
 
-// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a stale answer is a clash whatever version it names.
+// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a stale save goes up as a change to the version it was made on, whatever the server has.
 test('words another device restored to an earlier send of this device are not taken out by a stale save', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
   const a = device(t, client.url);
@@ -864,9 +909,8 @@ test('words another device restored to an earlier send of this device are not ta
   await b.sync.tick();
   await a.write('c.html', '<p>one</p><p>mine</p>');
   await a.sync.tick();
-  assert.equal((await serverFiles(client))['c.html'], '<p>one restored</p>');
-  const kept = a.sync.clashes().map((c) => fs.readFileSync(path.join(a.root, ...c.kept!.split('/')), 'utf8'));
-  assert.deepEqual(kept, ['<p>one</p><p>mine</p>']);
+  assert.equal((await serverFiles(client))['c.html'], '<p>one restored</p><p>mine</p>', 'the server merges the two');
+  assert.deepEqual(a.sync.clashes(), []);
 });
 
 test('an edit after a crash between a pull\'s write and its version line goes up with no clash', async (t) => {

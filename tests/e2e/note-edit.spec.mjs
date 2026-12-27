@@ -167,6 +167,24 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
   });
 });
 
+// Rule: what is typed goes in the paragraph it was typed in, though that is moved elsewhere
+// meanwhile and the ones around it read alike.
+test('a paragraph moved elsewhere takes the words typed in it along, and the caret', async () => {
+  const lines = (...names) => HARBOUR.replace(/<h1>[^]*<\/table>/, names.map((name) => `<p>The ${name} is open.</p>`).join('\n'));
+  const moved = lines('gate', 'quay', 'pier', 'dock', 'wall', 'boat');
+  await withNote(async ({ page, library }) => {
+    await edit(page);
+    await caretAfter(page, 'The wall');
+    await page.keyboard.type(' Mine.');
+    await writeFile(path.join(library, ...NOTE.split('/')), moved);
+    await expect.poll(() => file(library)).toBe(moved.replace('wall is open.', 'wall is open. Mine.'));
+    await expect(page.locator('.hoard-note-editor .cm-line', { hasText: 'The wall is open. Mine.' })).toHaveCount(1);
+    // the next words go on from there
+    await page.keyboard.type(' More.');
+    await expect.poll(() => file(library)).toBe(moved.replace('wall is open.', 'wall is open. Mine. More.'));
+  }, { extra: { [NOTE]: lines('gate', 'wall', 'quay', 'pier', 'dock', 'boat') } });
+});
+
 test('words still unsaved are saved when the pane moves on', async () => {
   await withNote(async ({ page, library }) => {
     await edit(page);

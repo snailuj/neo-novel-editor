@@ -4,7 +4,7 @@
 // holds in a `Neo-Device` trailer. Commits run inside the tree's exclusive hold, so no
 // write lands between staging and committing and the trailers are exact.
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
@@ -24,6 +24,7 @@ import { ApiError } from './errors.ts';
 import type { HoardCheck } from './hoard-check.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
+import { createRecovery, type Recovery } from './recovery.ts';
 
 export interface HistoryOptions {
   /** The hoard clone, as the tree was given it. */
@@ -53,8 +54,10 @@ export interface HistoryOptions {
 
 export interface History {
   readonly repo: LibraryRepo;
-  /** The sync writes this file just before `pull --rebase` and removes it once the pull ends. */
+  /** The file that is there while the sync moves the clone to what the remote brought. */
   readonly pullMarker: string;
+  /** Writes that file, and undoes what it says was begun. */
+  readonly recovery: Recovery;
   readonly git: Git;
   readonly author: Identity | null;
   /** The tree accepted a change from `device`: restarts the idle timer. */
@@ -141,9 +144,8 @@ const NO_FILE: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EN
 const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
 
 /**
- * In the state folder while the server's own `pull --rebase` runs. A rebase found at open
- * with it is one the server started and may abort; without it, the rebase is somebody's
- * hand work and is left alone.
+ * In the state folder while the sync writes what the remote brought into the clone
+ * (recovery.ts). Found at open, that step stopped part way and is undone.
  */
 export const PULL_MARKER = 'pull-in-progress';
 
@@ -165,9 +167,9 @@ export async function rebaseInProgress(git: Git, top: string): Promise<boolean> 
   return false;
 }
 
-/** A commit refused because a rebase is in progress; it is retried like any failed commit. */
-export class RebaseInProgress extends Error {
-  constructor() { super('a rebase is in progress in the clone, so the library is not committed until it is finished or aborted'); }
+/** A commit refused because the library may be half way through a rebase or a sync; it is retried like any failed commit. */
+export class RebaseInProgress extends ApiError {
+  constructor(what = 'a rebase is in progress in the clone', until = 'it is finished or aborted') { super('rebase_in_progress', 503, `${what}, so the library is not committed until ${until}`); }
 }
 
 /** What hoard's log says of a librarian commit made now, for `device`. */
@@ -209,20 +211,11 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const git = createGit({ hooksPath: hooks, log: gitLog });
   const repo = await locate(options.repo, options.library);
   const pullMarker = path.join(options.state, PULL_MARKER);
-  // A crash mid-pull leaves the rebase stopped with markers in the library; the tree must
-  // never read them, so the rebase is undone before it opens. Only the server's own: a
-  // rebase begun by hand holds work that an abort would throw away.
-  const ours = existsSync(pullMarker);
-  if (await rebaseInProgress(git, repo.top)) {
-    if (!ours) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
-    try {
-      await git.run(repo.top, ['rebase', '--abort']);
-    } catch (err) {
-      throw new Error(`a rebase is in progress in ${repo.top} and \`git rebase --abort\` failed (${err instanceof Error ? err.message : String(err)}); finish or abort it by hand, then start the server again`);
-    }
-    log('warn', 'history.rebase_aborted: a rebase left in progress was aborted, so the library is as it was before it', { top: repo.top });
-  }
-  if (ours) await rm(pullMarker, { force: true });
+  const recovery = createRecovery({ git, repo, marker: pullMarker, log });
+  // The server begins no rebase, so one found here is somebody's hand work, which an abort would throw away.
+  if (await rebaseInProgress(git, repo.top)) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
+  // A crash while the sync wrote the library leaves files half changed, which the tree must never read.
+  if (await recovery.recover(false)) await recovery.finish();
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
@@ -408,9 +401,15 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     gate.setWaiting(waiting);
   }
 
+  /** Refuses a commit of a library that a rebase or a sync may have left half way. */
+  async function assertWhole(): Promise<void> {
+    if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
+    if (recovery.pending()) throw new RebaseInProgress('a sync stopped part way in the clone', 'it is undone');
+  }
+
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
-    if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
+    await assertWhole();
     // An edit's commit holds only its paths, so the writers' pending devices wait for the next one.
     const devices = edit ? new Set([edit.device]) : pending;
     if (!edit) pending = new Set();
@@ -549,7 +548,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   }
 
   return {
-    repo, git, author: options.author, pullMarker, gate, around,
+    repo, git, author: options.author, pullMarker, recovery, gate, around,
     keepOut(writes) {
       keptOut.add(writes);
       return () => {
@@ -625,7 +624,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     show,
     async changed(from, to, under) {
-      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
+      // The second -c names the files a merge changed from all its parents: an edit that followed
+      // the other side's rename is in no other commit. A merge names nothing without it.
+      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '-c', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
       // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
       const files = new Map<string, boolean>();
       let byAuthor = false;
