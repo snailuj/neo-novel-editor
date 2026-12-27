@@ -16,6 +16,7 @@ scope['window'] = window;
 // jsdom does no layout, which CodeMirror asks for when it measures
 window.Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
 window.Range.prototype.getBoundingClientRect = () => new window.DOMRect() as DOMRect;
+window.Element.prototype.scrollIntoView = () => {};
 
 /** `it`, and a test for each row of a table, `%s` or `%j` in its name being the row's first value. */
 export const it = Object.assign((name: string, fn: () => void | Promise<void>) => test(name, fn), {

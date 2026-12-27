@@ -11,6 +11,12 @@ export function isNote(p: string): boolean {
 /** The files that belong to a note: its comments, and what the app keeps about the page. */
 export const besideNote = (p: string): string[] => [marksOf(p), `.neo/pages/${p}.json`];
 
+/** The note that `p` is kept for, the other way round; null for a file of its own. */
+export function noteBeside(p: string): string | null {
+  const note = /^\.neo\/(?:marks|pages)\/(.+)\.json$/.exec(p)?.[1];
+  return note !== undefined && isNote(note) && besideNote(note).includes(p) ? note : null;
+}
+
 /** Note titles are compared as the app compares them when one is made: without regard to case. */
 export const titleKey = (p: string): string => titleOf(p).normalize('NFC').toLowerCase();
 

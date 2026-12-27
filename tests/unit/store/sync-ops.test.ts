@@ -5,6 +5,7 @@ import { createServer as createHttp, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
+import { refusal } from '../../../server/guard.ts';
 import { createServer } from '../../../server/http.ts';
 import { createOpsQueue } from '../../../src/store/sync/ops.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
@@ -570,10 +571,12 @@ test('a retry that a proxy refuses after a lost answer keeps the key, so the op 
   assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
 });
 
-// Rule: only the library server's own verdict on an op uses up its tries; a server that is down or a proxy that refuses makes it wait, as long as that lasts, without stopping the pull.
+// Rule: only the library server's own verdict on an op uses up its tries; a server that is down, a proxy that refuses or a server called by a name it does not answer to makes it wait, as long as that lasts, without stopping the pull.
 for (const [name, set] of [
   ['a 503 rebase_in_progress', (c: { down: boolean; between: number }) => { c.down = true; }],
   ['a proxy\'s 429', (c: { down: boolean; between: number }) => { c.between = 1000; }],
+  // the server's own answer, but about the name in its address: it holds until someone gives the server that name
+  ['the server not answering to its name', (c: { answer: [number, unknown] | null }) => { const no = refusal('POST', { host: 'argos.tail1234.ts.net' }, {})!; c.answer = [no.status, { code: no.code, message: no.message }]; }],
 ] as const) {
   test(`${name} lasting hours keeps the op waiting, never refused, and the pull goes on`, async (t) => {
     const s = await opsServer(t);
@@ -589,7 +592,7 @@ for (const [name, set] of [
     await s.tree.put('other.html', Buffer.from('<p>from another device</p>'), { ifNoneMatch: '*' });
     await d.sync.tick();
     assert.equal(d.read('other.html'), '<p>from another device</p>', 'the pull ran');
-    s.control.down = false; s.control.between = 0;
+    s.control.down = false; s.control.between = 0; s.control.answer = null;
     await d.sync.tick();
     assert.equal(ops.pending(), 0);
     assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['valid']);
@@ -1136,7 +1139,7 @@ test('the answer to the words sent before a rename is lost, and the app restarts
   await one.call('pages.rename', { id: NOTE, path: SURF });
   const put = one.s.tree.put.bind(one.s.tree);
   let lost = 0;
-  one.s.tree.put = async (...args) => { const out = await put(...args); if (args[0] === NOTE && lost++ === 0) await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  one.s.tree.put = (async (...args: Parameters<Tree['put']>) => { const out = await put(...args); if (args[0] === NOTE && lost++ === 0) await new Promise((resolve) => setTimeout(resolve, 800)); return out; }) as typeof one.s.tree.put;
   one.online.on = true;
   await one.d.sync.tick();
   assert.equal(lost, 1);
@@ -1173,7 +1176,7 @@ test('words that can never be sent do not hold the ops behind their rename for g
   await call('pages.rename', { id: NOTE, path: SURF });
   await call('notes.add', { page: 'p', text: 'behind' });
   const put = s.tree.put.bind(s.tree);
-  s.tree.put = async (...args) => { if (args[0] === NOTE) throw new Error('not this one'); return put(...args); };
+  s.tree.put = (async (...args: Parameters<Tree['put']>) => { if (args[0] === NOTE) throw new Error('not this one'); return put(...args); }) as typeof s.tree.put;
   online.on = true;
   await d.sync.tick();
   assert.deepEqual([ops.pending(), s.calls], [2, []], 'the rename waits for the words');
@@ -1235,7 +1238,7 @@ function merges(s: Awaited<ReturnType<typeof opsServer>>): void {
   const put = s.tree.put.bind(s.tree);
   const had = new Map<string, string>();
   const keep = (bytes: Uint8Array) => had.set(createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'), Buffer.from(bytes).toString('utf8'));
-  s.tree.put = async (p, bytes, pre) => {
+  s.tree.put = (async (...[p, bytes, pre]: Parameters<Tree['put']>) => {
     keep(bytes);
     const now = await s.tree.read(p).catch(() => null);
     if (now) keep(now.bytes);
@@ -1245,7 +1248,7 @@ function merges(s: Awaited<ReturnType<typeof opsServer>>): void {
     assert.ok(b.length === theirs.length && b.length === ours.length, 'the toy merge takes changed paragraphs only');
     const out = await put(p, Buffer.from(b.map((line, i) => (ours[i] === line ? theirs[i] : ours[i])).join('\n')), { ifMatch: now.version });
     return { ...out, merged: true };
-  };
+  }) as typeof s.tree.put;
 }
 
 // Rule: words typed on top of a queued op meet what other devices put on the page as any two edits do: they are merged with it.
@@ -1902,7 +1905,7 @@ test('the answer to a save is lost and the librarian then edits the page: the se
   online.on = false;
   await edit(p3('one A', 'two', 'three'));
   const put = s.tree.put.bind(s.tree);
-  s.tree.put = async (...args) => { const out = await put(...args); await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  s.tree.put = (async (...args: Parameters<Tree['put']>) => { const out = await put(...args); await new Promise((resolve) => setTimeout(resolve, 800)); return out; }) as typeof s.tree.put;
   online.on = true;
   await d.sync.tick();
   assert.deepEqual([d.sync.pending(), await there()], [[NOTE], p3('one A', 'two', 'three')], 'the save landed, and this device does not know');
