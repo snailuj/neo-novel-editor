@@ -1,12 +1,21 @@
 // The editor knows nothing about vaults or files. Everything it needs from
 // outside comes through this.
 
-import { Facet } from '@codemirror/state';
+import { Facet, StateEffect, StateField } from '@codemirror/state';
 
 export interface NoteRef {
   title: string;
+  /** What to write in this note to link to it. */
   href: string;
   detail?: string;
+}
+
+/** A note found by a name it goes by. */
+export interface NoteHit extends NoteRef {
+  /** The other name that was found, when it was not the title. */
+  alias?: string;
+  /** Which letters of the name were typed, as [from, to) pairs. */
+  ranges?: readonly (readonly [number, number])[];
 }
 
 export interface NoteHost {
@@ -14,16 +23,33 @@ export interface NoteHost {
   resourceUrl(src: string): string | null;
   linkExists(href: string): boolean;
   openLink(href: string, newTab: boolean): void;
-  /** Whether a note goes by this name, as a typed [[link]] asks for it. */
-  nameExists(name: string): boolean;
+  /** The note a name stands for, as a typed [[link]] asks for it: by its title, or by another name that only it has. */
+  noteNamed(name: string): NoteHit | null;
+  /** The note at an address, whatever heading the address goes on to. */
+  noteAt(href: string): NoteRef | null;
   openName(name: string, newTab: boolean): void;
-  /** Notes to offer after "[[" or in the link command; href is what to write in this note. */
-  suggestNotes(query: string): NoteRef[] | Promise<NoteRef[]>;
+  /** Notes to offer for a name being typed, best first; for none, those opened lately. */
+  suggestNotes(query: string): readonly NoteHit[];
+  /** Notes are being offered: a host whose list may be old reads it again, and says so with notesChanged(). */
+  readNotes?(): void;
+  /** Says something to the writer. */
+  tell?(text: string): void;
 }
 
-const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, nameExists: () => true, openName: () => {}, suggestNotes: () => [] };
+const NOWHERE: NoteHost = {
+  resourceUrl: () => null, linkExists: () => true, openLink: () => {}, noteNamed: (title) => ({ title, href: title }), noteAt: () => null, openName: () => {}, suggestNotes: () => [],
+};
 
 export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => values[0] ?? NOWHERE });
+
+/** The host's notes are not what they were. */
+export const notesChanged = StateEffect.define<null>();
+
+/** How many times they have changed, for what is drawn of them to tell. */
+export const notesSeen = StateField.define<number>({
+  create: () => 0,
+  update: (seen, tr) => (tr.effects.some((e) => e.is(notesChanged)) ? seen + 1 : seen),
+});
 
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
@@ -31,7 +57,7 @@ const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.t
 /** How a link is drawn, wherever it stands: what it leads to is what a press on it opens. */
 export function linkLook(host: NoteHost, to: { href: string } | { name: string }): { class: string; attributes: Record<string, string> } {
   const named = "name" in to;
-  const missing = named ? !host.nameExists(to.name) : !isExternal(to.href) && !host.linkExists(to.href);
+  const missing = named ? !host.noteNamed(to.name) : !isExternal(to.href) && !host.linkExists(to.href);
   const title = named ? to.name : to.href;
   return { class: missing ? "hne-link hne-link-missing" : "hne-link", attributes: { [named ? "data-name" : "data-href"]: title, title } };
 }

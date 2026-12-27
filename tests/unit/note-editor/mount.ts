@@ -8,7 +8,8 @@ export const host: NoteHost = {
   resourceUrl: (src) => (src === "harbour.png" ? "blob:harbour" : null),
   linkExists: (href) => href.startsWith("keeper.html"),
   openLink: () => {},
-  nameExists: (name) => name === "Keeper" || name === "Salt & Road",
+  noteNamed: (name) => ({ "Keeper": { title: "Keeper", href: "keeper.html" }, "Salt & Road": { title: "Salt & Road", href: "salt.html" } })[name] ?? null,
+  noteAt: (href) => (href.startsWith("keeper.html") ? { title: "Keeper", href: "keeper.html" } : null),
   openName: () => {},
   suggestNotes: (query) => [{ title: "Keeper", href: "keeper.html" }].filter((n) => n.title.toLowerCase().includes(query.toLowerCase())),
 };

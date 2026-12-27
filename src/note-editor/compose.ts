@@ -7,6 +7,8 @@
 import { Prec, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { chain, moved } from './chain.ts';
+import { typing } from './draft-edits.ts';
+import { draftField, setDraft } from './draft.ts';
 import { deleteRange, insertText, type Edit } from './edits.ts';
 import { held, setHeld, textAt } from './mend.ts';
 import type { Elem, Model, Range, Run } from './model.ts';
@@ -229,19 +231,43 @@ function settled(state: EditorState): TransactionSpec | null {
   };
 }
 
+/** A sign composed by itself does what it does from a key to a link being typed, now that it is done. */
+function asKey(view: EditorView, before: EditorState): void {
+  const { state } = view;
+  const change = difference(before.sliceDoc(), state.sliceDoc());
+  const sign = change?.insert ?? "";
+  if (!change || !/^[[\]| ]$/.test(sign) || !typing(before, change, sign)) return;
+  const { from, to } = change;
+  view.dispatch({
+    changes: { from, to: from + 1, insert: before.sliceDoc(from, to) }, selection: before.selection,
+    effects: setDraft.of(before.field(draftField)), userEvent: "input.type.compose", annotations: trusted.of(true),
+  });
+  view.dispatch({ changes: { from, to, insert: sign }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+}
+
 /** Settles a composition a moment after its end, since the browser may still be telling of its last change. */
 const settling = ViewPlugin.fromClass(class {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The note as it was when the composing began. */
+  private before: EditorState | null = null;
   private readonly view: EditorView;
 
   constructor(view: EditorView) {
     this.view = view;
   }
 
+  begin(): void {
+    this.before ??= this.view.state;
+  }
+
   now(): void {
     clearTimeout(this.timer);
-    const spec = this.view.compositionStarted ? null : settled(this.view.state);
+    if (this.view.compositionStarted) return;
+    const { before } = this;
+    this.before = null;
+    const spec = settled(this.view.state);
     if (spec) this.view.dispatch(spec);
+    if (before) asKey(this.view, before);
   }
 
   soon(): void {
@@ -264,7 +290,10 @@ export const settle = (view: EditorView): boolean => {
 export const composition: Extension = PHONE ? [] : [
   settling,
   Prec.highest(EditorView.domEventObservers({
-    compositionstart: (_event, view) => onStart(view),
+    compositionstart(_event, view) {
+      view.plugin(settling)?.begin();
+      onStart(view);
+    },
     compositionend: (_event, view) => view.plugin(settling)?.soon(),
   })),
   // A key or a press straight after it finds it settled.

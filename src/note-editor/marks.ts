@@ -82,7 +82,7 @@ function balancedParts(run: Run, a: number, b: number): [number, number][] {
 }
 
 /** A [[Name]]'s words are its name, so a format takes all of a name it takes any of. */
-function wholeNames(run: Run, a: number, b: number): [number, number] {
+export function wholeNames(run: Run, a: number, b: number): [number, number] {
   const cut = run.inlines.filter((e) => isBareWiki(e) && a < e.closeFrom && b > e.openTo);
   return [Math.min(a, ...cut.map((e) => e.from)), Math.max(b, ...cut.map((e) => e.to))];
 }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from './kit.ts';
 import { undo } from '@codemirror/commands';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
 import { marked, withCursor } from './marked.ts';
-import { mount, press, type } from './mount.ts';
+import { mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -111,8 +111,13 @@ describe("block type", () => {
     expect([...open("<h3>y|</h3>").active()]).toEqual(["heading3"]);
   });
 
-  it("removes a link", () => {
-    expect(ran('<p>see <a href="keeper.html">the |keeper</a></p>', "link")).toBe("<p>see the |keeper</p>");
+  it("opens a link again, its name selected", () => {
+    const editor = mount('<p>see <a href="keeper.html">the keeper</a></p>');
+    select(editor, '<p>see <a href="keeper.html">the '.length);
+    editor.run("link");
+    expect(editor.getDoc()).toBe("<p>see [Keeper|the keeper</p>");
+    const { from, to } = editor.view.state.selection.main;
+    expect(editor.view.state.sliceDoc(from, to)).toBe("Keeper");
   });
 
   it("does nothing to a read-only note", () => {

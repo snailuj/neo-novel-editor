@@ -3,7 +3,7 @@
 // are the correction and go in the link. So does everything typed over all of a link's words.
 // And when an edit makes or splits a [[link]] around the caret, typing goes on where it was.
 
-import { Prec, StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
+import { Prec, StateEffect, StateField, type EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { chain, extent } from './chain.ts';
 import { deleteRange, insertText, type Edit } from './edits.ts';
@@ -88,6 +88,12 @@ export const held = StateField.define<Held | null>({
   },
 });
 
+/** Whether typing goes on in a [[link]] that it made or split around the caret. */
+export function typedInBrackets(state: EditorState): boolean {
+  const hold = state.field(held);
+  return !!hold?.all && bracketsAt(state.field(modelField), hold.at) !== null;
+}
+
 /** Backspace straight after a sign that became part of a link's brackets takes back that sign. */
 export function takeBack(model: Model, hold: Held | null, pos: number): Edit | null {
   if (hold?.at !== pos) return null;
@@ -133,16 +139,17 @@ const types = (event: KeyboardEvent, all: boolean): boolean =>
   event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.altKey) && (all || LETTERS.exec(event.key)![0] !== "");
 
 function onKey(event: KeyboardEvent, view: EditorView): boolean {
-  if (!event.isComposing && !CARRIES_ON.has(event.key) && !types(event, view.state.field(held)?.all ?? false)) release(view);
+  if (!event.isComposing && !CARRIES_ON.has(event.key) && !types(event, view.state.field(held)?.all ?? false)) letGo(view);
   return false;
 }
 
-function release(view: EditorView): void {
-  if (view.state.field(held)) view.dispatch({ effects: setHeld.of(null) });
+/** Lets a caret held in a link go: it steps outside. */
+export function letGo(view: EditorView): void {
+  if (view.state.field(held, false)) view.dispatch({ effects: setHeld.of(null) });
 }
 
 /** Any other key, or a press even where the caret stands, lets the caret go. */
 export const holdEvents: Extension = Prec.highest(EditorView.domEventHandlers({
   keydown: onKey,
-  mousedown: (_event, view) => { release(view); return false; },
+  mousedown: (_event, view) => { letGo(view); return false; },
 }));
