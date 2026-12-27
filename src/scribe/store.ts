@@ -3,7 +3,7 @@
 // ever deleted here.
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
-import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type SyncDir } from '../../server/durable.ts';
 import type { Log } from '../../server/log.ts';
@@ -156,7 +156,7 @@ export class Store {
     for (const entry of entries) {
       if (!entry.isDirectory() || !/^[0-9a-f]{64}$/.test(entry.name)) continue;
       try {
-        const item = await this.load(entry.name);
+        const item = await this.load(entry.name) ?? await this.#remake(entry.name);
         if (item) items.push(item);
       } catch (e) {
         unread += 1;
@@ -165,6 +165,26 @@ export class Store {
     }
     items.sort((a, b) => a.firstSeen.localeCompare(b.firstSeen) || a.sha256.localeCompare(b.sha256));
     return { items, unread };
+  }
+
+  /** A kept copy whose record is lost waits again: its dropped file may be gone, and then nothing else would bring it back. */
+  async #remake(sha256: string): Promise<Item | null> {
+    const names = await readdir(this.dir(sha256));
+    const ext = names.map((name) => /^original\.([a-z0-9]+)$/.exec(name)?.[1]).find((found) => found !== undefined);
+    if (ext === undefined) return null;
+    const { size, mtimeMs } = await stat(path.join(this.dir(sha256), `original.${ext}`));
+    const item = this.#fresh(sha256, ext, size, Math.round(mtimeMs));
+    item.names.push(`recording ${shortId(sha256)}.${ext}`);
+    await this.save(item);
+    this.#log('warn', 'record.remade', { id: shortId(sha256) });
+    return item;
+  }
+
+  #fresh(sha256: string, ext: string, size: number, modified: number): Item {
+    return {
+      sha256, ext, names: [], size, modified, firstSeen: new Date(this.#now()).toISOString(),
+      duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+    };
   }
 
   async save(item: Item): Promise<void> {
@@ -198,10 +218,7 @@ export class Store {
    */
   async keep(source: string, sha256: string, facts: Facts): Promise<Item> {
     const known = await this.load(sha256);
-    const item: Item = known ?? {
-      sha256, ext: path.extname(facts.name).slice(1).toLowerCase(), names: [], size: facts.size, modified: facts.modified,
-      firstSeen: new Date(this.#now()).toISOString(), duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
-    };
+    const item = known ?? this.#fresh(sha256, path.extname(facts.name).slice(1).toLowerCase(), facts.size, facts.modified);
     const copied = await this.#copy(source, item);
     const renamed = !item.names.includes(facts.name);
     if (renamed) item.names.push(facts.name);

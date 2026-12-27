@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { discard, hashFile, openStore, type Store } from '../../../src/scribe/store.ts';
@@ -91,6 +91,22 @@ test('a record that cannot be read is set aside, never deleted, and reported wit
   assert.doesNotMatch(log.lines.join(''), /Kessendry/);
   // the recording is taken afresh the next time it is seen
   assert.equal((await keep('a.wav')).state, 'waiting');
+});
+
+test('a kept recording whose record is lost waits to be done again', async () => {
+  await keep('a.wav');
+  await keep('b.ogg', 'two');
+  await mkdir(path.join(itemDir('never copied'), 'work'), { recursive: true });
+  await rm(path.join(itemDir(), 'record.json'));
+  await writeFile(path.join(itemDir('two'), 'record.json'), 'not a record');
+  const { items, unread } = await store.list();
+  assert.equal(unread, 0);
+  assert.deepEqual(items.map((item) => [item.sha256, item.ext, item.state, item.size]).sort(), [[sha(AUDIO), 'wav', 'waiting', AUDIO.length], [sha('two'), 'ogg', 'waiting', 3]].sort());
+  assert.deepEqual(items.find((item) => item.ext === 'wav')!.names, [`recording ${sha(AUDIO).slice(0, 12)}.wav`]);
+  assert.deepEqual(await record(), items.find((item) => item.ext === 'wav'), 'and is saved');
+  assert.equal(log.events().filter((e) => e === 'record.remade').length, 2);
+  await store.list();
+  assert.equal(log.events().filter((e) => e === 'record.remade').length, 2, 'once each');
 });
 
 test('a saved record is read back', async () => {
