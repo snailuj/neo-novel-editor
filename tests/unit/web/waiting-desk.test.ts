@@ -191,6 +191,20 @@ test('after a Keep that got no answer, other words kept are not lost: the device
   assert.match(page('Harbour.html'), /First words\./);
 });
 
+test('a Keep the server definitely refused leaves no doubt about the next one', async (t) => {
+  const { ids: [id], open, net, page } = await world(t);
+  const desk = open();
+  await desk.refresh();
+  desk.type(id!, { text: 'First words.' });
+  net.next = [{ status: 413, code: 'too_large' }];
+  await desk.keep(id!);
+  desk.type(id!, { text: 'Second words.' });
+  await desk.keep(id!);
+  assert.deepEqual(desk.said(id!), { ok: true, text: 'Kept in your inbox as "Second words".' });
+  assert.equal(desk.leftover(id!), null);
+  assert.match(page('Second words.html'), /Second words\./);
+});
+
 test('a Keep answered after an unanswered one with other words says to check the note, and holds the last words', async (t) => {
   const { ids: [id], open, net } = await world(t);
   const desk = open();
@@ -205,10 +219,13 @@ test('a Keep answered after an unanswered one with other words says to check the
 });
 
 test('words changed on this device are held when another device keeps the item, and dropped unchanged ones are not shown', async (t) => {
-  const { ids: [id, other], open, url } = await world(t);
+  const { ids: [id, other], open, url, net } = await world(t);
   const desk = open();
   await desk.refresh();
   desk.type(id!, { text: 'Mine.' });
+  // pressed with the words as they came, and not heard
+  net.next = ['down'];
+  await desk.keep(other!);
   for (const item of [id, other]) {
     await fetch(`${url}/v1/waiting/${item}/keep`, { method: 'POST', headers: { 'Idempotency-Key': 'elsewhere' }, body: JSON.stringify({ title: `Theirs ${item!.slice(0, 4)}`, text: 'Theirs.' }) });
   }
@@ -241,6 +258,10 @@ test('the list says what it could not get, and keeps showing what it had', async
   net.next = [{ status: 503, code: 'store_unreachable' }];
   await desk.refresh();
   assert.deepEqual([desk.listing().items!.length, desk.listing().problem], [2, { status: 503, code: 'store_unreachable' }]);
+  // the server has been started again without the tray
+  net.next = [{ status: 404, code: 'not_served' }];
+  await desk.refresh();
+  assert.equal(desk.listing().items, null);
 });
 
 test('a server without the tray is told apart from one that did not answer', async (t) => {
