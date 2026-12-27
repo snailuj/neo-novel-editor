@@ -8,7 +8,7 @@ import { Failure } from './failure.ts';
 export interface Segment extends Span { text: string }
 export type WhisperSettings = Pick<Config, 'whisper' | 'model' | 'language' | 'threads' | 'hint' | 'vadModel'>;
 
-function arguments_(settings: WhisperSettings, wav: string, base: string): string[] {
+function argumentsFor(settings: WhisperSettings, wav: string, base: string): string[] {
   const { model, language, threads, hint, vadModel } = settings;
   return [
     '-m', model, '-f', wav, '-l', language, '-oj', '-of', base, '-np',
@@ -58,7 +58,7 @@ export async function transcribe(settings: WhisperSettings, wav: string, length:
   const json = `${base}.json`;
   // a result left by a run that was stopped must not pass for this one's
   await rm(json, { force: true });
-  await run(settings.whisper, arguments_(settings, wav, base), { timeoutMs: timeLimit(length), discardStdout: true });
+  await run(settings.whisper, argumentsFor(settings, wav, base), { timeoutMs: timeLimit(length), discardStdout: true });
   const rows = await resultIn(json);
   return rows.map((row) => segmentOf(row, length)).filter((segment) => segment.text !== '');
 }
