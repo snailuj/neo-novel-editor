@@ -17,8 +17,8 @@ const SLOW_MS = 5 * 60_000;
 export interface Present { name: string; sha256: string }
 export interface Look {
   present: Present[];
-  /** How many files are not yet taken, those that cannot be read among them. */
-  ripening: number;
+  /** The files not yet taken, those that cannot be read among them. */
+  ripening: ReadonlySet<string>;
   /** Every file in the folder, or null while the folder itself cannot be read. */
   names: ReadonlySet<string> | null;
 }
@@ -115,16 +115,18 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
   return {
     async look(now) {
       const names = await files();
-      if (!names) return { present: [], ripening: 0, names: null };
-      const result: Look = { present: [], ripening: 0, names: new Set(names) };
+      if (!names) return { present: [], ripening: new Set(), names: null };
+      const present: Present[] = [];
+      const ripening = new Set<string>();
+      const result: Look = { present, ripening, names: new Set(names) };
       const there = new Set<string>();
       for (const name of names.filter(recording)) {
         if (signal.aborted) return result;
         const got = await one(name, now);
         if (got === 'gone') continue;
         there.add(name);
-        if (got === 'waiting') result.ripening += 1;
-        else result.present.push(got);
+        if (got === 'waiting') ripening.add(name);
+        else present.push(got);
       }
       for (const name of seen.keys()) if (!there.has(name)) seen.delete(name);
       return result;

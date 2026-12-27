@@ -16,7 +16,7 @@ export interface Item {
   sha256: string;
   /** The kept copy's suffix, from the first name seen. */
   ext: string;
-  /** Every file name these contents have been dropped under. */
+  /** Every file name these contents have been dropped under. None yet for a kept copy that lost its record and what it was called. */
   names: string[];
   size: number;
   /** When the file was last changed, in ms. */
@@ -101,6 +101,8 @@ const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null
 const isDamage = (v: unknown) => nullOr((v as Damage | undefined)?.stated, (ms) => typeof ms === 'number');
 const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean' && nullOr((v as Output).made, (made) => typeof made === 'string');
 
+const isFacts = (v: unknown): v is Facts => typeof (v as Facts | null)?.name === 'string' && typeof (v as Facts).size === 'number' && typeof (v as Facts).modified === 'number';
+
 /** Whether a parsed record has what the work relies on. */
 function isItem(value: unknown, sha256: string): value is Item {
   if (typeof value !== 'object' || value === null) return false;
@@ -108,7 +110,7 @@ function isItem(value: unknown, sha256: string): value is Item {
   return [
     v.sha256 === sha256,
     typeof v.ext === 'string' && /^[a-z0-9]+$/.test(v.ext),
-    Array.isArray(v.names) && v.names.length > 0 && v.names.every((name) => typeof name === 'string'),
+    Array.isArray(v.names) && v.names.every((name) => typeof name === 'string'),
     typeof v.size === 'number' && typeof v.modified === 'number' && typeof v.firstSeen === 'string',
     nullOr(v.duration, (d) => typeof d === 'number') && nullOr(v.damage, isDamage) && nullOr(v.plan, Array.isArray) && Array.isArray(v.finished),
     typeof v.tries === 'number' && STATES.includes(v.state as string) && nullOr(v.reason, (r) => typeof r === 'string'),
@@ -131,6 +133,7 @@ export class Store {
 
   dir(sha256: string): string { return path.join(this.root, 'items', sha256); }
   work(sha256: string): string { return path.join(this.dir(sha256), 'work'); }
+  #takenFile(sha256: string): string { return path.join(this.dir(sha256), 'taken.json'); }
   original(item: Item): string { return path.join(this.dir(item.sha256), `original.${item.ext}`); }
 
   async load(sha256: string): Promise<Item | null> {
@@ -192,14 +195,34 @@ export class Store {
     const ext = names.map((name) => /^original\.([a-z0-9]+)$/.exec(name)?.[1]).find((found) => found !== undefined);
     if (ext === undefined) return null;
     const { size, mtimeMs } = await stat(path.join(this.dir(sha256), `original.${ext}`));
-    const item = this.#fresh(sha256, ext, size, Math.round(mtimeMs));
-    item.names.push(`recording ${shortId(sha256)}.${ext}`);
+    const taken = await this.#taken(sha256);
+    const item = this.#fresh(sha256, ext, taken ?? { size, modified: Math.round(mtimeMs) });
+    if (taken) item.names.push(taken.name);
     await this.save(item);
-    this.#log('warn', 'record.remade', { id: shortId(sha256) });
+    this.#log('warn', 'record.remade', { id: shortId(sha256), named: taken !== null });
     return item;
   }
 
-  #fresh(sha256: string, ext: string, size: number, modified: number): Item {
+  /** What was known of the file when it was taken, or null if that is lost too. */
+  async #taken(sha256: string): Promise<Facts | null> {
+    let text: string;
+    try {
+      text = await whileLocked(() => readFile(this.#takenFile(sha256), 'utf8'));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isFacts(parsed)) return parsed;
+    } catch {
+      // the parser's message quotes the file's name, so it is not passed on
+    }
+    this.#log('warn', 'taken.unreadable', { id: shortId(sha256) });
+    return null;
+  }
+
+  #fresh(sha256: string, ext: string, { size, modified }: Omit<Facts, 'name'>): Item {
     return {
       sha256, ext, names: [], size, modified, firstSeen: new Date(this.#now()).toISOString(),
       duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
@@ -237,8 +260,9 @@ export class Store {
    */
   async keep(source: string, sha256: string, facts: Facts, signal?: AbortSignal): Promise<Item> {
     const known = await this.load(sha256);
-    const item = known ?? this.#fresh(sha256, path.extname(facts.name).slice(1).toLowerCase(), facts.size, facts.modified);
-    const copied = await this.#copy(source, item, signal);
+    const item = known ?? this.#fresh(sha256, path.extname(facts.name).slice(1).toLowerCase(), facts);
+    const copied = await this.#copy(source, item, facts, signal);
+    if (item.names.length === 0) Object.assign(item, { size: facts.size, modified: facts.modified });
     const renamed = !item.names.includes(facts.name);
     if (renamed) item.names.push(facts.name);
     if (!known || renamed) await this.save(item);
@@ -246,7 +270,7 @@ export class Store {
     return item;
   }
 
-  async #copy(source: string, item: Item, signal?: AbortSignal): Promise<boolean> {
+  async #copy(source: string, item: Item, facts: Facts, signal?: AbortSignal): Promise<boolean> {
     const target = this.original(item);
     if (await exists(target)) return false;
     const work = this.work(item.sha256);
@@ -258,6 +282,8 @@ export class Store {
       await discard(part);
       throw new Error('the copy does not match the file it was taken from');
     }
+    // ahead of the copy, so that a copy left without a record can still be told by its name
+    await writeFileDurable(this.#takenFile(item.sha256), `${JSON.stringify(facts)}\n`, this.#sync);
     await renameRetrying(part, target);
     await this.#sync(this.dir(item.sha256));
     this.#log('debug', 'item.copied', { id: shortId(item.sha256), bytes: item.size, ms: Date.now() - started });

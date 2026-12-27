@@ -35,7 +35,7 @@ afterEach(() => dirs.remove());
 const put = (name: string, content = name) => writeFile(path.join(dirs.drop, name), content);
 const touch = (name: string, seconds: number) => utimes(path.join(dirs.drop, name), seconds, seconds);
 const names = (look: { present: { name: string }[] }) => look.present.map((f) => f.name);
-const look = async (at: number) => { const got = await intake.look(at); return [names(got), got.ripening]; };
+const look = async (at: number) => { const got = await intake.look(at); return [names(got), got.ripening.size]; };
 const settled = async () => { await intake.look(0); return intake.look(30_000); };
 
 test('a file is taken at a second look 30 s or more after the first, and not before', async () => {
@@ -89,7 +89,7 @@ test('a file that is there but cannot be found when it is opened is not taken, r
   await put('memo.wav');
   failing.add('memo.wav');
   code = 'ENOENT';
-  assert.deepEqual([(await settled()).ripening, log.events()], [1, ['file.not-taken']]);
+  assert.deepEqual([(await settled()).ripening.size, log.events()], [1, ['file.not-taken']]);
   failing.clear();
   // it had settled already, so it need not wait again
   assert.deepEqual(await look(30_001), [['memo.wav'], 0]);
@@ -195,7 +195,7 @@ test('a file that goes away is forgotten, and waits again if it comes back', asy
 
 test('a drop folder that cannot be listed is logged and looked at again', async () => {
   await rm(dirs.drop, { recursive: true });
-  assert.deepEqual(await intake.look(0), { present: [], ripening: 0, names: null });
+  assert.deepEqual(await intake.look(0), { present: [], ripening: new Set(), names: null });
   assert.deepEqual(log.events(), ['drop.unreadable']);
   await mkdir(dirs.drop);
   assert.deepEqual(await look(1), [[], 0]);

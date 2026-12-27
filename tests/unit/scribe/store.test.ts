@@ -87,7 +87,7 @@ test('the same contents under another name are one item, copied once', async () 
   const copied = await stat(path.join(itemDir(), 'original.wav'));
   await keep('second.ogg');
   assert.deepEqual((await record()).names, ['first.wav', 'second.ogg']);
-  assert.deepEqual((await readdir(itemDir())).sort(), ['original.wav', 'record.json', 'work']);
+  assert.deepEqual((await readdir(itemDir())).sort(), ['original.wav', 'record.json', 'taken.json', 'work']);
   assert.equal((await stat(path.join(itemDir(), 'original.wav'))).ino, copied.ino);
   assert.equal((await store.list()).items.length, 1);
 });
@@ -135,11 +135,46 @@ test('a kept recording whose record is lost waits to be done again', async () =>
   const { items, unread } = await store.list();
   assert.equal(unread, 0);
   assert.deepEqual(items.map((item) => [item.sha256, item.ext, item.state, item.size]).sort(), [[sha(AUDIO), 'wav', 'waiting', AUDIO.length], [sha('two'), 'ogg', 'waiting', 3]].sort());
-  assert.deepEqual(items.find((item) => item.ext === 'wav')!.names, [`recording ${sha(AUDIO).slice(0, 12)}.wav`]);
-  assert.deepEqual(await record(), items.find((item) => item.ext === 'wav'), 'and is saved');
+  const [wav, ogg] = ['wav', 'ogg'].map((ext) => items.find((item) => item.ext === ext)!);
+  assert.deepEqual([wav.names, wav.modified, ogg.names, ogg.modified], [['a.wav'], 1000, ['b.ogg'], 1000], 'with the name and date it was dropped with');
+  assert.deepEqual(await record(), wav, 'and is saved');
   assert.equal(log.events().filter((e) => e === 'record.remade').length, 2);
   await store.list();
   assert.equal(log.events().filter((e) => e === 'record.remade').length, 2, 'once each');
+});
+
+test('what a file was called is saved before its copy is in place', async () => {
+  const real = fs.promises.rename;
+  const seen: unknown[] = [];
+  mock.method(fs.promises, 'rename', async (...args: Parameters<typeof real>) => {
+    if (String(args[1]).endsWith('original.wav')) seen.push(JSON.parse(await readFile(path.join(itemDir(), 'taken.json'), 'utf8')));
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await keep('a.wav');
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(seen, [{ name: 'a.wav', size: AUDIO.length, modified: 1000 }]);
+});
+
+test('a kept recording of which nothing is known has no name until its file is seen again', async () => {
+  for (const taken of [null, 'not json', '{"name":7}']) {
+    await keep('a.wav');
+    await rm(path.join(itemDir(), 'record.json'));
+    if (taken === null) await rm(path.join(itemDir(), 'taken.json'));
+    else await writeFile(path.join(itemDir(), 'taken.json'), taken);
+    assert.deepEqual((await store.list()).items.map((item) => item.names), [[]]);
+    assert.deepEqual((await store.list()).items.map((item) => item.names), [[]], 'also when it is read back');
+    const kept = await keep('b.wav');
+    assert.deepEqual([kept.names, kept.modified, kept.size], [['b.wav'], 1000, AUDIO.length]);
+    assert.deepEqual(await record(), kept);
+    // an item with a name keeps the date it has
+    assert.equal((await store.keep(path.join(dirs.drop, 'b.wav'), sha(AUDIO), { name: 'c.wav', size: AUDIO.length, modified: 5 })).modified, 1000);
+    await rm(itemDir(), { recursive: true });
+  }
 });
 
 test('a record that another program holds for a moment is read all the same', async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs, { existsSync } from 'node:fs';
-import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
@@ -432,13 +432,55 @@ test('a program that someone else keeps ending is a failure like any other', asy
   assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.failed.txt']);
 });
 
-test('a recording whose record is lost is done from the kept copy, though the dropped file has gone', async () => {
-  await put('memo.wav', 'len=10');
+/** Leaves a kept copy with no record, as a crash can, and with or without what it was called. */
+async function loseRecord(name: string, content: string, called: boolean): Promise<void> {
+  await put(name, content);
   await runOnce({ run: async () => { throw new ProgramError('missing', 'ffmpeg', 'could not be started'); } }).catch(() => {});
-  await rm(path.join(itemDir('len=10'), 'record.json'));
-  await rm(path.join(dirs.drop, 'memo.wav'));
+  await rm(path.join(itemDir(content), 'record.json'));
+  if (!called) await rm(path.join(itemDir(content), 'taken.json'));
+}
+
+test('a recording whose record is lost is done from the kept copy, though the dropped file has gone', async () => {
+  for (const [called, name] of [[true, 'memo.wav'], [false, `recording ${sha('len=10').slice(0, 12)}.wav`]] as const) {
+    await loseRecord('memo.wav', 'len=10', called);
+    await rm(path.join(dirs.drop, 'memo.wav'));
+    assert.equal(await runOnce(), 0);
+    assert.deepEqual(await listing(), [`${name}.txt`]);
+    await fresh();
+  }
+});
+
+test('a recording that has lost its record and its name waits for its file to be seen, and takes the name and date from that', async () => {
+  await loseRecord('memo.wav', 'len=10', false);
+  await utimes(path.join(dirs.drop, 'memo.wav'), 1_600_000_000, 1_600_000_000);
   assert.equal(await runOnce(), 0);
-  assert.deepEqual(await listing(), [`recording ${sha('len=10').slice(0, 12)}.wav.txt`]);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+  assert.match(await read('memo.wav.txt'), /Recording: memo\.wav\n.*\nDate: 2020-09-1[34]\n/);
+});
+
+test('a recording with no name waits for the files that were there when it was found, and for no later ones', async () => {
+  await loseRecord('memo.wav', 'len=10', false);
+  await rm(path.join(dirs.drop, 'memo.wav'));
+  await put('first.wav', 'len=20');
+  const nameless = `recording ${sha('len=10').slice(0, 12)}.wav.txt`;
+  const seen: boolean[] = [];
+  const run = start({ onSleep: async (sleeps) => {
+    seen.push((await listing()).includes(nameless));
+    // there is always a file that has just been dropped
+    await put(`later ${sleeps}.wav`, `len=${sleeps}`);
+    if (sleeps === 4) run.stop.abort();
+  } }, { once: false });
+  await run.done;
+  assert.deepEqual(seen, [false, true, true, true]);
+  assert.equal(count('item.held'), 1);
+});
+
+test('a recording with no name waits while the drop folder cannot be read', async () => {
+  await loseRecord('memo.wav', 'len=10', false);
+  let left = 2;
+  failing('readdir', (dir) => dir === dirs.drop && (left -= 1) >= 0, 'EIO');
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
 });
 
 test('tries are counted afresh after each finished piece', async () => {
