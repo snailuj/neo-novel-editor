@@ -50,6 +50,10 @@ The text ends with the recording's name, length and date. The date is the day th
 
 Scribe knows a recording by its contents. The same recording dropped twice, or renamed, is transcribed once. If you delete a text file, scribe does not write it again. A copy of each text stays in the store, under `items`.
 
+## Read and keep the texts in a browser
+
+The Neohoard server can show the texts in scribe's store at `/waiting`, on your phone or your computer. There you mend the words beside the recording or the photo, and press Keep to make a note of them. Start the server with `--scribe-store` and the folder you give scribe as `--store`. [The phone guide](phone-browser.md#turn-on-waiting-texts) says how, and what nobody has run yet.
+
 ## Photos of handwriting
 
 Add `--claude` and the path of the [Claude Code](https://code.claude.com/docs/en/setup) program. Sign in once by running `claude` yourself, or set `ANTHROPIC_API_KEY`, which scribe passes on. On Windows give the path of `claude.exe`, because scribe cannot run a `claude.cmd` file.
