@@ -103,6 +103,22 @@ function hostNames(flagged: readonly string[] | undefined, fromEnv = ''): string
   return names;
 }
 
+/** The tray's store. It must lie apart from what the server writes, or a write could land in it. */
+async function scribeOption(flags: { 'scribe-store'?: string }, env: Record<string, string | undefined>, state: string, repo: string): Promise<Pick<Config, 'scribeStore'>> {
+  const flag = flags['scribe-store'] ?? env.NEO_SERVER_SCRIBE_STORE;
+  if (!flag) return {};
+  const scribeStore = path.resolve(flag);
+  for (const written of [state, repo]) {
+    try {
+      await assertOutsideRepo(written, scribeStore);
+      await assertOutsideRepo(scribeStore, written);
+    } catch (e) {
+      throw new ConfigError(`the scribe store ${scribeStore} and ${written} must be apart, since the server never writes in the store (${(e as Error).message})`);
+    }
+  }
+  return { scribeStore };
+}
+
 /** The clone must be a git work tree, and the state folder must lie outside it. */
 async function checkFolders(repo: string, state: string): Promise<void> {
   if (!(await stat(repo).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`repo ${repo} does not exist`);
@@ -120,22 +136,6 @@ async function opsOptions(flags: { 'old-vault'?: string; 'embed-device'?: string
   const oldVault = oldVaultArg ? path.resolve(oldVaultArg) : null;
   if (oldVault && !(await stat(oldVault).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`old vault ${oldVault} is not a folder`);
   return { oldVault, embedDevice: flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu' };
-}
-
-/** The tray's store. It must lie apart from what the server writes, or a write could land in it. */
-async function scribeOption(flags: { 'scribe-store'?: string }, env: Record<string, string | undefined>, state: string, repo: string): Promise<Pick<Config, 'scribeStore'>> {
-  const flag = flags['scribe-store'] ?? env.NEO_SERVER_SCRIBE_STORE;
-  if (!flag) return {};
-  const scribeStore = path.resolve(flag);
-  for (const written of [state, repo]) {
-    try {
-      await assertOutsideRepo(written, scribeStore);
-      await assertOutsideRepo(scribeStore, written);
-    } catch (e) {
-      throw new ConfigError(`the scribe store ${scribeStore} and ${written} must be apart, since the server never writes in the store (${(e as Error).message})`);
-    }
-  }
-  return { scribeStore };
 }
 
 export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
