@@ -21,6 +21,7 @@ import { backspace, deleteForward, deleteRange, type Edit } from '../../note-edi
 import type { Elem, Model } from '../../note-editor/model.ts';
 import { dressing, inCells, linkLook, outOfSight, type NoteHost } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
+import { lineBreak } from '../../note-editor/markup.ts';
 import { applyChanges, type Change } from '../../note-editor/patch.ts';
 import { sanitise, textBlocks } from '../../note-editor/sanitise.ts';
 import { inSource, modelField, reshape, throughCell, trusted } from '../../note-editor/state.ts';
@@ -382,6 +383,15 @@ function clearFirst(view: EditorView, lines: boolean, tell: (why: Refused) => vo
   return false;
 }
 
+/** A line made for the caret above a table, or another block, that the note begins with under its title: nothing else that is shown could hold what is put there. */
+function lineAbove(view: EditorView): void {
+  const { state } = view;
+  const { empty, head } = state.selection.main;
+  const block = state.field(modelField, false)?.blocks.find((b) => b.from === head);
+  if (!block || !empty || head !== state.field(shownField).first || state.readOnly || inSource(state)) return;
+  view.dispatch({ changes: { from: head, insert: `<p></p>${lineBreak(state.field(modelField), block)}` }, selection: { anchor: head + 3 }, userEvent: 'input.type', annotations: trusted.of(true) });
+}
+
 /** What is copied: a suggestion's signs only with all of it, and none of them where the words are to be read. */
 function toCopy(model: Model, sel: Span, asRead: boolean): { model: Model; sel: Span } {
   const signs = typedMarks(model.source).filter((m) => m.start < sel.to && sel.from < m.end && (asRead || !(sel.from <= m.start && m.end <= sel.to)))
@@ -402,11 +412,17 @@ const signsOf = (tell: (why: Refused) => void): Extension => [
   Prec.highest([
     keymap.of([{ key: 'Enter', run: (view) => clearFirst(view, true, tell), shift: (view) => clearFirst(view, false, tell) }]),
     // an address pasted over words makes a link of them
-    EditorView.domEventHandlers({ paste: (event, view) => !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(event.clipboardData?.getData('text/plain') ?? '') && clearFirst(view, hasLines(event.clipboardData), tell) }),
+    EditorView.domEventHandlers({ paste: (event, view) => {
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      if (text || event.clipboardData?.getData('text/html')) lineAbove(view);
+      return !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(text) && clearFirst(view, hasLines(event.clipboardData), tell);
+    } }),
+    // words composed there have no place to be put in after they are begun
+    EditorView.domEventObservers({ compositionstart: (_event, view) => { lineAbove(view); } }),
     EditorView.inputHandler.of((view, from, to, insert) => {
       const doc = view.state.doc;
-      if (from === to) return false;
-      clearFirst(view, false, tell);
+      if (from === to) lineAbove(view);
+      else clearFirst(view, false, tell);
       if (view.state.doc === doc) return false;
       const at = view.state.selection.main.head;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.type' });

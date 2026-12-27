@@ -475,6 +475,33 @@ describe('the first line under a heading that is not shown', () => {
     });
   }
 
+  // what the writer does with the caret above the first thing of a note that has no line there
+  const ABOVE: [string, (opened: Opened) => void, string][] = [
+    ['two letters', (opened) => { typeOver(opened, 'x'); typeOver(opened, 'y'); }, '<p>xy</p>'],
+    ['Enter and a letter', (opened) => { press(opened.editor, 'Enter'); typeOver(opened, 'x'); }, '<p>x</p>'],
+    ['words pasted', ({ editor }) => paste(editor, { text: 'One' }), '<p>One</p>'],
+  ];
+  const TABLE = '<table>\n<tr><td>Tide</td><td>Noon</td></tr>\n</table>';
+  for (const [what, body] of [['a table and then a line', `${TABLE}\n<p>After.</p>`], ['nothing but a table', TABLE], ['a rule', '<hr>\n<p>After.</p>']]) {
+    for (const [name, act, line] of ABOVE) {
+      it(`${name} above ${what} make a new line there`, () => {
+        for (const key of body!.startsWith('<hr>') ? ['ArrowLeft'] : ['ArrowUp', 'ArrowLeft', 'Shift-Tab']) {
+          const doc = note(body!);
+          const opened = open(doc);
+          const [, bare, shift] = [key, key.replace('Shift-', ''), key.startsWith('Shift-')];
+          select(opened.editor, body!.startsWith('<hr>') ? doc.indexOf('After.') : doc.indexOf('Tide'));
+          press(opened.editor, bare, { shiftKey: shift });
+          expect(opened.editor.getDoc()).toBe(doc);
+          act(opened);
+          expect(opened.editor.getDoc(), key).toBe(note(`${line}\n${body!}`));
+          expect(opened.told).toEqual([]);
+          for (let i = 0; i < 3 && opened.editor.getDoc() !== doc; i++) press(opened.editor, 'z', { ctrlKey: true });
+          expect(opened.editor.getDoc(), `${key} undone`).toBe(doc);
+        }
+      });
+    }
+  }
+
   it('says why when an edit would reach the heading', () => {
     const doc = note('<p>First line.</p>');
     const { editor, told } = open(doc);
