@@ -5,7 +5,12 @@
 // between the two. A plugin fills both sides (plugins.js, notes()); with none to fill them there
 // is no switch and NEO is as it was. This file holds the rules, which are plain functions that
 // also run in Node (scripts/notes-screen.test.js), and the screen's behaviour in the window. Pocket
-// does not load it.
+// does not load it; the page the server sends to a phone does (tools/web-www.mjs).
+//
+// A window too narrow for both sides shows one of them, the list or the note (web/web.css; the
+// desktop's is never that narrow). Opening a note turns to it. All notes, Esc and what the plugin
+// shows in the list turn back to the list, with the keyboard on the note's row. The side turned to is
+// kept while the shelf or a book shows. In a wide window it changes nothing that is seen.
 //
 // ---- State machine (ui-state-design) ------------------------------------------------------
 // Which place shows. Waiting is Notes before the plugins have said whether one fills it.
@@ -218,6 +223,16 @@
     const to = spot && spot.isConnected && side.contains(spot) ? spot : side;
     to.focus({ preventScroll: to === side });
   };
+  // ---- one side at a time ----
+  const oneSide = window.matchMedia('(max-width: 699.98px)');
+  const turned = () => (view.dataset.side === 'note' ? page : list);
+  // The side turned to takes the keyboard from the one that goes out of sight, and from the button between them
+  function turn(side, spot) {
+    const had = view.contains(document.activeElement) && !side.contains(document.activeElement);
+    view.dataset.side = side === page ? 'note' : 'list';
+    if (oneSide.matches && had) enter(side, spot);
+  }
+
   // the note's own row, else the row the list's Tab stop is on
   const row = () => list.querySelector('[aria-current="page"]') || list.querySelector('[tabindex="0"]');
   // Esc in the note goes to its row and closes nothing. The plugin's handlers inside have it first:
@@ -227,6 +242,7 @@
     e.stopPropagation();
     if (e.defaultPrevented) return;
     e.preventDefault();
+    turn(list, row());
     enter(list, row());
   });
 
@@ -254,9 +270,15 @@
     // F6: between the list and the note, the list first from anywhere else
     step(back) {
       const here = [list, page].find((side) => side.contains(document.activeElement));
-      if (here === list || (!here && back)) enter(page, last.get(page));
-      else enter(list, last.get(list) || row());
+      const to = here === list || (!here && back) ? page : list;
+      turn(to);
+      enter(to, last.get(to) || (to === list ? row() : null));
     },
+    // In a window with room for one side: the note, or the list
+    showPage() { turn(page); },
+    showList() { turn(list, row()); },
+    // Whether the note has the window to itself, so that Back has somewhere to go
+    onlyPage: () => isOpen() && oneSide.matches && turned() === page,
     on(name, fn) {
       listeners[name].add(fn);
       return () => listeners[name].delete(fn);

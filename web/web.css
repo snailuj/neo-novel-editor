@@ -2,10 +2,38 @@
 
 /* the line at the top takes room rather than lying over the page */
 :root { --net: 0px; }
-#bookshelf-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
+#bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
 #shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
+
+/* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
+#notes-view { bottom: var(--kb); }
+#notes-left, #notes-page .hoard-page-column { padding-block-start: 0; }
+#notes-top h1 { letter-spacing: 2px; }
+#notes-all { display: none; }
+/* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
+#notes-view :is(input, textarea) { font-size: 16px; }
+
+/* one side at a time: notes-screen.js says which, by the same width */
+@media (max-width: 699.98px) {
+  #notes-view { grid-template-columns: minmax(0, 1fr); }
+  #notes-left, #notes-page, #notes-all { grid-area: 1 / 1; }
+  #notes-left { --notes-indent: 26px; border: 0; }
+  #notes-edge { display: none; }
+  #notes-top { align-items: center; }
+  /* out of sight and still laid out, so that the list is where it was left */
+  #notes-view[data-side="note"] #notes-left { visibility: hidden; }
+  #notes-view:not([data-side="note"]) #notes-page { display: none; }
+  /* over the start of the note's own toolbar, which leaves it the room */
+  #notes-view[data-side="note"] #notes-all {
+    display: block; z-index: 3; align-self: start; justify-self: start; inline-size: 104px; min-block-size: 44px;
+    padding: 0; padding-inline-start: 14px; text-align: start; background: none; border: 0; font: inherit; font-size: 14px; color: var(--accent);
+  }
+  #notes-all:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #notes-page .hoard-col-scroll { padding-inline: 18px 14px; }
+  #notes-page .hoard-col-bar { padding-inline-start: 90px; }
+}
 
 #web-net, #web-down {
   color: #d6d2c6;

@@ -74,8 +74,12 @@ async function phone({ context, blocked } = {}) {
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `phone-${name}.png`) }); };
 const body = (page) => page.locator('.chapter-body').first();
 
-/** Onto the shelf, going through first run when this is a library's first opening. */
+/** Onto the shelf, going through first run when this is a library's first opening. With no books yet the page opens at the notes. */
 async function shelf(page) {
+  await expect(page.locator('.new-book').first()).toBeAttached();
+  const books = page.locator('#places button[data-place="books"]');
+  await expect(books).toBeVisible();
+  if (!await books.getAttribute('aria-current')) await books.tap();
   await expect(page.locator('.new-book, #fr-name').first()).toBeVisible();
   if (await page.locator('#firstrun').isVisible()) {
     await page.locator('#fr-name').fill('Wren Ashby');

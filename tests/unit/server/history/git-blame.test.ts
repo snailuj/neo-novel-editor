@@ -52,6 +52,14 @@ test('a paragraph written since the last commit is uncommitted', async (t) => {
   assert.deepEqual(lines.map((l) => l.who), ['author', 'librarian', 'author', 'uncommitted']);
 });
 
+test('a chapter no commit holds yet has no blame, and one that is in the history and gone from the disk still fails', async (t) => {
+  const { git, library, options, write } = await history(t);
+  write(path.join('book-fox-1', 'chapters', 'c2.html'), '<p>New.</p>');
+  assert.deepEqual(await blameChapter(git, library, { bookId: 'book-fox-1', chId: 'c2' }, options), []);
+  unlinkSync(path.join(library, chapter));
+  await assert.rejects(blameChapter(git, library, { bookId: 'book-fox-1', chId: 'c1' }, options), { name: 'GitError' });
+});
+
 test('without the chapter driver the whole chapter would be one line', async (t) => {
   // The baseline the driver is there to change, so the test above cannot pass by luck.
   const { git, library, options } = await history(t);
