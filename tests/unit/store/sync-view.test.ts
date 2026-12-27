@@ -501,6 +501,12 @@ test('keptCopy reads the kept words and refuses a path outside the copy', async 
   fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), escapes.map((kept, i) => JSON.stringify({ at: `203${i}`, path: 'e.html', kind: 'stale', kept })).join('\n') + '\n');
   for (const bad of view.snapshot().items.filter((i) => i.path === 'e.html')) assert.equal(await view.keptCopy(bad.id), null, bad.keptPath!);
   assert.equal(logs.length, 3);
+  // seen, and past the 200 listed: a row drawn a moment ago can still show its copy
+  const newer = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2040, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), newer.join('\n') + '\n');
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  assert.equal(view.snapshot().items.some((i) => i.id === item.id), false);
+  assert.equal((await view.keptCopy(item.id))?.text, 'kept words');
   fs.rmSync(path.join(a.root, item.keptPath!));
   assert.equal(await view.keptCopy(item.id), null);
 });

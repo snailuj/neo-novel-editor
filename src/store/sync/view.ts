@@ -192,7 +192,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     },
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     async keptCopy(id) {
-      const kept = items(sync.status()).find((i) => i.id === id)?.keptPath;
+      // any item on record: a row drawn a moment ago may have made way for newer since
+      const kept = everyItem(sync.status()).find((i) => i.id === id)?.keptPath;
       if (!kept) return null;
       let text: string;
       try {
