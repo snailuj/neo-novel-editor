@@ -20,6 +20,7 @@ import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import type { Elem, Model } from '../../note-editor/model.ts';
 import { draftField, setDraft } from '../../note-editor/draft.ts';
+import { typing } from '../../note-editor/draft-edits.ts';
 import { dressing, inCells, linkLook, outOfSight, type NoteHost } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
 import { lineBreak } from '../../note-editor/markup.ts';
@@ -438,7 +439,8 @@ const signsOf = (tell: (why: Refused) => void): Extension => [
     EditorView.inputHandler.of((view, from, to, insert) => {
       const doc = view.state.doc;
       if (from === to) lineAbove(view);
-      else clearFirst(view, false, tell);
+      // a [ makes a link of the words where it can, and replaces none
+      else if (insert !== '[' || !typing(view.state, { from, to }, insert)) clearFirst(view, false, tell);
       if (view.state.doc === doc) return false;
       const at = view.state.selection.main.head;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.type' });

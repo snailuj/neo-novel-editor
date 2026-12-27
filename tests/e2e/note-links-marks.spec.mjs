@@ -157,3 +157,50 @@ for (const place of ['beside a suggestion', 'in a table\'s cell']) {
     }
   });
 }
+
+// Rule: `[` pressed over chosen words does with them what Ctrl+K does, and no word is dropped.
+// Over two paragraphs, which no link can hold, it goes in their place as any letter does.
+const SIGNED = `{${BY}++new dock++}`;
+const STRUCK = `{${BY}--old bit--}`;
+const CHOSEN = {
+  'a suggestion with words round it': [`<p>Alpha ${SIGNED} omega tail.</p>`, 0, 20],
+  'a suggestion by itself': [`<p>Alpha ${SIGNED} omega tail.</p>`, 6, 8],
+  'a suggestion to take words out': [`<p>Alpha ${STRUCK} omega tail.</p>`, 0, 19],
+  'part of a suggestion': [`<p>Alpha ${SIGNED} omega tail.</p>`, 0, 9],
+  'a suggestion in a cell': [`<table>\n<tr><td>Alpha ${SIGNED} omega tail.</td><td>soon</td></tr>\n</table>`, 0, 20],
+};
+const ACROSS = {
+  'two paragraphs, a whole suggestion in one': [`<p>Alpha ${SIGNED}.</p>\n<p>Omega tail.</p>`, 0, 20],
+  'two paragraphs, as far as the middle of a suggestion': [`<p>Alpha tail.</p>\n<p>Omega ${SIGNED}.</p>`, 0, 22],
+};
+test('a link begun with [ over chosen words that hold a suggestion keeps them all, as one begun with Ctrl+K does', async () => {
+  const cases = Object.entries({ ...CHOSEN, ...ACROSS }).flatMap(([what, how], i) => ['[', what in CHOSEN ? 'Control+k' : null].map((key, k) => ({ what, how, key, name: `Dock ${i}${k}` })));
+  const extra = { 'lore/Granite.html': note('Granite', '<p>Grey stone.</p>'), ...Object.fromEntries(cases.map(({ how, name }) => [`lore/${name}.html`, note(name, how[0])])) };
+  const { fixture, page, library } = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra, tracked: false });
+  const made = {};
+  try {
+    for (const { what, how: [body, from, length], key, name } of cases) {
+      await test.step(`${key} over ${what}`, async () => {
+        const id = `lore/${name}.html`;
+        await openNote(page, id);
+        await expect(page.locator('.hoard-wiki-title')).toHaveText(name);
+        await expect(page.locator('.hoard-typed-card').last()).toBeVisible();
+        await clickOn(page, 'Alpha');
+        await page.keyboard.press('Home');
+        for (let i = 0; i < from; i++) await page.keyboard.press('ArrowRight');
+        for (let i = 0; i < length; i++) await page.keyboard.press('Shift+ArrowRight');
+        if (key) await page.keyboard.press(key);
+        await page.keyboard.type('gran');
+        await page.keyboard.press(what in CHOSEN ? 'Enter' : 'Escape');
+        await expect.poll(() => pageFile(library, id)).not.toBe(note(name, body));
+        const saved = pageFile(library, id).replaceAll(name, 'Dock');
+        // what is typed after a refusal goes into the suggestion, at the caret
+        for (const word of what in CHOSEN ? ['Alpha', what.startsWith('part') ? '++new' : what.includes('take') ? STRUCK : SIGNED, 'omega', 'tail.'] : []) expect.soft(saved, `${key} over ${what}`).toContain(word);
+        (made[what] ??= []).push(saved.replace('<p>[', '<p>'));
+      });
+    }
+    for (const [what, [bracket, other]] of Object.entries(made)) expect.soft(bracket, what).toBe(other);
+  } finally {
+    await fixture.close();
+  }
+});
