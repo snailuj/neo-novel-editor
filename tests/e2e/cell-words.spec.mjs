@@ -115,6 +115,34 @@ test('a comment is on the same words when they stand in two cells, when they are
   });
 });
 
+test('a comment on words beside a cell\'s suggestion is drawn on them and on no sign beside them, with the cell typed in and not', async () => {
+  await withStones(async ({ page, library }) => {
+    const both = async (words) => {
+      await expect.poll(() => exact(library)).toEqual(words);
+      await expect.poll(async () => (await marked(page, COMMENT)).toSorted()).toEqual(words);
+    };
+    await drag(page, 'quarry');
+    await comment(page, 'Which?');
+    await both(['quarry']);
+    await click(page, 'quarry');
+    await expect(cell(page, 1, 1)).toHaveClass(/hne-cell-on/);
+    await both(['quarry']);
+    // from the end of the line to where the suggestion's own words begin
+    await click(page, 'By boat');
+    await page.keyboard.press('End');
+    for (let i = 0; i < 'By boat.'.length; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await comment(page, 'Whose?');
+    await both(['By boat.', 'quarry']);
+    await click(page, 'Flint');
+    await both(['By boat.', 'quarry']);
+    // all of a cell that ends in one: the sign after its last word is left out, as in a paragraph
+    await click(page, 'By boat');
+    await page.keyboard.press('Control+a');
+    await comment(page, 'All?');
+    await expect.poll(() => exact(library)).toEqual(['By boat.', `Grey stone here{${BY}++ By boat.`, 'quarry']);
+  });
+});
+
 test('[[a name]] in a cell is a link, whether or not the cell is typed in, and one press follows it once', async () => {
   await withStones(async ({ page, library }) => {
     const link = cell(page, 2, 0).locator('.hne-link');
