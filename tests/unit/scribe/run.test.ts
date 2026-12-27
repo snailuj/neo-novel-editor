@@ -9,17 +9,16 @@ import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/e
 import { Locked } from '../../../src/scribe/lock.ts';
 import { audioReader } from '../../../src/scribe/reader.ts';
 import { watch } from '../../../src/scribe/run.ts';
-import { callsOf, FAKE_WHISPER, folder, logged, script, sha } from './support.ts';
+import { callsOf, FAKE_WHISPER, folder, logged, script, sha, stampedWav } from './support.ts';
 
 // A synthetic recording is a line of text that says what the media tools should find in
-// it: "len=<seconds> silence=<from>-<to> ...". ffmpeg and ffprobe are faked here.
+// it: "len=<seconds> silence=<from>-<to> ...". ffmpeg is faked here.
 const FFMPEG = { program: 'fake-ffmpeg', lead: [] };
-const FFPROBE = { program: 'fake-ffprobe', lead: [] };
 
 let dirs: Awaited<ReturnType<typeof folder>>;
 let log: ReturnType<typeof logged>;
 let config: Config;
-let media: { tool: string; args: readonly string[] }[];
+let media: (readonly string[])[];
 let clock: number;
 
 beforeEach(async () => {
@@ -28,30 +27,31 @@ beforeEach(async () => {
   media = [];
   clock = Date.UTC(2026, 4, 3, 1);
   config = {
-    drop: dirs.drop, store: dirs.store, model: dirs.model, whisper: FAKE_WHISPER, ffmpeg: FFMPEG, ffprobe: FFPROBE,
+    drop: dirs.drop, store: dirs.store, model: dirs.model, whisper: FAKE_WHISPER, ffmpeg: FFMPEG,
     hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
   };
 });
 afterEach(() => dirs.remove());
 
-const failed = (program: string) => new ProgramError('failed', program, 'exited with code 1', 1, 'could not do it');
+const inputOf = (args: readonly string[]) => args[args.indexOf('-i') + 1];
+const decodes = () => media.filter((args) => !args.includes('null'));
 
 const fakeRun: RunProgram = async (command, args, options) => {
-  if (command !== FFMPEG && command !== FFPROBE) return runProgram(command, args, options);
-  media.push({ tool: command.program, args });
-  if (command === FFPROBE) {
-    const text = await readFile(args.at(-1)!, 'utf8');
-    if (text.startsWith('damaged')) throw failed('ffprobe');
-    return { stdout: `${/len=([\d.]+)/.exec(text)?.[1] ?? 'N/A'}\n`, stderr: '' };
-  }
-  const input = args[args.indexOf('-i') + 1];
+  if (command !== FFMPEG) return runProgram(command, args, options);
+  media.push(args);
+  const input = inputOf(args);
   if (args.includes('null')) {
-    const text = await readFile(input, 'utf8');
+    // the silences are looked for in the decoded sound; what to find there is written in the original beside it
+    const dir = path.dirname(path.dirname(input));
+    const text = await readFile(path.join(dir, (await readdir(dir)).find((name) => name.startsWith('original.'))!), 'utf8');
     const said = [...text.matchAll(/silence=(\d+)-(\d+)/g)].map(([, a, b]) => `silence_start: ${a}\nsilence_end: ${b} | silence_duration: 2\n`);
     return { stdout: '', stderr: said.join('') };
   }
-  await writeFile(args.at(-1)!, `from ${args[args.indexOf('-ss') + 1]} for ${args[args.indexOf('-t') + 1]}`);
-  return { stdout: '', stderr: '' };
+  const text = await readFile(input, 'utf8');
+  const length = /len=([\d.]+)/.exec(text)?.[1];
+  if (length === undefined) throw new ProgramError('failed', 'ffmpeg', 'exited with code 1', 1, 'could not do it');
+  await stampedWav(args.at(-1)!, Number(length));
+  return { stdout: '', stderr: text.startsWith('damaged') ? '[info]   Duration: 01:00:00.00, start: 0\n[aac @ 0x1] [error] Reserved bit set.\n' : '' };
 };
 
 interface Hooks { onSleep?: (sleeps: number) => unknown; onLog?: (msg: string) => void; run?: RunProgram }
@@ -81,11 +81,11 @@ const read = (name: string) => readFile(path.join(dirs.drop, name), 'utf8');
 const listing = async () => (await readdir(dirs.drop)).sort();
 const itemDir = (content: string) => path.join(dirs.store, 'items', sha(content));
 const record = async (content: string) => JSON.parse(await readFile(path.join(itemDir(content), 'record.json'), 'utf8'));
-const pieces = async () => (await callsOf(dirs.model)).map((call) => call.wav);
+const pieces = async () => (await callsOf(dirs.model)).map(({ wav, bytes }) => `from ${Buffer.from(wav, 'latin1').readUInt32LE(44)} for ${(bytes - 44) / 32_000}`);
 const words = (text: string) => text.split('\n---\n')[0].trim();
 
 const THREE = 'len=1500 silence=609-611';
-const THREE_PIECES = ['from 0.000 for 610.000', 'from 610.000 for 600.000', 'from 1210.000 for 290.000'];
+const THREE_PIECES = ['from 0 for 610', 'from 610 for 600', 'from 1210 for 290'];
 
 test('a recording dropped in gets its text beside it, and the drop is left as it was', async () => {
   await put('memo.m4a', 'len=42');
@@ -145,7 +145,7 @@ test('the work reads the kept copy, so it goes on when the dropped file is gone'
   } });
   assert.equal(code, 0);
   const kept = path.join(itemDir(THREE), 'original.wav');
-  assert.deepEqual([...new Set(media.map((m) => (m.tool === 'fake-ffprobe' ? m.args.at(-1) : m.args[m.args.indexOf('-i') + 1])))], [kept]);
+  assert.deepEqual(media.map(inputOf), [kept, path.join(itemDir(THREE), 'work', 'decoded.wav')], 'decoded once, and everything after comes from that');
   assert.deepEqual(await listing(), ['long.wav.txt']);
 });
 
@@ -165,8 +165,75 @@ test('after a stop, work resumes at the first unfinished piece on the plan alrea
   media = [];
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await pieces(), [THREE_PIECES[0], THREE_PIECES[1], THREE_PIECES[1], THREE_PIECES[2]]);
-  assert.equal(media.some((m) => m.args.includes('null') || m.tool === 'fake-ffprobe'), false, 'the length and the plan are not worked out again');
+  assert.deepEqual(media, [], 'the sound is still there, and the length and the plan are not worked out again');
   assert.equal(words(await read('long.wav.txt')), 'words of call 1\n\nwords of call 3\n\nwords of call 4');
+});
+
+/** Runs until the second of three pieces is being heard, and stops there. */
+async function stopInPieceTwo(): Promise<void> {
+  await put('long.wav', THREE);
+  await script(dirs.model, [{}, { hang: true }, {}]);
+  const first = start();
+  while ((await callsOf(dirs.model)).length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+  first.stop.abort();
+  await first.done;
+}
+
+test('sound that has gone missing or was left half made is decoded again, and the saved plan stands', async () => {
+  for (const spoil of [(wav: string) => rm(wav), (wav: string) => stampedWav(wav, 1500, 0xFFFFFFFF)]) {
+    await stopInPieceTwo();
+    await spoil(path.join(itemDir(THREE), 'work', 'decoded.wav'));
+    media = [];
+    assert.equal(await runOnce(), 0);
+    assert.equal(decodes().length, 1);
+    assert.equal(media.length, 1, 'the silences are not looked for again');
+    assert.deepEqual((await pieces()).slice(-2), THREE_PIECES.slice(1));
+    await dirs.remove();
+    dirs = await folder();
+    config = { ...config, drop: dirs.drop, store: dirs.store, model: dirs.model };
+  }
+});
+
+test('a piece with no sound in it counts as nothing heard, and whisper-cli is not asked', async () => {
+  await stopInPieceTwo();
+  await rm(path.join(itemDir(THREE), 'work', 'decoded.wav'));
+  assert.equal(await runOnce({ run: async (command, args, options) => {
+    if (command !== FFMPEG) return fakeRun(command, args, options);
+    await stampedWav(args.at(-1)!, 1000);
+    return { stdout: '', stderr: '' };
+  } }), 0);
+  assert.deepEqual((await pieces()).slice(2), ['from 610 for 390']);
+  assert.match(await read('long.wav.txt'), /- 10:11 to 25:00\n$/);
+});
+
+test('the decoded sound is kept while a recording waits, and let go when it is done or has failed', async () => {
+  const work = () => readdir(path.join(itemDir(THREE), 'work'));
+  await stopInPieceTwo();
+  assert.deepEqual(await work(), ['decoded.wav']);
+  await script(dirs.model, [{ exit: 1 }]);
+  assert.equal(await runOnce(), 1);
+  assert.deepEqual(await work(), []);
+  assert.equal(decodes().length, 1, 'three tries share one decoding');
+  await rm(path.join(dirs.drop, 'long.wav.failed.txt'));
+  await script(dirs.model, [{}]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await work(), []);
+});
+
+test('a recording that could be read only in part is transcribed, and the text says so', async () => {
+  await put('memo.wav', 'damaged len=42');
+  assert.equal(await runOnce(), 0);
+  assert.match(await read('memo.wav.txt'), /^words of call 1\n\n---\n\nRecording: memo\.wav\nLength: 0:42\nDate: \S+\nThe recording is damaged\. Only 0:42 of its 1:00:00 could be read, so words may be missing\.\nWhisper wrote this/);
+});
+
+test('decoding stops at shutdown and is not counted', async () => {
+  await put('memo.wav', 'len=10');
+  const run = start({ run: (_command, _args, { signal }) => new Promise((_resolve, reject) => {
+    signal!.addEventListener('abort', () => reject(new ProgramError('stopped', 'ffmpeg', 'was stopped')));
+    run.stop.abort();
+  }) });
+  assert.equal(await run.done, 0);
+  assert.deepEqual([(await record('len=10')).state, (await record('len=10')).tries], ['waiting', 0]);
 });
 
 test('the plan is saved before the first piece runs', async () => {
@@ -221,14 +288,14 @@ test('a stop between writing the text and recording it does not write it twice',
 });
 
 test('after three failures a note says what went wrong, and other recordings carry on', async () => {
-  await put('a.wav', 'damaged');
+  await put('a.wav', 'unreadable');
   await put('b.wav', 'len=10');
   const run = start();
   assert.equal(await run.done, 1);
   assert.deepEqual(await listing(), ['a.wav', 'a.wav.failed.txt', 'b.wav', 'b.wav.txt']);
-  assert.equal(await read('a.wav.failed.txt'), 'Scribe could not make a text of "a.wav". No length could be read from it, so it may be damaged or not a recording. It tried 3 times and has stopped. To try again, delete this note.\n');
-  assert.deepEqual([(await record('damaged')).state, (await record('damaged')).tries], ['failed', 3]);
-  assert.equal(media.filter((m) => m.tool === 'fake-ffprobe' && m.args.at(-1)!.startsWith(itemDir('damaged'))).length, 3);
+  assert.equal(await read('a.wav.failed.txt'), 'Scribe could not make a text of "a.wav". It could not be read as a recording, so it may be damaged or something else. It tried 3 times and has stopped. To try again, delete this note.\n');
+  assert.deepEqual([(await record('unreadable')).state, (await record('unreadable')).tries], ['failed', 3]);
+  assert.equal(media.filter((args) => inputOf(args).startsWith(itemDir('unreadable'))).length, 3);
   media = [];
   assert.equal(await runOnce(), 1, 'it is still failed');
   assert.deepEqual(media, [], 'and not tried again');
@@ -324,7 +391,7 @@ test('nothing outside a work folder is deleted', async () => {
     return all.filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).filter((file) => path.basename(path.dirname(file)) !== 'work');
   };
   await put('long.wav', THREE);
-  await put('bad.wav', 'damaged');
+  await put('bad.wav', 'unreadable');
   await put('other.pdf', 'not a recording');
   await runOnce();
   const before = await tree(dirs.root);

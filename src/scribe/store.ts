@@ -6,7 +6,7 @@ import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type SyncDir } from '../../server/durable.ts';
 import type { Log } from '../../server/log.ts';
-import type { Span } from './audio.ts';
+import type { Damage, Span } from './audio.ts';
 import { exists, type Output } from './result.ts';
 import type { Segment } from './whisper.ts';
 
@@ -20,7 +20,10 @@ export interface Item {
   /** When the file was last changed, in ms. */
   modified: number;
   firstSeen: string;
+  /** Of the sound that could be read. */
   duration: number | null;
+  /** Set when only part of the recording could be read. */
+  damage: Damage | null;
   /** Saved before the first piece runs, and never worked out again. */
   plan: Span[] | null;
   /** What was heard in each finished piece, in order, timed from the start of the recording. */
@@ -74,6 +77,7 @@ async function copyOut(from: string, to: string): Promise<void> {
 
 const STATES = ['waiting', 'done', 'failed'];
 const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null || test(value);
+const isDamage = (v: unknown) => nullOr((v as Damage | undefined)?.stated, (ms) => typeof ms === 'number');
 const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean';
 
 /** Whether a parsed record has what the work relies on. */
@@ -85,7 +89,7 @@ function isItem(value: unknown, sha256: string): value is Item {
     typeof v.ext === 'string' && /^[a-z0-9]+$/.test(v.ext),
     Array.isArray(v.names) && v.names.length > 0 && v.names.every((name) => typeof name === 'string'),
     typeof v.size === 'number' && typeof v.modified === 'number' && typeof v.firstSeen === 'string',
-    nullOr(v.duration, (d) => typeof d === 'number') && nullOr(v.plan, Array.isArray) && Array.isArray(v.finished),
+    nullOr(v.duration, (d) => typeof d === 'number') && nullOr(v.damage, isDamage) && nullOr(v.plan, Array.isArray) && Array.isArray(v.finished),
     typeof v.tries === 'number' && STATES.includes(v.state as string) && nullOr(v.reason, (r) => typeof r === 'string'),
     nullOr(v.text, isOutput) && nullOr(v.note, isOutput),
   ].every(Boolean);
@@ -152,6 +156,13 @@ export class Store {
     await writeFileDurable(path.join(this.dir(item.sha256), 'record.json'), `${JSON.stringify(item, null, 1)}\n`, this.#sync);
   }
 
+  /** Empties an item's work folder. */
+  async clearWork(sha256: string): Promise<void> {
+    const work = this.work(sha256);
+    if (!await exists(work)) return;
+    for (const name of await readdir(work)) await discard(path.join(work, name));
+  }
+
   /** The finished text, kept here as well as beside the recording. */
   async saveText(sha256: string, text: string): Promise<void> {
     await writeFileDurable(path.join(this.dir(sha256), 'text.txt'), text, this.#sync);
@@ -169,7 +180,7 @@ export class Store {
     const known = await this.load(sha256);
     const item: Item = known ?? {
       sha256, ext: path.extname(facts.name).slice(1).toLowerCase(), names: [], size: facts.size, modified: facts.modified,
-      firstSeen: new Date(this.#now()).toISOString(), duration: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+      firstSeen: new Date(this.#now()).toISOString(), duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
     };
     const copied = await this.#copy(source, item);
     const renamed = !item.names.includes(facts.name);

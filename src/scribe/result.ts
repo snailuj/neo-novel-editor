@@ -2,7 +2,7 @@
 // overwriting a file.
 import { lstat, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Span } from './audio.ts';
+import type { Damage, Span } from './audio.ts';
 import { quietStretches, stuckRuns } from './gaps.ts';
 import type { Segment } from './whisper.ts';
 
@@ -46,9 +46,15 @@ function listed(title: string, spans: readonly Span[]): string[] {
   return spans.length ? ['', title, ...spans.map(({ from, to }) => `- ${clock(from)} to ${clock(to)}`)] : [];
 }
 
-export interface Transcript { name: string; length: number; modified: number; segments: readonly Segment[] }
+export interface Transcript { name: string; length: number; damage?: Damage | null; modified: number; segments: readonly Segment[] }
 
-export function compose({ name, length, modified, segments }: Transcript): string {
+function damageLine(length: number, { stated }: Damage): string {
+  const read = clock(length);
+  const known = stated !== null && stated > length && clock(stated) !== read;
+  return `The recording is damaged. ${known ? `Only ${read} of its ${clock(stated)}` : `${read} of it`} could be read, so words may be missing.`;
+}
+
+export function compose({ name, length, damage, modified, segments }: Transcript): string {
   const body = paragraphs(segments);
   return [
     ...(body.length ? [body.join('\n\n'), ''] : []),
@@ -57,6 +63,7 @@ export function compose({ name, length, modified, segments }: Transcript): strin
     `Recording: ${name}`,
     `Length: ${clock(length)}`,
     `Date: ${day(modified)}`,
+    ...(damage ? [damageLine(length, damage)] : []),
     'Whisper wrote this; nobody has checked it.',
     ...listed('Nothing was heard in these stretches:', quietStretches(segments, length)),
     ...listed('Whisper may have got stuck here:', stuckRuns(segments)),

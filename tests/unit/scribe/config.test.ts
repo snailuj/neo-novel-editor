@@ -21,21 +21,20 @@ test('the three required options give a config with the defaults', async () => {
   const config = await parseConfig(usual());
   assert.deepEqual(config, {
     drop: at('drop'), store: at('store'), model: at('model.bin'),
-    whisper: { program: 'whisper-cli', lead: [] }, ffmpeg: { program: 'ffmpeg', lead: [] }, ffprobe: { program: 'ffprobe', lead: [] },
+    whisper: { program: 'whisper-cli', lead: [] }, ffmpeg: { program: 'ffmpeg', lead: [] },
     hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: false,
   });
 });
 
 test('every option is read', async () => {
-  for (const file of ['w', 'fm', 'fp', 'vad.bin']) await writeFile(at(file), 'x');
+  for (const file of ['w', 'fm', 'vad.bin']) await writeFile(at(file), 'x');
   await writeFile(at('hint.txt'), '  Names: Oriel Vantablum,\r\nKessendry.  \n');
   const config = await parseConfig([
-    ...usual(), '--whisper', at('w'), '--ffmpeg', at('fm'), '--ffprobe', at('fp'), '--hint-file', at('hint.txt'),
+    ...usual(), '--whisper', at('w'), '--ffmpeg', at('fm'), '--hint-file', at('hint.txt'),
     '--language', 'mi', '--threads', '3', '--vad-model', at('vad.bin'), '--every', '15', '--once',
   ]);
   assert.equal(config.whisper.program, at('w'));
   assert.equal(config.ffmpeg.program, at('fm'));
-  assert.equal(config.ffprobe.program, at('fp'));
   assert.equal(config.hint, 'Names: Oriel Vantablum, Kessendry.');
   assert.equal(config.language, 'mi');
   assert.equal(config.threads, 3);
@@ -65,7 +64,7 @@ test('a missing folder or file is refused', async () => {
   await refuses(swap('--drop', at('model.bin')), /--drop .*folder/);
   await refuses(swap('--model', at('nowhere')), /--model .*file/);
   await refuses(swap('--model', at('drop')), /--model .*file/);
-  for (const flag of ['--whisper', '--ffmpeg', '--ffprobe', '--hint-file', '--vad-model']) {
+  for (const flag of ['--whisper', '--ffmpeg', '--hint-file', '--vad-model']) {
     await refuses([...usual(), flag, at('nowhere')], new RegExp(`${flag} .*file`));
   }
 });

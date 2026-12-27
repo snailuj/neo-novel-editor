@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test } from 'node:test';
 import { openStore } from '../../../src/scribe/store.ts';
-import { folder, logged, sha } from './support.ts';
+import { folder, logged, sha, stampedWav } from './support.ts';
 
 const MAIN = fileURLToPath(new URL('../../../src/scribe/main.ts', import.meta.url));
 
@@ -45,15 +45,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     };
     const pidFile = path.join(dirs.root, 'whisper.pid');
     const whisper = await tool('whisper', `echo $$ > '${pidFile}'\nexec sleep 100`);
-    const ffprobe = await tool('ffprobe', 'echo 10');
-    const ffmpeg = await tool('ffmpeg', 'for out; do :; done\necho audio > "$out"');
+    const sound = path.join(dirs.root, 'sound.wav');
+    await stampedWav(sound, 10);
+    const ffmpeg = await tool('ffmpeg', `for out; do :; done\ncp '${sound}' "$out"`);
     // a recording already in the store is worked on at once, without the wait for it to settle
     const store = await openStore(dirs.store, logged().log, Date.now);
     const source = path.join(dirs.drop, 'memo.wav');
     await writeFile(source, 'synthetic');
     await store.keep(source, sha('synthetic'), { name: 'memo.wav', size: 9, modified: 0 });
 
-    const program = spawn(process.execPath, [...usual(), '--whisper', whisper, '--ffprobe', ffprobe, '--ffmpeg', ffmpeg], { stdio: 'ignore' });
+    const program = spawn(process.execPath, [...usual(), '--whisper', whisper, '--ffmpeg', ffmpeg], { stdio: 'ignore' });
     const ended = once(program, 'exit');
     try {
       while (!existsSync(pidFile) || !(await readFile(pidFile, 'utf8')).endsWith('\n')) await new Promise((resolve) => setTimeout(resolve, 20));

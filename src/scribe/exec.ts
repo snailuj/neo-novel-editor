@@ -31,13 +31,16 @@ export class ProgramError extends Error {
   readonly program: string;
   readonly code: number | null;
   readonly tail: string;
-  constructor(fault: ProgramFault, program: string, detail: string, code: number | null = null, tail = '') {
+  /** All it said on stderr, to be searched and never logged. */
+  readonly said: string;
+  constructor(fault: ProgramFault, program: string, detail: string, code: number | null = null, tail = '', said = tail) {
     super(`${program} ${detail}${tail ? `: ${tail}` : ''}`);
     this.name = 'ProgramError';
     this.fault = fault;
     this.program = program;
     this.code = code;
     this.tail = tail;
+    this.said = said;
   }
 }
 
@@ -48,7 +51,7 @@ function errorFor(name: string, end: Ending): ProgramError | null {
   if (end.killed === 'stopped' || end.signal === 'SIGINT' || end.signal === 'SIGTERM' || end.code === CTRL_C_EXIT) return new ProgramError('stopped', name, 'was stopped');
   if (end.killed === 'timeout') return new ProgramError('timeout', name, 'took longer than its time limit');
   if (end.code === 0) return null;
-  return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL));
+  return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL), end.stderr);
 }
 
 export const runProgram: RunProgram = (command, args, { timeoutMs, signal, discardStdout }) => new Promise((resolve, reject) => {

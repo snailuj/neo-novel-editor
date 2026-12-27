@@ -1,7 +1,7 @@
 // What the scribe tests share: a folder of their own and the fake whisper-cli.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,3 +34,38 @@ export function logged(): { lines: string[]; log: Log; events: () => string[] } 
 }
 
 export const sha = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
+
+/** The 44 bytes ahead of `bytes` of 16 kHz mono 16-bit sound, written out here rather than taken from the code under test. */
+export function wavHeader(bytes: number, stated = bytes): Buffer {
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'latin1');
+  head.writeUInt32LE((stated + 36) % 2 ** 32, 4);
+  head.write('WAVEfmt ', 8, 'latin1');
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16_000, 24);
+  head.writeUInt32LE(32_000, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'latin1');
+  head.writeUInt32LE(stated, 40);
+  return head;
+}
+
+/** Sound in which each whole second begins with its own number, so that a piece shows where it was cut from. */
+export async function stampedWav(file: string, seconds: number, stated?: number): Promise<void> {
+  const bytes = Math.round(seconds * 32_000);
+  const handle = await open(file, 'w');
+  try {
+    await handle.write(wavHeader(bytes, stated), 0, 44, 0);
+    await handle.truncate(44 + bytes);
+    const stamp = Buffer.alloc(4);
+    for (let second = 0; second * 32_000 + 4 <= bytes; second += 1) {
+      stamp.writeUInt32LE(second);
+      await handle.write(stamp, 0, 4, 44 + second * 32_000);
+    }
+  } finally {
+    await handle.close();
+  }
+}

@@ -72,6 +72,7 @@ async function work(scribe: Scribe, item: Item, name: string): Promise<void> {
     await deliver(scribe, item, name);
     item.state = 'done';
     await store.save(item);
+    await store.clearWork(item.sha256);
     log('info', 'item.done', { id, ms: now() - started });
   } catch (e) {
     const fault = e instanceof ProgramError ? e.fault : null;
@@ -86,7 +87,9 @@ async function work(scribe: Scribe, item: Item, name: string): Promise<void> {
     if (item.tries >= TRIES) item.state = 'failed';
     await store.save(item);
     log('error', 'item.try-failed', { id, tries: item.tries, state: item.state, error: (e as Error).message });
-    if (item.state === 'failed') await writeNote(scribe, item, name);
+    if (item.state !== 'failed') return;
+    await store.clearWork(item.sha256);
+    await writeNote(scribe, item, name);
   }
 }
 

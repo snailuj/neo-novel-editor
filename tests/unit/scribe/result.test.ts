@@ -52,6 +52,14 @@ test('with nothing to list, the text ends at the line about Whisper', () => {
   assert.equal(text, 'Hello.\n\n---\n\nRecording: short.wav\nLength: 0:09\nDate: 2026-01-09\nWhisper wrote this; nobody has checked it.\n');
 });
 
+test('a recording that could be read only in part is said to be damaged, with how much was read', () => {
+  const damaged = (stated: number | null) => compose({ name: 'a.wav', length: 200_000, damage: { stated }, modified: 0, segments: [] });
+  assert.match(damaged(600_000), /\nThe recording is damaged\. Only 3:20 of its 10:00 could be read, so words may be missing\.\n/);
+  // a file can state no length, or have lost less than shows
+  assert.match(damaged(null), /\nThe recording is damaged\. 3:20 of it could be read, so words may be missing\.\n/);
+  assert.match(damaged(200_400), /\nThe recording is damaged\. 3:20 of it could be read, so words may be missing\.\n/);
+});
+
 let dirs: Awaited<ReturnType<typeof folder>>;
 beforeEach(async () => { dirs = await folder(); });
 afterEach(() => dirs.remove());

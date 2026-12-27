@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { test } from 'node:test';
-import { extractPiece, findSilences, planCuts, probeDuration } from '../../../src/scribe/audio.ts';
-import type { RunProgram } from '../../../src/scribe/exec.ts';
+import { after, before, test } from 'node:test';
+import { cutPiece, decode, findSilences, planCuts, readWav } from '../../../src/scribe/audio.ts';
+import { ProgramError, type RunProgram } from '../../../src/scribe/exec.ts';
+import { Failure } from '../../../src/scribe/failure.ts';
+import { folder, stampedWav, wavHeader } from './support.ts';
 
 const tool = { program: 'ffxx', lead: [] };
 const answers = (stdout: string, stderr = '') => {
@@ -58,18 +61,6 @@ test('the pieces cover the whole recording with no gap or overlap', () => {
   }
 });
 
-test('the length is read from ffprobe in milliseconds', async () => {
-  const { run, calls } = answers('1234.567000\n');
-  assert.equal(await probeDuration(tool, 'a.m4a', run), 1_234_567);
-  assert.equal(calls[0].args.at(-1), 'a.m4a');
-});
-
-test('no length, or one that is not a length, is null', async () => {
-  for (const out of ['', 'N/A\n', '0.000000\n', '-3\n', 'nonsense']) {
-    assert.equal(await probeDuration(tool, 'a.m4a', answers(out).run), null, JSON.stringify(out));
-  }
-});
-
 test('silences are read from what silencedetect says', async () => {
   const said = [
     'Input #0, wav, from x:', '[silencedetect @ 0x1] silence_start: -0.0013125', '[silencedetect @ 0x1] silence_end: 2.5 | silence_duration: 2.5013125',
@@ -82,17 +73,114 @@ test('silences are read from what silencedetect says', async () => {
   assert.match(calls[0].args.join(' '), /-i a\.m4a .*silencedetect/);
 });
 
-test('a piece is cut to 16 kHz mono 16-bit WAV', async () => {
-  const { run, calls } = answers('');
-  await extractPiece(tool, 'a.m4a', { from: 610_000, to: 1_150_500 }, path.join('work', 'piece.wav'), run);
-  assert.equal(calls[0].args.join(' '), `-hide_banner -nostdin -loglevel error -y -ss 610.000 -t 540.500 -i a.m4a -vn -ac 1 -ar 16000 -c:a pcm_s16le -f wav ${path.join('work', 'piece.wav')}`);
+let dirs: Awaited<ReturnType<typeof folder>>;
+before(async () => {
+  dirs = await folder();
+  await mkdir(at('.'));
+});
+after(() => dirs.remove());
+const at = (name: string) => path.join(dirs.root, 'work', name);
+
+/** An ffmpeg that writes so many seconds of sound, says `stderr`, and then ends with `error`. */
+const ffmpeg = (seconds: number | null, stderr = '', error: ProgramError | null = null, stated?: number) => {
+  const calls: { args: readonly string[]; timeoutMs: number }[] = [];
+  const run: RunProgram = async (_command, args, options) => {
+    calls.push({ args, timeoutMs: options.timeoutMs });
+    if (seconds !== null) await stampedWav(args.at(-1)!, seconds, stated);
+    if (error) throw error;
+    return { stdout: '', stderr };
+  };
+  return { run, calls };
+};
+const ended = (code: number | null, said: string) => new ProgramError('failed', 'ffmpeg', 'ended', code, said.slice(-500), said);
+const plain = (match: RegExp) => (e: unknown) => e instanceof Failure && match.test(e.plain);
+
+test('a recording is decoded once to 16 kHz mono 16-bit WAV, under its name only when ffmpeg has ended well', async () => {
+  const { run, calls } = ffmpeg(42.5, '[info]   Duration: 00:00:42.50, start: 0.000000, bitrate: 256 kb/s\n');
+  assert.deepEqual(await decode(tool, 'a.m4a', at('decoded.wav'), 1000, run), { length: 42_500, damage: null });
+  assert.match(calls[0].args.join(' '), /-i a\.m4a .*-ac 1 -ar 16000 -c:a pcm_s16le .*-f wav /);
+  assert.notEqual(calls[0].args.at(-1), at('decoded.wav'));
+  assert.deepEqual(await readdir(at('.')), ['decoded.wav']);
 });
 
-test('the media tools get a limit of ten times the length, and at least ten minutes', async () => {
-  const long = answers('');
-  await extractPiece(tool, 'a', { from: 0, to: 600_000 }, 'o', long.run);
-  assert.equal(long.calls[0].timeoutMs, 6_000_000);
-  const short = answers('');
-  await extractPiece(tool, 'a', { from: 0, to: 5000 }, 'o', short.run);
-  assert.equal(short.calls[0].timeoutMs, 600_000);
+test('decoding may take ten minutes, and longer for a large file', async () => {
+  for (const [bytes, limit] of [[1000, 600_000], [100_000_000, 2_000_000]]) {
+    const { run, calls } = ffmpeg(1);
+    await decode(tool, 'a', at('limit.wav'), bytes, run);
+    assert.equal(calls[0].timeoutMs, limit);
+  }
+});
+
+test('a file read only in part is decoded and said to be damaged', async () => {
+  const stated = '[info]   Duration: 00:01:40.00, start: 0.000000, bitrate: 256 kb/s\n';
+  const wrong = '[aac @ 0x1] [error] Reserved bit set.\n';
+  const cases: [string, ReturnType<typeof ffmpeg>, number | null][] = [
+    ['a non-zero exit after some sound', ffmpeg(10, '', ended(69, stated)), 100_000],
+    ['a decode error and exit 0', ffmpeg(10, stated + wrong), 100_000],
+    ['a file that stops short, which ffmpeg only warns of', ffmpeg(10, '[in#0/wav @ 0x1] [warning] corrupt input packet in stream 0\n'), null],
+    ['a length ffmpeg only guessed', ffmpeg(10, `[mp3 @ 0x1] [warning] Estimating duration from bitrate, this may be inaccurate\n${stated}${wrong}`), null],
+  ];
+  for (const [what, { run }, length] of cases) {
+    assert.deepEqual(await decode(tool, 'a', at('part.wav'), 1, run), { length: 10_000, damage: { stated: length } }, what);
+  }
+  const sound = ffmpeg(10, `${stated}[info]     title           : [error] in the title\n[wav @ 0x1] [warning] Guessed Channel Layout: mono\n`);
+  assert.equal((await decode(tool, 'a', at('part.wav'), 1, sound.run)).damage, null, 'nothing went wrong here');
+});
+
+test('a file with no sound, or that cannot be read, fails with a plain sentence and leaves nothing behind', async () => {
+  const refused = (run: RunProgram, match: RegExp) => assert.rejects(decode(tool, 'a', at('never.wav'), 1, run), plain(match));
+  await refused(ffmpeg(null, '', ended(234, '[out#0/wav @ 0x1] [error] Output file does not contain any stream\n')).run, /no sound in it/);
+  await refused(ffmpeg(0).run, /no sound in it/);
+  await refused(ffmpeg(null, '', ended(183, '[error] Error opening input file a.\n')).run, /could not be read as a recording/);
+  await refused(ffmpeg(0, '', ended(183, '')).run, /could not be read as a recording/);
+  assert.equal((await readdir(at('.'))).includes('never.wav'), false);
+  assert.equal((await readdir(at('.'))).some((name) => name.endsWith('.part')), false);
+});
+
+test('an ffmpeg that was ended from outside or could not write is a failure, never a damaged recording', async () => {
+  const cases: [string, ReturnType<typeof ffmpeg>][] = [
+    ['killed', ffmpeg(10, '', ended(null, ''))],
+    ['told to stop, on which it closes its file and exits with 255', ffmpeg(10, '', ended(255, 'Exiting normally, received signal 2.\n'))],
+    ['a file it had not finished', ffmpeg(10, '', ended(1, ''), 0xFFFFFFFF)],
+    ['a full disk', ffmpeg(10, '', ended(228, '[error] Error muxing a packet: No space left on device\n'))],
+    ['its time limit', ffmpeg(10, '', new ProgramError('timeout', 'ffmpeg', 'took too long'))],
+  ];
+  for (const [what, { run }] of cases) {
+    await assert.rejects(decode(tool, 'a', at('never.wav'), 1, run), what);
+    assert.equal((await readdir(at('.'))).includes('never.wav'), false, what);
+  }
+});
+
+test('only a finished WAV is read', async () => {
+  const bytes = (n: number, stated?: number) => Buffer.concat([wavHeader(n, stated), Buffer.alloc(n)]);
+  const extra = Buffer.from('LIST\x03\0\0\0abc\0', 'latin1');
+  const whole = bytes(6400);
+  // ffmpeg marks a file over 4 GB with RF64, and then the size field holds no size
+  const large = bytes(6400, 0xFFFFFFFF);
+  large.write('RF64', 0, 'latin1');
+  const cases: [string, Buffer, object | null][] = [
+    ['whole', whole, { dataAt: 44, bytes: 6400 }],
+    ['another chunk first, of an odd size', Buffer.concat([whole.subarray(0, 36), extra, whole.subarray(36)]), { dataAt: 56, bytes: 6400 }],
+    ['empty', bytes(0), { dataAt: 44, bytes: 0 }],
+    ['large', large, { dataAt: 44, bytes: 6400 }],
+    ['never finished', bytes(6400, 0xFFFFFFFF), null], ['never finished, older ffmpeg', bytes(6400, 0), null],
+    ['cut short', whole.subarray(0, 3000), null], ['no data chunk', whole.subarray(0, 36), null], ['not a WAV', Buffer.alloc(100), null],
+  ];
+  for (const [what, content, expected] of cases) {
+    await writeFile(at('x.wav'), content);
+    assert.deepEqual(await readWav(at('x.wav')), expected, what);
+  }
+  assert.equal(await readWav(at('not-there.wav')), null);
+});
+
+test('a piece is the samples between its two times, with none lost at the end', async () => {
+  await stampedWav(at('long.wav'), 20.0005);
+  const wav = (await readWav(at('long.wav')))!;
+  assert.equal(await cutPiece(at('long.wav'), wav, { from: 5000, to: 12_500 }, at('piece.wav')), 240_000);
+  const piece = await readFile(at('piece.wav'));
+  assert.deepEqual(piece.subarray(0, 44), wavHeader(240_000));
+  assert.deepEqual([0, 1, 7].map((second) => piece.readUInt32LE(44 + second * 32_000)), [5, 6, 12]);
+  assert.equal(await cutPiece(at('long.wav'), wav, { from: 20_000, to: 20_001 }, at('piece.wav')), 16);
+  assert.equal(await cutPiece(at('long.wav'), wav, { from: 30_000, to: 40_000 }, at('none.wav')), 0);
+  assert.equal((await readdir(at('.'))).includes('none.wav'), false, 'there is nothing to write');
 });

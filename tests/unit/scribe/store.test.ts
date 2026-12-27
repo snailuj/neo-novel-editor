@@ -42,7 +42,7 @@ test('a recording is copied into the store and recorded, and the dropped file is
   assert.equal(store.original(item), path.join(itemDir(), 'original.m4a'));
   assert.deepEqual(await record(), {
     sha256: sha(AUDIO), ext: 'm4a', names: ['Memo.M4A'], size: AUDIO.length, modified: 1000, firstSeen: '2026-05-03T01:00:00.000Z',
-    duration: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+    duration: null, damage: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
   });
   assert.equal(await readFile(file, 'utf8'), AUDIO);
   assert.equal((await stat(file)).mtimeMs, before.mtimeMs);
