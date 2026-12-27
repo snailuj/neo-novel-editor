@@ -388,8 +388,8 @@ test('a real link or image is a locked chip, typed around and kept on save as wr
     await expect(chips).toHaveCount(2);
     await expect(chips.nth(0)).toHaveAttribute('contenteditable', 'false');
     await expect(chips.nth(1)).toHaveAttribute('aria-label', 'Image: Map of Vell');
-    // nothing live: no anchor or image element in the pane, and the text reads as the file's
-    expect(await page.locator(`${LINES} a, ${LINES} img`).count()).toBe(0);
+    // nothing live: no anchor in the pane nor image but the caret's guards, and the text reads as the file's
+    expect(await page.locator(`${LINES} a, ${LINES} img:not(.hoard-wiki-guard), ${LINES} [src]`).count()).toBe(0);
     expect((await shown())[1][2]).toBe('See the port and  here.');
     // typed around: words before the link and after the image
     await caret('See ', 'after');

@@ -151,7 +151,7 @@ const UNSAFE = [
 test('script, event attributes, style and javascript links are inert in the pane and kept in the file', async () => {
   const words = `one ${UNSAFE.join(' two ')} last`;
   await withPane(async ({ page, file, caret }) => {
-    expect(await page.locator(LINES).evaluateAll((lines) => lines.flatMap((line) => [...line.querySelectorAll('*')]
+    expect(await page.locator(LINES).evaluateAll((lines) => lines.flatMap((line) => [...line.querySelectorAll(':not(.hoard-wiki-guard)')]
       .filter((e) => /^(?:script|a|img|iframe|svg|circle|style)$/i.test(e.localName) || [...e.attributes].some((a) => a.name.startsWith('on') || a.name === 'style' || a.name === 'href' || a.name === 'src'))
       .map((e) => e.outerHTML)))).toEqual([]);
     await page.getByText('hot', { exact: true }).click({ force: true });
@@ -257,8 +257,6 @@ test('Down and Up stop on every line of a paragraph with breaks, links and unsee
 test('Home and End reach the ends of the line the caret is on, and Shift+Down and Shift+Up then Delete take no other paragraph', async () => {
   await onEachPage(SHAPES.map((lines) => between(lines.join('<br>'))), async ({ page, file, caret }, n) => {
     const lines = SHAPES[n];
-    // a link or an image alone on a line has the caret behind it, Home or End
-    const typed = lines.map((line) => (/^(?:<a|<img|\[\[)/.test(line) ? `${line}HE` : `H${line}E`));
     await caret('pre two', 'start');
     for (let i = 0; i < lines.length; i++) {
       await page.keyboard.press('ArrowDown');
@@ -269,7 +267,7 @@ test('Home and End reach the ends of the line the caret is on, and Shift+Down an
     }
     // an unseen piece at a line's start may be on either side of the letter
     const unseen = (text) => text.replace(/H(<!-- c -->|<span id="x"><\/span>)/g, '$1H');
-    await expect.poll(async () => unseen(file())).toBe(unseen(between(typed.join('<br>'))));
+    await expect.poll(async () => unseen(file())).toBe(unseen(between(lines.map((line) => `H${line}E`).join('<br>'))));
 
     for (const [words, key, whole] of [['pre two', 'ArrowDown', BELOW], ['post one', 'ArrowUp', '<p data-block="m1">pre one</p>']]) {
       await caret(words, 'start');

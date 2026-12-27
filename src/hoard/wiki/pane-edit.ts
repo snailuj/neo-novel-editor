@@ -20,6 +20,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import { caretForClick, caretForKey, guardPieces } from './pane-caret.ts';
 import { TAG_SOURCE, TAG_WORDS, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -250,6 +251,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     fresh = false;
     const page = o.page();
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
+    if (page && !isNote()) guardPieces(body);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
     snapshot();
     refresh();
@@ -427,23 +429,13 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     }
   }
 
-  // Home and End on a line that starts or ends with a link put the caret in the link, where
-  // keys are lost: it goes behind it.
-  function leavePiece() {
-    const sel = getSelection();
-    const at = sel?.focusNode;
-    const piece = (at instanceof Element ? at : at?.parentElement)?.closest('[contenteditable="false"]');
-    if (!sel?.isCollapsed || !piece || piece === body || !body.contains(piece)) return;
-    const after = document.createRange();
-    after.setStartAfter(piece);
-    sel.collapse(after.startContainer, after.startOffset);
-  }
-
-  body.addEventListener('keydown', () => {
+  body.addEventListener('keydown', (e) => {
     // an edit that changed nothing sent no input
     lockBreaks();
-    if (editable()) leavePiece();
+    if (editable()) caretForKey(body, e);
   });
+  // on a page that takes suggestions a click selects a link's words, to suggest others
+  body.addEventListener('click', (e) => { if (editable() && !suggesting()) caretForClick(body, e); });
 
   // Pasted HTML comes in through NEO's own cleaner and only the tags the pane keeps; with
   // no HTML, the lines of the plain text are paragraphs.
@@ -536,6 +528,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
     lockBreaks();
+    guardPieces(body);
     // Enter beside words in a tag leaves an empty copy of it, which the words typed next
     // would take on with nothing to show it
     if (kind === 'insertParagraph') {
