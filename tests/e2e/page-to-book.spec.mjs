@@ -118,11 +118,17 @@ test('a page on the Notes screen becomes a book of its ticked chapters, open to 
     expect(book.chapterOrder.map((id) => [book.chapterKinds[id] ?? 'chapter', book.chapterTitles[id] ?? ''])).toEqual([
       ['part', ''], ['chapter', 'Nine crates of salt'], ['chapter', 'The chandler’s daughter'], ['part', ''], ['unnumbered', ''], ['chapter', 'Paying the toll'],
     ]);
-    const all = book.chapters.join('\n');
-    expect(all).toContain('nine crates where the letter had said ten.');
-    expect(all).toContain('Wen counted them <i>twice</i> from the wall.');
-    expect(all).toContain('• Two coils of tarred line');
-    expect(all).not.toContain('Dear sister');
+    // every word of the ticked chapters as the page has it, in its order, and not one more; the flag
+    // is where a smaller heading was
+    expect(book.chapters.map((html) => html.replaceAll('</p>', '\n').replace(/<[^>]+>/g, '').trim())).toEqual([
+      'Act I: The Harbour',
+      '\u2691The boat came in low, with nine crates where the letter had said ten.\nWen counted them twice from the wall.',
+      'She sold rope by the fathom and gossip by the yard.\n• Two coils of tarred line\n• One lamp, dented',
+      'Act II: Inland',
+      'The road went up from here.',
+      'The toll was one crate, or the truth.',
+    ]);
+    expect(book.chapters[1]).toContain('Wen counted them <i>twice</i> from the wall.');
     expect(shelves(library)[0].bookIds).toEqual([book.folder]);
     // it is the book that is open, and what is typed goes in it
     await expect(page.locator('#chapters .chapter-body', { hasText: 'The toll was one crate' })).toBeVisible();
