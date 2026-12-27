@@ -665,12 +665,19 @@ function cardNoteOf(cell) {
 }
 
 function cardBlur() {
-  // the window losing focus isn't the writer leaving the card
+  // the window losing focus isn't the writer leaving the card, but its words are saved
   setTimeout(() => {
-    if (!cardEditor || !document.hasFocus()) return;
-    if (cardEditor.cell.contains(document.activeElement) && document.activeElement.isContentEditable) return;
-    closeCardEditor();
+    if (!cardEditor) return;
+    if (!document.hasFocus() || (cardEditor.cell.contains(document.activeElement) && document.activeElement.isContentEditable)) keepCard(cardEditor);
+    else closeCardEditor();
   }, 0);
+}
+
+// save what's on the open card, and leave it open
+function keepCard({ cell, text, slug }) {
+  const val = text.textContent.replace(/\s+/g, ' ').trim();
+  if (!slug && val) saveCard(cell, val); // an emptied card may go, and that waits for the writer to put it down
+  else if (slug && !cell.dataset.new) saveSceneCard(cell, val, slug.textContent.replace(/\s+/g, ' ').trim());
 }
 
 // save what's on the open card and put it down

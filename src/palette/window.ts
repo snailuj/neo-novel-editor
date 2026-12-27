@@ -13,11 +13,17 @@
 //   (1) not over a dialog that waits for an answer, where the key does nothing at all: a browser
 //       would print. A menu open at the caret closes first.
 //
-// - Put-Back-Exactly: the focus moves without the app hearing of it, so a name being typed is not
-//   taken as finished, a table's cell stays open and no note is saved half way. While the palette is
-//   open its keys, its letters and where its caret is are its own.
-// - One-Press-One-Thing: a key held down as the palette opens or closes does nothing more until it
-//   is let go. Esc held would go on to the shelf, and Enter into the text.
+//   a dialog that comes up while it is open closes it, with nothing run, and has the keyboard.
+//
+// - As-Another-Window: to the page the palette is as another window come in front of NEO's. What had
+//   the focus hears it leave, so what was typed there is saved; and it is still the active element,
+//   so nothing takes the writer for gone: a table's cell, a card and a name being typed stay open,
+//   and no redraw drops them. Each place of NEO's that is typed in has to bear that anyway.
+// - Put-Back-Exactly: closed, the focus, the caret and what was chosen are where they were. While the
+//   palette is open its keys, its letters and where its caret is are its own.
+// - One-Press-One-Thing: a key that was down as the palette closed does nothing more until it is let
+//   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter, or
+//   the second click of a double click.
 import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { MAC, ownSources, type Source, type Spot } from './sources.ts';
@@ -54,23 +60,61 @@ function keepLately(id: string) {
 }
 
 // ---- where the writer is, and back there ----------------------------------------------------
-let moving = false;
-function quietly(move: () => void) {
-  moving = true;
-  try { move(); } finally { moving = false; }
-}
-for (const name of ['focus', 'blur', 'focusin', 'focusout']) {
-  window.addEventListener(name, (e) => { if (moving && e.target instanceof Node) e.stopImmediatePropagation(); }, true);
-}
+const activeNow = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get!;
+/** What has the keyboard, whatever the page is told of it. */
+const focused = () => activeNow.call(document) as Element | null;
+
+/** While the palette is open, the page is told that the writer is still in `element`. */
+const tellPage = (element: Element | null) => {
+  Object.defineProperty(document, 'activeElement', { configurable: true, get: () => (element?.isConnected ? element : document.body) });
+};
+const untellPage = () => { Reflect.deleteProperty(document, 'activeElement'); };
 
 const isField = (el: Element | null): el is HTMLInputElement | HTMLTextAreaElement =>
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.selectionStart !== null);
 
-function hereNow(): { spot: Spot; back(): void } {
-  const element = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+const IDS = ['data-id', 'data-shelf-id', 'data-book-id'];
+/** An element, or the one drawn in its place since: the same part of the same book, chapter or shelf. */
+function asDrawnNow(el: HTMLElement): HTMLElement | null {
+  if (el.isConnected) return el;
+  for (const name of IDS) {
+    const whole = el.closest(`[${name}]`);
+    if (!whole) continue;
+    const same = `[${name}="${CSS.escape(whole.getAttribute(name)!)}"]`;
+    const found = document.querySelector<HTMLElement>(whole === el ? same : `${same} ${[el.localName, ...el.classList].map((part) => CSS.escape(part)).join('.')}`);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** How many letters of `el` stand before a place in it. */
+function lettersTo(el: HTMLElement, node: Node, offset: number): number {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+function atLetter(el: HTMLElement, letters: number): [Node, number] {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let last: Node = el;
+  for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+    const { length } = text as Text;
+    if (letters <= length) return [text, letters];
+    letters -= length;
+    last = text;
+  }
+  return [last, last === el ? 0 : (last as Text).length];
+}
+
+interface Here { spot: Spot; back(): void }
+function hereNow(): Here {
+  const active = focused();
+  const element = active instanceof HTMLElement && active !== document.body ? active : null;
   const field = isField(element);
   const selection = getSelection()!;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const inside = !field && element?.isContentEditable && element.contains(anchorNode) && element.contains(focusNode);
+  const letters = inside ? [lettersTo(element, anchorNode!, anchorOffset), lettersTo(element, focusNode!, focusOffset)] as const : null;
   return {
     spot: {
       element,
@@ -78,9 +122,12 @@ function hereNow(): { spot: Spot; back(): void } {
       chosen: field ? element.selectionStart !== element.selectionEnd : !selection.isCollapsed,
     },
     back() {
-      element?.focus({ preventScroll: true });
+      const to = element && asDrawnNow(element);
+      to?.focus({ preventScroll: true });
       if (field) return; // it keeps its own caret
-      if (anchorNode?.isConnected && focusNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      if (to === element && anchorNode?.isConnected && focusNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      // drawn again, or its words put in anew as they were saved
+      else if (to && letters) selection.setBaseAndExtent(...atLetter(to, letters[0]), ...atLetter(to, letters[1]));
       else selection.removeAllRanges();
     },
   };
@@ -136,11 +183,12 @@ const plain = (e: KeyboardEvent) => !e.shiftKey && !e.ctrlKey && !e.metaKey && !
 /** A key of the menu's, which would work on what is under the palette: any but those of the field's text, and to close NEO. */
 const isMenus = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !/^(?:[acvxqw]|Backspace|Delete|Home|End|Arrow.*)$/i.test(e.key);
 
-interface Open { close(): void; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; box: HTMLElement }
+interface Open { close(): void; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; box: HTMLElement }
 let open: Open | null = null;
 
 function openPalette(): Open {
-  const { spot, back } = hereNow();
+  let here = hereNow();
+  const { spot } = here;
   const commands = sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? keys.get(command.id) ?? null }));
   const box = make('div', 'modal-backdrop', '', { id: 'command-palette' });
   const dialog = make('div', 'palette', '', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'palette-name' });
@@ -206,6 +254,7 @@ function openPalette(): Open {
     }
     keepLately(command.id);
     close();
+    enterFrom = performance.now() + QUICK;
     (async () => {
       const said = await command.run();
       if (typeof said === 'string') app.toast?.(`${command.words}: ${said}`, TELL_FOR);
@@ -217,8 +266,30 @@ function openPalette(): Open {
 
   function close() {
     clearTimeout(saying);
+    dialogs.disconnect();
     open = null;
-    quietly(() => { box.remove(); back(); });
+    keepHeld();
+    untellPage();
+    box.remove();
+    here.back();
+  }
+
+  /** A dialog has come up. The writer is put back under it, for it to hand the keyboard back to, and it has the keys. */
+  function giveWay(to: Element) {
+    const at = focused();
+    close();
+    enterFrom = performance.now() + QUICK;
+    if (at instanceof HTMLElement && to.contains(at)) at.focus({ preventScroll: true });
+    else to.querySelector<HTMLElement>(FIRST_STOP)?.focus({ preventScroll: true });
+  }
+  const dialogs = new MutationObserver(() => { const to = open && asked(box); if (to) giveWay(to); });
+
+  /** Something under the palette took the focus, as what is drawn again does for what had it. It is where the writer goes back to, and the palette goes on. */
+  function taken() {
+    if (box.contains(focused()) || asked(box)) return; // a dialog is given way to, and at once
+    here = hereNow();
+    tellPage(here.spot.element);
+    field.focus({ preventScroll: true });
   }
 
   /** Types in the field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text under the palette. */
@@ -241,12 +312,12 @@ function openPalette(): Open {
   };
   const ACTS: Record<string, (e: KeyboardEvent) => void> = {
     Tab: (e) => { (e.target === field && leave.offsetParent ? leave : field).focus(); },
-    Escape: (e) => { swallow(e); close(); },
-    Enter: (e) => { swallow(e); if (!e.repeat && plain(e)) run(rows[chosen]); },
+    Escape: close,
+    Enter: (e) => { if (!e.repeat && plain(e)) run(rows[chosen]); },
   };
 
   function key(e: KeyboardEvent) {
-    if (e.target === leave && (e.key === 'Enter' || e.key === ' ')) return;
+    if (e.target === leave && (e.key === 'Enter' || e.key === ' ')) { enterFrom = performance.now() + QUICK; return; }
     const to = plain(e) ? MOVES[e.key] : undefined;
     const act = ACTS[e.key];
     if (to && rows.length) choose(to());
@@ -265,21 +336,42 @@ function openPalette(): Open {
     choose([...list.querySelectorAll('.palette-row')].indexOf(el));
     run(rows[chosen]);
   });
-  quietly(() => { document.body.append(box); field.focus(); });
+  document.body.append(box);
+  tellPage(spot.element);
+  field.focus();
   draw();
-  return { close, key, edit, typed: draw, box };
+  dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+  return { close, key, edit, typed: draw, taken, box };
 }
 
 // ---- the keys -------------------------------------------------------------------------------
-/** The key that opened or closed the palette, until it is let go. */
-let held: string | null = null;
-const swallow = (e: KeyboardEvent) => { held = e.code || e.key; };
+/** How soon after the palette closed an Enter is still the one that closed it, pressed twice, or was meant for it. */
+const QUICK = 300;
+let enterFrom = 0;
+/** The keys that are down, and those of them that were as the palette closed. A key the code presses is neither. */
+const down = new Set<string>();
+const held = new Set<string>();
+const codeOf = (e: KeyboardEvent) => e.code || e.key;
+const keepHeld = () => { for (const code of down) held.add(code); };
+const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
+
+/** Whether a key goes no further: it was down as the palette closed, or is an Enter or a Space too soon after. */
+function isLeftOver(e: KeyboardEvent): boolean {
+  if (!e.isTrusted || /^(?:Shift|Control|Alt|Meta|AltGraph|CapsLock)$/.test(e.key)) return false;
+  const code = codeOf(e);
+  if (!e.repeat) held.delete(code);
+  down.add(code);
+  if (!open && !e.repeat && (e.key === 'Enter' || e.key === ' ') && e.timeStamp < enterFrom) held.add(code);
+  return held.has(code);
+}
 
 const isPaletteKey = (e: KeyboardEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey
   && (e.key.toLowerCase() === 'p' || (e.code === 'KeyP' && !/^[a-z]$/i.test(e.key)));
 const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
-/** A dialog waits for an answer. */
-const asked = () => [...document.querySelectorAll('.modal-backdrop, [aria-modal="true"]')].some((el) => el.checkVisibility());
+/** The dialog that waits for an answer, if one does. */
+const asked = (but: Element | null = null) => [...document.querySelectorAll('.modal-backdrop, [aria-modal="true"]')].find((el) => !but?.contains(el) && el.checkVisibility());
+/** What NEO gives the keyboard to in a dialog (app/startup.js, dialogify). */
+const FIRST_STOP = 'input:not([type=hidden]), select, textarea, .m-ok, button, [tabindex="0"]';
 
 function ask(e: KeyboardEvent) {
   e.preventDefault();
@@ -293,18 +385,49 @@ function ask(e: KeyboardEvent) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (held && e.repeat && held === (e.code || e.key)) {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return;
-  }
-  held = null;
+  if (isLeftOver(e)) { stop(e); return; }
   if (composing(e)) { if (open) e.stopImmediatePropagation(); return; }
   if (isPaletteKey(e)) { ask(e); return; }
   if (!open) return;
   e.stopImmediatePropagation();
   open.key(e);
 }, true);
+
+window.addEventListener('keyup', (e) => {
+  down.delete(codeOf(e));
+  if (held.delete(codeOf(e))) stop(e);
+}, true);
+// let go in another window, a key is not heard of here
+window.addEventListener('blur', (e) => { if (e.target === window) down.clear(); });
+
+// ---- the focus ------------------------------------------------------------------------------
+for (const name of ['focus', 'blur', 'focusin', 'focusout']) {
+  window.addEventListener(name, (e) => {
+    if (!(e.target instanceof Element)) return;
+    // the palette's own is no news to the page, as it opens and closes too
+    if (e.target.closest('#command-palette')) e.stopImmediatePropagation();
+    // once whoever took it is done, for an editor goes on to put its caret in place
+    else if (open && name === 'focusin') queueMicrotask(() => open?.taken());
+  }, true);
+}
+
+// ---- the second click of a double click -----------------------------------------------------
+/** The last press on the palette. */
+let press: { x: number; y: number; at: number } | null = null;
+const DOUBLE = 500;
+const NEAR = 8;
+for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) {
+  window.addEventListener(name, (event) => {
+    const e = event as MouseEvent;
+    // a click made by a key, or by the code, has no place
+    if (!e.isTrusted || (e.type === 'click' && !e.detail)) return;
+    if (open) {
+      press = open.box.contains(e.target as Node) ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+      // NEO takes the keyboard off a button once the mouse is let go (app/startup.js), and the button it finds is under the palette
+      if (press && name === 'mouseup') e.stopImmediatePropagation();
+    } else if (press && Math.abs(e.clientX - press.x) <= NEAR && Math.abs(e.clientY - press.y) <= NEAR && (e.detail > 1 || e.timeStamp - press.at < DOUBLE)) stop(e);
+  }, true);
+}
 
 // what is typed in the palette is nobody else's: to the book, any letter typed ends its redo
 for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 'paste', 'selectionchange']) {

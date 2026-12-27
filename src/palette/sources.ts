@@ -25,7 +25,7 @@ const app = window as unknown as App;
 export const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const bookOpen = () => document.getElementById('editor-view')?.hidden === false;
 
-/** Presses a key where the writer is. False when nothing there took it. */
+/** Presses a key where the writer is, who has been put back there. False when nothing there took it. */
 function press(key: string, at: Element | null): boolean {
   const pressed = new KeyboardEvent('keydown', { ...asKeyPress(key, MAC), bubbles: true, cancelable: true });
   return !(at ?? document.body).dispatchEvent(pressed);
@@ -40,15 +40,15 @@ function whyNot({ role, place, enabled }: MenuCommand, spot: Spot): string | nul
 }
 
 /** As a click on the menu's item does it. NEO's own undo is asked for by its key, and the browser's by the menu. */
-async function runItem({ id, role, key }: MenuCommand, spot: Spot) {
-  if ((role === 'undo' || role === 'redo') && key && press(key, spot.element)) return;
+async function runItem({ id, role, key }: MenuCommand) {
+  if ((role === 'undo' || role === 'redo') && key && press(key, document.activeElement)) return;
   await app.neo!.runMenuCommand(id);
 }
 
 const fromMenu: Source = (spot) => (app.neo?.menuCommands?.() ?? [])
   // the plugins' own are read below, for the menu lists those with nothing to run them yet
   .filter(({ id }) => !id.startsWith('plugin:'))
-  .map((item) => ({ id: item.id, words: item.words, key: item.key, place: item.place, blocked: whyNot(item, spot), run: () => runItem(item, spot) }));
+  .map((item) => ({ id: item.id, words: item.words, key: item.key, place: item.place, blocked: whyNot(item, spot), run: () => runItem(item) }));
 
 const fromPlugins: Source = () => (app.NeoPlugins?.commands() ?? []).map(({ plugin, id, title }) => ({
   id: `plugin:${plugin}.${id}`, words: title, key: null, place: '', blocked: null,
@@ -78,7 +78,7 @@ const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature |
   return {
     id, words, key, place: 'book',
     blocked: !bookOpen() ? t('Open a book first.') : at === 'words' && !inWords ? t('Put the caret in the book first.') : null,
-    run: () => (press(key, at === 'words' ? spot.element : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
+    run: () => (press(key, at === 'words' ? document.activeElement : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
   };
 });
 

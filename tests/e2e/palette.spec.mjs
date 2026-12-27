@@ -1,33 +1,14 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
-import { EDITOR, LINES, launchVault, note, openNote, placeButton } from '../support/notes-vault.mjs';
-import { CHOSEN, FIELD, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
+import { launchProfile } from '../support/electron-profile.mjs';
+import { EDITOR, LINES, launchVault } from '../support/notes-vault.mjs';
+import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 
 // Rules for the command palette (src/palette), Ctrl+P:
-// - wherever the writer is, closing it puts the focus and the caret back exactly, and nothing the
-//   writer was in hears that the focus left;
+// - wherever the writer is, closing it puts the focus and the caret back exactly, and nothing else of
+//   the page hears that the focus moved (what it leaves behind it: palette-leaves.spec.mjs);
 // - each item of the menu that can be used is in it once, and does what the menu's item does;
 // - a command that can't work here says why, and does nothing;
 // - it does not open over a dialog, and its keys and letters are its own.
-
-const TABLE = '<table><thead><tr><th>Day</th><th>Strokes</th></tr></thead><tbody><tr><td>Monday</td><td>stroke</td></tr></tbody></table>';
-const NOTES = { 'lore/Bells.html': note('Bells', `<p>One <b>bold</b> stroke at dawn.</p>\n${TABLE}\n<p>Below the table.</p>`), 'lore/Strokes.html': note('Strokes', '<p>One, two.</p>') };
-const BOOK = '<p>The harbour floods twice a day.</p><p>A second line about ropes.</p>';
-
-/** The caret or a selection put in an element's words, backwards when `to` is before `from`. */
-const choose = (page, selector, from, to = from) => page.evaluate(({ selector, from, to }) => {
-  const el = document.querySelector(selector);
-  const at = (n) => {
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let text = walk.nextNode(); text; text = walk.nextNode()) {
-      if (n <= text.length) return [text, n];
-      n -= text.length;
-    }
-    throw new Error(`no letter ${n} in ${selector}`);
-  };
-  el.closest('[contenteditable="true"]').focus();
-  getSelection().setBaseAndExtent(...at(from), ...at(to));
-}, { selector, from, to });
 
 /** Where the writer is: the element with the focus, its caret, and what is chosen, each by its place in the page. */
 const here = (page) => page.evaluate(() => {
@@ -66,19 +47,8 @@ const PLACES = {
 };
 const CLOSED_BY = { Esc: (page) => page.keyboard.press('Escape'), 'Ctrl+P': (page) => page.keyboard.press('Control+p'), 'a click beside it': (page) => page.mouse.click(8, 890) };
 
-async function launch(side, options = {}) {
-  const vault = await launchVault({ notes: NOTES, ...options });
-  await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
-  if (side === 'notes') await openNote(vault.page, 'Bells', 'Lore');
-  else {
-    await placeButton(vault.page, 'books').click();
-    if (side === 'book') { await seedBook(vault.page, BOOK); await expect(vault.page.locator('#chapters .chapter-body')).toContainText('harbour'); }
-  }
-  return vault;
-}
-
 for (const [side, places] of Object.entries(PLACES)) {
-  test(`${side}: closing it puts the focus, the caret and what is chosen back, and what had them never hears they left`, async () => {
+  test(`${side}: closing it puts the focus, the caret and what is chosen back, and no other part of the page hears of it`, async () => {
     const { page, fixture } = await launch(side);
     try {
       for (const [place, go] of Object.entries(places)) {
@@ -88,7 +58,11 @@ for (const [side, places] of Object.entries(PLACES)) {
             const before = await here(page);
             await page.evaluate(() => {
               window.left = [];
-              for (const name of ['blur', 'focusout', 'focus', 'focusin', 'input']) document.addEventListener(name, (window.hears ??= (e) => window.left.push(`${e.type} ${e.target.id || e.target.className}`)), true);
+              const at = document.activeElement;
+              const names = ['blur', 'focusout', 'focus', 'focusin', 'input'];
+              for (const name of names) document.removeEventListener(name, window.hears, true);
+              window.hears = (e) => { if (e.type === 'input' || e.target !== at) window.left.push(`${e.type} ${e.target.id || e.target.className}`); };
+              for (const name of names) document.addEventListener(name, window.hears, true);
             });
             await openPalette(page);
             await page.keyboard.type('bo');
@@ -427,7 +401,7 @@ test('the keys move over the whole list and keep the chosen row in sight; no let
       const seen = await page.evaluate((chosen) => {
         const el = document.querySelector(chosen);
         const [a, b] = [el.getBoundingClientRect(), el.closest('[role="listbox"]').getBoundingClientRect()];
-        return { inSight: a.top >= b.top - 1 && a.bottom <= b.bottom + 1, active: document.activeElement.getAttribute('aria-activedescendant') === el.id, i: [...document.querySelectorAll('[role="option"]')].indexOf(el), only: el.closest('[role="listbox"]').querySelectorAll('[aria-selected="true"]').length };
+        return { inSight: a.top >= b.top - 1 && a.bottom <= b.bottom + 1, active: document.querySelector(':focus').getAttribute('aria-activedescendant') === el.id, i: [...document.querySelectorAll('[role="option"]')].indexOf(el), only: el.closest('[role="listbox"]').querySelectorAll('[aria-selected="true"]').length };
       }, CHOSEN);
       expect(seen).toMatchObject({ inSight: true, active: true, only: 1 });
       return seen.i;
@@ -463,7 +437,7 @@ test('what is typed, deleted, chosen, cut and pasted in its field comes out as i
     const KEYS = ['f', 'o', 'c', 'u', 's', ' ', 'm', 'o', 'd', 'Backspace', 'ArrowLeft', 'x', 'Delete', 'Control+Backspace', 'Shift+ArrowLeft', 'Shift+ArrowLeft', 'z', 'Control+Delete', 'e', 'x', 'p',
       'Control+a', 'Control+c', 'ArrowRight', ' ', 'Control+v', 'Control+ArrowLeft', 'Delete', 'Shift+ArrowRight', 'Control+x', 'Control+v', 'Control+a', 'Backspace', 'Backspace', 'q'];
     const press = async () => {
-      const read = () => page.evaluate(() => { const el = document.activeElement; return [el.value, el.selectionStart, el.selectionEnd]; });
+      const read = () => page.evaluate(() => { const el = document.querySelector(':focus'); return [el.value, el.selectionStart, el.selectionEnd]; });
       const seen = [];
       for (const key of KEYS) { await page.keyboard.press(key); seen.push([key, ...await read()]); }
       return seen;
