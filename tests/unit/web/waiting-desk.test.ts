@@ -273,6 +273,21 @@ test('a setting aside whose answer cannot be read leaves the item where it was',
   assert.deepEqual([desk.said(id!), desk.find(id!)!.state], [{ ok: false, text: 'The answer from the server could not be read, so it may not be set aside. Try again in a moment.' }, 'waiting']);
 });
 
+test('words typed in another tab while a Keep is out are not dropped with the ones that were kept', async (t) => {
+  const { ids: [id], open, page } = await world(t);
+  const [one, two] = [open(), open()];
+  await one.refresh();
+  await two.refresh();
+  one.type(id!, { title: 'Fees', text: 'First fix.' });
+  const press = one.keep(id!);
+  two.type(id!, { text: 'First fix. And a line from the other tab.' });
+  await press;
+  await two.refresh();
+  assert.doesNotMatch(page('Fees.html'), /other tab/);
+  assert.deepEqual(one.said(id!), { ok: false, text: 'Kept in your inbox as "Fees". What was typed since you pressed Keep is not in it. It is safe on this device, so copy anything you need.' });
+  for (const tab of [one, two]) assert.deepEqual(tab.leftover(id!), { title: 'Fees', text: 'First fix. And a line from the other tab.' });
+});
+
 test('words changed on this device are held when another device keeps the item, and dropped unchanged ones are not shown', async (t) => {
   const { ids: [id, other], open, url, net } = await world(t);
   const desk = open();

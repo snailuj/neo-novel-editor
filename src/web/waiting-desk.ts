@@ -169,14 +169,23 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
     items = items?.map((item) => (item.id === id ? { ...item, ...change } : item)) ?? null;
   }
 
+  /** Lets go of the words the note has, and of no others: another tab may have changed them since they were sent. */
+  function release(id: string, sent: { title: string; text: string }, yours: boolean): 'all' | 'later' | 'none' {
+    const { title, text } = words(id);
+    const same = title === sent.title && text === sent.text;
+    if (yours && (same || draftOf(id) === null)) { forget(id); return 'all'; }
+    save(id, { title, text, apart: true });
+    return yours ? 'later' : 'none';
+  }
+
   async function sendKeep(id: string): Promise<Said> {
     const { title, text } = words(id);
     const sent = { title, text };
     const { status, code, json } = await call('POST', `/${id}/keep`, { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newId() }, body: JSON.stringify(sent) });
     if (status === 200 && typeof json.path === 'string' && typeof json.yours === 'boolean') {
-      if (json.yours) forget(id); else save(id, { ...sent, apart: true });
+      const has = release(id, sent, json.yours);
       now(id, { state: 'kept', keptAs: json.path, reason: null });
-      return { ok: json.yours, text: keptAs(json.path, json.yours) };
+      return { ok: has === 'all', text: keptAs(json.path, has) };
     }
     log(`not kept: ${status} ${code}`);
     if (code === 'not_found' || code === 'not_ready') await refresh();

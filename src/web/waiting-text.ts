@@ -71,11 +71,11 @@ function unsure(status: number, code: string): string | null {
 
 export const noteName = (path: string) => path.replace(/^inbox\/|\.html$/g, '');
 
-/** What a Keep came to. `yours`: the note was made from the words this device sent. */
-export function keptAs(path: string, yours: boolean): string {
+/** What a Keep came to. `has`: which of this device's words the note was made from. */
+export function keptAs(path: string, has: 'all' | 'later' | 'none'): string {
   const name = noteName(path);
-  if (yours) return `Kept in your inbox as "${name}".`;
-  return `This was already kept as "${name}", made from another version. Your words here are not in that note. They are safe on this device, so copy anything you need.`;
+  if (has === 'none') return `This was already kept as "${name}", made from another version. Your words here are not in that note. They are safe on this device, so copy anything you need.`;
+  return `Kept in your inbox as "${name}".${has === 'later' ? ' What was typed since you pressed Keep is not in it. It is safe on this device, so copy anything you need.' : ''}`;
 }
 
 /** What did not happen and why. `status` 0: no answer came. */
