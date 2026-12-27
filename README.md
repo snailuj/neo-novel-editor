@@ -21,7 +21,7 @@ Choose **Notes** at the top of the shelf to work on them with no book open. Next
 
 ### Notes format as you type
 
-A note opens to read. Choose **Edit this note**, and `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
+A note opens ready to type in. `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
 
 - **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row.
 - **Link to other notes.** `[[` offers their names. Click a link to open its note. A name with no note yet is paler. Web links open in your browser.
@@ -72,7 +72,7 @@ You also get [all of NEO](docs/neo-readme.md): the bookshelf, outline cards, Dar
 
 ![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
 
-*The finished notes screen, as a working mock. In the app today a note opens to read first, and the quick ways to link and to find a note are still being built.*
+*The finished notes screen, as a working mock. In the app today the quick ways to link and to find a note are still being built.*
 
 The pictures below come from the mock too.
 
