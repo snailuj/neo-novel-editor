@@ -6,7 +6,8 @@
 // the piece, which hold the caret themselves. A guard stays where it is put, since the
 // browser's undo finds its place by the nodes that stood there.
 const GUARD = 'hoard-wiki-guard';
-const PIECE = '[contenteditable="false"]:not(br)';
+// in a paragraph, since the page itself is locked until whose it is has been read
+const PIECE = 'p [contenteditable="false"]:not(br)';
 
 const isGuard = (node: Node | null | undefined): node is HTMLElement => node instanceof HTMLElement && node.classList.contains(GUARD);
 const beside = (node: Node, after: boolean) => (after ? node.nextSibling : node.previousSibling);
@@ -43,7 +44,7 @@ function guardOf(piece: Element, after: boolean): HTMLElement {
 /** The pieces' guards as the lines now stand. */
 export function guardPieces(body: HTMLElement) {
   const wanted = new Set<HTMLElement>();
-  for (const piece of body.querySelectorAll(`:scope > p ${PIECE}`)) {
+  for (const piece of body.querySelectorAll(PIECE)) {
     for (const after of [false, true]) {
       const guard = guardOf(piece, after);
       if (atEdge(piece, after)) wanted.add(guard);
