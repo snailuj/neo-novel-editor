@@ -205,23 +205,35 @@ test('history keeps the first time it went wrong, survives being offline, and st
   assert.deepEqual(await tick(), { ...said, since: '2026-01-01T00:05:00.000Z' });
 });
 
-test('a failed read of the state keeps the last history and logs why', async (t) => {
-  const { client } = await startServer(t, tempHoard(t));
-  const real = createRemote({ url: client.url, device: 'a' });
-  let broken = false;
-  const a = device(t, null, {
-    remote: {
-      ...real,
-      state: async () => { if (broken) throw new SyncOffline('no state today'); return { ...await real.state(), history: { sync: { state: 'error', at: null, message: 'm' } } }; },
-    },
+// A tick reads the state first for the server's list of folders, then again for the history. Failing
+// from the first read, the server is out of reach; failing only the history read, it is still there.
+for (const [name, from, online] of [['every read', 1, false], ['only the history read', 2, true]] as const) {
+  test(`a failed read of the state keeps the last history and says why: ${name}`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const real = createRemote({ url: client.url, device: 'a' });
+    let broken = false;
+    let reads = 0;
+    const a = device(t, null, {
+      remote: {
+        ...real,
+        state: async () => {
+          reads += 1;
+          if (broken && reads >= from) throw new SyncOffline('no state today');
+          return { ...await real.state(), history: { sync: { state: 'error', at: null, message: 'm' } } };
+        },
+      },
+    });
+    await a.sync.tick();
+    const first = a.sync.status().history;
+    assert.notEqual(first, null);
+    broken = true;
+    reads = 0;
+    await a.sync.tick();
+    assert.deepEqual([a.sync.status().history, a.sync.status().online], [first, online]);
+    const why = [...a.logs, a.sync.status().lastError?.message ?? ''];
+    assert.ok(why.some((l) => l.includes('no state today')));
   });
-  await a.sync.tick();
-  const first = a.sync.status().history;
-  broken = true;
-  await a.sync.tick();
-  assert.deepEqual([a.sync.status().history, a.sync.status().online], [first, true]);
-  assert.ok(a.logs.some((l) => l.includes('no state today')));
-});
+}
 
 test('state() passes on the history sync the server sends', async () => {
   const sync = { state: 'error', at: null, message: 'm' };
