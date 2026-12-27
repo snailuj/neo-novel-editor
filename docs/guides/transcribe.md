@@ -1,8 +1,10 @@
-# Drop in a recording, get its text
+# Drop in a recording or a photo, get its text
 
-Scribe watches one folder. When you put a recording in it, scribe writes the words to a text file beside the recording. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) does the transcribing on your own computer. Scribe sends nothing anywhere.
+Scribe watches one folder. When you put a recording in it, scribe writes the words to a text file beside the recording. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) does the transcribing on your own computer, and no recording is sent anywhere.
 
-It has not been run on Windows, nor with a full-size model. Its tests run on Linux, with the real ffmpeg and a stand-in for whisper-cli. A real whisper-cli has been run through it by hand on Linux, with the tiny model whisper.cpp uses for its own tests, which hears no words.
+It does the same for [photos of handwriting](#photos-of-handwriting) if you ask it to. Those are read by Claude, so **each photo is sent to Anthropic**.
+
+It has not been run on Windows, nor with a full-size model. Its tests run on Linux, with the real ffmpeg and stand-ins for whisper-cli and claude. A real whisper-cli has been run through it by hand on Linux, with the tiny model whisper.cpp uses for its own tests, which hears no words. A real claude (2.1.358) has been run by hand against a stand-in for Anthropic's service, so no photo has been read through scribe by the real model.
 
 ## What to install
 
@@ -30,8 +32,9 @@ It runs until you press Ctrl+C. A piece it was part way through is done again at
 | `--hint-file` | A text file of names and unusual words, so Whisper is more likely to spell them. |
 | `--threads` | How many processor threads whisper-cli uses. |
 | `--vad-model` | A speech detection model for whisper-cli, which skips stretches without speech. |
+| `--claude`, `--claude-model` | Turns [photos](#photos-of-handwriting) on. |
 | `--every` | Seconds between looks at the folder. Default 60. |
-| `--once` | Stop when nothing is left to do. It ends with 1 if a recording failed, or if after five looks all that is left is what it cannot get at, such as a folder it cannot read. It does not stop while a file is still changing or cannot be read yet. |
+| `--once` | Stop when nothing is left to do. It ends with 1 if a recording or a photo failed, or if after five looks all that is left is what it cannot get at, such as a folder it cannot read. It does not stop while a file is still changing or cannot be read yet, or while a photo waits for Claude. |
 
 ## Where the text appears
 
@@ -47,18 +50,40 @@ The text ends with the recording's name, length and date. The date is the day th
 
 Scribe knows a recording by its contents. The same recording dropped twice, or renamed, is transcribed once. If you delete a text file, scribe does not write it again. A copy of each text stays in the store, under `items`.
 
+## Photos of handwriting
+
+Add `--claude` and the path of the [Claude Code](https://code.claude.com/docs/en/setup) program. Sign in once by running `claude` yourself, or set `ANTHROPIC_API_KEY`, which scribe passes on. On Windows give the path of `claude.exe`, because scribe cannot run a `claude.cmd` file.
+
+```
+node src/scribe/main.ts --drop "C:\Recordings" --store "C:\ScribeStore" --model "C:\whisper\ggml-small.en.bin" --claude "C:\path\to\claude.exe"
+```
+
+Scribe reads jpg, jpeg, png, webp, heic and heif files. Without `--claude` it leaves them where they are, says so once in its log, and does them when you next start it with `--claude`. `--claude-model` names the model, `sonnet` unless you say otherwise. In a trial Sonnet read handwriting well enough and Haiku did not.
+
+For each photo scribe asks Claude how to turn it and where its pages are, then has it copy out one page at a time. So a photo of two pages is three questions, charged to your plan or your key. Pages that were read are kept, and are not asked about again after a restart.
+
+The text is beside the photo, as for a recording, one page after another. Where Claude was unsure of a word it writes [?] after it, and where it could not read one it writes [illegible]. The foot of the text counts both. **Nobody has checked it**, and a wrong word may carry no mark.
+
+A HEIC photo needs a newer ffmpeg than 6.1. ffmpeg 9.0.2 read made-up ones when tried by hand. Versions 7 and 8 and a photo from a phone have not been tried. If scribe cannot read yours, send it as a JPG. A JPEG that was cut off part way may be read as if it were whole, so check that the end of the page is there.
+
+### When Claude cannot be reached
+
+A usage limit, a sign-in that has ended, no network, a fault at Claude's end or a `--claude-model` it does not know is not the photo's fault. The photo waits and does not count a failure. Scribe tries again after 5 minutes, then 10, and so on up to every 6 hours. Starting scribe again tries at once. Recordings are done meanwhile.
+
+After a day of waiting scribe writes `page.jpg.waiting.txt` beside the photo, which says why. It removes that note when the text is there, unless you have changed the note.
+
 ## When there is a failure note
 
-After three failures on the same piece of a recording, scribe writes `memo.m4a.failed.txt`, which says what went wrong. It then leaves that recording alone and carries on with the others. To try again, delete the note. Scribe keeps the pieces it had finished.
+After three failures on the same piece of a recording, or the same step of a photo, scribe writes `memo.m4a.failed.txt`, which says what went wrong. It then leaves that file alone and carries on with the others. To try again, delete the note. Scribe keeps the pieces and pages it had finished.
 
 A recording is not counted as failed while it cannot be read, for example before a sync program has downloaded it. If one read takes more than five minutes, the log says `file.slow-read`, and nothing else is done until it ends.
 
-The log never holds the words or the names of your recordings. It calls each one by the first twelve characters of its folder's name under `items` in the store.
+The log never holds the words or the names of your recordings and photos. It calls each one by the first twelve characters of its folder's name under `items` in the store.
 
-If whisper-cli or ffmpeg cannot be started at all, scribe stops and says so in its log. No recording is blamed.
+If whisper-cli, ffmpeg or claude cannot be started at all, scribe stops and says so in its log. No file is blamed.
 
 ## If it will not start
 
 Scribe allows one of itself per store on a computer. If it says another is using the store, one is running: stop that one first. Two computers sharing one store do not see each other, so give each its own.
 
-The store holds a copy of every recording, so it grows. Scribe never deletes from it, apart from its own working files.
+The store holds a copy of every recording and photo, so it grows. Scribe never deletes from it, apart from its own working files.
