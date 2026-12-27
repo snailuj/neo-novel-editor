@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { METHODS } from 'node:http';
 import path from 'node:path';
@@ -195,7 +195,9 @@ function starter(mode: Mode, { repo, state, log, uv }: { repo: string; state: st
   return async (names: string[]): Promise<Started> => {
     const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(names) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv, clock: fakeClock().clock });
     const ops = await openOps(library, { log, state, embed });
-    const hoard = await openHoardTools({ repo, state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv });
+    // its real path, as main.ts gives it
+    const real = realpathSync(repo);
+    const hoard = await openHoardTools({ repo: real, state, log, serves: (name) => servesFile(library.history.repo, path.join(real, name)), uv });
     const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };

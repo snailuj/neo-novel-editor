@@ -2,7 +2,7 @@
 // locked file), the library ends either wholly as it was before or wholly merged, before any
 // client reads it and before anything is committed.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -295,7 +295,8 @@ function heldOpen(t: TestContext, h: SyncHoard, l: Lib, rels: string[]): (rel?: 
   };
   const { unlink } = fsPromises;
   t.mock.method(fsPromises, 'unlink', async (target: string) => {
-    if (held.some((rel) => file(h, rel) === target)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    // the server asks by the clone's real path
+    if (held.some((rel) => path.join(realpathSync(h.repo), 'library', rel) === target)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
     return unlink(target);
   });
   syncBuiltinESMExports();
