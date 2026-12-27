@@ -15,6 +15,7 @@ import type { HoardPingV1 } from '../generated/ipc/hoard-ping-v1.js';
 import {
   validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardSearchQueryV1,
 } from '../generated/validators.cjs';
+import { startBooks } from './book/main.ts';
 import { checked } from './checked.ts';
 import { startCompanion } from './companion/main.ts';
 import { textconvCommand } from '../../server/history/blame.ts';
@@ -151,6 +152,7 @@ export function activate(host: NeoMainHost): void {
   const opened = layer.open().catch((err: unknown) => host.log('error', 'git.open failed', String(err)));
   const { store: pages } = startPages(host, layer, opened);
   pageHolder.store = pages;
+  startBooks(host, pages);
   finishBeforeQuit(host, layer, pages);
   // Every stored-page save, whoever makes it, is announced here and nowhere else.
   signalPageChanges(pages, gate, pairs, host.log.bind(host));
