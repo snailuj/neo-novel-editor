@@ -1,0 +1,365 @@
+// Whether a book holds what was picked from its page: every character that is not white
+// space, in order. It reads the raw page again in its own way and shares no reading with
+// page.ts or draft.ts, so a mistake there cannot hide itself here. Pure.
+import { attr, decode, markup, type Markup } from '../../librarian/html-note.ts';
+import { WIKILINK } from '../../librarian/links.ts';
+import type { BookDraft } from '../../store/types.ts';
+import type { Page } from './page.ts';
+
+export interface Difference {
+  row: string | null;
+  chapterId: string | null;
+  /** How far into what was compared, and the two sides from there. */
+  at: number;
+  expected: string;
+  got: string;
+}
+
+// ---- the page -----------------------------------------------------------------------------
+
+interface Item {
+  kind: 'head' | 'line' | 'break';
+  level: number;
+  text: string;
+  ids: string[];
+  /** A smaller heading or a callout: a flag's words, with no marker and no footnote. */
+  flag: boolean;
+  marker: string;
+}
+
+interface Open { tag: string; id: string; callout: boolean; number: number; items: number; marked: boolean; box: string }
+
+interface Reading {
+  items: Item[];
+  stack: Open[];
+  line: string;
+  /** The level of the heading open, or 0. */
+  heading: number;
+  code: number;
+  back: string | null;
+  refIds: Set<string>;
+}
+
+const BLOCK_TAGS = /^(?:p|h[1-6]|ul|ol|li|blockquote|pre|div|section|article|table|tr|td|th|figure|hr)$/;
+const BREAK_WORDS = new Set(['***', '* * *', '---', '#']);
+// a footnote's number, held in the words as \uE001 number \uE002 id \uE003
+const REF = /<sup\b[^>]*>\s*<a\b[^>]*?\shref\s*=\s*["']?#([^"'\s>]*)[^>]*>\s*(\[?(?:\d+|\*+|[†‡§¶])\]?)\s*<\/a\s*>\s*<\/sup\s*>/gi;
+const HELD_REF = /\uE001([^\uE002]*)\uE002([^\uE003]*)\uE003/g;
+// words of a link within the page, held as \uE006 id \uE002 words \uE007
+const HELD_BACK = /\uE006([^\uE002]*)\uE002([^\uE007]*)\uE007/g;
+const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)*$/;
+
+const strip = (text: string) => text.replace(/[ \t\n\r\f]+/g, '');
+
+function unlinked(text: string): string {
+  return text.replace(/[ \t\n\r\f]+/g, ' ').replace(WIKILINK, (...found) => {
+    const { embed, target, anchor, display } = found.at(-1) as Record<string, string | undefined>;
+    if (embed) return found[0] as string;
+    const shown = display?.replace(/^\\?\|/, '') ?? '';
+    return shown.trim() ? shown : target! + (anchor ?? '');
+  }).replace(/^ +| +$/g, '');
+}
+
+function takeMarker(reading: Reading): string {
+  const at = reading.stack.findLastIndex((o) => o.tag === 'li');
+  const item = reading.stack[at];
+  if (!item || item.marked) return '';
+  item.marked = true;
+  const lists = reading.stack.slice(0, at).filter((o) => o.tag === 'ul' || o.tag === 'ol');
+  if (lists.at(-1)?.tag === 'ol') return `${item.number}.${item.box}`;
+  return item.box || (lists.length > 1 ? '\u25e6' : '\u2022');
+}
+
+function endLine(reading: Reading): void {
+  const text = unlinked(reading.line);
+  reading.line = '';
+  const level = reading.heading;
+  reading.heading = 0;
+  if (!text) return;
+  const ids = reading.stack.map((o) => o.id).filter(Boolean);
+  const flag = reading.stack.some((o) => o.callout);
+  const item: Item = { kind: level ? 'head' : 'line', level, text, ids, flag, marker: '' };
+  if (!level && !flag) {
+    item.marker = takeMarker(reading);
+    if (!item.marker && BREAK_WORDS.has(text)) item.kind = 'break';
+  }
+  reading.items.push(item);
+}
+
+function addText(reading: Reading, raw: string): void {
+  if (!raw) return;
+  const pre = reading.stack.some((o) => o.tag === 'pre');
+  const lines = pre ? raw.split('\n') : [raw];
+  lines.forEach((line, i) => {
+    if (i) endLine(reading);
+    let words = decode(line);
+    // brackets in code are not a link
+    if (pre || reading.code) words = words.replaceAll('[', '\uE004').replaceAll(']', '\uE005');
+    reading.line += reading.back !== null && words ? `\uE006${reading.back}\uE002${words}\uE007` : words;
+  });
+}
+
+function checkboxIn(reading: Reading, m: Markup): void {
+  if (attr(m.attrs, 'type')?.toLowerCase() !== 'checkbox') return;
+  const box = /(?:^|\s)checked(?=[\s=/]|$)/i.test(m.attrs.replace(/"[^"]*"|'[^']*'/g, '""')) ? '\u2611' : '\u2610';
+  const item = reading.stack.findLast((o) => o.tag === 'li');
+  if (item && !item.marked && !reading.heading && !reading.line.trim() && !reading.stack.some((o) => o.callout)) item.box = box;
+  else reading.line += box;
+}
+
+function popTo(reading: Reading, index: number): void {
+  if (index !== -1) reading.stack.length = index;
+}
+
+function openTag(reading: Reading, m: Markup): void {
+  const { stack } = reading;
+  if (stack.at(-1)?.tag === 'p') stack.pop();
+  if (m.tag === 'li') {
+    const at = stack.findLastIndex((o) => /^(?:li|ul|ol)$/.test(o.tag));
+    if (stack[at]?.tag === 'li') popTo(reading, at);
+  }
+  if (m.tag === 'hr') {
+    if (!stack.some((o) => o.callout)) reading.items.push({ kind: 'break', level: 0, text: '', ids: stack.map((o) => o.id).filter(Boolean), flag: false, marker: '' });
+    return;
+  }
+  const list = stack.findLast((o) => o.tag === 'ul' || o.tag === 'ol');
+  if (m.tag === 'li' && list) list.items++;
+  if (/^h[1-6]$/.test(m.tag) && stack.every((o) => /^(?:div|section|article)$/.test(o.tag))) reading.heading = Number(m.tag[1]);
+  stack.push({
+    tag: m.tag, id: attr(m.attrs, 'id') ?? '', callout: m.tag === 'blockquote' && attr(m.attrs, 'data-callout') !== null,
+    number: list?.items ?? 1, items: 0, marked: false, box: '',
+  });
+}
+
+function inlineTag(reading: Reading, m: Markup): void {
+  if (m.tag === 'code') reading.code = Math.max(0, reading.code + (m.closes ? -1 : 1));
+  else if (m.tag === 'input' && !m.closes) checkboxIn(reading, m);
+  else if (m.tag === 'a') {
+    const href = m.closes ? null : attr(m.attrs, 'href');
+    reading.back = href?.startsWith('#') ? href.slice(1) : null;
+  } else if (m.tag === 'br') {
+    if (reading.heading) reading.line += ' ';
+    else endLine(reading);
+  }
+}
+
+function readTag(reading: Reading, m: Markup): void {
+  if (!BLOCK_TAGS.test(m.tag)) return inlineTag(reading, m);
+  const heading = reading.heading > 0;
+  endLine(reading);
+  // a heading ends at the next block, and any heading's end tag ends it
+  if (heading) popTo(reading, reading.stack.findLastIndex((o) => /^h[1-6]$/.test(o.tag)));
+  if (m.closes) popTo(reading, reading.stack.findLastIndex((o) => o.tag === m.tag));
+  else openTag(reading, m);
+}
+
+/** The page's words in order, its footnote numbers held where they stand. */
+function readItems(html: string): Reading {
+  const reading: Reading = { items: [], stack: [], line: '', heading: 0, code: 0, back: null, refIds: new Set() };
+  const held = html.replace(REF, (whole, id: string, number: string) => {
+    for (const [, own] of whole.matchAll(/\sid\s*=\s*["']?([^"'\s>]+)/gi)) reading.refIds.add(own!);
+    return `\uE001${number}\uE002${id}\uE003`;
+  });
+  let from = 0;
+  for (const m of markup(held)) {
+    addText(reading, held.slice(from, m.at));
+    from = m.end;
+    if (m.tag && !m.silent) readTag(reading, m);
+  }
+  addText(reading, held.slice(from));
+  endLine(reading);
+  return reading;
+}
+
+// ---- what the book should hold ------------------------------------------------------------
+
+/** The page's own heading taken out: the opening h1 that is the only one, or has no words under it. */
+function withoutOwn(items: Item[]): Item[] {
+  const heads = items.filter((i) => i.kind === 'head');
+  const [first] = heads;
+  if (first?.level !== 1) return items;
+  const next = items.slice(items.indexOf(first) + 1).find((i) => i.kind !== 'break');
+  const own = heads.filter((h) => h.level === 1).length === 1 || !next || next.kind === 'head';
+  return own ? items.filter((i) => i !== first) : items;
+}
+
+interface Row { id: string; part: boolean; head: Item | null; items: Item[] }
+
+function rowsOf(items: readonly Item[], level: number): Row[] {
+  const rows: Row[] = [];
+  let current: Row | null = null;
+  let headings = 0;
+  const start = (head: Item | null, part: boolean) => {
+    const row = { id: `${head ? 'head' : 'lead'}-${headings}`, part, head, items: [] };
+    rows.push(row);
+    return row;
+  };
+  for (const item of items) {
+    if (item.kind === 'head') headings++;
+    if (item.kind === 'head' && item.level <= level) {
+      const row = start(item, item.level < level);
+      current = row.part ? null : row;
+    } else if (current || item.kind !== 'break') (current ??= start(null, false)).items.push(item);
+  }
+  return rows;
+}
+
+const refsIn = (item: Item) => [...item.text.matchAll(HELD_REF)].map((m) => m[2]!);
+
+/** The ids a number can turn into a note. */
+function noteBlocksOf(items: readonly Item[]): Set<string> {
+  const ids = new Set(items.flatMap(refsIn));
+  for (const item of items) {
+    for (const id of item.kind === 'head' ? item.ids : refsIn(item)) if (item.ids.includes(id)) ids.delete(id);
+  }
+  const worded = new Set(items.filter((i) => i.text && i.kind !== 'break').flatMap((i) => i.ids));
+  return new Set([...ids].filter((id) => worded.has(id)));
+}
+
+const plainRefs = (text: string) => text.replace(HELD_REF, '$1').replaceAll('\uE004', '[').replaceAll('\uE005', ']');
+const words = (text: string) => plainRefs(text).replace(HELD_BACK, '$2');
+
+/** A note's characters: its block's, less its number and the way back. */
+function noteChars(items: readonly Item[], id: string, refIds: ReadonlySet<string>): string {
+  const numbers = items.flatMap((i) => [...i.text.matchAll(HELD_REF)]).filter((m) => m[2] === id).map((m) => m[1]!.replace(/^\[|\]$/g, ''));
+  const lines = items.filter((i) => i.ids.includes(id))
+    .map((i) => plainRefs(i.text).replace(HELD_BACK, (_, to: string, shown: string) => (refIds.has(to) || ARROWS.test(shown) ? '' : shown)).replace(/^ +/, ''));
+  for (const n of numbers) {
+    const forms = /^\d+$/.test(n) ? [`[${n}]`, `${n}.`, n] : [`[${n}]`, n];
+    const first = lines[0] ?? '';
+    const found = forms.find((form) => first === form || first.startsWith(`${form} `) || (form === n && first.startsWith(`${n}\uE008`)));
+    if (found) {
+      lines[0] = first.slice(found.length);
+      break;
+    }
+  }
+  return strip(lines.join(''));
+}
+
+interface Expected {
+  row: Row;
+  kind: 'part' | 'unnumbered' | 'chapter';
+  title: string;
+  /** Every character in order, a footnote marker as \uE000. */
+  main: string;
+  /** How many characters that are no flag's stand before each scene break. */
+  breaks: number[];
+  notes: string[];
+}
+
+interface Notes { blocks: ReadonlySet<string>; taken: ReadonlySet<string>; refIds: ReadonlySet<string>; items: readonly Item[] }
+
+function addLine(out: Expected, item: Item, notes: Notes, plain: number): number {
+  // a number in a flag's words or in a note stays a number
+  const flag = item.flag || item.kind === 'head';
+  const text = flag || item.ids.some((id) => notes.blocks.has(id)) ? item.text : item.text.replace(HELD_REF, (whole, _, id: string) => {
+    if (!notes.taken.has(id)) return whole;
+    out.notes.push(noteChars(notes.items, id, notes.refIds));
+    return '\uE000';
+  });
+  const chars = strip(item.marker + words(text));
+  out.main += chars;
+  return flag ? plain : plain + chars.length;
+}
+
+function expectedOf(row: Row, notes: Notes): Expected {
+  const title = row.head ? strip(words(row.head.text)) : '';
+  const out: Expected = { row, kind: row.part ? 'part' : row.head ? 'chapter' : 'unnumbered', title: row.part ? '' : title, main: row.part ? title : '', breaks: [], notes: [] };
+  if (row.part) return out;
+  let plain = 0;
+  const breaks = new Set<number>();
+  for (const item of row.items) {
+    if (item.ids.some((id) => notes.taken.has(id))) continue;
+    if (item.kind === 'break') breaks.add(plain);
+    else plain = addLine(out, item, notes, plain);
+  }
+  out.breaks = [...breaks].filter((at) => at > 0 && at < plain);
+  return out;
+}
+
+function expected(page: Page, level: number | null, picked: ReadonlySet<string>): Expected[] {
+  const reading = readItems(page.html);
+  const items = withoutOwn(reading.items);
+  const rows = rowsOf(items, level ?? 0).filter((row) => picked.has(row.id));
+  const blocks = noteBlocksOf(items);
+  const referred = rows.filter((row) => !row.part).flatMap((row) => row.items)
+    .filter((item) => !item.flag && item.kind === 'line' && !item.ids.some((id) => blocks.has(id))).flatMap(refsIn);
+  const notes: Notes = { blocks, taken: new Set(referred.filter((id) => blocks.has(id))), refIds: reading.refIds, items };
+  return rows.map((row) => expectedOf(row, notes));
+}
+
+// ---- what the book holds ------------------------------------------------------------------
+
+interface Held { main: string; breaks: number[]; notes: string[]; sids: string[] }
+
+const PARAGRAPH = /<p( class="scene-break")?>((?:(?!<\/?p\b)[\s\S])*)<\/p>/g;
+const PIECE = /<span class="ph-mark" data-sid="([^"]*)" contenteditable="false">\u2691<\/span>|<span class="fn" contenteditable="false" data-note="([^"]*)">\u200B<\/span>|<br>|<\/?(?:i|b|u|s|sub|sup)>|([^<]+)|(<)/g;
+
+/** A chapter file taken apart; anything that is not a run of NEO's paragraphs stays in `main`, to differ. */
+function held(html: string, stickies: ReadonlyMap<string, string>): Held {
+  const out: Held = { main: '', breaks: [], notes: [], sids: [] };
+  let plain = 0;
+  for (const [, isBreak, inner] of html.matchAll(PARAGRAPH)) {
+    if (isBreak) {
+      if (inner === '***') out.breaks.push(plain);
+      else out.main += strip(inner!);
+      continue;
+    }
+    for (const [, sid, note, text, stray] of inner!.matchAll(PIECE)) {
+      if (sid !== undefined) {
+        out.sids.push(sid);
+        out.main += strip(stickies.get(sid) ?? '\uFFFD');
+      }
+      const chars = note !== undefined ? '\uE000' : strip(decode(text ?? stray ?? ''));
+      if (note !== undefined) out.notes.push(strip(decode(note)));
+      out.main += chars;
+      plain += chars.length;
+    }
+  }
+  const outside = html.replace(PARAGRAPH, '');
+  if (outside) out.main += `\uFFFD${strip(outside)}`;
+  return out;
+}
+
+// ---- comparing ----------------------------------------------------------------------------
+
+function differ(row: string | null, chapterId: string | null, want: string, got: string): Difference | null {
+  if (want === got) return null;
+  let at = 0;
+  while (want[at] === got[at]) at++;
+  return { row, chapterId, at, expected: want.slice(at, at + 20), got: got.slice(at, at + 20) };
+}
+
+function chapterDiffers(want: Expected, id: string, draft: BookDraft, stickies: ReadonlyMap<string, string>): Difference | null {
+  const got = held(draft.chapters[id] ?? '', stickies);
+  const filed = got.sids.every((sid) => draft.stickies.some((s) => s.id === sid && s.chapterId === id && !s.resolved));
+  const compare: [string, string][] = [
+    [want.kind, draft.meta.chapterKinds[id] ?? 'chapter'],
+    [want.title, strip(draft.meta.chapterTitles[id] ?? '')],
+    [want.main, got.main],
+    [want.breaks.join(','), got.breaks.join(',')],
+    [want.notes.join('\n'), got.notes.join('\n')],
+    ['flags filed here', filed ? 'flags filed here' : 'a flag filed elsewhere'],
+  ];
+  for (const [a, b] of compare) {
+    const found = differ(want.row.id, id, a, b);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** null when the draft holds what was picked, else where it first differs. */
+export function missingWords(page: Page, level: number | null, picked: Iterable<string>, draft: BookDraft): Difference | null {
+  const want = expected(page, level, new Set(picked));
+  const { chapterOrder } = draft.meta;
+  const listed = differ(null, null, `${want.length} chapters`, `${chapterOrder.length} chapters`)
+    ?? differ(null, null, `${want.length} files`, `${Object.keys(draft.chapters).length} files`);
+  if (listed) return listed;
+  const stickies = new Map(draft.stickies.map((s) => [s.id, s.text]));
+  for (const [i, chapter] of want.entries()) {
+    const found = chapterDiffers(chapter, chapterOrder[i]!, draft, stickies);
+    if (found) return found;
+  }
+  const flags = Object.values(draft.chapters).join('').split('class="ph-mark"').length - 1;
+  return differ(null, null, `${flags} stickies`, `${draft.stickies.length} stickies`);
+}

@@ -50,6 +50,7 @@ test('badly nested and unclosed tags come out well formed', () => {
 test('a typed link leaves its name, or its words where it has them; one in code is left as typed', () => {
   assert.equal(whole('<p>[[Vane]] saw [[Ilsa Ro|<em>her</em>]] at [[Quay#North|the quay]] and <a href="t.html">the tower</a><a href="u.html"></a>. <code>[[kept]]</code> ![[chart.png]]</p>'),
     '<p>Vane saw <i>her</i> at the quay and the tower. [[kept]] ![[chart.png]]</p>');
+  assert.equal(whole('<p><code>[[a</code> then [[b]] and <code>]]</code></p>'), '<p>[[a then b and ]]</p>');
 });
 
 test("an item's first line carries its bullet, its number or its box", () => {
@@ -123,6 +124,7 @@ test("a note's own number and its back link are not part of it, and nothing else
     ['<p id="n">1984. a year passed</p>', '1984. a year passed'],
     ['<p id="n">1.5 miles</p>', '1.5 miles'],
     ['<p id="n">* starred</p>', 'starred', '*'],
+    ['<div id="n"><p>before</p><p>#</p><p>after</p></div>', 'before # after'],
   ];
   for (const [block, words, number] of cases) assert.equal(taken(block, number), `<p>a${fn(words)}</p>`, block);
 });

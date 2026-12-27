@@ -33,7 +33,8 @@ export type Heading = Placed & { t: 'heading'; end: number; level: number; runs:
 export type Line = Placed & { t: 'line'; runs: Run[]; links: number; marker: string };
 export type Callout = Placed & { t: 'callout'; lines: Run[][]; links: number };
 export type Unit = Heading | Line | Callout
-  | (Placed & { t: 'break' })
+  /** `runs` are the words that said it, '' for a <hr>: inside a footnote they are still words. */
+  | (Placed & { t: 'break'; runs: Run[] })
   /** An outermost list starts. */
   | (Placed & { t: 'list' })
   | (Placed & { t: 'bad'; bad: Refusal });
@@ -78,6 +79,8 @@ const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li
   'figcaption', 'details', 'summary', 'address']);
 /** A heading inside one of these still starts a section; inside anything else it is words of that block. */
 const WRAPPERS = new Set(['div', 'section', 'article']);
+/** A paragraph that says only one of these is a scene break, as <hr> is. */
+const BREAKS = new Set(['***', '* * *', '---', '#']);
 const HEADING = /^h[1-6]$/;
 const REF = /<sup\b[^>]*>\s*<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>\s*([^<]*?)\s*<\/a\s*>\s*<\/sup\s*>/iy;
 const NUMBER = /^\[?(?:\d+|\*+|[†‡§¶])\]?$/;
@@ -148,12 +151,12 @@ function without(runs: readonly Run[], cut: ReadonlySet<number>): Run[] {
 
 /** A typed [[Name]] leaves Name, and [[Name|words]] leaves words. */
 function unlink(runs: Run[]): { runs: Run[]; links: number } {
-  const words = plain(runs);
-  const code = runs.flatMap((r) => Array<boolean>(r.text.length).fill(!!r.code));
+  // brackets in code are not a link's
+  const words = runs.map((r) => (r.code ? r.text.replace(/[[\]]/g, '_') : r.text)).join('');
   const cut = new Set<number>();
   let links = 0;
   for (const m of words.matchAll(WIKILINK)) {
-    if (m.groups!['embed'] || code[m.index]) continue;
+    if (m.groups!['embed']) continue;
     const shown = m.groups!['display']?.replace(/^\\?\|/, '');
     const end = m.index + m[0].length - 2;
     const from = shown?.trim() ? end - shown.length : m.index + 2;
@@ -188,7 +191,11 @@ function flush(w: Walk): void {
   if (w.callout) {
     w.callout.lines.push(runs);
     w.callout.links += links;
-  } else w.units.push({ t: 'line', at: w.lineAt, ids: idsOf(w.stack), runs, links, marker: marker(w) });
+    return;
+  }
+  const mark = marker(w);
+  if (!mark && BREAKS.has(plain(runs))) w.units.push({ t: 'break', at: w.lineAt, ids: idsOf(w.stack), runs });
+  else w.units.push({ t: 'line', at: w.lineAt, ids: idsOf(w.stack), runs, links, marker: mark });
 }
 
 function refuse(w: Walk, at: number, bad: Refusal, id = ''): void {
@@ -241,7 +248,7 @@ function openBlock(w: Walk, m: Markup): void {
   endLine(w, m.at);
   settle(w, m.tag);
   if (m.tag === 'hr') {
-    if (!w.callout) w.units.push({ t: 'break', at: m.at, ids: idsOf(w.stack) });
+    if (!w.callout) w.units.push({ t: 'break', at: m.at, ids: idsOf(w.stack), runs: [] });
     return;
   }
   const open = opened(w, m);

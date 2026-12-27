@@ -133,7 +133,7 @@ export function readPage(html: string, fallbackTitle: string): Page {
 
 // ---- footnotes ----------------------------------------------------------------------------
 
-const runsOf = (u: Unit) => (u.t === 'line' || u.t === 'heading' ? u.runs : u.t === 'callout' ? u.lines.flat() : []);
+export const runsOf = (u: Unit) => (u.t === 'line' || u.t === 'heading' ? u.runs : u.t === 'callout' ? u.lines.flat() : []);
 const refsOf = (u: Unit) => runsOf(u).flatMap((r) => r.ref ?? []);
 
 /** The ids a footnote number can turn into a note: a block with words, no heading, and not the number itself. */
@@ -164,13 +164,17 @@ export function sectionsAt(page: Page, level: number | null): Section[] {
   let current: Section | null = null;
   // a list or a break before a chapter's first words waits for the chapter
   let held: Unit[] = [];
+  // an id says which heading a section starts at, or follows: the check counts headings too
+  let headings = 0;
   const start = (kind: Section['kind'], heading: Heading | null) => {
-    const section: Section = { id: `row-${out.length + 1}`, kind, heading, units: held, under: parts.at(-1)?.id ?? null };
+    const id = `${heading ? 'head' : 'lead'}-${headings}`;
+    const section: Section = { id, kind, heading, units: held, under: parts.at(-1)?.id ?? null };
     held = [];
     out.push(section);
     return section;
   };
   for (const unit of page.units) {
+    if (unit.t === 'heading') headings++;
     if (unit.t === 'heading' && unit.level < at) {
       while (parts.length && parts.at(-1)!.level >= unit.level) parts.pop();
       held = [];

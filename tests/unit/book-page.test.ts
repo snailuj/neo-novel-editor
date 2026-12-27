@@ -105,6 +105,13 @@ test('a chapter with a title and no words starts unticked, and words-free stretc
   assert.deepEqual(brief(rows('<h2></h2><p>a</p><h3> </h3><p>b</p>', 2)), ['chapter - 2'], 'a heading with no words is no heading');
 });
 
+test('a paragraph that is only a scene break is no words: it makes no chapter and does not keep a heading as a heading', () => {
+  for (const mark of ['<p>***</p>', '<p> * * * </p>', '<pre>---</pre>', '<p>#</p>']) {
+    assert.deepEqual(brief(rows(`<h2>Part</h2>${mark}<h3>One</h3><p>a</p>`, 3)), ['part Part 1', 'chapter One 1'], mark);
+    assert.equal(read(`<h1>Tin</h1>${mark}<h1>Old</h1><p>a</p>`).ownHeading, 'Tin', mark);
+  }
+});
+
 test('with no level to split on, the whole page is one chapter with no title', () => {
   assert.deepEqual(brief(rows('<p>one two</p><p>three</p>', null)), ['chapter - 3']);
   assert.deepEqual(brief(rows('<h3>a scene</h3><p>one</p>', null)), ['chapter - 3']);

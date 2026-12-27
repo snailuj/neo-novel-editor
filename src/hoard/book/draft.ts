@@ -3,7 +3,7 @@
 // markers. Export keeps only <p>, so a chapter is a run of <p> and nothing else. Pure.
 import { escapeAttr, escapeHtml } from '../../librarian/html-note.ts';
 import type { BookDraft, Sticky } from '../../store/types.ts';
-import { countWords, inNote, noteIds, PageError, referring, rowsAt, sectionsAt, type Page, type Section } from './page.ts';
+import { countWords, inNote, noteIds, PageError, referring, rowsAt, runsOf, sectionsAt, type Page, type Section } from './page.ts';
 import { plain, type Run, type Unit } from './source.ts';
 
 export interface DraftOptions {
@@ -15,7 +15,6 @@ export interface DraftOptions {
 }
 
 const BREAK = '<p class="scene-break">***</p>';
-const BREAKS = new Set(['***', '* * *', '---', '#']);
 // an arrow back to the number, with or without the selector that keeps it from being an emoji
 const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)+$/;
 
@@ -70,10 +69,11 @@ function unnumbered(line: Run[], numbers: ReadonlySet<string>): Run[] {
 
 /** A note's words for data-note: its block's, without its number and any link back. */
 function noteValue(page: Page, id: string): string {
-  const numbers = new Set(page.units.flatMap((u) => (u.t === 'line' ? u.runs : []))
+  // every number that leads here, wherever it stands
+  const numbers = new Set(page.units.flatMap(runsOf)
     .flatMap((r) => (r.ref === id ? [r.text.replace(/^\[|\]$/g, '')] : [])));
   const lines = page.units.filter((u) => u.ids.includes(id))
-    .flatMap((u) => (u.t === 'line' ? [u.runs] : u.t === 'callout' ? u.lines : []))
+    .flatMap((u) => (u.t === 'line' || (u.t === 'break' && u.runs.length) ? [u.runs] : u.t === 'callout' ? u.lines : []))
     .map((runs) => runs.filter((r) => r.back === undefined || !(page.refIds.has(r.back) || ARROWS.test(r.text))));
   if (lines[0]) lines[0] = unnumbered(lines[0], numbers);
   return lines.map((runs) => runs.map((r) => (r.raw ? r.text : escapeAttr(r.text))).join('')).join(' ')
@@ -110,7 +110,7 @@ function chapterBody(units: readonly Unit[], notes: Notes, chapterId: string, ne
       const id = newId('s-');
       stickies.push({ id, chapterId, text: note, resolved: false });
       flags += `<span class="ph-mark" data-sid="${id}" contenteditable="false">\u2691</span>`;
-    } else if (unit.t === 'break' || (unit.t === 'line' && !unit.marker && BREAKS.has(plain(unit.runs)))) addBreak();
+    } else if (unit.t === 'break') addBreak();
     else if (unit.t === 'line') {
       const taken = inNote(unit, notes.all) ? new Map<string, string>() : notes.taken;
       paras.push(flags + escapeHtml(unit.marker) + inline(unit.runs, taken));
