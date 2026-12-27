@@ -433,6 +433,11 @@ mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, tra
 .hoard-typed-aside::after { content: ']'; }
 /* words that stand for others, and a comment on them, keep clear of what they follow */
 .hoard-typed-apart { margin-inline-start: 0.25em; }
+.hoard-note-editor .hne-line.hoard-callout { border-inline-start-color: var(--pc-accent); color: inherit; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout] { font-weight: 600; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout]::before {
+  content: attr(data-callout); display: block; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; color: var(--pc-accent);
+}
 .hoard-note-editor .hne-line.hoard-typed-added { position: relative; isolation: isolate; padding-inline-start: 0.95em; }
 .hoard-note-editor .hne-line.hoard-typed-added.hne-item { padding-inline-start: calc(var(--hne-depth, 1) * 1.6em); }
 /* clear of the lines beside it, and round its own words alike */

@@ -1,7 +1,7 @@
 // An ordinary HTML note as its editor shows it, past what the editor knows of itself: the
 // suggestions typed in it are drawn as what they ask for, with the signs and attributes that
-// hold them hidden (typed-marks.ts); a typed [[link]] is followed like any other; and a
-// heading that says again what the page's own title says is not shown.
+// hold them hidden (typed-marks.ts); a typed [[link]] is followed like any other; a callout
+// says its kind; and a heading that says again what the page's own title says is not shown.
 //
 // Rules:
 // - A-Suggestion-Stays-Whole: an edit of the writer's leaves each suggestion as one that can
@@ -16,7 +16,7 @@ import { decode, textOf } from '../../librarian/html-note.ts';
 import { partsOf, typedMarks, typedWords, type TypedMark, type TypedPiece } from '../../librarian/typed-marks.ts';
 import { chain } from '../../note-editor/chain.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
-import { parseModel, type Model } from '../../note-editor/model.ts';
+import { parseModel, type Elem, type Model } from '../../note-editor/model.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
 import { applyChanges } from '../../note-editor/patch.ts';
 import { inSource, modelField, trusted } from '../../note-editor/state.ts';
@@ -96,21 +96,34 @@ function typedLinks({ source, runs }: Model): Range<Decoration>[] {
     .mark({ class: 'hne-link', attributes: { 'data-href': `[[${decode(target)}]]` } }).range(run.from + off, run.from + off + len)));
 }
 
+/** The lines of each callout; the first says its kind. */
+function callouts({ runs }: Model): Range<Decoration>[] {
+  let last: Elem | undefined;
+  return runs.flatMap((run) => {
+    let at: Elem | null = run.block;
+    while (at && !(at.tag === 'blockquote' && at.attrs['data-callout'])) at = at.parent;
+    if (!at) return [];
+    const attributes: Record<string, string> = at === last ? {} : { 'data-callout': at.attrs['data-callout']! };
+    last = at;
+    return Decoration.line({ class: 'hoard-callout', attributes }).range(run.task?.from ?? run.from);
+  });
+}
+
 function read(state: EditorState, titleHides: boolean): Shown {
   const model = state.field(modelField, false);
   if (!model) return NONE;
   const all = typedMarks(model.source).map((mark) => ({ mark, from: mark.start, to: mark.end }));
   const drawn = all.filter((m) => !model.blocks.some((block) => meets(block, m)));
   const first = titleHides ? afterTitle(model, state.field(titleField)) : 0;
-  const links = typedLinks(model);
-  if (!all.length && !first && !links.length) return NONE;
+  const plain = [...typedLinks(model), ...callouts(model)];
+  if (!all.length && !first && !plain.length) return NONE;
   const signs = drawn.flatMap(({ mark }) => partsOf(model.source, mark))
     .flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to }] : []));
   const atomic = signs.map(({ from, to }) => hidden.range(from, to));
   const title = first ? [Decoration.replace({ widget: new GapWidget(), block: true, inclusiveStart: true, inclusiveEnd: model.blocks[0]?.from === first }).range(0, first)] : [];
   return {
     marks: all.map(({ from, to }) => ({ from, to })), signs, first,
-    deco: Decoration.set([...title, ...links, ...drawn.flatMap(({ mark }) => typedDeco(model, mark, all.findIndex((m) => m.mark === mark)))], true),
+    deco: Decoration.set([...title, ...plain, ...drawn.flatMap(({ mark }) => typedDeco(model, mark, all.findIndex((m) => m.mark === mark)))], true),
     atomic: RangeSet.of([...title, ...atomic], true),
   };
 }
