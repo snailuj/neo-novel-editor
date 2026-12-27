@@ -163,7 +163,8 @@ function syncRowGroups(s) {
   const seen = items.filter((i) => i.seen);
   return {
     unseen: items.filter((i) => !i.seen).reverse(),
-    earlier: seen.slice(0, SYNC_EARLIER_SHOWN).reverse(),
+    // what stays is always there: its row is the one place to upload it from
+    earlier: seen.filter((i, n) => n < SYNC_EARLIER_SHOWN || i.kind === 'staying').reverse(),
     seenTotal: seen.length
   };
 }

@@ -324,6 +324,15 @@ test('files the server does not serve are one row: how many, then up to five nam
   assert.equal(api.syncAnnouncement([item({ kind: 'not-served', path: '', paths: ['diary/Mine.html'], keptPath: null })], ctx.nameOf), 'Sync: Not in the server’s folders needs a look.');
 });
 
+// Rule: the row to upload from is drawn however many seen ones are newer; it has no time, so it counts as the oldest.
+test('what stays is drawn among Earlier past the 20 newest', () => {
+  const seen = Array.from({ length: 30 }, (_, i) => ({ ...item({ id: `s${i}` }), seen: true }));
+  const staying = { ...item({ id: 'stays', kind: 'staying', path: '', at: '' }), seen: true };
+  const { earlier, seenTotal } = api.syncRowGroups(snap({ items: [...seen, staying] }));
+  assert.deepEqual([earlier.length, earlier[0].id, earlier[1].id, earlier.at(-1).id, seenTotal], [21, 'stays', 's19', 's0', 31]);
+  assert.deepEqual([...api.syncRowGroups(snap({ items: [...seen.slice(0, 3), staying] })).earlier].map((i) => i.id), ['stays', 's2', 's1', 's0'], 'once');
+});
+
 test('a kind the window does not know yet still draws a row, by its file name', () => {
   const ctx = { now: NOW, nameOf: () => 'Gull Rock', canOpen: () => true, missing: new Set() };
   const row = api.syncRowView(item({ kind: 'something-new', keptPath: null }), ctx);
