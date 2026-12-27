@@ -1,0 +1,60 @@
+# Drop in a recording, get its text
+
+Scribe watches one folder. When you put a recording in it, scribe writes the words to a text file beside the recording. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) does the transcribing on your own computer. Scribe sends nothing anywhere.
+
+It has not been run on Windows or with a real whisper-cli. Its tests run on Linux, with the real ffmpeg and a stand-in for whisper-cli.
+
+## What to install
+
+The install commands and downloads in this list have not been run.
+
+- Node 22.18 or newer. Scribe needs no `npm install`.
+- ffmpeg, which includes ffprobe. On Windows, `winget install ffmpeg`.
+- whisper.cpp's `whisper-cli`. Its [releases page](https://github.com/ggml-org/whisper.cpp/releases) has Windows builds.
+- A model file, such as `ggml-small.en.bin`, from the links in whisper.cpp's [models page](https://github.com/ggml-org/whisper.cpp/tree/master/models).
+
+## Start it
+
+Make two folders, one to drop recordings into and one for scribe's own files. Neither may be inside the other. Then, from this repository's folder:
+
+```
+node src/scribe/main.ts --drop "C:\Recordings" --store "C:\ScribeStore" --model "C:\whisper\ggml-small.en.bin" --whisper "C:\whisper\whisper-cli.exe"
+```
+
+It runs until you press Ctrl+C. A piece it was part way through is done again at the next start. `npm run transcribe -- <options>` starts the same program.
+
+| Option | What it does |
+| --- | --- |
+| `--whisper`, `--ffmpeg`, `--ffprobe` | Where each program is. Without it, the program is looked for on PATH. |
+| `--language` | The language spoken. Default `en`. A model ending `.en` knows English only. |
+| `--hint-file` | A text file of names and unusual words, so Whisper is more likely to spell them. |
+| `--threads` | How many processor threads whisper-cli uses. |
+| `--vad-model` | A speech detection model for whisper-cli, which skips stretches without speech. |
+| `--every` | Seconds between looks at the folder. Default 60. |
+| `--once` | Stop when nothing is left to do. It ends with 1 if a recording failed. |
+
+## Where the text appears
+
+The text of `memo.m4a` is `memo.m4a.txt`, in the same folder. If a file of that name is there already, scribe leaves it and writes `memo.m4a (2).txt`, or the next free number.
+
+A recording is taken once it has stopped changing for 30 seconds, so expect a minute or two before work starts. A long recording is done in pieces of about ten minutes.
+
+Scribe reads m4a, mp3, wav, ogg, opus, aac, flac, amr, 3gp, mp4, mov and webm files that sit directly in the folder. It leaves your recordings as they are.
+
+The text ends with the recording's name, length and date. The date is the day the file was last changed. Two lists may follow: stretches where nothing was heard, and places where one line came four or more times in a row, which is often Whisper repeating itself in error. Nobody has checked the text, so check anything that matters against the recording.
+
+Scribe knows a recording by its contents. The same recording dropped twice, or renamed, is transcribed once. If you delete a text file, scribe does not write it again. A copy of each text stays in the store, under `items`.
+
+## When there is a failure note
+
+After three failures scribe writes `memo.m4a.failed.txt`, which says what went wrong. It then leaves that recording alone and carries on with the others. To try again, delete the note. Scribe keeps the pieces it had finished.
+
+A recording is not counted as failed while it cannot be read, for example before a sync program has downloaded it.
+
+If whisper-cli or ffmpeg cannot be started at all, scribe stops and says so in its log. No recording is blamed.
+
+## If it will not start
+
+Scribe allows one of itself per store. If it says another is using the store and none is running, delete the file `work/lock` in the store.
+
+The store holds a copy of every recording, so it grows. Scribe never deletes from it, apart from its own working files.
