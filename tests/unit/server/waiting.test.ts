@@ -82,19 +82,21 @@ test('the list gives each item newest first, with what scribe made of it', async
   ] });
 });
 
-test('a record that cannot be read is logged, counted and left out, and one still being taken is only left out', async (t) => {
+test('a record that cannot be read is logged, counted and left out, and one with no record at all is counted where its original is there', async (t) => {
   const h = tempHoard(t);
   const { dir, ids } = await scribeStore(h, [
-    { name: 'good.m4a', text: 'Kept words.\n' }, { name: 'torn.m4a' }, { name: 'odd.m4a', work: { size: 'large' as unknown as number } }, { name: 'taking.m4a' },
+    { name: 'good.m4a', text: 'Kept words.\n' }, { name: 'torn.m4a' }, { name: 'odd.m4a', work: { size: 'large' as unknown as number } }, { name: 'taking.m4a' }, { name: 'lost.m4a', text: 'Lost words.\n' },
   ]);
   writeFileSync(path.join(dir, 'items', ids[1], 'record.json'), '{"sha256": "secret words');
-  rmSync(path.join(dir, 'items', ids[3], 'record.json'));
+  // a file being copied in has neither yet; one whose record was set aside still has its original and its text
+  for (const name of ['record.json', 'original.m4a']) rmSync(path.join(dir, 'items', ids[3], name));
+  rmSync(path.join(dir, 'items', ids[4], 'record.json'));
   mkdirSync(path.join(dir, 'items', 'notes'));
   const { client, lines } = await tray(t, h, dir);
   const { items, unreadable } = await list(client);
-  assert.deepEqual([items.map((i: { id: string; text: string }) => [i.id, i.text]), unreadable], [[[ids[0], 'Kept words.']], 2]);
+  assert.deepEqual([items.map((i: { id: string; text: string }) => [i.id, i.text]), unreadable], [[[ids[0], 'Kept words.']], 3]);
   const said = lines.filter((l) => l.msg === 'waiting.record_unreadable');
-  assert.deepEqual(said.map((l) => l.id).sort(), [ids[1], ids[2]].map((id) => id.slice(0, 12)).sort());
+  assert.deepEqual(said.map((l) => l.id).sort(), [ids[1], ids[2], ids[4]].map((id) => id.slice(0, 12)).sort());
   assert.ok(!JSON.stringify(lines).includes('secret words'), 'the parser quotes what it read, so its message is not passed on');
 });
 

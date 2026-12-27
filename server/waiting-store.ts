@@ -106,6 +106,12 @@ export function readScribeStore(root: string, log: Log): ScribeStore {
     throw new ApiError('unreadable', 422, 'the record of this item cannot be read');
   }
 
+  /** Without a record, a kept original tells an item whose record was lost or set aside from one still being copied in. */
+  const hasOriginal = async (id: string) => (await readdir(path.join(items, id)).catch((e: unknown) => {
+    log('warn', 'waiting.item_unreadable', { id: shortId(id), code: codeOf(e) });
+    return [];
+  })).some((name) => /^original\.[a-z0-9]+$/.test(name));
+
   return {
     async get(id) {
       const found = await record(id);
@@ -128,6 +134,10 @@ export function readScribeStore(root: string, log: Log): ScribeStore {
         try {
           const item = await record(id);
           if (item) found.push(item);
+          else if (await hasOriginal(id)) {
+            log('error', 'waiting.record_unreadable', { id: shortId(id), code: 'no record' });
+            unreadable += 1;
+          }
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           unreadable += 1;
