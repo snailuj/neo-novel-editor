@@ -179,30 +179,30 @@ test('a rebase with the apply backend, stopped in a clone that is a linked work 
   await allAccepted(h, l);
 });
 
-test('requests sent while the server\'s own pull has a rebase open wait for it, and none is refused', async (t) => {
+test('requests sent while the server\'s own sync writes the library wait for it, and none is refused', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, { syncSeconds: 300 });
   const shared = versionOf(l, 'wiki/shared.html');
   await l.tree.put('wiki/shared.html', Buffer.from('server edit'), { ifMatch: shared, device: 'tablet' });
   pushFrom(h.other, { [SHARED]: 'other edit' });
   const sent: Promise<unknown>[] = [];
-  const open: boolean[] = [];
+  const steps: string[] = [];
   // Sent from outside the cycle's hold, as a client's requests are: one sent inside it is the
   // holder's own work and would run at once.
   const fromOutside = AsyncLocalStorage.snapshot();
   const run = l.history.git.run.bind(l.history.git);
   l.history.git.run = (cwd, args, options) => {
-    if (args[0] === 'pull' || (args[0] === 'rebase' && args[1] === '--abort')) {
-      open.push(stopped(h, 'rebase'));
+    if (args[0] === 'fetch' || args[0] === 'merge') {
+      steps.push(args[0]);
       sent.push(...fromOutside(() => [l.tree.read('wiki/shared.html').then((r) => r.bytes.toString()), l.tree.put(`wiki/${args[0]}.html`, Buffer.from('new'), NEW)]));
     }
     return run(cwd, args, options);
   };
-  assert.equal((await l.sync.runOnce()).state, 'conflict');
-  assert.deepEqual(open, [false, true], 'the baseline: requests before the rebase and while it was open');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(steps, ['fetch', 'merge'], 'the baseline: requests before the library is written and while it is');
   const answers = await Promise.all(sent);
   assert.deepEqual([answers[0], answers[2]], ['server edit', 'server edit']);
-  assert.equal(readFileSync(inLibrary(h, 'wiki/pull.html'), 'utf8') + readFileSync(inLibrary(h, 'wiki/rebase.html'), 'utf8'), 'newnew');
+  assert.equal(readFileSync(inLibrary(h, 'wiki/fetch.html'), 'utf8') + readFileSync(inLibrary(h, 'wiki/merge.html'), 'utf8'), 'newnew');
 });
 
 test('a rebase the sync has seen holds the library after it ends, until a cycle has read what it changed', async (t) => {

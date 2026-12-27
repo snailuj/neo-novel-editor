@@ -14,11 +14,14 @@ export function tempDir(t: Cleanup, prefix = 'hoard-git-'): string {
   return dir;
 }
 
-/** Points git at a global config holding only `identity` (none when null). */
+/** No clean-up of its own after a commit, fetch or push: that is several more processes each time, for repos that live a second. */
+const NO_UPKEEP = '[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[receive]\n\tautoGC = false\n';
+
+/** Points git at a global config holding only `identity` (none when null) and `NO_UPKEEP`. */
 export function isolateGitConfig(t: Cleanup, identity: { name: string; email: string } | null): void {
   const dir = tempDir(t, 'hoard-gitconfig-');
   const file = path.join(dir, 'gitconfig');
-  writeFileSync(file, identity ? `[user]\n\tname = ${identity.name}\n\temail = ${identity.email}\n` : '');
+  writeFileSync(file, NO_UPKEEP + (identity ? `[user]\n\tname = ${identity.name}\n\temail = ${identity.email}\n` : ''));
   const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM };
   process.env.GIT_CONFIG_GLOBAL = file;
   process.env.GIT_CONFIG_NOSYSTEM = '1';

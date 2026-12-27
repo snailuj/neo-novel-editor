@@ -6,10 +6,17 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
+import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type RenameOptions, type SyncDir, type WriteDurable } from './durable.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
+import { BOOK_RULES } from './merge/book.ts';
+import { mergeHtml } from './merge/html.ts';
+import { mergeJsonText, type MergeOptions } from './merge/json.ts';
+import { addSuggestions, heldMarks, isMarksPath, joinRepeats, marksPathFor, NO_MARKS, settleAnswers, waits } from './merge/marks.ts';
+import { keepUnread } from './merge/unread.ts';
+import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
+import { openSaves } from './saves.ts';
 import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
 
 export interface TreeOptions {
@@ -18,6 +25,10 @@ export interface TreeOptions {
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Puts a library file in place; a test refuses it, as Windows does while another program has the file open. */
+  rename?: RenameOptions['rename'];
+  /** Every durable write the tree makes, library and state folder alike; a test fails or stops one. */
+  writeFile?: WriteDurable;
   /** Runs in the queue ahead of every step, which does not run if it throws; a test fails it. */
   beforeStep?: () => Promise<void>;
   /** Looks at the disk for rescan; a test folds case as NTFS and APFS do. */
@@ -34,13 +45,26 @@ export interface Disk {
   /** The names in a folder, spelt as the disk stores them. */
   readdir(dir: string): Promise<string[]>;
 }
-export interface Preconditions { ifMatch?: string; ifNoneMatch?: string; device?: string }
 
 /** What a job run by `exclusive` may do while it holds the tree. */
 export interface Held {
   /** Hashes `paths` (library-relative) again and raises the seq for each one whose bytes or presence changed. Returns how many did. */
   rescan(paths: readonly string[]): Promise<number>;
 }
+export interface Preconditions {
+  ifMatch?: string; ifNoneMatch?: string;
+  /** The writer's X-Neo-Device: its saves are remembered apart from other devices'. */
+  device?: string;
+  /** The id the device gave this save (Idempotency-Key). Without one, a stale write is always refused. */
+  saveId?: string;
+}
+/**
+ * A write that is in. `sent` is the version of the bytes sent; `merged` when the file at
+ * `version` is not those bytes, so the writer must fetch it. `version` is null only for a save
+ * sent again whose file has since been deleted or moved.
+ */
+export interface PutResult { version: string; seq: number; sent: string; merged?: true }
+export type SaveResult = Omit<PutResult, 'version'> & { version: string | null };
 export interface Change { path: string; version: string | null }
 
 export interface Tree {
@@ -48,7 +72,8 @@ export interface Tree {
   currentSeq(): number;
   changes(since: number, limit: number): { epoch: string; seq: number; changes: Change[]; more: boolean };
   read(p: string): Promise<{ bytes: Buffer; version: string }>;
-  put(p: string, bytes: Buffer, pre: Preconditions): Promise<{ version: string; seq: number }>;
+  put(p: string, bytes: Buffer, pre: Preconditions & { saveId?: undefined }): Promise<PutResult>;
+  put(p: string, bytes: Buffer, pre: Preconditions): Promise<SaveResult>;
   remove(p: string, ifMatch: string | undefined, device?: string): Promise<{ seq: number }>;
   move(from: string, to: string, ifMatch: string | undefined, device?: string): Promise<{ version: string; seq: number }>;
   /**
@@ -62,30 +87,53 @@ export interface Tree {
   version(p: string): string | null;
   /** The version `bytes` would have, without storing them. */
   hash(bytes: Buffer): Promise<string>;
+  /** Those of `writes` (each path and the version its writer left) that the disk still holds; a change the server did not make is raised. */
+  standing(writes: Iterable<readonly [string, string | null]>): Promise<string[]>;
   /** `Held.rescan` for a caller that holds nothing: it waits its turn like a write. */
   rescan(paths: readonly string[]): Promise<number>;
+  /** The paths whose file on disk is not what the index holds: changed, made or gone. It waits for nothing and raises nothing, so `rescan` looks at them again. */
+  differing(): Promise<string[]>;
   /** Waits for queued writes to finish. */
   close(): Promise<void>;
 }
 
 const stale = (version: string | null) => new ApiError('stale', 412, 'the base version is not the current version', { version });
+/** What a write throws when a program that had `p` open changed it first; `now` is the version it left. */
+type Refusal = (p: string, now: string | null) => ApiError;
+const staleNow: Refusal = (_, now) => stale(now);
+/**
+ * For a save with an id. Its suggestions may be written already, and they hold its words, so it is
+ * not refused as stale, which would have the device put the page aside: the device sends it again as it is.
+ */
+const changedMeanwhile: Refusal = (p) => new ApiError('busy', 503, `another program changed ${p} while the save was written; send the save again`);
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
+
+/** Files a stale write is merged into rather than refused. */
+const mergeKind = (p: string): 'html' | 'json' | null => (/\.html$/i.test(p) ? 'html' : /\.json$/i.test(p) ? 'json' : null);
+/** The files a save of `p` may write besides it. */
+const besides = (p: string): string[] => [REPORT_PATH, marksPathFor(p) ?? p];
+const isBookJson = (p: string) => /^book-[^/]+\/book\.json$/.test(p);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
 
-/** Every file under `root` whose relative path is acceptable; the rest are logged and skipped. */
-async function walk(root: string, log: Log): Promise<string[]> {
+/**
+ * Every file under `root` whose relative path is acceptable; the rest are logged and skipped.
+ * `clearTemps` removes the debris of a crash, so it is given only before this process writes.
+ */
+async function walk(root: string, log: Log, clearTemps: boolean): Promise<string[]> {
   const found: string[] = [];
   async function visit(abs: string, rel: string): Promise<void> {
     let entries;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+      // A root that is not there is no library to compare with, not one whose every file is deleted.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && rel !== '') return;
       throw e;
     }
     for (const entry of entries) {
       const relative = rel === '' ? entry.name : `${rel}/${entry.name}`;
       if (entry.name.startsWith(TEMP_PREFIX)) {
+        if (!clearTemps) continue;
         // Only this process writes here, and it has not started yet, so a temp file is the debris of a crash.
         if (!entry.isFile()) { log('warn', 'reconcile.skip_bad_path', { path: relative }); continue; }
         try {
@@ -106,12 +154,35 @@ async function walk(root: string, log: Log): Promise<string[]> {
   return found.sort();
 }
 
+/** `\\?\D:\x` as `D:\x`, and `\\?\UNC\server\share` as `\\server\share`. Other paths are unchanged. */
+function plainWindowsPath(p: string): string {
+  return p.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+}
+
+/**
+ * The folders that gained an entry when `mkdir` made `first` and all below it down to `dir`,
+ * highest first. Windows answers `first` as `\\?\...`, so `first` only says how far up to go
+ * and every folder returned is spelt from `dir`.
+ */
+export function parentsOfMade(first: string, dir: string, paths: path.PlatformPath = path): string[] {
+  const below = paths.relative(plainWindowsPath(first), plainWindowsPath(dir)).split(paths.sep).filter(Boolean).length;
+  const parents = [paths.dirname(dir)];
+  for (let i = 0; i < below; i += 1) parents.unshift(paths.dirname(parents[0]));
+  return parents;
+}
+
+/** How the tree writes to disk: durably, unless a test watches or fails it. */
+function writing({ log, syncDir, writeFile }: TreeOptions): { sync: SyncDir; writeBytes: WriteDurable } {
+  const sync = syncDir ?? makeSyncDir(log);
+  return { sync, writeBytes: writeFile ?? ((file, bytes, how) => writeFileDurable(file, bytes, sync, how)) };
+}
+
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
+  const { sync, writeBytes } = writing(options);
   const libraryName = checkPath(options.library.replace(/\/+$/, ''));
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
-  const sync = options.syncDir ?? makeSyncDir(log);
   const readBytes = options.readFile ?? ((file: string) => readFile(file));
   const onDisk = (p: string) => path.join(libraryDir, ...p.split('/'));
   const disk: Disk = options.disk ?? { stat: (file) => stat(file), readdir: (dir) => readdir(dir) };
@@ -143,12 +214,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   async function mkdirDurable(dir: string): Promise<void> {
     const first = await mkdir(dir, { recursive: true });
     if (first === undefined) return;
-    let made = first;
-    for (const part of path.relative(first, dir).split(path.sep).filter(Boolean).concat('')) {
-      await sync(path.dirname(made));
-      if (part === '') break;
-      made = path.join(made, part);
-    }
+    for (const parent of parentsOfMade(first, dir)) await sync(parent);
   }
 
   /** Removes the folders `p` sat in that are now empty, up to the library root, and fsyncs the one it stopped at. */
@@ -169,12 +235,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, sync);
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, writeBytes);
+  const saves = openSaves(stateDir, writeBytes, sync, log);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
   {
-    const files = await walk(libraryDir, log);
+    const files = await walk(libraryDir, log, true);
     const versions = await git.hashPaths(files.map(onDisk));
     const present = new Set(files);
     let changed = 0;
@@ -195,6 +262,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     log('info', 'reconcile.done', { files: files.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }
+  // A save the last run was writing when it stopped counts only if its file holds the result.
+  await saves.recover((p) => index.get(p)?.version ?? null);
 
   // One write at a time. `busy` lets a read of a path being written wait for the write.
   let tail: Promise<unknown> = Promise.resolve();
@@ -215,7 +284,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     // The job holding the tree is the only writer now; queueing behind itself would never run.
     if (insideHold()) return job();
     for (const p of paths) busy.set(p, (busy.get(p) ?? 0) + 1);
-    const result = tail.then(async () => { await options.beforeStep?.(); return job(); });
+    // A save whose record was not yet filed is filed (or dropped) before anything else is written.
+    const result = tail.then(async () => { await options.beforeStep?.(); await saves.settle(); return job(); });
     tail = result.then(() => {}, () => {});
     const release = () => { for (const p of paths) { const n = (busy.get(p) ?? 1) - 1; if (n === 0) busy.delete(p); else busy.set(p, n); } };
     result.then(release, release);
@@ -240,6 +310,37 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return null;
   }
 
+  /**
+   * Gives a lookup of how the disk spells a path: itself, the same path in another case, or
+   * null when the disk holds neither. It lists each folder once. A stat is not enough, since
+   * on NTFS and APFS it finds a file under any case, a renamed file's old name included.
+   */
+  function speller(): (p: string) => Promise<string | null> {
+    const listings = new Map<string, Promise<Set<string>>>();
+    const listed = (dir: string) => {
+      let names = listings.get(dir);
+      if (!names) {
+        // A folder that is gone, or is a file, lists nothing; any other failure must not tombstone files that are there.
+        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
+          if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return new Set<string>();
+          throw e;
+        });
+        listings.set(dir, names);
+      }
+      return names;
+    };
+    return async (p) => {
+      let at = '';
+      for (const part of p.split('/')) {
+        const names = await listed(at);
+        const name = names.has(part) ? part : [...names].find((n) => foldKey(n) === foldKey(part));
+        if (name === undefined) return null;
+        at = at === '' ? name : `${at}/${name}`;
+      }
+      return at;
+    };
+  }
+
   /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
   async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
@@ -247,32 +348,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     for (const p of [...new Set(paths)].sort()) {
       try { wanted.push(checkPath(p)); } catch { log('warn', 'rescan.skip_bad_path', { path: p }); }
     }
-    // stat folds case on NTFS and APFS, so after a pulled case-only rename it would find the
-    // old name too and leave both live. Each part of the path must also be listed, spelt
-    // exactly so, by its folder. One listing per folder per rescan.
-    const listings = new Map<string, Promise<Set<string>>>();
-    const listed = (dir: string) => {
-      let names = listings.get(dir);
-      if (!names) {
-        // A folder that is gone lists nothing; any other failure must not tombstone files that are there.
-        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
-          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set<string>();
-          throw e;
-        });
-        listings.set(dir, names);
-      }
-      return names;
-    };
-    const exactly = async (p: string) => {
-      const parts = p.split('/');
-      for (let i = 0; i < parts.length; i += 1) {
-        if (!(await listed(parts.slice(0, i).join('/'))).has(parts[i])) return false;
-      }
-      return true;
-    };
+    // A name the disk now spells in another case is gone, or a case-only rename would leave both live.
+    const spelt = speller();
     const present: string[] = [];
     for (const p of wanted) {
-      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await exactly(p)) present.push(p);
+      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
     }
     const versions = new Map(present.map((p, i) => [p, i]));
     const hashed = await git.hashPaths(present.map(onDisk));
@@ -294,6 +374,283 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (changed > 0) await persist();
     log('info', 'rescan.done', { paths: wanted.length, changed, seq, ms: Math.round(performance.now() - start) });
     return changed;
+  }
+
+  /** The bytes at `p`, or null when no file is there. */
+  const bytesAt = (p: string) => readBytes(onDisk(p)).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT' || e.code === 'EISDIR') return null;
+    throw e;
+  });
+
+  /**
+   * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
+   * is judged against what it would really replace. Runs inside the queue, ahead of every
+   * write's checks. The usual case, no change, starts no git: the ids are made in this process.
+   * A change is stored in git, so its text can still be had by its version once a save replaces it.
+   */
+  async function catchUp(paths: readonly string[], attempts?: number): Promise<void> {
+    checkHold();
+    const spelt = speller();
+    const changed: string[] = [];
+    for (const p of paths) {
+      const real = await spelt(p);
+      // A file under another spelling is raised under its own name, so a write to `p` clashes with it.
+      for (const q of new Set([p, real ?? p])) {
+        const bytes = q === real ? await whileLocked(() => bytesAt(q), attempts) : null;
+        if ((bytes && await git.blobId(bytes)) !== (index.get(q)?.version ?? null)) changed.push(q);
+      }
+    }
+    if (changed.length === 0) return;
+    // Asked again: the difference may be conflict markers a git command has just left.
+    checkHold();
+    await rescanNow(changed);
+  }
+
+  /** What a write does right before it replaces a file, and before each new try at one another program holds: refuses if that program changed what the write was judged against. */
+  const judgedAgain = (paths: readonly string[], refusal: Refusal): RenameOptions & { lookAgain: () => Promise<void> } => {
+    const judged = paths.map((p) => index.get(p)?.version ?? null);
+    return {
+      rename: options.rename,
+      lookAgain: async () => {
+        await catchUp(paths, 1);
+        paths.forEach((p, i) => { const now = index.get(p)?.version ?? null; if (now !== judged[i]) throw refusal(p, now); });
+      },
+    };
+  };
+
+  async function differing(): Promise<string[]> {
+    const start = performance.now();
+    const found: string[] = [];
+    // What it skips was logged at open; a warning every cycle would fill the log.
+    const files = await walk(libraryDir, (_level, msg, data) => log('debug', msg, data), false);
+    for (const p of files) {
+      try {
+        const bytes = await bytesAt(p);
+        if (bytes === null || await git.blobId(bytes) !== index.get(p)?.version) found.push(p);
+      } catch (e) {
+        log('warn', 'differing.unread: the file is looked at again next time', { path: p, code: (e as NodeJS.ErrnoException).code });
+      }
+    }
+    const present = new Set(files);
+    for (const [p, e] of index) if (e.version !== null && !present.has(p)) found.push(p);
+    log('info', 'differing.done', { files: files.length, differing: found.length, ms: Math.round(performance.now() - start) });
+    return found;
+  }
+
+  /**
+   * Writes `bytes` at `p` and records it; the caller holds the queue and has checked preconditions.
+   * `refusal` is what it throws if a program that had the file open changed it first.
+   */
+  async function writeLocked(p: string, bytes: Buffer, version: string, what: string, device: string | undefined, refusal: Refusal): Promise<void> {
+    const file = onDisk(p);
+    await mkdirDurable(path.dirname(file));
+    await writeBytes(file, bytes, judgedAgain([p], refusal));
+    const before = seq;
+    seq += 1;
+    setEntry(p, version, seq);
+    await persist();
+    log('info', what, { path: p, version, seqBefore: before, seqAfter: seq });
+    options.onChange?.(device || undefined);
+  }
+
+  /** The bytes at `p` if it is live, or null; the caller holds the queue. */
+  const readLocked = async (p: string): Promise<Buffer | null> => ((index.get(p)?.version ?? null) === null ? null : whileLocked(() => bytesAt(p)));
+
+  /** True when `p` is live, or could be made beside what is. */
+  const hasRoom = (p: string): boolean => Boolean(index.get(p)?.version) || conflict(p) === null;
+
+  /** Adds to the sync report; the caller holds the queue. */
+  async function report(entry: ReportEntry): Promise<void> {
+    const old = await readLocked(REPORT_PATH);
+    const bytes = appendReport(old, entry, {
+      restarted: () => log('warn', 'merge.report_restarted', { path: REPORT_PATH, note: 'the old report did not parse; git history keeps it' }),
+      dropped: (count) => log('info', 'merge.report_trimmed', { path: REPORT_PATH, dropped: count, cap: REPORT_CAP, note: 'git history keeps the dropped entries' }),
+    });
+    if (bytes !== old) await writeLocked(REPORT_PATH, bytes, await git.hashBytes(bytes), 'merge.report', entry.device, changedMeanwhile);
+  }
+
+  /**
+   * The bytes and version of an offline write merged into the server's copy, for a write whose
+   * base is stale. Where the two clash the server's copy stands, and the offline side goes in
+   * the page's marks as suggestions, or for book.json in the sync report. What cannot be kept
+   * that way is refused as stale with nothing written, so the writer keeps its copy.
+   *
+   * The marks and the report are written here, before the file: a stop in between leaves the
+   * save unanswered and its suggestions known by their ids, so sending it again adds nothing twice.
+   */
+  async function merge(p: string, baseVersion: string | null, current: string, offline: Buffer, offlineVersion: string, by: { device: string; id: string }): Promise<{ bytes: Buffer; version: string; marks: string[] }> {
+    const started = performance.now();
+    const refuse = (reason: string) => {
+      log('warn', 'merge.refused', { path: p, reason, base: baseVersion, current });
+      return stale(current);
+    };
+    const kind = mergeKind(p);
+    if (kind === null) throw refuse('not a file type that merges');
+    // The marks and the report are read and written here too, so what changed them outside the tree is raised as well.
+    const { lookAgain } = judgedAgain([p], changedMeanwhile);
+    await catchUp(besides(p));
+    const base = baseVersion === null ? Buffer.from(NO_MARKS) : await git.readBlob(baseVersion);
+    if (base === null) throw refuse('base not in the object store');
+    const server = await readLocked(p);
+    if (server === null) throw refuse('server copy missing on disk');
+    let bytes: Buffer;
+    let kept: Kept[] = [];
+    let waiting: string[] = [];
+    const at = new Date().toISOString();
+    let marks: { path: string; bytes: Buffer } | null = null;
+    if (kind === 'html') {
+      // A device that types on after a clash sends its next save on the bytes it sent before,
+      // whose words may be on its cards: what it changes in those goes on the same card.
+      const marksPath = marksPathFor(p);
+      const held = await saves.marksOf(p, by.device, baseVersion as string);
+      const old = marksPath === null ? null : await readLocked(marksPath);
+      const cards = heldMarks(old, held);
+      const merged = mergeHtml(base, server, offline, cards.filter(waits));
+      if (merged === null) throw refuse('a clashing change is not to the words of a paragraph');
+      bytes = merged.bytes;
+      // An answered one stays on the list: the writer may open it again.
+      waiting = cards.map((m) => m.id).filter((id) => !merged.settled.includes(id));
+      if (merged.suggestions.length > 0 || merged.settled.length > 0) {
+        if (marksPath === null || !hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
+        const added = addSuggestions(old, merged, { path: p, ...by, head: await git.head(), at });
+        if (added === null) throw refuse('the marks sidecar would not read as the schema says');
+        if (added.bytes !== old) marks = { path: marksPath, bytes: added.bytes };
+        const replaced = new Set(merged.suggestions.flatMap((s) => s.replaces));
+        waiting = [...waiting.filter((id) => !replaced.has(id)), ...added.ids];
+        kept = merged.suggestions.flatMap((s, i) => (added.made.includes(added.ids[i]) ? [{ kind: 'suggestion' as const, marks: marksPath, id: added.ids[i], pIdx: s.pIdx }] : []));
+      }
+      kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })), ...merged.restyled.map((x) => ({ kind: 'formatting' as const, ...x })));
+    } else {
+      const head = isMarksPath(p) ? await git.head() : null;
+      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: (sides) => settleAnswers(joinRepeats(sides), { head, at }) } : {};
+      const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), how);
+      if (merged === null) throw refuse('both sides changed one value');
+      bytes = Buffer.from(merged.text, 'utf8');
+      kept = merged.kept;
+    }
+    if (kept.length > 0 && !hasRoom(REPORT_PATH)) throw refuse('there is no room for the sync report');
+    // Working it out takes longer than a plain write does, so an edit made outside the tree meanwhile is looked for.
+    await lookAgain();
+    if (marks !== null) await writeLocked(marks.path, marks.bytes, await git.hashBytes(marks.bytes), 'merge.marks', by.device, changedMeanwhile);
+    if (kept.length > 0) await report({ at, path: p, ...by, kept });
+    const version = await git.hashBytes(bytes);
+    log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, kept: kept.length, ms: Math.round(performance.now() - started) });
+    return { bytes, version, marks: waiting };
+  }
+
+  /** What a save is answered with; the caller holds the queue. */
+  const answered = (version: string, sent: string, at = seq): PutResult => ({ version, seq: at, sent, ...(version === sent ? {} : { merged: true }) });
+
+  /** A save without an id: refused when the file is not the one it was made on. The caller holds the queue. */
+  async function putPlain(p: string, bytes: Buffer, version: string, { ifMatch, ifNoneMatch, device }: Preconditions): Promise<PutResult> {
+    const recorded = { version: index.get(p)?.version, seq };
+    await catchUp([p]);
+    const current = index.get(p)?.version ?? null;
+    const seen = current === null ? ifNoneMatch === '*' : ifMatch === current;
+    // A retried save that an outside edit followed did land; the seq is from before the edit, so the
+    // client still hears of that. One that names what the disk holds now is a new save, and is written.
+    if (recorded.version === version && !seen) return answered(version, version, recorded.seq);
+    if (current === version) return answered(version, version);
+    if (current !== null) {
+      if (ifNoneMatch === '*') throw stale(current);
+      if (ifMatch === undefined) throw needsPrecondition();
+      if (ifMatch !== current) throw stale(current);
+    } else refuseNew(p, { ifMatch, ifNoneMatch });
+    await writeLocked(p, bytes, version, 'put', device, staleNow);
+    return answered(version, version);
+  }
+
+  type Known = Preconditions & { saveId: string };
+  interface Bytes { bytes: Buffer; version: string }
+
+  /**
+   * What the server takes of a marks file a device sent: a card it closed over a page the server does
+   * not have stays open. Not for a marks file the device makes, whose page may be on its way still: a
+   * library that comes to an empty server brings its answered cards with it.
+   */
+  async function takenOf(p: string, sent: Bytes, current: string | null, { ifMatch: base, saveId }: Known): Promise<Bytes> {
+    if (!isMarksPath(p) || base === undefined || current === sent.version) return sent;
+    const page = async (at: string) => { await catchUp([at]); return readLocked(at); };
+    const kept = await keepUnread(p, sent.bytes, await git.readBlob(base), page);
+    if (kept === sent.bytes) return sent;
+    const taken = { bytes: kept, version: await git.hashBytes(kept) };
+    log('info', 'marks.kept_open', { path: p, id: saveId, sent: sent.version, taken: taken.version, note: 'a card was closed over a page the server does not have' });
+    return taken;
+  }
+
+  /**
+   * The cards that wait after a save of what the file already holds. Nothing is written, whatever the
+   * base. But the device may have come to the server's page by taking out words that wait in its
+   * suggestions, and those then ask for nothing.
+   */
+  async function stillWaiting(p: string, sent: Bytes, { ifMatch: base, device = '', saveId }: Known): Promise<string[] | undefined> {
+    if (base === undefined || base === sent.version || mergeKind(p) !== 'html') return undefined;
+    if ((await saves.marksOf(p, device, base)).length === 0) return undefined;
+    try {
+      return (await merge(p, base, sent.version, sent.bytes, sent.version, { device, id: saveId })).marks;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'stale') throw e;
+      return undefined; // logged there; the save is in all the same
+    }
+  }
+
+  /** What a save with an id comes to, merged when the file is not the one it was made on; it throws where the save is refused. */
+  async function judged(p: string, given: Bytes, current: string | null, pre: Known): Promise<Bytes & { marks?: string[] }> {
+    const { ifMatch, ifNoneMatch, device = '', saveId } = pre;
+    if (current === given.version) return { ...given, marks: await stillWaiting(p, given, pre) };
+    if (current === null) {
+      refuseNew(p, pre);
+      return given;
+    }
+    // Two devices, or a clash here, can each make a page's first marks: those merge from none.
+    const bothMade = ifNoneMatch === '*' && isMarksPath(p);
+    if (ifNoneMatch === '*' && !bothMade) throw stale(current);
+    if (ifMatch === undefined && !bothMade) throw needsPrecondition();
+    if (ifMatch === current) return given;
+    return merge(p, ifMatch ?? null, current, given.bytes, given.version, { device, id: saveId });
+  }
+
+  /** Throws unless a save may make `p`, which is not there. */
+  function refuseNew(p: string, { ifMatch, ifNoneMatch }: Preconditions): void {
+    if (ifMatch !== undefined) throw stale(null);
+    if (ifNoneMatch !== '*') throw needsPrecondition();
+    const clash = conflict(p);
+    if (clash) throw clash;
+  }
+
+  /** A save with an id: known when it is sent again, and merged when the file is not the one it was made on. The caller holds the queue. */
+  async function putKnown(p: string, bytes: Buffer, sent: string, pre: Known): Promise<PutResult> {
+    const { ifMatch: base = null, device = '', saveId } = pre;
+    await catchUp([p]);
+    const current = index.get(p)?.version ?? null;
+    const done = await saves.find(p, saveId);
+    if (done !== null) {
+      if (done.base !== base || done.sent !== sent) throw new ApiError('key_reused', 422, `save id ${saveId} was used for another save of ${p}`);
+      log('info', 'put.repeat', { path: p, id: saveId, base, sent, current, seq });
+      // Null when the file is gone: SaveResult, which put() promises for any save with an id.
+      return answered(current as string, sent);
+    }
+    const given = await takenOf(p, { bytes, version: sent }, current, pre);
+    const write = await judged(p, given, current, pre);
+    const { version } = write;
+    const record = { id: saveId, device, base, sent, saved: version, ...(write.marks?.length ? { marks: write.marks } : {}) };
+    if (version === current) {
+      await saves.add(p, record);
+      return answered(version, sent);
+    }
+    // The id counts once the file holds the save, and not before: a save that did not land
+    // is saved when it is sent again, rather than answered as in.
+    await saves.begin(p, record);
+    try {
+      await writeLocked(p, write.bytes, version, version === sent ? 'put' : 'put.merged', device, changedMeanwhile);
+    } catch (e) {
+      if (index.get(p)?.version === version) saves.landed();
+      throw e;
+    }
+    saves.landed();
+    const result = answered(version, sent);
+    await saves.settle();
+    return result;
   }
 
   return {
@@ -324,62 +681,44 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     async read(p) {
       checkPath(p);
       // Reads do not queue, so a write can land while the bytes are being read. The read
-      // counts only if no write touched the path meanwhile; otherwise it starts again.
+      // counts only if no write touched the path meanwhile and the bytes are the version's own;
+      // otherwise it starts again.
+      let looked = false;
       for (let attempt = 0; attempt < 10; attempt += 1) {
         while (mustWait(p) && !insideHold()) await tail;
         checkHold();
         const entry = index.get(p);
-        if (entry?.version == null) throw notFound(p);
-        let bytes: Buffer | null = null;
-        try {
-          bytes = await readBytes(onDisk(p));
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+        if (entry?.version == null) {
+          if (looked) throw notFound(p);
+          // The file may have been made outside the server since the tree last looked.
+          looked = true;
+          await enqueue([p], () => catchUp([p]));
+          continue;
         }
+        const bytes = await bytesAt(p);
         if ((mustWait(p) && !insideHold()) || index.get(p)?.seq !== entry.seq) continue;
-        if (bytes === null) {
-          log('warn', 'read.missing_on_disk', { path: p, version: entry.version });
-          throw notFound(p);
+        // No write of the tree's touched the path, so other bytes are an outside change: raise it, in the queue, and read again.
+        if (bytes === null || await git.blobId(bytes) !== entry.version) {
+          await enqueue([p], () => catchUp([p]));
+          continue;
         }
         return { bytes, version: entry.version };
       }
-      throw new Error(`reading ${p} kept overlapping writes`);
+      throw new Error(`reading ${p} kept overlapping changes`);
     },
 
-    async put(p, bytes, { ifMatch, ifNoneMatch, device }) {
+    async put(p, bytes, pre) {
       checkPath(p);
-      const version = await git.hashBytes(bytes);
-      return enqueue([p], async () => {
-        checkHold();
-        const current = index.get(p)?.version ?? null;
-        if (current === version) return { version, seq };
-        if (current !== null) {
-          if (ifNoneMatch === '*') throw stale(current);
-          if (ifMatch === undefined) throw needsPrecondition();
-          if (ifMatch !== current) throw stale(current);
-        } else {
-          if (ifMatch !== undefined) throw stale(null);
-          if (ifNoneMatch !== '*') throw needsPrecondition();
-          const clash = conflict(p);
-          if (clash) throw clash;
-        }
-        const file = onDisk(p);
-        await mkdirDurable(path.dirname(file));
-        await writeFileDurable(file, bytes, sync);
-        const before = seq;
-        seq += 1;
-        setEntry(p, version, seq);
-        await persist();
-        log('info', 'put', { path: p, version, seqBefore: before, seqAfter: seq });
-        options.onChange?.(device);
-        return { version, seq };
-      });
+      const sent = await git.hashBytes(bytes);
+      const { saveId } = pre;
+      if (saveId === undefined) return enqueue([p], () => putPlain(p, bytes, sent, pre));
+      return enqueue([p, ...besides(p)], () => putKnown(p, bytes, sent, { ...pre, saveId }));
     },
 
     async remove(p, ifMatch, device) {
       checkPath(p);
       return enqueue([p], async () => {
-        checkHold();
+        await catchUp([p]);
         const entry = index.get(p);
         if (entry === undefined) throw notFound(p);
         if (entry.version === null) return { seq };
@@ -410,7 +749,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(to);
       if (from === to) throw new ApiError('bad_move', 400, 'from and to are the same path');
       return enqueue([from, to], async () => {
-        checkHold();
+        await catchUp([from, to]);
         const version = index.get(from)?.version ?? null;
         const target = index.get(to)?.version ?? null;
         if (version === null) {
@@ -429,7 +768,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         }
         await mkdirDurable(path.dirname(onDisk(to)));
         try {
-          await renameRetrying(onDisk(from), onDisk(to));
+          await renameRetrying(onDisk(from), onDisk(to), judgedAgain([from, to], (p, now) => (p === from ? stale(now) : new ApiError('exists', 409, `${to} already exists`, { version: now }))));
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
           log('warn', 'move.missing_on_disk', { path: from, version });
@@ -471,6 +810,16 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
+
+    standing(writes) {
+      const all = [...writes];
+      return enqueue([], async () => {
+        await catchUp(all.map(([p]) => p));
+        return all.filter(([p, version]) => (index.get(p)?.version ?? null) === version).map(([p]) => p);
+      });
+    },
+
+    differing,
 
     async close() { await tail; },
   };

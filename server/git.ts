@@ -2,15 +2,16 @@
 // read HEAD. The version of a file is the blob id of its RAW bytes, so every hash uses
 // `--no-filters`: `.gitattributes` and `core.autocrlf` must never change a version.
 import { spawn } from 'node:child_process';
-import { GitError } from './history/runner.ts';
+import { createHash } from 'node:crypto';
+import { GitError, LONG_PATHS } from './history/runner.ts';
 
 export { GitError };
 
-interface Done { stdout: string; stderr: string; code: number | null }
+interface Done { stdout: string; stderr: string; code: number | null; raw: Buffer }
 
 function run(cwd: string, args: readonly string[], input?: Buffer | string, timeoutMs = 120_000): Promise<Done> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, {
+    const child = spawn('git', [...LONG_PATHS, ...args], {
       cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     });
@@ -28,10 +29,11 @@ function run(cwd: string, args: readonly string[], input?: Buffer | string, time
     });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
-      const stdout = Buffer.concat(out).toString('utf8');
+      const raw = Buffer.concat(out);
+      const stdout = raw.toString('utf8');
       const stderr = Buffer.concat(err).toString('utf8');
       if (timedOut) reject(new GitError('timeout', args, { signal, stderr, stdout }));
-      else resolve({ stdout, stderr, code });
+      else resolve({ stdout, stderr, code, raw });
     });
     child.stdin.end(input);
   });
@@ -52,14 +54,26 @@ export interface RepoGit {
   hashPaths(absolutePaths: readonly string[]): Promise<string[]>;
   /** The commit HEAD names, or null while the repo has no commit. */
   head(): Promise<string | null>;
+  /** The bytes of blob `id` from the object store, or null when the store has no such blob. */
+  readBlob(id: string): Promise<Buffer | null>;
 }
 
+const BLOB_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
 export function createRepoGit(repo: string): RepoGit {
+  let sha1: Promise<boolean> | undefined;
+  /** Whether the repo names blobs by SHA-1. Asked once; a git too old to know the option gives no name, and counts as no. */
+  const namesBySha1 = () => {
+    sha1 ??= run(repo, ['rev-parse', '--show-object-format']).then((done) => done.stdout.trim() === 'sha1', () => { sha1 = undefined; return false; });
+    return sha1;
+  };
   return {
     async hashBytes(bytes) {
       return (await ok(repo, ['hash-object', '-w', '--no-filters', '--stdin'], bytes)).trim();
     },
     async blobId(bytes) {
+      // In this process, since every read and write asks and starting git is slow on Windows.
+      if (await namesBySha1()) return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
       return (await ok(repo, ['hash-object', '--no-filters', '--stdin'], bytes)).trim();
     },
     async hashPaths(absolutePaths) {
@@ -70,6 +84,15 @@ export function createRepoGit(repo: string): RepoGit {
         throw new GitError('exit', args, { stdout: `${ids.length} ids for ${absolutePaths.length} paths` });
       }
       return ids;
+    },
+    async readBlob(id) {
+      // Checked first: anything else could be read by git as an option or a revision expression.
+      if (!BLOB_ID.test(id)) return null;
+      const exists = await run(repo, ['cat-file', '-e', `${id}^{blob}`]);
+      if (exists.code !== 0) return null;
+      const done = await run(repo, ['cat-file', 'blob', id]);
+      if (done.code !== 0) throw new GitError('exit', ['cat-file', 'blob', id], { exitCode: done.code, stderr: done.stderr });
+      return done.raw;
     },
     async head() {
       const args = ['rev-parse', '--verify', '--quiet', 'HEAD'];

@@ -133,7 +133,7 @@ test('a settled merge is judged and committed whole, a held file included', asyn
   const { library, git, write } = tempLibrary(t);
   await git.run(library, ['init', '-q']);
   const judged: string[][] = [];
-  const gate = { held: () => ['wiki/held.html'], judge: (names: readonly string[]) => { judged.push([...names].sort()); } };
+  const gate = { held: () => ['wiki/held.html'], judge: (names: readonly string[]) => { judged.push([...names].sort()); }, refuse: () => assert.fail('refused') };
   const save = () => commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate });
   await save();
   await git.run(library, ['checkout', '-q', '-b', 'away']);

@@ -20,6 +20,7 @@ const requests: [string, (d: unknown) => boolean, Record<string, unknown>][] = [
   ['marks.add', validateHoardMarksAddV1, { kind: 'comment', anchor, body: 'Which?' }],
   ['marks.reply', validateHoardMarksReplyV1, { markId: 'm-1', body: 'Here.' }],
   ['marks.state', validateHoardMarksStateV1, { markId: 'm-1', state: 'resolved' }],
+  ['marks.state', validateHoardMarksStateV1, { markId: 'm-1', state: 'accepted', shown: { exact: 'boats', proposed: 'ships' } }],
   ['review.verdict', validateHoardReviewVerdictV1, { markId: 'm-1', state: 'accepted' }],
   ['marks.list', validateHoardMarksListV1, {}],
 ];

@@ -3,7 +3,7 @@
 // refuses a path outside the library instead of writing it; and a write that names the bytes it
 // was based on is refused, writing nothing, when the file holds anything else by then.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openTree } from '../../../server/tree.ts';
@@ -74,4 +74,37 @@ test('a write based on no file is refused as stale once a device has made the fi
   await tree.put('wiki/New.html', Buffer.from('made by a device'), { ifNoneMatch: '*' });
   await assert.rejects(writer.write(at('wiki/New.html'), 'mine', null), StaleWrite);
   assert.equal(readFileSync(at('wiki/New.html'), 'utf8'), 'made by a device');
+});
+
+test('a write that names no base makes a file deleted outside the server again, and is refused as stale over one edited outside it', async (t) => {
+  const { tree, writer, at } = await opened(t);
+  for (const name of ['gone', 'edited']) await writer.write(at(`.neo/ripple/${name}.md`), 'v1');
+  rmSync(at('.neo/ripple/gone.md'));
+  writeFileSync(at('.neo/ripple/edited.md'), 'by hand');
+  assert.ok(tree.version('.neo/ripple/gone.md'), 'the baseline: the tree has not heard of the delete');
+  await writer.write(at('.neo/ripple/gone.md'), 'v2');
+  assert.equal(readFileSync(at('.neo/ripple/gone.md'), 'utf8'), 'v2');
+  await assert.rejects(writer.write(at('.neo/ripple/edited.md'), 'v2'), StaleWrite);
+  assert.equal(readFileSync(at('.neo/ripple/edited.md'), 'utf8'), 'by hand');
+  // One that names what it read is refused as well: the file it read is gone, and that is news to the store.
+  rmSync(at('.neo/ripple/gone.md'));
+  await assert.rejects(writer.write(at('.neo/ripple/gone.md'), 'v3', 'v2'), StaleWrite);
+  assert.equal(existsSync(at('.neo/ripple/gone.md')), false);
+  // One that names the bytes it read off the disk has seen the edit.
+  await writer.write(at('.neo/ripple/edited.md'), 'both', 'by hand');
+  assert.equal(readFileSync(at('.neo/ripple/edited.md'), 'utf8'), 'both');
+});
+
+test('a store\'s first move of a file made or edited outside the server is refused as stale, and its second, having looked again, goes through', async (t) => {
+  const { tree, writer, at } = await opened(t);
+  await writer.write(at('wiki/edited.html'), 'v1');
+  writeFileSync(at('wiki/edited.html'), 'by hand');
+  writeFileSync(at('wiki/made.html'), 'by hand');
+  assert.equal(tree.version('wiki/made.html'), null, 'the baseline: the tree has not heard of the file');
+  for (const name of ['edited', 'made']) {
+    await assert.rejects(writer.move(at(`wiki/${name}.html`), at(`wiki/${name} 2.html`)), StaleWrite, name);
+    assert.equal(existsSync(at(`wiki/${name} 2.html`)), false, name);
+    await writer.move(at(`wiki/${name}.html`), at(`wiki/${name} 2.html`));
+    assert.equal(readFileSync(at(`wiki/${name} 2.html`), 'utf8'), 'by hand', name);
+  }
 });

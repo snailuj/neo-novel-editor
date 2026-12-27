@@ -8,6 +8,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { createRepoGit } from './git.ts';
+import { hoardTool } from './hoard-check.ts';
 import type { Log } from './log.ts';
 
 export interface HoardToolsOptions {
@@ -170,9 +171,8 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
       id: randomUUID(), tool, state: 'running', exitCode: null, signal: null, stdout: '', stderr: '', truncated: false,
       startedAt: new Date().toISOString(), endedAt: null, ms: null,
     };
-    const env = { ...process.env, UV_PROJECT_ENVIRONMENT: path.join(state, 'hoard-venv'), PYTHONDONTWRITEBYTECODE: '1' };
-    // --frozen: uv must never rewrite the tracked uv.lock in the clone.
-    const args = [...uv.args, 'run', '--frozen', '--project', '_meta/infra/tools', 'python', '_meta/infra/tools/librarian/cli.py', tool];
+    const { args, env: toolEnv } = hoardTool(uv, state, [tool]);
+    const env = { ...process.env, ...toolEnv };
     const out: Buffer[][] = [[], []];
     const kept = [0, 0];
     const keep = (i: number) => (chunk: Buffer) => {

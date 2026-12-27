@@ -22,9 +22,23 @@ function book(lib, id, words = 'The stairs went down.') {
   fs.writeFileSync(path.join(lib, id, 'chapters', 'ch-1.html'), `<p>${words}</p>`);
 }
 
+// These tests play a Mac. On Windows a small file shows no blocks, which on a Mac means iCloud
+// has taken it, so there main.js gets a store whose iCloud finds nothing away.
+function storeModule() {
+  const real = localRequire('./src/store/index.ts');
+  if (process.platform !== 'win32') return real;
+  const icloud = real.createICloud({ platform: 'darwin', detect: () => new Set() });
+  return {
+    ...real,
+    createICloud: () => icloud,
+    createFsStore: (options) => real.createFsStore({ ...options, icloud }),
+    moveLibrary: (from, to, options) => real.moveLibrary(from, to, { ...options, icloud })
+  };
+}
+
 // a Mac: a home with a library in Documents and, if `pocket`, NEO Pocket's
 // iCloud folder (with the iPad's own library in it, if `ipad`)
-function mac({ pocket = true, ipad = false, answers = [0], firstRun = false } = {}) {
+function mac({ pocket = true, ipad = false, answers = [0], firstRun = false, platform = 'darwin' } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-library-move-'));
   const home = path.join(base, 'home');
   const userData = path.join(base, 'userData');
@@ -78,9 +92,12 @@ function mac({ pocket = true, ipad = false, answers = [0], firstRun = false } = 
     screen: {}
   };
   const context = vm.createContext({
-    require: (name) => name === 'electron' ? electron : localRequire(name),
+    require: (name) => {
+      if (name === 'electron') return electron;
+      return name === './src/store/index.ts' ? storeModule() : localRequire(name);
+    },
     __dirname: root,
-    process: { platform: 'darwin', on() {}, env: {} },
+    process: { platform, on() {}, env: {} },
     console,
     setTimeout,
     startDir: lib
@@ -130,7 +147,9 @@ describe('moving the library', { concurrency: 1 }, () => {
   });
 
   test('a folder the writer picks asks first, and Move Books brings them along', async () => {
-    const m = mac({ pocket: false, answers: [0, 0] }); // Choose Folder…, then Move Books
+    // A Windows writer does this too, so there it runs as Windows.
+    const platform = process.platform === 'win32' ? 'win32' : 'darwin';
+    const m = mac({ pocket: false, answers: [0, 0], platform }); // Choose Folder…, then Move Books
     try {
       await m.run('chooseLibraryFolder()');
       const dropbox = path.join(m.home, 'Dropbox', 'NEO');

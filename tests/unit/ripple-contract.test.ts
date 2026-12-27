@@ -13,7 +13,7 @@ const briefText = 'Ripple brief.\n\nNever invent facts. Every proposal rests on 
 const brief = { text: briefText, sha256: sha256(briefText) };
 const packet = '# Ripple packet\n\nRead the brief first.';
 const echo = 'Every proposal rests on the source\'s own words, quoted.';
-const pre = (fields: Record<string, unknown> = {}) => JSON.stringify({ kind: 'preflight', brief_sha256: brief.sha256, echo, ...fields });
+const pre = (fields: Record<string, unknown> = {}) => JSON.stringify({ kind: 'preflight', model: 'a-model-1', brief_sha256: brief.sha256, echo, ...fields });
 const topic = JSON.stringify({ kind: 'topic', target: 'Tide Tables', line: 'See [[Harbour]].', reason: 'r', quote: 'the harbour wall' });
 
 test('plainText reads links as shown and drops emphasis and curly quotes', () => {
@@ -34,6 +34,7 @@ test('a quote may hold insertions and gaps, in the source\'s order', () => {
 test('an answer reads when its preflight shows the brief was read', () => {
   const answer = readAnswer(`${pre()}\n${topic}\n\n`, brief, packet);
   assert.deepEqual(answer.proposals.map((p) => p.kind), ['topic']);
+  assert.equal(answer.model, 'a-model-1');
   assert.equal(readAnswer(pre({ echo: 'Every proposal rests on the **source\'s own words**, quoted.' }), brief, packet).proposals.length, 0);
 });
 
@@ -41,6 +42,7 @@ test('an answer without a fitting preflight is refused, with why', () => {
   const refused = (text: string, why: RegExp, p = packet) => assert.throws(() => readAnswer(text, brief, p), (err: unknown) => err instanceof AnswerError && why.test(err.message));
   refused('', /empty/);
   refused(topic, /must be the preflight/);
+  refused(pre({ model: undefined }), /line 1 .*model/);
   refused(pre({ brief_sha256: 'a'.repeat(64) }), /another version of the brief/);
   refused(pre({ echo: '**Never** **invent** **facts.** **Every** proposal' }), /under 40/, packet);
   refused(pre({ echo: 'This sentence is long enough but was never in the brief at all.' }), /not the brief's words/);

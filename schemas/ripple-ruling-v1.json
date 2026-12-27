@@ -59,6 +59,7 @@
         "anchor": { "description": "A claim's words on the target page now.", "type": "string", "maxLength": 20000 },
         "text": { "description": "A claim's new words, or a mint's first passage.", "type": "string", "maxLength": 20000 },
         "line": { "description": "The line a topic adds to the target page.", "type": "string", "maxLength": 2000 },
+        "model": { "description": "The model that wrote a mint, which its page names as provenance.generator.", "type": "string", "maxLength": 200 },
         "outcome": { "description": "How an applied proposal landed: written by the librarian, made a suggestion or a comment for the author, or minted as a new page.", "enum": ["written", "suggested", "commented", "minted"] },
         "delta": { "description": "Why it was deferred, or a word on how it landed.", "type": "string", "maxLength": 2000 },
         "commit": { "description": "The librarian's commit holding the change, when there is one.", "$ref": "#/definitions/commit" }

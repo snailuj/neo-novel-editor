@@ -1117,36 +1117,74 @@ async function cardMenu(cell, x, y) {
   } else if (choice === 'deleteSection') await deleteSectionToDarlings(chId, Number(cell.dataset.seg));
 }
 
+// A card's words go to Darlings first, and the card goes only once they're safe
+// there. false when they can't be saved, or when Ctrl+Z or leaving the book has
+// overtaken the delete meanwhile: the caller goes no further.
+async function darlingFirst(entry, refusedText) {
+  const overtaken = undoWatch();
+  darlings.unshift(entry);
+  try {
+    await writeSidecar(book.id, 'darlings', darlings);
+  } catch {
+    // this entry and no other: an undo or another book may have changed the list
+    const at = darlings.indexOf(entry);
+    if (at >= 0) darlings.splice(at, 1);
+    if (!overtaken()) toast(refusedText);
+    return false;
+  }
+  if (overtaken()) return false;
+  renderDarlings();
+  return true;
+}
+
+// A card's lines as Darlings holds them
+function linesHtml(ps) {
+  const holder = document.createElement('div');
+  for (const p of ps) holder.appendChild(p.cloneNode(true));
+  for (const p of holder.querySelectorAll('[data-sec-id]')) p.removeAttribute('data-sec-id');
+  return captureBody(holder);
+}
+// Sends a card's lines to Darlings, then answers the card as the page has it now, for the
+// caller to take out: the page may have been drawn again meanwhile, or written on. null once
+// the delete is off (see darlingFirst), or when no card holds exactly the lines that were
+// sent: it stays then, and the copy in Darlings does no harm. `cards` lists the page's
+// cards, the likeliest first, and `linesOf` a card's lines.
+async function cardToDarlings(card, { cards, linesOf, chId, label, refused }) {
+  const lines = linesOf(card);
+  const html = linesHtml(lines);
+  const entry = {
+    id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    html,
+    text: lines.map((p) => p.textContent).join('\n').trim().slice(0, 2000),
+    chapterId: chId,
+    chapterLabel: label,
+    date: new Date().toISOString()
+  };
+  if (!(await darlingFirst(entry, refused))) return null;
+  // an undo already sealed, by typing meanwhile, takes that typing for all that has changed:
+  // it does not put these lines back, so it must not take them out of Darlings either
+  for (const { after } of undoStack) if (after) after.darlings = after.darlings.filter((d) => d.id !== entry.id);
+  return cards().find((c) => c && linesHtml(linesOf(c)) === html) || null;
+}
+
 // A section card's Delete: its writing leaves the manuscript for Darlings
 // (saved there before the chapter is), its note goes, and ⌘Z puts it back
 async function deleteSectionToDarlings(chId, segIdx, quiet = false) {
   if (refuseNotLoaded([chId])) return;
-  const body = chapterBodyEl(chId);
-  const seg = chapterSegments(chId)[segIdx];
-  if (!body || !seg) return;
+  let seg = chapterSegments(chId)[segIdx];
+  if (!seg) return;
   if (!quiet) snapshotStructure('section delete');
-  const prose = seg.ps.filter((p) => !p.classList.contains('ghost'));
   if (seg.words) {
-    const holder = document.createElement('div');
-    for (const p of prose) holder.appendChild(p.cloneNode(true));
-    for (const p of holder.querySelectorAll('[data-sec-id]')) p.removeAttribute('data-sec-id');
-    darlings.unshift({
-      id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      html: captureBody(holder),
-      text: prose.map((p) => p.textContent).join('\n').slice(0, 2000),
-      chapterId: chId,
-      chapterLabel: chapterName(chId),
-      date: new Date().toISOString()
+    seg = await cardToDarlings(seg, {
+      cards: () => { const segs = chapterSegments(chId); return [segs[segIdx], ...segs]; },
+      linesOf: (s) => s.ps.filter((p) => !p.classList.contains('ghost')),
+      chId,
+      label: chapterName(chId),
+      refused: t('NEO couldn’t save to Darlings, so the section stays where it was')
     });
-    try {
-      await writeSidecar(book.id, 'darlings', darlings);
-    } catch {
-      darlings.shift();
-      toast(t('NEO couldn’t save to Darlings, so the section stays where it was'));
-      return;
-    }
-    renderDarlings();
+    if (!seg) return;
   }
+  const body = chapterBodyEl(chId); // the one on the page now
   liftSegment(body, seg);
   if (seg.id) book.sectionNotes[chId] = (book.sectionNotes[chId] || []).filter((s) => s.id !== seg.id);
   orderSectionNotes(chId);
@@ -1589,6 +1627,7 @@ async function deleteSelectedCards() {
   clearCardSelection();
   if (!cells.length || !book) return;
   snapshotStructure('cards delete');
+  const overtaken = undoWatch();
   const chapters = new Set(cells.filter((c) => c.dataset.kind === 'chapter').map((c) => c.dataset.ch));
   // a book keeps at least one chapter of its story
   const stories = book.chapterOrder.filter((c) => isStory(c));
@@ -1597,14 +1636,17 @@ async function deleteSelectedCards() {
   // from a chapter that's going whole
   const sections = cells.filter((c) => c.dataset.kind === 'section' && !chapters.has(c.dataset.ch))
     .sort((a, b) => Number(b.dataset.seg || -1) - Number(a.dataset.seg || -1));
-  for (const c of sections) {
-    if (c.dataset.virtual) deleteSectionNote(c.dataset.ch, c.dataset.sec);
-    else await deleteSectionToDarlings(c.dataset.ch, Number(c.dataset.seg), true);
-  }
   const scenes = cells.filter((c) => c.dataset.kind === 'scene').sort((a, b) => Number(b.dataset.scene) - Number(a.dataset.scene));
-  for (const c of scenes) await deleteSceneToDarlings(c, true);
-  for (const chId of chapters) await deleteChapterToDarlings(chId, true);
-  for (const c of cells.filter((x) => x.dataset.kind === 'loose')) await removeLooseCard(c.dataset.loose, true);
+  const steps = [
+    ...sections.map((c) => () => (c.dataset.virtual ? deleteSectionNote(c.dataset.ch, c.dataset.sec) : deleteSectionToDarlings(c.dataset.ch, Number(c.dataset.seg), true))),
+    ...scenes.map((c) => () => deleteSceneToDarlings(c, true)),
+    ...[...chapters].map((chId) => () => deleteChapterToDarlings(chId, true)),
+    ...cells.filter((x) => x.dataset.kind === 'loose').map((c) => () => removeLooseCard(c.dataset.loose, true))
+  ];
+  for (const step of steps) {
+    await step();
+    if (overtaken()) return; // undone, or the book closed: the rest stays
+  }
   renderLooseCards();
   if (currentTab === 'outline') renderOutline();
   updateCounters();
@@ -2188,22 +2230,15 @@ async function removeLooseCard(id, quiet = false) {
   if (card.html) {
     const holder = document.createElement('div');
     holder.innerHTML = card.html;
-    darlings.unshift({
+    const entry = {
       id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       html: card.html,
       text: [...holder.children].map((x) => x.textContent).join('\n'),
       chapterId: null,
       chapterLabel: t('Loose cards'),
       date: new Date().toISOString()
-    });
-    try {
-      await writeSidecar(book.id, 'darlings', darlings);
-    } catch {
-      darlings.shift();
-      toast(t('NEO couldn’t save to Darlings, so the card stays'));
-      return;
-    }
-    renderDarlings();
+    };
+    if (!(await darlingFirst(entry, t('NEO couldn’t save to Darlings, so the card stays')))) return;
     if (!quiet) toast(t('The card’s words are in Darlings'));
   }
   if (!quiet) snapshotStructure('loose card removed');
@@ -2754,13 +2789,16 @@ function writeSidecar(bookId, name, data) {
 function runSidecar(key, job) {
   job.inFlight = true;
   const json = JSON.stringify(job.data);
-  return Promise.resolve().then(() => window.neo.writeJSON(job.bookId, job.name, job.data)).then((r) => {
-    if (sidecarPending[key] === job) delete sidecarPending[key];
+  // sent at once, so it reaches the disk before anything asks what the disk holds
+  // as the writer leaves (keepUnsavedWords)
+  return new Promise((resolve) => resolve(window.neo.writeJSON(job.bookId, job.name, job.data))).then((r) => {
+    if (sidecarPending[key] === job) { delete sidecarPending[key]; dropCopy(key); }
     sidecarBase[key] = json;
     return r;
   }, (err) => {
     job.inFlight = false;
     window.neo.logError('save ' + job.name + ': ' + (err && err.message || err));
+    if (sidecarPending[key] === job) keepOneList(job.bookId, job.name, job.data); // at once, as a chapter's
     throw err;
   });
 }
@@ -2810,21 +2848,37 @@ function renderDarlings() {
   }
 }
 
-async function savedBeforeLettingGo(chId) {
+// The chapter that holds a passage again is saved before Darlings lets the passage go. false
+// when the chapter can't be saved, or when Ctrl+Z or leaving the book has overtaken the
+// restore meanwhile (see undoWatch): the caller goes no further. `restore` is its undo step.
+async function letDarlingGo(id, chId, overtaken, restore) {
   clearTimeout(saveTimers[chId]);
   try {
     await persistChapter(chId);
-    return true;
   } catch {
-    toast(t('NEO couldn’t save the chapter, so the passage stays in Darlings too'));
+    if (!overtaken()) toast(t('NEO couldn’t save the chapter, so the passage stays in Darlings too'));
     return false;
   }
+  if (overtaken()) return false;
+  const without = (list) => list.filter((d) => d.id !== id);
+  // the passage left Darlings with the restore, though its save made it wait. Undoing the
+  // restore puts it back; undoing an action begun meanwhile does not. The steps before the
+  // restore keep it, or undoing the cut would leave the passage in the book and in Darlings.
+  for (const step of undoStack.slice(Math.max(0, undoStack.indexOf(restore)))) {
+    if (step !== restore) step.darlings = without(step.darlings);
+    if (step.after) step.after.darlings = without(step.after.darlings);
+  }
+  darlings = without(darlings);
+  await writeSidecar(book.id, 'darlings', darlings);
+  return !overtaken();
 }
 
 async function restoreDarling(id) {
   const d = darlings.find((x) => x.id === id);
   if (!d) return;
   snapshotStructure('darling restore');
+  const step = undoStack[undoStack.length - 1];
+  const overtaken = undoWatch();
   switchTab('manuscript');
 
   // Preferred: put it back in the exact spot it was cut from, located by
@@ -2848,10 +2902,7 @@ async function restoreDarling(id) {
           at.insertNode(document.createRange().createContextualFragment(d.html || d.text));
         }
         syncChapter(body, d.chapterId);
-        // the chapter holding it again is saved before Darlings lets it go
-        if (!(await savedBeforeLettingGo(d.chapterId))) return;
-        darlings = darlings.filter((x) => x.id !== id);
-        await writeSidecar(book.id, 'darlings', darlings);
+        if (!(await letDarlingGo(id, d.chapterId, overtaken, step))) return;
         scrollTo.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
         toast(t('Darling restored to its original spot'));
         return;
@@ -2868,9 +2919,7 @@ async function restoreDarling(id) {
   const frag = d.html ? d.html : '<p>' + d.text.replace(/\n+/g, '</p><p>') + '</p>';
   body.insertAdjacentHTML('beforeend', frag);
   chapterHTML[chId] = captureBody(body);
-  if (!(await savedBeforeLettingGo(chId))) return;
-  darlings = darlings.filter((x) => x.id !== id);
-  await writeSidecar(book.id, 'darlings', darlings);
+  if (!(await letDarlingGo(id, chId, overtaken, step))) return;
   focusChapter(chId);
   toast(t('Original spot is gone — restored to the end of {label}', { label: d.chapterLabel || t('the manuscript') }));
 }

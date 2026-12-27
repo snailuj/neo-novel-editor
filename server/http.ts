@@ -2,21 +2,29 @@
 // parses the request, reports errors as `{ code, message, ...extra }`, and logs the request.
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError } from './errors.ts';
+import { refusal, type GuardOptions } from './guard.ts';
+import type { History } from './history.ts';
 import type { Gate } from './history/gate.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
-import type { Tree } from './tree.ts';
+import type { Preconditions, Tree } from './tree.ts';
+import type { Web } from './web.ts';
 
 export interface HttpOptions {
-  log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops;
+  log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
   /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
   gate?: Pick<Gate, 'saved'>;
+  /** Runs each save of a device, so it knows when an edit the device told of is on the page. */
+  history?: Pick<History, 'saving'>;
 }
 
-interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
+export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
+
+/** An error report from the page is a message and a few lines of stack, no more. */
+const PAGE_LOG_LIMIT = 8 * 1024;
 
 const tooLarge = (limit: number) => new ApiError('too_large', 413, `the body is over the ${limit} byte limit`);
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
@@ -42,16 +50,36 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  try {
+    return JSON.parse((await readBody(req, limit)).toString('utf8'));
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError('bad_json', 400, 'the body is not valid JSON');
+  }
+}
+
 /** `"abc"`, `W/"abc"` and `abc` all mean the version abc. */
 function etag(value: string | string[] | undefined): string | undefined {
   if (typeof value !== 'string') return undefined;
   return value.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function preconditions(req: IncomingMessage): { ifMatch?: string; ifNoneMatch?: string } {
+/** The header that names a file's version; none for a file that is gone. */
+const versionHeader = (version: string | null): Record<string, string> => (version === null ? {} : { ETag: `"${version}"` });
+
+function preconditions(req: IncomingMessage): Preconditions {
   const none = req.headers['if-none-match'];
   if (none !== undefined && none !== '*') throw new ApiError('bad_header', 400, 'If-None-Match accepts only *');
-  return { ifMatch: etag(req.headers['if-match']), ifNoneMatch: none };
+  const device = req.headers['x-neo-device'];
+  const saveId = req.headers['idempotency-key'];
+  if (saveId !== undefined && (typeof saveId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(saveId))) {
+    throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+  }
+  return {
+    ifMatch: etag(req.headers['if-match']), ifNoneMatch: none, ...(saveId === undefined ? {} : { saveId }),
+    ...(typeof device === 'string' && device !== '' ? { device } : {}),
+  };
 }
 
 function decodePath(rest: string): string {
@@ -77,7 +105,7 @@ function deviceOf(req: IncomingMessage): string | undefined {
   return typeof device === 'string' && device !== '' ? device : undefined;
 }
 
-async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate'>, req: IncomingMessage, limit: number): Promise<Reply> {
+async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate' | 'history'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -96,13 +124,7 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
   }
   if (pathname === '/v1/moves') {
     if (method !== 'POST') throw methodNotAllowed();
-    let body: { from?: unknown; to?: unknown; ifMatch?: unknown };
-    try {
-      body = JSON.parse((await readBody(req, limit)).toString('utf8'));
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      throw new ApiError('bad_json', 400, 'the body is not valid JSON');
-    }
+    const body = await readJson(req, limit) as { from?: unknown; to?: unknown; ifMatch?: unknown } | null;
     const { from, to, ifMatch } = body ?? {};
     if (typeof from !== 'string' || typeof to !== 'string' || (ifMatch !== undefined && typeof ifMatch !== 'string')) {
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
@@ -145,13 +167,15 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
     const p = decodePath(pathname.slice('/v1/files/'.length));
     if (method === 'GET') {
       const { bytes, version } = await tree.read(p);
-      return { status: 200, bytes, headers: { ETag: `"${version}"` } };
+      return { status: 200, bytes, headers: versionHeader(version) };
     }
     if (method === 'PUT') {
       const pre = preconditions(req);
-      const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
+      const bytes = await readBody(req, limit);
+      const save = () => tree.put(p, bytes, pre);
+      const result = await (history ? history.saving(p, { device: deviceOf(req), base: pre.ifMatch }, save) : save());
       gate?.saved(p);
-      return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
+      return { status: 200, json: result, headers: versionHeader(result.version) };
     }
     if (method === 'DELETE') {
       const removed = await tree.remove(p, etag(req.headers['if-match']), deviceOf(req));
@@ -163,7 +187,36 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
 }
 
+const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
+
+/** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
+async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<Reply> {
+  if (method !== 'POST') throw methodNotAllowed();
+  const body = await readJson(req, PAGE_LOG_LIMIT) as { message?: unknown } | null;
+  if (typeof body?.message !== 'string') throw new ApiError('bad_json', 400, 'the body must be { "message": string }');
+  log('warn', 'page.error', { device: deviceOf(req) ?? null, message: body.message });
+  return { status: 200, json: {} };
+}
+
+/** The API under `/v1` is matched first; every other path is the page's, when there is one. */
+function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
+  const { log, web, guard } = options;
+  const pathname = (req.url ?? '/').split('?')[0];
+  const method = req.method ?? 'GET';
+  const toPage = !isApi(pathname);
+  const refused = refusal(method, req.headers, { ...guard, toPage });
+  if (refused) {
+    log('warn', 'request.refused', { code: refused.code, method, path: pathname, host: req.headers.host ?? null, origin: req.headers.origin ?? null });
+    return Promise.reject(refused);
+  }
+  if (web && toPage) return web.answer(method, pathname, req.headers);
+  if (pathname === '/v1/log') return pageLog(log, req, method);
+  return route(tree, options, req, limit);
+}
+
 function send(res: ServerResponse, reply: Reply): void {
+  // a 304 has no body, so no length or type of one either
+  if (reply.status === 304) { res.writeHead(304, reply.headers).end(); return; }
   const body = reply.bytes ?? Buffer.from(JSON.stringify(reply.json));
   res.writeHead(reply.status, {
     'Content-Type': reply.bytes ? 'application/octet-stream' : 'application/json; charset=utf-8',
@@ -174,19 +227,22 @@ function send(res: ServerResponse, reply: Reply): void {
   res.end(body);
 }
 
-export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard, ops, gate }: HttpOptions): Server {
+export function createServer(tree: Tree, options: HttpOptions): Server {
+  const { log, bodyLimit = 50 * 1024 * 1024 } = options;
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    route(tree, { hoard, ops, gate }, req, bodyLimit).then((reply) => reply, (e: unknown) => {
+    dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown) => {
       if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
     }).then((reply) => {
       send(res, reply);
-      const url = req.url ?? '';
+      const pathname = (req.url ?? '').split('?')[0];
+      // a page load is dozens of files, and the logger writes every level it is given
+      if (reply.status < 400 && !isApi(pathname)) return;
       log('info', 'request', {
-        method: req.method, path: url.split('?')[0], device: deviceOf(req) ?? null,
+        method: req.method, path: pathname, device: deviceOf(req) ?? null,
         seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start),
       });
     }).catch((e: unknown) => {

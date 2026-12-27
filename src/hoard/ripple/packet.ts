@@ -47,7 +47,7 @@ Read the brief first, then the source, then any candidate you need in full (each
 
 The first line is the preflight:
 
-    {"kind": "preflight", "brief_sha256": "<the SHA-256 of the brief file's bytes, in hex>", "echo": "<at least 40 characters copied from the brief>"}
+    {"kind": "preflight", "model": "<your model ID, such as the one your system gives you>", "brief_sha256": "<the SHA-256 of the brief file's bytes, in hex>", "echo": "<at least 40 characters copied from the brief>"}
 
 Then one line for each page you rule on:
 

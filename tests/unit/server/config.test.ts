@@ -5,16 +5,20 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { ConfigError, parseConfig } from '../../../server/config.ts';
 import { tempHoard } from './hoard.ts';
 
 const LIBRARIAN = 'Lib <lib@example.invalid>';
+/** Where `npm run web` writes: web/www at the top of this code. */
+const BUILT = fileURLToPath(new URL('../../../web/www', import.meta.url));
+
 const refuses = (p: Promise<unknown>, pattern: RegExp) => assert.rejects(p, (e: unknown) => e instanceof ConfigError && pattern.test(e.message));
 
 test('flags, environment and defaults combine, with flags winning over the environment', async (t) => {
   const h = tempHoard(t);
   const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_PORT: '9000', NEO_SERVER_HOST: '100.64.0.5', NEO_SERVER_LIBRARIAN: LIBRARIAN };
-  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', author: null, librarian: { name: 'Lib', email: 'lib@example.invalid' }, idleSeconds: 60, syncSeconds: 300, oldVault: null, embedDevice: 'cpu' });
+  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', web: BUILT, allowHosts: [], author: null, librarian: { name: 'Lib', email: 'lib@example.invalid' }, idleSeconds: 60, syncSeconds: 300, oldVault: null, embedDevice: 'cpu' });
   const flags = await parseConfig(['--port', '9100', '--library', 'shelf/', '--host', '127.0.0.2', '--repo', h.repo, '--state', h.state], { NEO_SERVER_PORT: '1', NEO_SERVER_LIBRARIAN: LIBRARIAN });
   assert.deepEqual([flags.port, flags.library, flags.host], [9100, 'shelf', '127.0.0.2']);
   const defaults = await parseConfig([], { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN });
@@ -99,4 +103,22 @@ test('the librarian\'s identity comes from the flag or the environment, and the 
   assert.deepEqual((await parseConfig(['--librarian', 'Flag <flag@example.invalid>'], { ...env, NEO_SERVER_LIBRARIAN: LIBRARIAN })).librarian, { name: 'Flag', email: 'flag@example.invalid' });
   await refuses(parseConfig([], env), /--librarian/);
   for (const bad of ['', 'Just A Name', 'Name <>']) await refuses(parseConfig(['--librarian', bad], env), /librarian/);
+});
+
+test('the page folder is --web, then NEO_SERVER_WEB, then web/www beside the code', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  assert.equal((await parseConfig([], base)).web, BUILT);
+  assert.equal((await parseConfig([], { ...base, NEO_SERVER_WEB: path.join(h.root, 'env') })).web, path.join(h.root, 'env'));
+  assert.equal((await parseConfig(['--web', 'built/page'], { ...base, NEO_SERVER_WEB: path.join(h.root, 'env') })).web, path.resolve('built/page'));
+});
+
+test('the other names the server answers to are every --allow-host, else NEO_SERVER_ALLOW_HOSTS, as comma lists', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const env = { ...base, NEO_SERVER_ALLOW_HOSTS: ' Books.Example.org ,, shelf.example.org,' };
+  assert.deepEqual((await parseConfig([], env)).allowHosts, ['books.example.org', 'shelf.example.org']);
+  assert.deepEqual((await parseConfig(['--allow-host', 'a.example', '--allow-host', 'B.example,c.example'], env)).allowHosts, ['a.example', 'b.example', 'c.example']);
+  // a name that could never match a Host is refused instead of kept
+  for (const name of ['books.example.org:8417', 'http://books.example.org', 'two words']) await refuses(parseConfig(['--allow-host', name], base), /bare names/);
 });

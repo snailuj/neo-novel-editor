@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../../../src/librarian/cli.ts', import.meta.url));
 const DEST = 'writing/quay/Harbour log.html';
@@ -15,24 +15,40 @@ const JOURNAL = '_meta/infra/derived/ambient/filing.json';
 const note = (body: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n<title>dock</title>\n${head}<body>\n${body}\n</body>\n`;
 const PROSE = Array.from({ length: 8 }, (_, i) => `<p>Tide ${i} came over the wall and went out again.</p>`).join('\n');
 const FIELDS = JSON.stringify({ type: 'writing', draft_status: 'pantsing', role: ['writer'], provenance: { author: 'Ann' } });
+/** What a run says just before it kills itself: Windows ends such a run with no signal to tell by. */
+const KILLED = 'stop.mjs: killing this run';
+/** The time every vault is committed and every run is made at, so two of them compare whenever the test runs. */
+const NOW = '2026-03-04T23:59:59.000Z';
+const NEXT_DAY = '2026-03-05T00:00:01.000Z';
 const ARGS = ['inbox', 'file', '--path', 'inbox/dock.html', '--dest', DEST, '--fields', FIELDS, '--fix-links'];
 
-// Stops the command at one change to the disk or to git: kills it outright, or makes that change fail.
+// Sets the command's clock, and stops it at one change to the disk or to git: kills it outright, or
+// makes that change fail.
 const STOP = `
 import fs from 'node:fs';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-const { STOP_AT, STOP_ON, STOP_HOW, KILL_ON } = process.env;
+const { STOP_AT, STOP_ON, STOP_HOW, KILL_ON, CLOCK } = process.env;
+const now = Date.parse(CLOCK);
+globalThis.Date = class extends Date {
+  constructor(...given) { super(...(given.length ? given : [now])); }
+  static now() { return now; }
+};
 let n = 0;
 let done = false;
+// straight to the descriptor: process.stderr queues a pipe's bytes on some systems, and the kill would take them
+function die() {
+  fs.writeSync(2, '${KILLED}\\n');
+  process.kill(process.pid, 'SIGKILL');
+}
 function step(label) {
   n++;
   // a second stop, for a run that is killed while it undoes what a failed change left
-  if (done && KILL_ON && new RegExp(KILL_ON).test(label)) process.kill(process.pid, 'SIGKILL');
+  if (done && KILL_ON && new RegExp(KILL_ON).test(label)) die();
   if (done || !(n === Number(STOP_AT) || (STOP_ON && new RegExp(STOP_ON).test(label)))) return;
   done = true;
-  process.stderr.write('stopped at ' + label + '\\n');
-  if (STOP_HOW === 'kill') process.kill(process.pid, 'SIGKILL');
+  fs.writeSync(2, 'stopped at ' + label + '\\n');
+  if (STOP_HOW === 'kill') die();
   throw new Error('no space left: ' + label);
 }
 for (const name of ['appendFileSync', 'copyFileSync', 'mkdirSync', 'renameSync', 'rmSync', 'writeFileSync']) {
@@ -59,9 +75,13 @@ function vault(t: TestContext, seed: (write: (rel: string, text: string) => void
     mkdirSync(path.dirname(at(rel)), { recursive: true });
     writeFileSync(at(rel), text);
   };
-  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Ann', '-c', 'user.email=a@example.invalid', ...args], { encoding: 'utf8' });
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Ann', '-c', 'user.email=a@example.invalid', ...args], {
+    encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: NOW, GIT_COMMITTER_DATE: NOW },
+  });
   mkdirSync(root);
   git('init', '-q');
+  // as a real vault has it: git never changes a line end, whatever the machine's git is told
+  write('.gitattributes', '* -text\n');
   write('.gitignore', '_meta/infra/derived/\n');
   write('_meta/MANIFEST.jsonl', '{"dest": "lore/Tides.html", "method": "split"}\n');
   write('inbox/dock.html', note(PROSE, '<meta name="settle_hours" content="0">\n'));
@@ -71,15 +91,18 @@ function vault(t: TestContext, seed: (write: (rel: string, text: string) => void
   git('add', '-A');
   git('commit', '-qm', 'capture');
   const run = (argv: string[] = ARGS, env: Record<string, string> = {}) => {
-    const got = spawnSync(process.execPath, ['--import', stop, CLI, ...argv, '--vault', root], { encoding: 'utf8', env: { ...process.env, ...env } });
-    return { code: got.status, signal: got.signal, out: got.stdout, err: got.stderr };
+    const got = spawnSync(process.execPath, ['--import', pathToFileURL(stop).href, CLI, ...argv, '--vault', root], { encoding: 'utf8', env: { ...process.env, CLOCK: NOW, ...env } });
+    const killed = got.stderr.includes(KILLED);
+    // Windows has no signals, so only the line can say it there; elsewhere the signal has to agree
+    if (process.platform !== 'win32') assert.equal(got.signal === 'SIGKILL', killed, got.stderr);
+    return { code: got.status, killed, out: got.stdout, err: got.stderr };
   };
   const read = (rel: string) => (existsSync(at(rel)) ? readFileSync(at(rel), 'utf8') : null);
   /** What a filing is judged by: the index and every file git would take, the four files it may touch, and the journal. */
   const state = () => ({
     status: git('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean),
     files: ['inbox/dock.html', DEST, 'lore/Linker.html'].map(read),
-    records: (read('_meta/MANIFEST.jsonl') ?? '').replace(/"ingested_at": "[^"]*"/g, '"ingested_at": ""'),
+    records: read('_meta/MANIFEST.jsonl'),
     journal: read(JOURNAL) !== null,
   });
   /** The temporary files git would take, were everything added now. */
@@ -97,11 +120,11 @@ test('a filing killed before any change it makes is finished by running it again
   let stops = 0;
   for (; ; stops++) {
     const v = vault(t);
-    const killed = v.run(ARGS, { STOP_AT: String(stops + 1), STOP_HOW: 'kill' });
-    if (killed.signal !== 'SIGKILL') break;
+    const cut = v.run(ARGS, { STOP_AT: String(stops + 1), STOP_HOW: 'kill' });
+    if (!cut.killed) break;
     const again = v.run();
-    assert.equal(again.code, 0, `${killed.err}\n${again.err}`);
-    assert.deepEqual(v.state(), done, killed.err);
+    assert.equal(again.code, 0, `${cut.err}\n${again.err}`);
+    assert.deepEqual(v.state(), done, cut.err);
     assert.equal(JSON.parse(again.out).dest, DEST);
   }
   assert.ok(stops >= 12, `only ${stops} changes to stop at`);
@@ -136,13 +159,30 @@ test('a filing whose change fails is undone, or done whole, and running it again
   assert.ok(undone >= 10, `only ${undone} failures undone`);
 });
 
+test('a filing cut short before midnight keeps its day, and one undone takes the day it is filed on', (t) => {
+  const [before, after] = [NOW, NEXT_DAY].map((clock) => {
+    const v = vault(t);
+    assert.equal(v.run(ARGS, { CLOCK: clock }).code, 0);
+    return v.state();
+  });
+  assert.notDeepEqual(before, after, 'the day a note is filed on is in its page and its record');
+  for (const [how, journal, day] of [['kill', true, before], ['fail', false, after]] as const) {
+    const v = vault(t);
+    v.run(ARGS, { STOP_ON: 'renameSync .*Linker', STOP_HOW: how });
+    assert.equal(v.state().journal, journal, how);
+    const again = v.run(ARGS, { CLOCK: NEXT_DAY });
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual(v.state(), day, how);
+  }
+});
+
 test('a filing killed while it undoes a failed change is done whole when it is run again', (t) => {
   const whole = vault(t);
   whole.run();
   for (const restoring of ['Linker', 'MANIFEST', 'Harbour log']) {
     const v = vault(t);
-    const killed = v.run(ARGS, { STOP_ON: '^git add', STOP_HOW: 'fail', KILL_ON: `renameSync .*${restoring}` });
-    assert.equal(killed.signal, 'SIGKILL', killed.err);
+    const cut = v.run(ARGS, { STOP_ON: '^git add', STOP_HOW: 'fail', KILL_ON: `renameSync .*${restoring}` });
+    assert.ok(cut.killed, cut.err);
     assert.equal(v.waiting().length, 1, `${restoring}: the kill left the file being restored waiting`);
     const again = v.run();
     assert.equal(again.code, 0, again.err);
@@ -168,7 +208,8 @@ test('a name as long as the disk takes is filed, with the note\'s mode', (t) => 
   const got = v.run(['inbox', 'file', '--path', 'inbox/dock.html', '--dest', dest, '--fields', FIELDS]);
   assert.equal(got.code, 0, got.err);
   assert.match(v.read(dest)!, /<meta name="type" content="writing">/);
-  assert.equal(statSync(v.at(dest)).mode & 0o777, 0o600);
+  // Windows keeps no 0600: a writable file there reads back 0666
+  if (process.platform !== 'win32') assert.equal(statSync(v.at(dest)).mode & 0o777, 0o600);
 });
 
 test('a name longer than the disk takes leaves the note where it was', (t) => {

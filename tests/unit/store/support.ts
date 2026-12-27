@@ -40,7 +40,7 @@ export function harness(options: { dir?: string; t?: (s: string) => string } = {
   });
   const json = createJsonFiles({ log, icloud });
   const store = createFsStore({ root: dir, log, t: options.t, icloud, json });
-  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  if (!options.dir) after(() => fs.rmSync(dir, { recursive: true, force: true })); // a folder the test brought is the test's to remove
   const at = (...parts: string[]) => path.join(dir, ...parts);
   return {
     dir, store, logs, away, asked, arrive, at,

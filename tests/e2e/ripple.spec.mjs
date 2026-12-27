@@ -83,7 +83,7 @@ test('a page that comes in ripples to the wiki page it touches, on the author\'s
     expect(brief).toContain(echo);
     expect(packet).not.toContain(echo);
     await writeFile(path.join(ripple, 'inbox', `${job}.jsonl`), [
-      { kind: 'preflight', brief_sha256: createHash('sha256').update(brief).digest('hex'), echo },
+      { kind: 'preflight', model: 'a-model-1', brief_sha256: createHash('sha256').update(brief).digest('hex'), echo },
       { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'The storm brought the wall down.', quote: 'the harbour wall was rebuilt in stone' },
     ].map((l) => JSON.stringify(l)).join('\n'));
 

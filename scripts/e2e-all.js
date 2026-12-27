@@ -5,7 +5,8 @@
 // another, each in its own NEO on a throwaway library. Prints one line per
 // file and stops with a failing exit code if any test failed. On Linux with
 // no screen it runs under xvfb-run when that is installed. The robot runs
-// this on a Mac for every push (.github/workflows/tests.yml).
+// this on Linux and Windows for every push (.github/workflows/tests.yml), and once a week
+// on a Mac (tests-mac.yml).
 //
 //   npm run test:e2e                 every file
 //   npm run test:e2e -- find litrpg  just those
@@ -35,9 +36,8 @@ for (const f of files) {
   const ok = run.status === 0;
   if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${f.padEnd(28)} ${summary || (ok ? '' : 'exit ' + run.status + (run.signal ? ' ' + run.signal : ''))}  ${((Date.now() - started) / 1000).toFixed(0)}s`);
-  for (const l of out.split('\n')) if (l.startsWith('DIAG')) console.log('     ' + l);
   if (!ok) {
-    const lines = out.split('\n').filter((l) => /^(FAIL|\s{5}\S)|Error|assert/.test(l)).slice(0, 300);
+    const lines = out.split('\n').filter((l) => /^(FAIL|\s{5}\S)|Error|assert/.test(l)).slice(0, 30);
     console.log(lines.map((l) => '     ' + l).join('\n'));
   }
 }

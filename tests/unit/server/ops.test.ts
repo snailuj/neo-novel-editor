@@ -21,6 +21,7 @@ import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { tempDir } from './history/git-support.ts';
 import { clientFor } from './support.ts';
+import { within } from './wait.ts';
 
 const OURS = 'wiki/Harbour.html';
 const THEIRS = 'wiki/Ferry.html';
@@ -59,7 +60,7 @@ async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<ty
     git(h.repo, 'commit', '-q', '-m', 'seed');
   }
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -191,9 +192,6 @@ test('Ops-Retry-Applies-Once: a key sent with another op is 422, and a key that 
 // finish, in any order, and the tree still takes writes afterwards.
 test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together all finish', async (t) => {
   const { op, library } = await started(t);
-  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
-    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
-  ]);
   await op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' });
   let text = '<p>A light.</p>';
   const saves = [];
@@ -204,9 +202,9 @@ test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together
   }
   const edit = op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' });
   const rename = op('pages.rename', { id: THEIRS, newPath: 'Old Ferry.html', openBookId: null });
-  const answers = await deadline(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
+  const answers = await within(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
   assert.deepEqual(answers.map((a) => a.status), [200, 200, 200, 200, 200, 200]);
-  await deadline(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
+  await within(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
 });
 
 test('Ops-Retry-Applies-Once: a read sent with a key is answered fresh each time and its answer is not kept', async (t) => {
@@ -304,12 +302,9 @@ test('Ops-Survive-A-Stuck-Rebase: a rename refused part way is finished by its r
 
 test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothing, and the next edit is one librarian commit', async (t) => {
   const { op, library, h, lib } = await started(t);
-  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
-    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
-  ]);
   const state = stuckAfter(library, 0);
   const edit = { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' };
-  const refused = await deadline(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
+  const refused = await within(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
   assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
   assert.ok(state.stuck, 'the baseline: the rebase stuck inside the edit');
   assert.equal(readFileSync(path.join(lib, OURS), 'utf8'), BEFORE, 'the page is as it was');
@@ -317,11 +312,11 @@ test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothin
   state.seen = Number.NEGATIVE_INFINITY;
   // Nothing is left holding the tree or the page: a device save and a commit of it go through.
   const typed = '<p data-block="b1">The quay is old and wet.</p>';
-  await deadline(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
-  assert.equal((await deadline(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
+  await within(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
+  assert.equal((await within(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
   assert.deepEqual(commits(h.repo)[0].files, [`library/${OURS}`], 'the edited page is no longer kept out of commits');
   const retry = { ...edit, before: typed, after: AFTER };
-  const ran = await deadline(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
+  const ran = await within(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
   assert.deepEqual([ran.status, ran.json.result, ran.json.replayed], [200, { ok: true }, undefined]);
   const [librarian] = commits(h.repo);
   assert.deepEqual(librarian.files, [`library/${OURS}`]);
@@ -378,12 +373,12 @@ test('Ops-Refuse-A-Stopped-Clone: an edit whose commit meets a merge that stoppe
   const { h, library, op } = await started(t);
   const put = library.tree.put.bind(library.tree);
   let sent = false;
-  library.tree.put = async (...args) => {
+  library.tree.put = (async (...args: Parameters<typeof put>) => {
     const done = await put(...args);
     if (!sent) writeFileSync(path.join(h.repo, '.git', 'MERGE_HEAD'), git(h.repo, 'rev-parse', 'HEAD'));
     sent = true;
     return done;
-  };
+  }) as typeof put;
   const { status, json } = await op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' }, 'edit-1');
   assert.ok(sent, 'the baseline: the merge stopped after the edit was written');
   assert.deepEqual([status, json.code], [503, 'rebase_in_progress']);
@@ -476,7 +471,7 @@ for (const [what, newPath, step] of [['in its folder', 'Tide 2.html', 'move'], [
         else await real.put(from, Buffer.from(note('Tide', '<p>It turns, says the phone.</p>')), { ifMatch: v, device: 'phone' });
       };
       tree.move = async (...args) => { if (!raced && step === 'move' && args[0] === from) await device(); return real.move(...args); };
-      tree.put = async (...args) => { if (!raced && step === 'put' && args[0] === '.neo/pages/.rename.json') await device(); return real.put(...args); };
+      tree.put = (async (...args: Parameters<typeof tree.put>) => { if (!raced && step === 'put' && args[0] === '.neo/pages/.rename.json') await device(); return real.put(...args); }) as typeof tree.put;
       const renamed = await op('pages.rename', { id: from, newPath, openBookId: null }, 'rename-1');
       assert.ok(raced, 'the baseline: the device came first');
       if (act === 'saves') {
@@ -506,10 +501,9 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     move: () => client.move(OURS, 'wiki/Moved.html', version()),
   };
   for (const [way, change] of Object.entries(ways)) {
-    await assert.rejects(library.history.around([OURS, THEIRS], async () => {
-      await writer.write(path.join(lib, OURS), BAD);
-      await writer.write(path.join(lib, THEIRS), BAD);
-    }), /gate refused/);
+    // as an edit refused at its commit leaves them, before whoever asked has put them back
+    for (const page of [OURS, THEIRS]) await writer.write(path.join(lib, page), BAD);
+    assert.throws(() => gate.refuse([OURS, THEIRS], []), /gate refused/);
     assert.deepEqual(gate.held(), [THEIRS, OURS].sort(), `${way}: both pages are held`);
     assert.equal((await client.put(OURS, AFTER, { 'If-Match': '"stale"' })).status, 412);
     assert.ok(gate.held().includes(OURS), `${way}: a refused save frees nothing`);
@@ -519,4 +513,61 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     await library.tree.exclusive(() => library.history.commit('idle'));
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', `${way}: nothing is left for the sync to wait on`);
   }
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a rename reads the record and the note of renames as they stand on the disk, so one changed outside the server is taken in, and one deleted is made again', async (t) => {
+  const { lib, library, op } = await started(t);
+  const record = path.join(lib, '.neo/pages/renames.json');
+  const journal = path.join(lib, '.neo/pages/.rename.json');
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const rename = async (from: string, to: string) => {
+    const r = await op('pages.rename', { id: `lore/${from}.html`, newPath: `${to}.html`, openBookId: null });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (JSON.parse(readFileSync(record, 'utf8')) as { from: string }[]).map((x) => x.from);
+  };
+  assert.deepEqual(await rename('One', 'Two'), ['lore/One.html']);
+  const known = library.tree.version('.neo/pages/renames.json');
+  writeFileSync(record, JSON.stringify([{ from: 'lore/Hand.html', to: 'lore/Elsewhere.html' }]));
+  writeFileSync(journal, 'left by hand');
+  assert.equal(library.tree.version('.neo/pages/renames.json'), known, 'the baseline: the tree has not heard of the edit');
+  assert.deepEqual(await rename('Two', 'Three'), ['lore/Hand.html', 'lore/Two.html']);
+  rmSync(record);
+  assert.deepEqual(await rename('Three', 'Four'), ['lore/Three.html']);
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a record or a note of renames that is not UTF-8 is logged and started again, and the rename after it reads the new record', async (t) => {
+  const { lib, op, lines } = await started(t);
+  const at = (rel: string) => path.join(lib, '.neo/pages', rel);
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const rename = async (from: string, to: string) => {
+    const r = await op('pages.rename', { id: `lore/${from}.html`, newPath: `${to}.html`, openBookId: null });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (JSON.parse(readFileSync(at('renames.json'), 'utf8')) as { from: string }[]).map((x) => x.from);
+  };
+  const restarts = () => lines.filter((l) => l.level === 'warn' && /is not a record of renames/.test(l.msg)).length;
+  assert.deepEqual(await rename('One', 'Two'), ['lore/One.html']);
+  assert.equal(restarts(), 0);
+  const utf16 = Buffer.from(`\ufeff${readFileSync(at('renames.json'), 'utf8')}`, 'utf16le');
+  assert.notDeepEqual(Buffer.from(utf16.toString('utf8')), utf16, 'the baseline: its text does not give its bytes back');
+  writeFileSync(at('renames.json'), utf16);
+  writeFileSync(at('.rename.json'), utf16);
+  assert.deepEqual(await rename('Two', 'Three'), ['lore/Two.html']);
+  assert.ok(restarts() > 0, 'the loss of the old record is logged');
+  assert.deepEqual(await rename('Three', 'Four'), ['lore/Two.html', 'lore/Three.html']);
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a record changed between the rename\'s read of it and its write is read again, and both renames are kept', async (t) => {
+  const { lib, library, op } = await started(t);
+  const RECORD = '.neo/pages/renames.json';
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const put = library.tree.put.bind(library.tree);
+  let writes = 0;
+  t.mock.method(library.tree, 'put', (...args: Parameters<typeof put>) => {
+    if (args[0] === RECORD && (writes += 1) === 1) writeFileSync(path.join(lib, RECORD), JSON.stringify([{ from: 'lore/Hand.html', to: 'lore/Elsewhere.html' }]));
+    return put(...args);
+  });
+  const renamed = await op('pages.rename', { id: 'lore/One.html', newPath: 'Two.html', openBookId: null });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+  assert.equal(writes, 2, 'the first write met the change, the second had read it');
+  assert.deepEqual((JSON.parse(readFileSync(path.join(lib, RECORD), 'utf8')) as { from: string }[]).map((x) => x.from), ['lore/Hand.html', 'lore/One.html']);
 });

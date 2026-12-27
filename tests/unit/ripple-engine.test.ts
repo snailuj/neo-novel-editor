@@ -67,7 +67,7 @@ function setup(t: T, extra: { library?: string; layer?: RippleOptions['layer']; 
 }
 
 const ECHO = 'When you are unsure, say nothing about the page: the writer would rather miss a ripple than undo a wrong one.';
-const answer = (lines: object[]) => [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n');
+const answer = (lines: object[]) => [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n');
 
 const STORM = 'The long storm broke the [[Harbour]] wall. It was rebuilt in stone the next spring, and the [[Lighthouse]] keeper moved inland.';
 
@@ -221,7 +221,7 @@ test('an answer that does not fit is a problem on its job, and a later fix is re
   imported('wiki/Quay.html');
   await ripple.run();
   const [job] = ripple.overview().jobs;
-  writeFileSync(job!.answer, JSON.stringify({ kind: 'preflight', brief_sha256: 'f'.repeat(64), echo: ECHO }));
+  writeFileSync(job!.answer, JSON.stringify({ kind: 'preflight', model: 'a-model-1', brief_sha256: 'f'.repeat(64), echo: ECHO }));
   const bad = await ripple.run();
   assert.equal(bad.problems.length, 1);
   assert.match(bad.problems[0]!, /^Quay: the preflight names another version of the brief/);

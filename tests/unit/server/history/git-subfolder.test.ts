@@ -127,7 +127,7 @@ test('the gate sees library-relative names, and a path it holds is left out of t
   const { repo, git, write, run } = subfolder(t);
   write('wiki/held.html', '<p>Held.</p>');
   const judged: string[][] = [];
-  const gate = { held: () => ['wiki/held.html'], judge: (names: readonly string[]) => { judged.push([...names]); } };
+  const gate = { held: () => ['wiki/held.html'], judge: (names: readonly string[]) => { judged.push([...names]); }, refuse: () => assert.fail('refused') };
   await commitAll(git, repo, { who: 'author', reason: 'idle', librarian, gate });
   assert.deepEqual(judged.map((names) => [...names].sort()), [[chapter, 'library.json']]);
   assert.match(run('status', '--porcelain'), /\?\? library\/wiki\//);

@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { git, LIBRARIAN } from './history-support.ts';
 import { tempHoard, type Hoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
-import { clientAt } from './support.ts';
+import { clientAt, launch } from './support.ts';
 
 const SERVER = path.resolve(import.meta.dirname, '../../../server');
 
@@ -36,25 +36,24 @@ async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, pr
   });
 }
 
-// A page stays held when it changes on disk between the check's refusal and the librarian's
-// putting it back. Loaded before main.ts, this makes that happen at every refusal.
-const HAND_EDIT_AS_THE_CHECK_REFUSES = (library: string) => `
+// Loaded before main.ts, this keeps every page of a refused librarian commit held: each changes on disk
+// before the librarian puts it back, and the history, which knows the edit's words by its claim and would
+// take the page over, is kept from letting it go. A file without a claim stays held like this.
+const HELD_AS_THE_CHECK_REFUSES = (library: string) => `
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { Gate } from ${JSON.stringify(pathToFileURL(path.join(SERVER, 'history', 'gate.ts')).href)};
 const judge = Gate.prototype.judge;
 Gate.prototype.judge = function (staged, blocking) {
-  try {
-    return judge.call(this, staged, blocking);
-  } catch (err) {
-    for (const rel of staged) appendFileSync(path.join(${JSON.stringify(library)}, rel), '<p>By hand.</p>');
-    throw err;
-  }
+  if (!blocking) return judge.call(this, staged, blocking);
+  for (const rel of staged) appendFileSync(path.join(${JSON.stringify(library)}, rel), '<p>By hand.</p>');
+  this.refuse(staged, []);
 };
+Gate.prototype.release = () => {};
 `;
 
 const BEFORE = '<p data-block="b1">The quay is old.</p>';
-const REFUSED = '<p data-block="not citable">The quay is old.</p>';
+const REFUSED = '<p data-block="b1">The quay is new.</p>';
 const TYPED = '<p data-block="b1">Typed on the tablet.</p>';
 
 test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s save, delete or move of a held page frees it for the next commit', async (t) => {
@@ -72,7 +71,7 @@ test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s s
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const preload = path.join(h.root, 'preload.mjs');
-  writeFileSync(preload, HAND_EDIT_AS_THE_CHECK_REFUSES(lib));
+  writeFileSync(preload, HELD_AS_THE_CHECK_REFUSES(lib));
   const client = clientAt(await running(t, h, preload), 'tablet');
   const held = async () => (await opDone(client, 'git.findings', null)).json.result.held as string[];
 
@@ -93,4 +92,39 @@ test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s s
   assert.equal(git(h.repo, 'show', `HEAD:library/${saved}`), TYPED);
   assert.equal(readFileSync(path.join(lib, saved), 'utf8'), TYPED);
   assert.notEqual(git(h.repo, 'log', '-1', '--format=%an', '--', `library/${saved}`).trim(), LIBRARIAN.name, 'the words typed are the writer\'s');
+});
+
+// The server credits an edit told of by a device only once it has heard of a save by that device, which
+// it does through the `history` main.ts passes on. Left out, nothing else fails: the words become the writer's.
+test('on the server as it is started, a page saved with words of the librarian and of two devices credits each line to who wrote it', async (t) => {
+  const h = tempHoard(t);
+  const page = 'wiki/Harbour.html';
+  const file = path.join(h.repo, 'library', page);
+  const line = (id: string, words: string) => `<p data-block="${id}">${words}</p>\n`;
+  const [quay, bell] = [line('a', 'The quay is old.'), line('c', 'The bell rings.')];
+  const seed = quay + line('b', 'The gate is shut.') + bell;
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, seed);
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'seed');
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--idle-seconds', '3600', '--sync-seconds', '0']);
+  const [tablet, laptop] = [clientAt(port, 'tablet'), clientAt(port, 'laptop')];
+  const save = async (device: typeof tablet, words: string) => {
+    const { headers } = await device.get(page);
+    assert.equal((await device.put(page, words, { 'If-Match': String(headers.etag) })).status, 200);
+  };
+
+  const gate = line('b', 'The gate is open.');
+  await save(laptop, seed + line('d', 'Typed on the laptop.'));
+  assert.equal((await opDone(tablet, 'git.credit', { page, before: seed, after: quay + gate + bell })).status, 200);
+  const merged = quay + gate + bell + line('d', 'Typed on the laptop.') + line('e', 'Typed on the tablet.');
+  await save(tablet, merged);
+  assert.equal((await opDone(tablet, 'git.checkpoint', { reason: 'book-close' })).status, 200);
+
+  assert.equal(git(h.repo, 'show', `HEAD:library/${page}`), merged);
+  const blame = (await opDone(tablet, 'git.blame', { page })).json.result as { html: string; who: string }[];
+  assert.deepEqual(blame.map(({ html, who }) => [/>([^<]+)</.exec(html)?.[1], who]), [
+    ['The quay is old.', 'author'], ['The gate is open.', 'librarian'], ['The bell rings.', 'author'],
+    ['Typed on the laptop.', 'author'], ['Typed on the tablet.', 'author'],
+  ]);
 });

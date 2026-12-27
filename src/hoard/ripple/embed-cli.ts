@@ -46,8 +46,9 @@ export async function topUp(library: string, embed: Embed, log: (message: string
     if (html === undefined) continue;
     const packet = await packetOf({ library, job, html, corpus, byPath, embed, shown: o.shown });
     const target = rippleFiles(library, job.id).packet;
-    if (existsSync(target) && readFileSync(target, 'utf8') === packet.text) continue;
-    await writer.write(target, packet.text);
+    const was = existsSync(target) ? readFileSync(target) : null;
+    if (was?.equals(Buffer.from(packet.text))) continue;
+    await writer.write(target, packet.text, was);
     out.written++;
     log(`${job.source.title}: ${packet.candidates.length} candidates`);
   }

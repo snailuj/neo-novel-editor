@@ -411,14 +411,18 @@ async function deleteChapterQuiet(chId) {
   if (book.sectionNotes) delete book.sectionNotes[chId];
   if (book.chapterNotes) delete book.chapterNotes[chId];
   if (book.chapterKinds) delete book.chapterKinds[chId];
+  // for an undo to bring back with the chapter, as they went (see stickiesNow)
+  const notes = stickies.filter((s) => s.chapterId === chId);
+  for (const snap of undoStack) snap.goneStickies = { ...snap.goneStickies, [chId]: notes };
   stickies = stickies.filter((s) => s.chapterId !== chId);
   writeSidecar(book.id, 'stickies', stickies);
   const bookId = book.id;
+  const left = leftSince();
   renderChapters();
   renderStickies();
   // book.json lets go of the chapter before its file goes
   await saveMeta();
-  if (book && book.id === bookId) await deleteChapterFile(bookId, chId);
+  if (!left()) await deleteChapterFile(bookId, chId);
 }
 
 function focusChapter(chId) {

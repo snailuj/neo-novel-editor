@@ -5,7 +5,8 @@ import { type SpawnSyncOptions, spawnSync } from 'node:child_process';
 
 export const LITERAL = '--literal-pathspecs';
 
-const argsFor = (root: string, args: readonly string[]) => ['-C', root, LITERAL, '-c', 'core.quotePath=false', ...args];
+// Git for Windows stops at paths of 260 characters unless core.longpaths asks for more; other systems ignore the key.
+const argsFor = (root: string, args: readonly string[]) => ['-C', root, LITERAL, '-c', 'core.longpaths=true', '-c', 'core.quotePath=false', ...args];
 
 /** git as it ran, as text, for a caller that reads a failure itself. */
 export const runGit = (root: string, args: readonly string[], options: SpawnSyncOptions = {}) =>

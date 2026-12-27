@@ -19,7 +19,7 @@ const MANIFEST_KEYS = ['id', 'apiVersion', 'renderer', 'main', 'style', 'command
 const COMMAND_KEYS = ['id', 'title'];
 const PLUGIN_ID = /^[a-z][a-z0-9-]{1,31}$/;
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*\.(js|cjs|css)$/;
-const NEWEST_API = 5; // the newest plugin API this NEO knows (plugins.js has the list)
+const NEWEST_API = 6; // the newest plugin API this NEO knows (plugins.js has the list)
 const MAX_COMMANDS = 16;
 const MAX_TITLE = 64;
 // how long a main half's activate may take to settle (start)
@@ -45,7 +45,8 @@ function validManifest(m) {
 }
 
 // { app, ipcMain, logError, appRoot, readSettings, writeSettings,
-// libraryDir }, from wire(), and, where a test needs another, activateMs
+// libraryDir }, from wire(), and route(id, channel, payload, handler) when
+// main.js answers some channels another way; where a test needs another, activateMs
 // (ACTIVATE_MS) and defer (see holdUntilAsked). readSettings answers {} when
 // there is no settings.json yet and throws when it cannot read or parse the
 // one there.
@@ -462,7 +463,9 @@ async function invoke(id, channel, payload) {
     // clone (a function, a Promise inside an object) would leave the invoke
     // waiting for ever, with only the console to say why. Cloned here, it
     // fails as a failure of the handler.
-    return structuredClone(await fn(payload));
+    // main.js's router may answer it another way (the hoard server, or here and queued),
+    // given the handler to run on this machine
+    return structuredClone(await (host.route ? host.route(entry.id, channel, payload, fn) : fn(payload)));
   } catch (err) {
     logFailure(entry, fn, `invoke ${channel}`, err, 'handler');
     throw new Error(`plugin ${entry.id}: ${channel} failed: ${messageOf(err)}`);

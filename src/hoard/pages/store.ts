@@ -97,17 +97,20 @@ const SET_ASIDE = '.neo/pages/.rename-set-aside.json';
 const RECORD = '.neo/pages/renames.json';
 const RECORD_LENGTH = 50;
 const CHAPTER = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/;
-// Folders at the library's root whose notes keep the links they have: NEO's own copies, and
-// a vault's superseded pages, which stay as they were.
-const LEFT_AS_THEY_ARE = new Set(['Backups', 'Exports', '_deprecated', 'node_modules']);
+// Folders at the library's root whose notes keep the links they have: NEO's own copies, the
+// other versions the server saved of notes that clashed (server/settle.ts), and a vault's
+// superseded pages, which stay as they were.
+const LEFT_AS_THEY_ARE = new Set(['Backups', 'Conflicts', 'Exports', '_deprecated', 'node_modules']);
 const sidecarOf = (id: string) => `.neo/pages/${id}.json`;
-const readNow = (file: string): string | null => {
+// A write's base must be the bytes: text decoded from a file that is not UTF-8 does not give them back.
+const bytesNow = (file: string): Buffer | null => {
   try {
-    return readFileSync(file, 'utf8');
+    return readFileSync(file);
   } catch {
     return null;
   }
 };
+const readNow = (file: string): string | null => bytesNow(file)?.toString('utf8') ?? null;
 const sameFile = (a: string, b: string) => {
   const [x, y] = [statSync(a), statSync(b)];
   return x.ino === y.ino && x.dev === y.dev;
@@ -134,6 +137,8 @@ const cannotFinish = (err: unknown): err is PageRefused => err instanceof PageRe
 export class PageStore {
   protected readonly o: PageStoreOptions;
   #tail: Promise<unknown> = Promise.resolve();
+  // changes asked for and not done yet
+  #waiting = 0;
   // Built on first use and kept by create and rename; list() builds it again, since pages
   // also arrive through sync. Null until then, or after a rename failed part way.
   #titles: Titles<PageEntry> | null = null;
@@ -143,6 +148,7 @@ export class PageStore {
   // came by sync: the next title check walks again, from inside the queue
   #stale = false;
   readonly #listeners = new Set<(change: PageChange) => void>();
+  readonly #stopListeners = new Set<() => void>();
 
   get #writer(): LibraryWriter {
     return this.o.writer ?? diskWriter;
@@ -279,6 +285,12 @@ export class PageStore {
     return () => { this.#listeners.delete(fn); };
   }
 
+  /** Tells `fn` when a rename threw, since pages may have moved or changed by then that onChange said nothing of. `fn` must not throw. */
+  onStopped(fn: () => void): () => void {
+    this.#stopListeners.add(fn);
+    return () => { this.#stopListeners.delete(fn); };
+  }
+
   /**
    * Tells the listeners of a change made outside the store, such as an import's page
    * files, once the queue has run what came before it.
@@ -354,13 +366,25 @@ export class PageStore {
 
   // Writes, creates and renames run one at a time: each reads the library the last one
   // left, so a write cannot land between a rename's read of a file and its rewrite.
+  /** Whether a change is on its way to disk. */
+  get busy(): boolean {
+    return this.#waiting > 0;
+  }
+
+  /** Resolves once every change asked for so far has landed or failed. */
+  async settled(): Promise<void> {
+    await this.#tail;
+  }
+
   #serial<T>(run: () => Promise<T>): Promise<T> {
+    this.#waiting++;
     const next = this.#tail.then(async () => {
       this.#changes++;
       try {
         return await run();
       } finally {
         this.#changes++;
+        this.#waiting--;
       }
     });
     this.#tail = next.catch(() => {});
@@ -412,6 +436,7 @@ export class PageStore {
     try {
       return await run();
     } catch (err) {
+      for (const fn of this.#stopListeners) fn();
       if (!(err instanceof PageRefused)) this.#titles = null;
       throw err;
     }
@@ -740,9 +765,8 @@ export class PageStore {
   }
 
   /** The renames recorded as finished, oldest first; empty when the record is missing or unreadable. */
-  #finished(): { from: string; to: string }[] {
+  #finished(text = readNow(path.join(this.o.library(), RECORD))): { from: string; to: string }[] {
     const file = path.join(this.o.library(), RECORD);
-    const text = readNow(file);
     if (text === null) return [];
     try {
       const data: unknown = JSON.parse(text);
@@ -779,7 +803,7 @@ export class PageStore {
     const step = this.o.onStep;
     const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
     step?.('journal', JOURNAL);
-    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
+    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`, bytesNow(abs(JOURNAL)));
     step?.('move', plan.from);
     if (plan.from !== plan.to) await this.#movePage(plan);
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
@@ -827,8 +851,11 @@ export class PageStore {
       result.rewrittenLinks += out.rewritten;
     }
     if (plan.from !== plan.to) {
-      const record = [...this.#finished().filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
-      await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`);
+      await this.#untilFresh(plan, async () => {
+        const was = bytesNow(abs(RECORD));
+        const record = [...this.#finished(was?.toString('utf8') ?? null).filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
+        await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`, was);
+      });
     }
     await this.#writer.remove(abs(JOURNAL));
     for (const tree of new Set([parseId(plan.from).tree, parseId(plan.to).tree])) this.o.layer?.wrote(tree);

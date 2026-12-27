@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node tools/build.mjs && electron .",
     "build": "node tools/build.mjs",
+    "web": "node tools/web-www.mjs",
     "gen": "node tools/gen.mjs",
     "gen:check": "node tools/gen.mjs --check",
     "postinstall": "node tools/gen.mjs",
@@ -43,6 +44,7 @@
     "ripple:embed": "node src/hoard/ripple/embed-cli.ts",
     "blocks": "node src/librarian/blocks/cli.ts",
     "test:playwright": "npm run build && playwright test",
+    "test:web": "playwright test -c tests/web/playwright.config.mjs",
     "check": "npm run gen && npm run typecheck && npm run lint:fork && npm test && npm run test:unit",
     "test:coverage": "node --test --experimental-test-coverage \"scripts/*.test.js\"",
     "lint": "oxlint",
@@ -175,6 +177,7 @@
       "src/package.json",
       "src/store/**",
       "!tools/**",
+      "!web/**",
       "!tests/**",
       "!docs/**",
       "!.superpowers/**",

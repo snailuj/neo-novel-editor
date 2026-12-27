@@ -113,7 +113,7 @@ async function moveSelectionToDarlings(html, text) {
   const chIdx = book.chapterOrder.indexOf(chId);
   const did = 'd-' + Date.now().toString(36);
 
-  snapshotStructure('darling');
+  const step = snapshotStructure('darling');
   breakRun++; // the engine never saw this cut: ⌘Z inside the text must reach the structural stack
 
   let anchorPrefix = null;
@@ -177,8 +177,8 @@ async function moveSelectionToDarlings(html, text) {
   try {
     await writeSidecar(bookId, 'darlings', darlings);
   } catch {
-    delete sidecarPending[bookId + '/darlings'];
-    if (book && book.id === bookId) await structuralUndo();
+    // (if something else came in meanwhile the cut stands, and Darlings are tried again)
+    if (!book || book.id !== bookId || !(await structuralUndo(step))) return;
     toast(t('NEO couldn’t save to Darlings, so the passage stays where it was'));
     return;
   }

@@ -21,12 +21,47 @@ const { readJSON, writeJSON, writeFileDurable } = jsonFiles;
 // One store per library folder. The folder is set at startup and changes with a relaunch,
 // but a test (or a fall-back to another folder) can point LIBRARY_DIR elsewhere, so the
 // store follows it.
+// The folder is the local copy of the library on the hoard API server: every write is
+// journalled before it resolves and sent in the background, and the server's changes are
+// pulled every 30 s (src/store/sync). Writing never waits on the server.
 let fsStore = null;
+let librarySync = null;
+let libraryOps = null;
 function libraryStore() {
   if (!fsStore || fsStore.root !== LIBRARY_DIR) {
-    fsStore = store.createFsStore({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), t, platform: process.platform });
+    if (librarySync) librarySync.stop().catch((err) => logError('sync stop', err));
+    librarySync = store.createSync({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), platform: process.platform });
+    const folder = store.createFsStore({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), t, platform: process.platform });
+    fsStore = store.createSyncedStore(folder, librarySync);
+    // the librarian's writes (marks, page edits, verdicts) are ops on the server, queued here while it is away
+    const sync = librarySync;
+    libraryOps = store.createOpsQueue({ root: LIBRARY_DIR, sync, remote: () => sync.remote(), log: (source, detail) => logError(source, detail) });
+    sync.setAfterPush((r) => libraryOps.flush(r));
   }
   return fsStore;
+}
+// The hoard plugin's channel calls: its write channels go through the ops queue, the rest
+// answer here on the local copy.
+function routePluginCall(id, channel, payload, handler) {
+  if (id !== 'hoard') return handler(payload);
+  libraryStore();
+  return libraryOps.call(channel, payload, handler);
+}
+
+// The server's address: NEO_SERVER for a test or a one-off, else the one saved in settings.
+function serverAddress() {
+  return process.env?.NEO_SERVER || readSettings().server || null;
+}
+function remoteFor(url) {
+  return store.createRemote({ url, device: os.hostname() });
+}
+// Starts the background sync of the open library, with the server if one is set; without
+// one, writes are journalled and wait for it.
+function connectLibrary() {
+  const url = serverAddress();
+  const { sync } = libraryStore();
+  sync.setRemote(url ? remoteFor(url) : null);
+  sync.start();
 }
 
 // Every disk request from the page passes through here: a write the system
@@ -38,7 +73,7 @@ function libraryStore() {
   // rejects, so the page hears it)
   const failed = (channel, err) => {
     reportBlockedWrite(err);
-    if (store.storeErrorCode(err) !== 'not_found') logError('ipc ' + channel, err);
+    if (!['not_found', 'not_here'].includes(store.storeErrorCode(err))) logError('ipc ' + channel, err);
   };
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, fn) => handle(channel, (...args) => {
@@ -525,6 +560,17 @@ async function fetchLibraryFromICloud() {
 // IPC — the renderer's whole view of the disk
 // ---------------------------------------------------------------------------
 
+ipcMain.handle('sync:status', () => ({ server: serverAddress(), ...libraryStore().sync.status() }));
+// Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
+ipcMain.handle('sync:connect', async (_e, url) => {
+  const out = await store.checkServer(url, os.hostname());
+  if (!out.ok) return out;
+  writeSettings({ ...readSettings(), server: out.server });
+  const { sync } = libraryStore();
+  sync.setRemote(remoteFor(out.server));
+  sync.tick().catch((err) => logError('sync', err));
+  return out;
+});
 ipcMain.handle('library:read', () => libraryStore().readLibrary());
 ipcMain.handle('library:write', (_e, data) => libraryStore().writeLibrary(data));
 ipcMain.handle('book:create', (_e, meta) => libraryStore().createBook(meta));
@@ -533,9 +579,10 @@ ipcMain.handle('book:duplicate', (_e, bookId, title) => libraryStore().duplicate
 ipcMain.handle('library:listBooks', () => libraryStore().listBooks());
 ipcMain.handle('book:readMeta', (_e, bookId) => libraryStore().readBookMeta(bookId));
 // `known` is every chapter the window holds or has held: an answer of { unseen } means
-// nothing was written and the window must take those chapters in first
-ipcMain.handle('book:writeMeta', async (_e, bookId, meta, known) => {
-  const out = await libraryStore().writeBookMeta(bookId, meta, known);
+// nothing was written and the window must take those chapters in first. `taken` is the book.json
+// a window with the book open last took in: what another device changed since is kept
+ipcMain.handle('book:writeMeta', async (_e, bookId, meta, known, taken) => {
+  const out = await libraryStore().writeBookMeta(bookId, meta, known, taken);
   if (typeof out === 'string') plugins.afterWrite('meta', bookId, 'book');
   return out;
 });
@@ -550,24 +597,38 @@ ipcMain.handle('chapter:write', async (_e, bookId, chapterId, html, expected) =>
   }
   return out;
 });
-ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => libraryStore().deleteChapter(bookId, chapterId));
+ipcMain.handle('chapter:delete', (_e, bookId, chapterId, seen) => libraryStore().deleteChapter(bookId, chapterId, seen));
 // Words the window could not confirm as saved, as it closes or goes back to the shelf.
 // Synchronous, because a closing window does not wait for a promise. The answer says where
 // they went: { where: 'library' | 'app', file }, { saved: true } when the chapter file
 // already holds them, or { lost: true } when neither the library nor the app's own folder
 // would take them.
 let appUnsaved = null;
-async function keepUnsavedWords(bookId, chId, html) {
+// `inLibrary` and `inApp` answer the new file's path, or null with nothing to keep
+async function keepUnsavedWords(inLibrary, inApp) {
   try {
-    const file = await libraryStore().keepUnsaved(bookId, chId, html);
+    const file = await inLibrary(libraryStore());
     return file === null ? { saved: true } : { where: 'library', file };
   } catch (err) { logError('keep-unsaved', err); }
   try {
     appUnsaved = appUnsaved || store.createUnsaved({ dir: path.join(app.getPath('userData'), 'Unsaved'), log: (source, detail) => logError(source, detail) });
-    return { where: 'app', file: appUnsaved.keep(bookId, chId, html) };
+    const file = inApp(appUnsaved);
+    return file === null ? { saved: true } : { where: 'app', file };
   } catch (err) { logError('keep-unsaved', err); return { lost: true }; }
 }
-ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => { e.returnValue = await keepUnsavedWords(bookId, chId, html); });
+ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => {
+  e.returnValue = await keepUnsavedWords((s) => s.keepUnsaved(bookId, chId, html), (u) => u.keep(bookId, chId, html));
+});
+// Darlings and the sticky notes, on the same terms as a chapter
+ipcMain.on('list:keepUnsaved', async (e, { bookId, name, data }) => {
+  e.returnValue = await keepUnsavedWords((s) => s.keepUnsavedList(bookId, name, data), (u) => {
+    const page = store.listPage(data, null); // the library's own copy can't be compared with
+    return page === null ? null : u.keep(bookId, name, page, JSON.stringify(data));
+  });
+});
+// A copy the window had kept and no longer needs, in the library or the app's own folder:
+// each removes only files it wrote itself
+ipcMain.handle('unsaved:drop', (_e, file) => (appUnsaved && appUnsaved.drop(file)) || libraryStore().dropUnsaved(file));
 // A page the book has never had answers null, not '': the window shows it empty and saves
 // it against a base of '' (aux:write), so a page another device made meanwhile is kept.
 ipcMain.handle('aux:read', (_e, bookId, name) => libraryStore().readAux(bookId, name)); // null: no page yet
@@ -594,6 +655,7 @@ ipcMain.handle('json:read', (_e, bookId, name, fallback) => libraryStore().readJ
 
 ipcMain.handle('json:write', async (_e, bookId, name, data) => {
   const out = await libraryStore().writeJSON(bookId, name, data);
+  if (appUnsaved) appUnsaved.landed(bookId, name, JSON.stringify(data));
   plugins.afterWrite('json', bookId, name);
   return out;
 });
@@ -1688,7 +1750,7 @@ ipcMain.handle('log:error', (_e, msg) => logError('renderer', msg));
 
 // plugins (plugins-main.js): plugins:list for the window, a Plugins menu,
 // and each plugin's main half (plugin:invoke, its settings, after-write)
-plugins.wire({ app, ipcMain, logError, appRoot: __dirname, readSettings: readSettingsFile, writeSettings, libraryDir: () => LIBRARY_DIR });
+plugins.wire({ app, ipcMain, logError, appRoot: __dirname, readSettings: readSettingsFile, writeSettings, libraryDir: () => LIBRARY_DIR, route: routePluginCall });
 
 // One zip of the whole library per day, keeping the last 14. Cheap insurance.
 // The store makes it, in a process of its own (backup-worker.js); only Electron can
@@ -2860,7 +2922,7 @@ function resolveLibraryDir() {
 // is the one the error log goes to
 function openLibrary() {
   try { checkLibraryWritable(); } catch (err) { logError('library check', err); }
-  libraryStore().open().catch((err) => logError('library', err));
+  libraryStore().open().then(connectLibrary, (err) => logError('library', err));
 }
 
 // What the library does for itself once NEO is up: ask about NEO Pocket's folder (it may be
@@ -2940,6 +3002,11 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+// the journal is already on disk; the index is saved so the next start reads less
+app.on('will-quit', () => {
+  try { librarySync?.saveIndex(); } catch (err) { logError('sync save', err); }
 });
 
 app.on('window-all-closed', () => {

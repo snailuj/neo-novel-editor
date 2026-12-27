@@ -115,7 +115,8 @@ test('files left out are named in the log, and files in iCloud are asked for', a
   assert.deepEqual(h.asked, [away]);
 });
 
-test('a file that never answers is left out and named, and this process keeps running meanwhile', async () => {
+const NO_FIFO = process.platform === 'win32' && 'mkfifo makes no named pipe a Windows program can wait on';
+test('a file that never answers is left out and named, and this process keeps running meanwhile', { skip: NO_FIFO }, async () => {
   const h = harness();
   const book = await h.withBook();
   const stuck = h.at(book.id, 'stickies.json');
@@ -133,7 +134,8 @@ test('a file that never answers is left out and named, and this process keeps ru
   assert.ok(zip.file(`${book.id}/book.json`), 'the rest is backed up');
 });
 
-test('what is still in iCloud is left out of the backup and named, not waited on', async () => {
+const NO_PLACEHOLDERS = process.platform === 'win32' && 'Windows shows blocks for a truncated file and none for a small one, so no placeholder can be played';
+test('what is still in iCloud is left out of the backup and named, not waited on', { skip: NO_PLACEHOLDERS }, async () => {
   const h = harness();
   const book = await h.withBook();
   // a placeholder is a file with a size and no blocks; the worker treats such a file as in iCloud when told to
