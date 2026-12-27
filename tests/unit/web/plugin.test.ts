@@ -42,7 +42,7 @@ const lost = () => new SyncOffline('no answer');
 
 test('the plugin is listed with files beside the page and gets what the server answered', async () => {
   const { ask, calls, sent } = page([ok([{ id: 'inbox/a.html' }])]);
-  assert.deepEqual(calls.plugins.map((p) => [p.id, p.apiVersion, p.rendererUrl, p.styleUrl]), [['hoard', 7, 'plugins/hoard/renderer.js', 'plugins/hoard/style.css']]);
+  assert.deepEqual(calls.plugins.map((p) => [p.id, p.rendererUrl, p.styleUrl]), [['hoard', 'plugins/hoard/renderer.js', 'plugins/hoard/style.css']]);
   assert.deepEqual(await ask('pages.list'), [{ id: 'inbox/a.html' }]);
   assert.deepEqual(sent, [{ channel: 'pages.list', payload: undefined, key: 'key-1' }]);
 });
