@@ -12,7 +12,7 @@ import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { readDraft, type Draft } from '../../../src/note-editor/draft.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 import { IN_LINK, keys, NAME, stateOf, write } from './link-draft.ts';
-import { select } from './mount.ts';
+import { cellWithCaret, inCell, select, type } from './mount.ts';
 import { random, type Random } from './random.ts';
 import { strictParse } from './strict.ts';
 
@@ -324,5 +324,53 @@ describe("several words and formats changed at once from outside round a link", 
     for (const name of [...Object.keys(DEEDS), "several at once", ...["words", "typed", "link"].flatMap((kind) => [`open, ${kind}`, `finished, ${kind}`])]) {
       expect(met[name] ?? 0, name).toBeGreaterThan(30);
     }
+  });
+});
+
+/** Undoes all there is, and says what is left. */
+function undone(editor: HtmlEditor): string {
+  throughAll(editor, "undo", () => {});
+  return editor.getDoc();
+}
+
+describe("a phrase the writer typed, written anew from outside", () => {
+  it("leaves the other hand's sentence whole when undo takes the writer's back", () => {
+    const { editor } = write("<p>Dawn came.</p>");
+    select(editor, 13);
+    type(editor, " The old keeper slept late.");
+    editor.update(editor.getDoc().replace("The old keeper slept late", "A young sailor woke early"));
+    expect(undone(editor)).toContain("A young sailor woke early");
+  });
+
+  it("leaves every word of the other hand's whole, whatever the words are, in a paragraph, a format or a cell", () => {
+    const PLACES = { "a paragraph": "<p>^</p>", "after a sentence": "<p>DAWN.^</p>", "between two": "<p>DAWN.^ DUSK</p>", "bold": "<p>DAWN <strong>NOON.^</strong> DUSK</p>", "a cell": "<table>\n<tr><td>DAWN.^</td><td>DUSK</td></tr>\n</table>" };
+    let alike = 0;
+    for (let round = 0; round < 600; round++) {
+      const rng = random(round);
+      const used = new Set<string>();
+      // few letters, so that words often start and end alike, but no word is in both phrases
+      const word = (): string => {
+        const made = Array.from({ length: 1 + rng.int(5) }, () => rng.pick(["a", "b", "e"])).join("");
+        return used.has(made) ? word() : (used.add(made), made);
+      };
+      const phrase = () => Array.from({ length: 2 + rng.int(5) }, (_, i) => (i ? rng.pick([" ", " ", " ", ", ", "; ", " &amp; "]) : "") + word()).join("");
+      const [typed, anew] = [phrase(), phrase()];
+      if (typed[0] === anew[0] || typed.at(-1) === anew.at(-1)) alike++;
+      const [place, note] = rng.pick(Object.entries(PLACES));
+      const { editor } = write(note.replace("^", ""));
+      select(editor, note.indexOf("^"));
+      type(cellWithCaret(editor) ? inCell(editor) : editor, `${typed.replaceAll("&amp;", "&")}.`);
+      const [doc, at] = [editor.getDoc(), `seed ${round}, ${place}: ${typed} -> ${anew}`];
+      expect(doc, at).toContain(`${typed}.`);
+      editor.update(doc.replace(typed, anew));
+      const left = undone(editor);
+      expect(whole(left), at).toBe(true);
+      const text = left.replace(/<[^>]*>|&amp;/g, " ");
+      expect(text.match(/[abe]+/g), `${at} => ${left}`).toEqual(anew.replaceAll("&amp;", " ").match(/[abe]+/g));
+      expect(text.match(/[A-Z]+/g), at).toEqual(note.replace(/<[^>]*>/g, " ").match(/[A-Z]+/g));
+      editor.destroy();
+      document.body.replaceChildren();
+    }
+    expect(alike).toBeGreaterThan(200);
   });
 });

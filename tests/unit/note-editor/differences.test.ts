@@ -13,7 +13,7 @@ describe('where two texts differ', () => {
   });
 
   it('leaves the words and tags between two changes in a line out, and cuts no tag in two', () => {
-    expect(differences("<p>She met the guild and went.</p>", "<p>He met the guild and stayed.</p>")).toEqual([{ from: 3, to: 5, insert: "H" }, { from: 25, to: 29, insert: "stayed" }]);
+    expect(differences("<p>She met the guild and went.</p>", "<p>He met the guild and stayed.</p>")).toEqual([{ from: 3, to: 6, insert: "He" }, { from: 25, to: 29, insert: "stayed" }]);
     expect(differences("a <b>c</b> d", "a <i>c</i> e")).toEqual([{ from: 2, to: 5, insert: "<i>" }, { from: 6, to: 10, insert: "</i>" }, { from: 11, to: 12, insert: "e" }]);
     // too long to hold every word against every other
     const long = Array.from({ length: 3000 }, (_, i) => `the ${i}`).join(" ");

@@ -116,11 +116,27 @@ function changed(a: readonly string[], b: readonly string[], start: number, earl
   return (early ? lastSwaps : swaps)(a, b).map(({ gone, come }) => ({ from: ends[gone.from]!, to: ends[gone.to]!, insert: b.slice(come.from, come.to).join("") }));
 }
 
-/** A change without what the words at its ends start or end with alike. A tag is never cut in two. */
+/** Spaces and punctuation, with no word or tag among them. */
+const BETWEEN = /^(?:&#?\w+;|[^\p{L}\p{M}\p{N}_<>])*$/u;
+/** Tags, with no word round or among them. */
+const ONLY_TAGS = /^(?:\s*<[^<>]*>)+\s*$/;
+
+/** Changes with only spaces and punctuation between them as one, but for a tag that changes by itself: whoever writes a phrase anew writes those too, and undo is not to take them out from between the new words. */
+function joined(was: string, changes: readonly Change[]): Change[] {
+  const tags = ({ from, to, insert }: Change) => ONLY_TAGS.test(was.slice(from, to) + insert);
+  return changes.reduce<Change[]>((out, change) => {
+    const last = out.at(-1);
+    const between = last ? was.slice(last.to, change.from) : "";
+    if (!last || !BETWEEN.test(between) || tags(last) || tags(change)) return [...out, change];
+    return [...out.slice(0, -1), { from: last.from, to: change.to, insert: last.insert + between + change.insert }];
+  }, []);
+}
+
+/** A change that only puts in or takes out letters of a word, as just those. A word that stands for another is left whole, though they start or end alike, and so is a tag. */
 function trimmed(was: string, { from, to, insert }: Change, early: boolean): Change {
   const gone = was.slice(from, to);
   const change = /[<>&]/.test(gone + insert) ? null : difference(gone, insert, early);
-  return change ? { ...change, from: from + change.from, to: from + change.to } : { from, to, insert };
+  return change && (!change.insert || change.from === change.to) ? { ...change, from: from + change.from, to: from + change.to } : { from, to, insert };
 }
 
 /**
@@ -135,7 +151,7 @@ export function differences(was: string, now: string, early = false): Change[] {
   const start = whole.from && was.lastIndexOf("\n", whole.from - 1) + 1;
   const tail = was.length - (was.indexOf("\n", whole.to) + 1 || was.length);
   return changed(lines(was.slice(start, was.length - tail)), lines(now.slice(start, now.length - tail)), start, early)
-    .flatMap(({ from, to, insert }) => changed(words(was.slice(from, to)), words(insert), from, early))
+    .flatMap(({ from, to, insert }) => joined(was, changed(words(was.slice(from, to)), words(insert), from, early)))
     .map((change) => trimmed(was, change, early));
 }
 
