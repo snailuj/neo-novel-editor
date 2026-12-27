@@ -10,6 +10,13 @@
 // one controller and the one popover. The rules for what they say are in
 // app/sync-face.js; this file draws them and wires the actions. The mark
 // never opens by itself, never takes the focus and never moves.
+//
+// A snapshot can come in while the writer types, and the mark must not end
+// the engine's undo run (core.js setText, #241): swapping a text node does,
+// and so does giving a <use> a new href, which builds its copy of the symbol
+// again. So the mark's words and the live region change only their text
+// node's data, and each mark holds one icon per face, which CSS picks by
+// data-face: a redraw writes attributes and text data, never nodes.
 
 const syncUi = {
   state: null, // the last SyncViewState from the main process
@@ -63,9 +70,8 @@ function syncMarkDraw() {
   const face = syncFaceOf(s, now);
   const unseen = syncUnseenCount(s);
   for (const mark of syncUi.marks) {
-    mark.dataset.face = face;
-    mark.querySelector('use').setAttribute('href', '#sm-i-' + face);
-    mark.querySelector('.sm-word').textContent = t(SYNC_FACES[face].word);
+    mark.dataset.face = face; // picks the icon (styles.css)
+    setText(mark.querySelector('.sm-word'), t(SYNC_FACES[face].word));
     const badge = mark.querySelector('.sm-badge');
     // drawn by CSS from data-n: the count is a status beside the label, and the
     // mark's name (which says it in words) must still contain all its visible text
@@ -106,7 +112,7 @@ function syncAnnounce(items) {
     const batch = syncUi.announceItems;
     syncUi.announceItems = [];
     syncUi.announceTimer = 0;
-    syncUi.live.textContent = syncAnnouncement(batch, syncNameOf);
+    setText(syncUi.live, syncAnnouncement(batch, syncNameOf));
   }, SYNC_WAIT_MS);
 }
 
@@ -489,6 +495,18 @@ function showSyncKeptCopy(copy, back) {
 
 /* ---- start ---- */
 
+// The mark's one icon becomes one per face, each drawn once, here
+function syncMarkIcons(mark) {
+  const one = mark.querySelector('.sm-icon');
+  for (const face of Object.keys(SYNC_FACES)) {
+    const icon = one.cloneNode(true);
+    icon.dataset.icon = face;
+    icon.querySelector('use').setAttribute('href', '#sm-i-' + face);
+    one.before(icon);
+  }
+  one.remove();
+}
+
 function syncMarkStart() {
   // Pocket has no sync yet, and an older main process has no sync to show
   if (IS_POCKET || !window.neo || !window.neo.syncStatus || !window.neo.onSyncChanged) return;
@@ -496,8 +514,12 @@ function syncMarkStart() {
   syncUi.marks = [...document.querySelectorAll('.sync-mark')];
   syncUi.bar = document.querySelector('#bottombar');
   syncUi.live = document.querySelector('#sync-live');
+  // the text nodes a redraw changes in place, there before any typing
+  syncUi.live.append('');
   syncUi.pop = syncPopBuild();
   for (const mark of syncUi.marks) {
+    syncMarkIcons(mark);
+    mark.querySelector('.sm-word').append('');
     mark.hidden = false;
     mark.addEventListener('click', (e) => {
       // detail 0: Enter or Space, so the focus goes back to the mark; a mouse leaves it be

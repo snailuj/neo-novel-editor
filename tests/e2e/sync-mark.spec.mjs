@@ -9,7 +9,9 @@ import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 // the app is Offline. Rules: the mark is the last thing in the bottom bar; it opens a
 // popover from the keyboard with the focus inside, Escape and a second press close it;
 // Try now is one request however often it is pressed; a kept-aside row raises the badge,
-// its kept copy opens read-only and marks it seen, and Mark as new brings the badge back.
+// its kept copy opens read-only and marks it seen, and Mark as new brings the badge back;
+// and a snapshot that comes in while the writer types neither moves the focus nor splits
+// the typing into more than the one step ⌘Z takes back.
 
 const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -140,6 +142,48 @@ test('a kept-aside row raises the badge, opens read-only, is marked seen, and Ma
     const seenFile = await readFile(path.join(library, '.neo-sync', 'seen.jsonl'), 'utf8');
     expect(seenFile.trim().split('\n').map((l) => Object.keys(JSON.parse(l))[0])).toEqual(['seen', 'unseen']);
     expect(await readFile(path.join(library, kept), 'utf8')).toContain('Your words, kept aside.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('sync changing while the writer types leaves the focus on the page and one undo step', async () => {
+  const fixture = await launchProfile();
+  try {
+    const { app, page } = fixture;
+    await seedBook(page, '<p>Mara counted the boats twice.</p>');
+    await expect.poll(() => face(page), { timeout: 20_000 }).toBe('offline');
+    // only this test's snapshots reach the window, so each face below is the one drawn
+    await app.evaluate(({ BrowserWindow }) => {
+      const wc = BrowserWindow.getAllWindows()[0].webContents;
+      const send = wc.send.bind(wc);
+      wc.send = (channel, ...args) => (channel === 'sync:changed' && !args[0].test ? undefined : send(channel, ...args));
+    });
+    const server = 'http://127.0.0.1:9';
+    const row = { id: 'r1', kind: 'stale', path: 'other-book/chapters/c.html', at: new Date().toISOString(), seen: false };
+    const snapshots = [
+      { face: 'insync', state: { server, online: true, items: [] } },
+      { face: 'waiting', state: { server, online: true, oldestPendingAt: new Date(Date.now() - 60_000).toISOString(), pendingPaths: ['a'], items: [row] } },
+      { face: 'catchup', state: { server, online: true, resync: { running: true }, items: [row] } },
+      { face: 'offline', state: { server, online: false, items: [] } }
+    ];
+    const body = page.locator('.chapter[data-id="chapter-synthetic"] .chapter-body');
+    await page.evaluate(() => {
+      const p = document.querySelector('.chapter[data-id="chapter-synthetic"] .chapter-body p');
+      p.closest('.chapter-body').focus();
+      getSelection().collapse(p.firstChild, p.firstChild.length);
+    });
+    await page.keyboard.type(' Then');
+    for (const [i, { face: f, state }] of snapshots.entries()) {
+      await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].webContents.send('sync:changed', s), { ...state, test: i + 1 });
+      await expect.poll(() => face(page)).toBe(f);
+      await page.keyboard.type(' x');
+    }
+    await expect(page.locator('#sync-mark .sm-badge')).toBeHidden();
+    await expect(body).toBeFocused();
+    await expect(body).toHaveText('Mara counted the boats twice. Then x x x x');
+    await page.keyboard.press('Control+z');
+    await expect(body).toHaveText('Mara counted the boats twice.');
   } finally {
     await fixture.close();
   }
