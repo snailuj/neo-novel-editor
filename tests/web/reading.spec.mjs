@@ -13,14 +13,18 @@ const HARBOUR = 'lore/Lamp Harbour.html';
 const WREN = 'lore/Wren.html';
 const WALL = 'lore/Sea wall.html';
 const LONG = 'lore/Long wall.html';
+/** One of NEO's own pages, which is typed in as it stands. */
+const OWN = 'inbox/Own.html';
 const BY = 'author="Quill" date="2026-11-02T08:15:00Z"';
 const VAULT = {
+  [OWN]: '<p data-block="b1">An own line.</p>',
   [HARBOUR]: note('Lamp Harbour', `<p>A harbour of nine lamps, seen from <a href="Wren.html">the ferry</a>.</p>
 <h2>Lamps</h2>
 <ul>
 <li><input type="checkbox"> Trim the wicks</li>
 </ul>
 <div>The box holds oil.</div>
+<table><tr><th>Lamp</th><th>Oil</th></tr><tr><td>Ninth</td><td>whale</td></tr></table>
 <p>The last line.</p>`),
   [WREN]: note('Wren', '<p>Wren keeps the ferry book.</p>'),
   // long, so that the cards are out of sight below the words they are about
@@ -76,6 +80,7 @@ test('a note opens to read, a tap follows its link, and each note after it opens
   await reads(page, 'after a tap on its words');
   // nothing to edit a piece of it with, and a box is not ticked
   await expect(page.getByRole('button', { name: 'Edit HTML' })).toHaveCount(0);
+  await expect(page.locator('.hoard-note-editor .hne-table-strip')).toBeHidden();
   await page.locator('.hoard-note-editor .hne-task').tap();
   await shot(page, 'read-phone');
   await page.locator('.hoard-note-editor .hne-link', { hasText: 'the ferry' }).tap();
@@ -116,6 +121,21 @@ test('Edit makes a note ready to type in, with the keyboard in its text, and Don
   await reads(page, 'Done');
   await expect.poll(() => v.read(HARBOUR), { intervals: [50], timeout: 700 - (Date.now() - from) }).toBe(before.replace('The last line.', 'The last line. And a tenth.'));
   await expect(text(page)).toContainText('The last line. And a tenth.');
+
+  // the second press of a double one does nothing, so the button is pressed again only after a moment
+  await page.waitForTimeout(700);
+  // a box ticked leaves the caret where the writer had it
+  await edit(page).tap();
+  await typedIn(page, 'Edit again');
+  await tapLine(page, 'A harbour of nine');
+  await page.keyboard.press('End');
+  await page.locator('.hoard-note-editor .hne-task').tap();
+  await page.keyboard.type(' Still here.');
+  // Safari gives a button no focus at a tap, so nothing but Done itself says that the typing is over
+  const typed = Date.now();
+  await done(page).evaluate((el) => el.click());
+  await reads(page, 'Done, with the focus left where it was');
+  await expect.poll(() => v.read(HARBOUR), { intervals: [50], timeout: 700 - (Date.now() - typed) }).toMatch(/the ferry<\/a>\. Still here\.<\/p>[\s\S]*<input type="checkbox" checked>/);
 
   // by keyboard: the button is a stop of its own, and Enter on it does what a tap does
   await page.locator('#notes-page .hoard-col-actions').focus();
@@ -183,6 +203,19 @@ test('turning the phone as someone types keeps the note typed in, with every let
   await typedIn(page, 'turned twice more');
   await expect.poll(() => v.read(HARBOUR)).toBe(before.replace('The last line.', 'The last line. One two three four.'));
   expect(errors).toEqual([]);
+});
+
+test('a page of NEO\'s own is typed in as before, with no button left over from the note before it', async () => {
+  const { page } = await v.phone();
+  await open(page, HARBOUR);
+  await expect(edit(page)).toBeVisible();
+  await back(page);
+  await row(page, 'inbox').tap();
+  await row(page, OWN).tap();
+  await expect(page.locator('#notes-page .hoard-wiki-page')).toContainText('An own line.');
+  await expect(page.locator('#notes-page .hoard-wiki-page')).toHaveAttribute('contenteditable', 'true');
+  await expect(edit(page)).toHaveCount(0);
+  await expect(done(page)).toHaveCount(0);
 });
 
 test('a wide screen, and a narrow window worked with a pointer, open a note ready to type in', async () => {

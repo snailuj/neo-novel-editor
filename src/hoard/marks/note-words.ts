@@ -142,7 +142,7 @@ export function noteWords(o: NoteWordsOptions) {
     const target = e.target as Element;
     const el = target.closest('.hne-block > :last-child, .hne-cell-read');
     if (!el) {
-      if (view.state.readOnly && !e.defaultPrevented) point(view, e);
+      if (view.state.readOnly) point(view, e);
       return;
     }
     const link = target.closest('.hne-block') && linkAt(target);
