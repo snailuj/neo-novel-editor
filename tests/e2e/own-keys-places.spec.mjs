@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
+import { pageBeside, pageFile, paneAlert, selectIn } from '../support/pane-page.mjs';
 import { choose, FIELD, launch, openPalette, PALETTE } from '../support/palette.mjs';
 
 // The rule: wherever the caret is, a key of the page's own (src/palette/sources.ts) does as a key of the
@@ -118,6 +119,26 @@ test('words typed just before a key of the writer\'s own, in the book\'s notes a
       await expect.poll(() => onDisk('and more'), { message: place }).toBe(true);
       await page.evaluate(async () => { await backToShelf(); });
     }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a page that refuses NEO\'s Bold, Italic and Underline refuses the writer\'s, and the palette\'s, in the same words', async () => {
+  const { fixture, page, library } = await pageBeside('<p data-block="b1">The harbour floods.</p>', { librarian: true });
+  const ways = { neo: (id) => page.keyboard.press(KEYS[id]), own: () => page.keyboard.press('Alt+q'), row: async (id) => { await openPalette(page); await page.locator(`${PALETTE} .palette-row[data-id="key/${id}"]`).click(); } };
+  const as = pageFile(library);
+  try {
+    const tried = ['bold', 'italic', 'underline'].flatMap((id) => Object.entries(ways).map(([way, act]) => ({ id, way, act })));
+    for (const { id, way, act } of tried) {
+      await page.evaluate((ownKeys) => { library.ownKeys = ownKeys; window.NeoPalette.readKeys(); document.querySelector('.hoard-pane-marks .hoard-alert')?.replaceChildren(); }, way === 'own' ? { [`key/${id}`]: 'Alt+Q' } : {});
+      await selectIn(page, 'harbour');
+      await act(id);
+      await expect(page.locator(paneAlert), `${id}, ${way}`).toContainText('choose Edit directly');
+      expect(await page.locator('.hoard-wiki-page p').first().innerHTML(), `${id}, ${way}`).toBe('The harbour floods.');
+    }
+    await page.waitForTimeout(1200); // past a save
+    expect(pageFile(library)).toBe(as);
   } finally {
     await fixture.close();
   }
