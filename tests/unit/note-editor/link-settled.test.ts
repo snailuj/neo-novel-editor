@@ -2,7 +2,8 @@
 // comes from the file meanwhile, or from the app, leaves the draft in hand or settles it.
 import { describe, expect, it, mock } from './kit.ts';
 import { readDraft } from '../../../src/note-editor/draft.ts';
-import { keys, NAME, NONE, offered, PLACES, stateOf, WORDS, writeAt, written } from './link-draft.ts';
+import { keys, NAME, NONE, offered, PLACES, stateOf, WORDS, write, writeAt, written } from './link-draft.ts';
+import { select } from './mount.ts';
 
 const LINK = '<a  href="Keeper.html">the one</a>';
 
@@ -77,6 +78,49 @@ describe("a change from outside during a draft", () => {
     editor.update("<p>All new.</p>");
     expect(editor.getDoc()).toBe("<p>All new.</p>");
     expect(readDraft(editor.view.state)).toBe(null);
+  });
+});
+
+describe("a change from outside after a draft, which undo then gives back", () => {
+  it("in an earlier line, the draft cancelled in the last one", () => {
+    const { editor } = write("<p>top</p>\n<p>met</p>");
+    select(editor, "<p>top</p>\n<p>met".length);
+    keys(editor, " [lantern|the guild<Escape>");
+    editor.update("<p>top, and more</p>\n<p>met the guild</p>");
+    expect(editor.getDoc()).toBe("<p>top, and more</p>\n<p>met the guild</p>");
+    keys(editor, "<Mod-z>");
+    expect(written(editor, ["", "<p>top, and more</p>\n", ""])).toBe("<p>met [Lantern Guild (Tidewake)|the guild^</p>");
+    expect(stateOf(editor)).toBe(WORDS);
+  });
+
+  it("in an earlier line, the draft finished and typing gone on", () => {
+    const { editor } = write("<p>top</p>\n<p>met</p>");
+    select(editor, "<p>top</p>\n<p>met".length);
+    keys(editor, " [lantern|the guild<Enter>");
+    editor.update(editor.getDoc().replace("top", "top, and more"));
+    keys(editor, " and");
+    for (let i = 0; i < 12; i++) keys(editor, "<Mod-z>");
+    expect(editor.getDoc()).toBe("<p>top, and more</p>\n<p>met</p>");
+  });
+
+  it("in an earlier line, a letter of the name taken out and put back", () => {
+    const { editor } = write("<p>top</p>\n<p>met</p>");
+    select(editor, "<p>top</p>\n<p>met".length);
+    keys(editor, " [ke<Left><Right><Backspace>");
+    editor.update("<p>top, and more</p>\n<p>met [k</p>");
+    keys(editor, "<Mod-z>");
+    expect(written(editor, ["", "<p>top, and more</p>\n", ""])).toBe("<p>met [ke^</p>");
+    expect(stateOf(editor)).toBe(NAME);
+  });
+
+  it("just behind it, over selected words that come back whole", () => {
+    const { editor } = writeAt("She met ^the guild^ and then went home.");
+    keys(editor, "[Harbour Master<Escape>");
+    editor.update(editor.getDoc().replace("and then ", "and then quickly "));
+    keys(editor, "<Mod-z>");
+    expect(stateOf(editor)).toBe(NAME);
+    keys(editor, "<Escape>");
+    expect(written(editor)).toBe("She met ^the guild^ and then quickly went home.");
   });
 });
 

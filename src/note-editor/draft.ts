@@ -10,6 +10,7 @@
 
 import { invertedEffects } from '@codemirror/commands';
 import { MapMode, StateEffect, StateField, Transaction, type ChangeDesc, type EditorState, type Extension } from '@codemirror/state';
+import { extent } from './chain.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost } from './host.ts';
 import { INLINE, type Range } from './model.ts';
 import { addressOf, plainName } from './names.ts';
@@ -71,9 +72,9 @@ function balanced(words: string): boolean {
 const nameIn = (state: EditorState, d: Draft): string => state.sliceDoc(d.from + d.marker, d.bar ?? d.to);
 
 /** Whether a draft is still one name and words of one line. Not so once another edit has put a tag in the name, or its brackets have closed on a link. */
-function stands(state: EditorState, d: Draft): boolean {
+export function stands(state: EditorState, d: Draft): boolean {
   const text = state.sliceDoc(d.from, d.to);
-  if (text[0] !== "[" || nameIn(state, d).includes("<") || (d.bar !== null && text[d.bar - d.from] !== "|")) return false;
+  if (!text.startsWith("[".repeat(d.marker)) || nameIn(state, d).includes("<") || (d.bar !== null && text[d.bar - d.from] !== "|")) return false;
   // a "[" typed before a whole link is no part of that link, though it reads as one of its name's letters
   const closed = state.field(modelField).elements.some((e) => e.tag === WIKI && e.from <= d.from && d.from < e.openTo && !e.attrs["name"]!.startsWith("["));
   return !closed && (d.bar === null || balanced(state.sliceDoc(d.bar + 1, d.to)));
@@ -82,7 +83,65 @@ function stands(state: EditorState, d: Draft): boolean {
 /** The same draft in a text that starts `by` characters earlier, as the note does before a cell. */
 export const shifted = (d: Draft | null, by: number): Draft | null => d && { ...d, from: d.from + by, bar: d.bar === null ? null : d.bar + by, to: d.to + by };
 
-export const setDraft = StateEffect.define<Draft | null>({ map: (d, changes) => (d ? (moved(d, changes, -1) ?? undefined) : null) });
+export const setDraft = StateEffect.define<Draft | null>();
+
+/**
+ * A draft for undo to give back, with its characters. The history moves what it keeps by changes
+ * to the text as it is after the edit, where the draft may be gone and the text shorter: the
+ * start is in one place in both, but where the edit put tags before the draft.
+ */
+interface Kept {
+  draft: Draft;
+  text: string;
+  from: number;
+}
+const giveBack = StateEffect.define<Kept | null>({ map: (kept, changes) => kept && { ...kept, from: changes.mapPos(Math.min(kept.from, changes.length), 1) } });
+
+function toUndo({ docChanged, startState, state }: Transaction): StateEffect<unknown>[] {
+  const draft = startState.field(draftField);
+  if (!docChanged || draft === state.field(draftField)) return [];
+  return [giveBack.of(draft && { draft, text: startState.sliceDoc(draft.from, draft.to), from: draft.from })];
+}
+
+/** The draft an undo gives back, where its characters are now. */
+function given({ draft, text, from: at }: Kept, was: Draft | null, tr: Transaction): Draft | null {
+  const { state, changes } = tr;
+  const put = extent(changes).after;
+  const find = (part: string): number => {
+    const beside = state.sliceDoc(put.from, put.to).indexOf(part);
+    return state.sliceDoc(at, at + part.length) === part ? at : beside < 0 ? -1 : put.from + beside;
+  };
+  const whole = find(text);
+  if (whole >= 0) return shifted(draft, whole - draft.from);
+  if (draft.bar === null) return null;
+  // another hand has been in it since, and so it is what has become of the one in hand, or what the undo has put in
+  const live = was && moved(was, changes, 1);
+  const from = live ? live.from + live.marker - draft.marker : find(text.slice(0, draft.bar + 1 - draft.from));
+  // the tags after a draft, which came with it, are opened there and so no part of its words
+  const to = live ? live.to : put.to - /(?:<(?!\/)[^<>]*>)*$/.exec(state.sliceDoc(put.from, put.to))![0].length;
+  const bar = from < 0 ? -1 : state.sliceDoc(from, to).indexOf("|");
+  return bar < 0 ? null : { ...draft, from, to, bar: from + bar, origin: reworded(draft.origin, state.sliceDoc(from + bar + 1, to)) };
+}
+
+/** Where a draft came from, once another hand has changed the words in it: those are what it goes back to. */
+function reworded(origin: Origin, words: string): Origin {
+  if (origin.kind === "typed") return origin;
+  if (origin.kind === "words") return { kind: "words", before: words, words, lead: 0, tail: 0 };
+  // a [[Name]] goes on leading to that name
+  const open = origin.open === WIKI ? `${WIKI}${origin.words}|` : origin.open;
+  const before = open + words + origin.before.slice(origin.open.length + origin.words.length);
+  return { ...origin, open, before, words, caret: Math.min(origin.caret, before.length) };
+}
+
+/** A draft with no claim to the tags put round it, once another hand has written between them and it. */
+function untagged(state: EditorState, d: Draft): Draft {
+  const { origin } = d;
+  if (origin.kind !== "words") return d;
+  const round = [state.sliceDoc(Math.max(0, d.from - origin.lead), d.from), state.sliceDoc(d.to, d.to + origin.tail)];
+  return round.every((tags) => /^(?:<[^<>]*>)*$/.test(tags)) ? d : { ...d, origin: reworded(origin, origin.words) };
+}
+
+const wordsIn = (state: EditorState, d: Draft): string | null => (d.bar === null ? null : state.sliceDoc(d.bar + 1, d.to));
 
 /** The draft after a change that says nothing of it. A name that is not what it was has nothing chosen for it yet. */
 function follow(was: Draft, tr: Transaction): Draft | null {
@@ -91,18 +150,24 @@ function follow(was: Draft, tr: Transaction): Draft | null {
     return row ? { ...was, pick: rowKey(row) } : was;
   }
   if (!tr.docChanged) return was;
-  const next = moved(was, tr.changes, tr.annotation(Transaction.addToHistory) === false ? -1 : 1);
-  return next && nameIn(tr.state, next) !== nameIn(tr.startState, was) ? { ...next, chosen: null, pick: null } : next;
+  const outside = tr.annotation(Transaction.addToHistory) === false;
+  const next = moved(was, tr.changes, outside ? -1 : 1);
+  if (!next) return null;
+  // a name another hand has written in is no name to look for, and to take one would lose what it wrote
+  if (nameIn(tr.state, next) !== nameIn(tr.startState, was)) return outside ? null : { ...next, chosen: null, pick: null };
+  const words = wordsIn(tr.state, next);
+  return outside && words !== null && words !== wordsIn(tr.startState, was) ? { ...next, origin: reworded(was.origin, words) } : next;
 }
 
 export const draftField = StateField.define<Draft | null>({
   create: () => null,
   update(was, tr) {
     // undoing several edits at once brings one effect for each, the earliest last
-    const said = tr.effects.filter((e) => e.is(setDraft)).at(-1);
-    const next = said ? (said.value as Draft | null) : was && follow(was, tr);
+    const [said, kept] = [tr.effects.filter((e) => e.is(setDraft)).at(-1), tr.effects.filter((e) => e.is(giveBack)).at(-1)];
+    const next = kept ? kept.value && given(kept.value, was, tr) : said ? said.value : was && follow(was, tr);
     if (!next || !tr.state.field(modelField, false)) return null;
-    return tr.docChanged && !stands(tr.state, next) ? null : next;
+    if (!tr.docChanged) return next;
+    return stands(tr.state, next) ? untagged(tr.state, next) : null;
   },
 });
 
@@ -129,7 +194,7 @@ export function readDraft(state: EditorState): Reading | null {
   const source = state.sliceDoc(nameFrom, nameTo);
   return {
     draft, nameFrom, nameTo, source, name: textOf(source),
-    words: draft.bar === null ? "" : state.sliceDoc(draft.bar + 1, draft.to),
+    words: wordsIn(state, draft) ?? "",
     part: !inside ? "outside" : head <= nameTo ? "name" : "words",
   };
 }
@@ -206,6 +271,5 @@ export const describe = (row: Row): string =>
 export const drafts: Extension = [
   draftField,
   // undo gives back the draft along with its characters
-  invertedEffects.of(({ docChanged, startState, state }) =>
-    docChanged && startState.field(draftField) !== state.field(draftField) ? [setDraft.of(startState.field(draftField))] : []),
+  invertedEffects.of(toUndo),
 ];

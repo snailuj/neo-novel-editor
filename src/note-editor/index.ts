@@ -104,12 +104,14 @@ function firstText(state: EditorState): number {
 /** Whether the link being typed has its note, which changes what the file is to have. */
 const taken = (state: EditorState): boolean => !!state.field(draftField, false)?.chosen?.taken;
 
-/** Where the caret in a link being typed goes in a new text of the note, when that has the link's characters in one place. */
+/** Where the caret in a link being typed goes in a new text of the note, when that has the link's characters in one place, as the old one has. */
 function withDraft(state: EditorState, doc: string): Caret | null {
   const r = readDraft(state);
   if (!r || r.part === "outside") return null;
   const typed = state.sliceDoc(r.draft.from, r.draft.to);
   const at = doc.indexOf(typed);
+  const was = state.sliceDoc();
+  if (was.indexOf(typed) !== r.draft.from || was.includes(typed, r.draft.from + 1)) return null;
   if (at < 0 || doc.includes(typed, at + 1)) return null;
   const { anchor, head } = state.selection.main;
   return { anchor: anchor - r.draft.from + at, head: head - r.draft.from + at };
