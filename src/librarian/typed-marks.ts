@@ -142,7 +142,7 @@ export function typedMarks(html: string): TypedMark[] {
 // ---- drawing -----------------------------------------------------------------------------
 
 /** The mark's bytes in order, each stretch as what it is. */
-function partsOf(html: string, mark: TypedMark): { part: TypedPiece['part']; span: Span }[] {
+export function partsOf(html: string, mark: TypedMark): { part: TypedPiece['part']; span: Span }[] {
   const out: { part: TypedPiece['part']; span: Span }[] = [];
   let at = mark.start;
   const add = (part: TypedPiece['part'], span: Span | null) => {
