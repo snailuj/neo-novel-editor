@@ -1796,7 +1796,8 @@ body.sync-open #bottombar { opacity: 1; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px;
   margin-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); font-size: 12px; color: var(--sync-pop-muted);
 }
-/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge */
+/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge. The bar is zoomed
+   by --ui-zoom, so these widths are the bar's own: 700px of bar is a 1050px window at 150% */
 .ui-zoomed .sync-mark { white-space: nowrap; }
 @container (max-width: 700px) {
   .ui-zoomed #bottombar .sm-word { display: none; }
@@ -1809,12 +1810,23 @@ body.sync-open #bottombar { opacity: 1; }
   #bottombar #counters { gap: 12px; }
   #bottombar .sm-word { display: none; }
 }
-/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen */
+/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen, and
+   inside the bar's own end margin (the container is the bar, so the tabs' margins narrow its gaps) */
 @container (max-width: 520px) {
   /* #tabs and #bottombar lift these over NEO's own shedding rules further down */
   .ui-zoomed #tabs .tab { padding-inline: 4px; }
   .ui-zoomed #tabs .tab.darlings { margin-inline-start: 4px; }
   .ui-zoomed #bottombar #counters { gap: 8px; }
+  .ui-zoomed #bottombar #tabs { margin-inline: -8px; }
+  .ui-zoomed #bottombar .sync-mark { margin-inline-end: 0; }
+}
+/* under 450px of bar (150% and up at the 700px minimum) the mark still has room for its badge */
+@container (max-width: 450px) {
+  .ui-zoomed #bottombar #tabs { margin-inline: -14px; gap: 2px; }
+  .ui-zoomed #tabs .tab { padding-inline: 2px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 2px; }
+  .ui-zoomed #bottombar #counters { gap: 6px; }
+  .ui-zoomed #bottombar .sync-mark { padding-inline: 2px; margin-inline-start: -2px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #sync-pop:not([hidden]) { animation: sync-pop-in 0.12s ease-out; }
