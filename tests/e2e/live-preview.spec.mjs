@@ -14,7 +14,7 @@ const WALL = 'lore/Coast/Sea wall.html';
 const FILLER = Array.from({ length: 60 }, (_, i) => `<p>Filler line ${i + 1}, about the shingle.</p>`).join('\n');
 const VAULT = {
   [WALL]: note('Sea wall', `<p>The wall is <strong>timber</strong> and older than the {${BY}~~chapel~>lamp house~~}.</p>
-<p>It was mended with <a href="Granite.html">grey stone</a>, and [[Granite]] is hard; <a href="Nowhere.html">nobody</a> says why.</p>
+<p>It was mended with <a href="Granite.html">grey stone</a>, and [[Granite]] is hard; <a href="../../wiki/Nowhere.html">nobody</a> says why.</p>
 <ul>
 <li>North end</li>
 <li>South end</li>
@@ -353,7 +353,7 @@ for (const [what, { words, inCell }] of Object.entries(LINKS)) {
   });
 }
 
-test('a link to no note says so where the writer is, and changes nothing', async () => {
+test('a link to one of NEO\'s own pages that is not there says so where the writer is, and changes nothing', async () => {
   await besideNote(async ({ page, library }) => {
     await expect(page.locator(`${NOTE} .hne-link-missing`)).toHaveText('nobody');
     await clickOn(page, 'nobody');
