@@ -14,6 +14,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
+import { namesFile } from '../pages/file-name.ts';
 import { TREES, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
@@ -25,7 +26,6 @@ type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: 
 
 /** Notes read between two turns of the loop: enough to keep the disk busy, few enough to parse in a few milliseconds. */
 const BATCH = 16;
-const FILE = /\.(?:aac|aiff?|avi|avif|bmp|flac|gif|heic|jpe?g|m4a|m4v|mkv|mov|mp3|mp4|oga|ogg|ogv|opus|pdf|png|svg|tiff?|wav|webm|webp)$/i;
 
 interface Kept { stamp: string; mtime: number; note: ReadNote }
 
@@ -244,7 +244,7 @@ export class NoteIndex {
         const at = name && key(name);
         if (!name || !at || others.has(at) || this.#named(name) !== null) continue;
         let dead = found.get(at);
-        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: FILE.test(name) });
+        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: namesFile(name) });
         dead.count++;
         if (dead.notes.at(-1) !== from) dead.notes.push(from);
       }
