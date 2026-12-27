@@ -14,15 +14,17 @@ let store: Store;
 let intake: Intake;
 let hashed: string[];
 let failing: Set<string>;
+let code: string;
 beforeEach(async () => {
   dirs = await folder();
   log = logged();
   store = await openStore(dirs.store, log.log, () => 0);
   hashed = [];
   failing = new Set();
+  code = 'EIO';
   intake = createIntake(dirs.drop, SUFFIXES, store, log.log, async (file) => {
     hashed.push(path.basename(file));
-    if (failing.has(path.basename(file))) throw Object.assign(new Error('not downloaded yet'), { code: 'EIO' });
+    if (failing.has(path.basename(file))) throw Object.assign(new Error('not downloaded yet'), { code, syscall: 'open' });
     return hashFile(file);
   });
 });
@@ -79,6 +81,16 @@ test('a file that cannot be read is logged and tried again at the next look', as
   failing.clear();
   assert.deepEqual(await look(90_000), [['memo.wav', 'other.wav'], 0]);
   assert.deepEqual((await store.list()).items.map((item) => item.tries), [0, 0]);
+});
+
+test('a file that is there but cannot be found when it is opened is not taken, rather than gone', async () => {
+  await put('memo.wav');
+  failing.add('memo.wav');
+  code = 'ENOENT';
+  assert.deepEqual([(await settled()).ripening, log.events()], [1, ['file.not-taken']]);
+  failing.clear();
+  // it had settled already, so it need not wait again
+  assert.deepEqual(await look(30_001), [['memo.wav'], 0]);
 });
 
 test('each of the suffixes is taken, in any case', async () => {

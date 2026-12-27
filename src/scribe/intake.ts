@@ -1,5 +1,6 @@
 // The drop folder: which files are recordings, and which of them have stopped changing
 // and can be taken into the store. It only ever reads there.
+import type { Stats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
@@ -26,6 +27,16 @@ const temporary = (name: string) => /^(~\$|\.tmp)|\.(tmp|part|crdownload)$|^desk
 
 const errorText = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
 
+/** Null when there is no such file. Only this call may say so: a sync program's file can be listed and still not be found when it is opened. */
+async function factsOf(file: string): Promise<Stats | null> {
+  try {
+    return await lstat(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
 export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, hash: (file: string) => Promise<string> = hashFile): Intake {
   const seen = new Map<string, Seen>();
   const warned = new Set<string>();
@@ -47,7 +58,9 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
   async function one(name: string, now: number): Promise<Present | 'waiting' | 'gone'> {
     const file = path.join(drop, name);
     try {
-      const { size, mtimeMs } = await lstat(file);
+      const facts = await factsOf(file);
+      if (!facts) return 'gone';
+      const { size, mtimeMs } = facts;
       let last = seen.get(name);
       if (!last || last.size !== size || last.mtimeMs !== mtimeMs) {
         last = { size, mtimeMs, since: now, sha256: null };
@@ -58,7 +71,6 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
       await store.keep(file, last.sha256, { name, size, modified: Math.round(mtimeMs) });
       return { name, sha256: last.sha256 };
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'gone';
       const last = seen.get(name);
       if (last) last.sha256 = null;
       // A file a sync program has not fetched yet fails like this. It is not the recording's fault.
