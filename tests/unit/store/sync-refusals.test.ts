@@ -130,6 +130,7 @@ test('when every save is refused a tick asks a few times and stops, and all goes
 
 test('a 429 ends the tick at once', async (t) => {
   const { a, net, requests } = await behindProxy(t);
+  await ticks(1, a);
   for (const p of many(5)) await a.write(p, 'x');
   net.rule = (r) => (r.method === 'PUT' ? page(429) : undefined);
   assert.equal(await requests(() => a.sync.tick()), 2, 'what the server lists, and one save');

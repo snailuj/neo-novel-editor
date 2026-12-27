@@ -161,5 +161,25 @@
   "In sync. {n} files sent.": {
     "one": "In sync. {n} file sent.",
     "other": "In sync. {n} files sent."
+  },
+  "{n} books": {
+    "one": "{n} book",
+    "other": "{n} books"
+  },
+  "{n} notes": {
+    "one": "{n} note",
+    "other": "{n} notes"
+  },
+  "{n} other files": {
+    "one": "{n} other file",
+    "other": "{n} other files"
+  },
+  "parts of {n} books": {
+    "one": "parts of {n} book",
+    "other": "parts of {n} books"
+  },
+  "the comments on {n} notes": {
+    "one": "the comments on {n} note",
+    "other": "the comments on {n} notes"
   }
 }

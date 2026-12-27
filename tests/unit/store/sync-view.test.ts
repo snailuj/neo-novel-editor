@@ -6,7 +6,7 @@ import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
 import { createSyncView, type SyncViewState } from '../../../src/store/sync/view.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { device } from './sync-support.ts';
+import { device, foldCase, ignoresCase, lister } from './sync-support.ts';
 
 /** A remote whose every request meets `answer`. */
 const answering = (answer: () => Promise<Response> | never): Remote => createRemote({ url: 'http://stub', device: 'a', fetch: (async () => answer()) as typeof fetch });
@@ -117,6 +117,8 @@ test('tryNow joins the running cycle and asks the server once', async (t) => {
   const real = createRemote({ url: client.url, device: 'a' });
   let listed = 0;
   const a = device(t, null, { remote: { ...real, changes: (...args) => { listed += 1; return real.changes(...args); } } });
+  await a.sync.tick(); // the first connect reads the list once more
+  listed = 0;
   const [x, y] = await Promise.all([a.sync.tryNow(), a.sync.tryNow()]);
   assert.deepEqual([x, y], [{ ok: true, reason: null }, { ok: true, reason: null }]);
   assert.equal(listed, 1);
@@ -509,4 +511,125 @@ test('keptCopy reads the kept words and refuses a path outside the copy', async 
   assert.equal((await view.keptCopy(item.id))?.text, 'kept words');
   fs.rmSync(path.join(a.root, item.keptPath!));
   assert.equal(await view.keptCopy(item.id), null);
+});
+
+// Rule: what is only on this computer is one item, which is new again when the list changes, and is sent as that item lists it.
+test('what stays here is an item with its counts and first names, and uploads as it was shown', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  for (const p of ['lore/Theirs.html', 'book-b/book.json']) assert.ok((await client.put(p, p.endsWith('.json') ? '{"id":"book-b"}' : 'theirs', { 'If-None-Match': '*' })).status < 300);
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  let heard = 0;
+  view.subscribe(() => { heard += 1; });
+  assert.deepEqual(view.snapshot().items, []);
+  for (const p of ['book-a/book.json', 'book-a/chapters/c1.html', 'book-b/notes.html', 'lore/M1.html', 'lore/M2.html', 'lore/M3.html', 'lore/Theirs.html', '.neo/marks/lore/Theirs.html.json', '.neo/x.json', 'stray.txt']) await a.write(p, p.endsWith('.json') ? '{}' : p === 'lore/Theirs.html' ? 'theirs' : p);
+  await a.sync.tick();
+  const [item, ...others] = view.snapshot().items;
+  assert.deepEqual([others, item.kind, item.path, item.at, item.seen, view.snapshot().unseen], [[], 'staying', '', '', false, 1]);
+  assert.deepEqual(item.staying, {
+    books: 1, notes: 3, files: 2, bookParts: 1, noteParts: 1,
+    named: [{ path: 'book-a', part: false }, { path: 'book-b', part: true }, { path: 'lore/M1.html', part: false }, { path: 'lore/M2.html', part: false }, { path: 'lore/M3.html', part: false }], more: 3,
+  });
+  assert.deepEqual(view.staying(item.id)?.map((e) => e.path), ['book-a', 'book-b', 'lore/M1.html', 'lore/M2.html', 'lore/M3.html', 'lore/Theirs.html', 'stray.txt', '.neo'], 'every one can be read');
+  view.markSeen([item.id]);
+  assert.deepEqual([view.snapshot().unseen, view.snapshot().items[0].seen], [0, true]);
+  // another list is another item, unseen, and the old one no longer sends anything
+  await a.remove('lore/M3.html');
+  const next = view.snapshot().items[0];
+  assert.deepEqual([next.id === item.id, next.seen, next.staying?.notes], [false, false, 2]);
+  assert.equal(await view.upload(item.id), false);
+  assert.equal(view.staying(item.id), null);
+  await a.sync.tick();
+  assert.equal((await client.get('lore/M1.html')).status, 404);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  heard = 0;
+  assert.equal(await view.upload(next.id), true);
+  assert.deepEqual(view.snapshot().items, []);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.ok(heard > 0, 'subscribers hear it');
+  await a.sync.tick();
+  for (const p of ['lore/M1.html', 'book-a/chapters/c1.html', 'book-b/notes.html', '.neo/marks/lore/Theirs.html.json', 'stray.txt']) assert.equal((await client.get(p)).status, 200, p);
+  assert.equal(await view.upload(next.id), false, 'a second press sends nothing');
+});
+
+test('a folder that cannot be read is why sync stopped, until the server is the reason', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  fs.mkdirSync(path.join(a.root, 'writing'));
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof fs.readdirSync>) => { if (String(args[0]).endsWith('writing')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); return list(...args); });
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().online, view.snapshot().lastError?.kind, view.snapshot().waitsFor], [false, 'unreadable', 'writing']);
+  t.mock.restoreAll();
+  await a.sync.push();
+  assert.deepEqual([view.snapshot().lastError?.kind, view.snapshot().waitsFor], ['unreadable', 'writing'], 'a send alone clears neither: the message keeps its folder');
+  a.sync.setRemote(unreachable());
+  await a.sync.tick();
+  assert.equal(view.snapshot().lastError?.kind, 'network');
+  t.mock.restoreAll();
+  a.sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().online, view.snapshot().lastError, view.snapshot().waitsFor], [true, null, null]);
+});
+
+// Rule: an upload that says it failed has sent nothing, and the row is still there to ask again.
+test('an upload whose start cannot be saved leaves what stays as it was', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  await a.write('lore/Mine.html', 'mine'); await a.sync.tick();
+  const [{ id }] = view.snapshot().items;
+  const move = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => { if (String(args[1]).endsWith('state.json')) throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); return move(...args); });
+  try { await assert.rejects(view.upload(id), /EBUSY/); } finally { t.mock.restoreAll(); }
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.root, '.neo-sync', 'stays.json'), 'utf8')), ['lore/Mine.html'], 'the second copy, for a state.json that is lost');
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().items[0]?.id, (await client.get('lore/Mine.html')).status], [id, 404]);
+  assert.equal(await view.upload(id), true);
+  await a.sync.tick();
+  assert.equal((await client.get('lore/Mine.html')).status, 200);
+});
+
+// Rule: a file only here is in one row: Only on this computer when the server lists its folder, and off its folders when not.
+for (const ignores of [false, true]) {
+  test(`a file only here is in one row, by whether the server lists its folder${ignores ? ', in either case' : ''}`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+    const server = lister(client.url, ['.neo/', 'lore/']);
+    const a = device(t, null, { remote: server.remote('a') });
+    if (ignores) foldCase(t, a.root);
+    if (!ignores && ignoresCase(a.root)) return t.skip('the disk here ignores case');
+    const { view } = viewOf(t, a);
+    const mine = ignores ? 'Lore/Mine.html' : 'lore/Mine.html';
+    for (const p of [mine, 'diary/Mine.html']) {
+      fs.mkdirSync(path.dirname(path.join(a.root, p)), { recursive: true });
+      fs.writeFileSync(path.join(a.root, p), 'mine');
+    }
+    await a.sync.tick(); await a.sync.tick();
+    const rows = () => Object.fromEntries(view.snapshot().items.map((i) => [i.kind, i.paths ?? i.staying?.named.map((n) => n.path)]));
+    assert.deepEqual(rows(), { 'not-served': ['diary/Mine.html'], staying: [mine] });
+    await server.restart(['.neo/', 'lore/', 'diary/']);
+    await a.sync.tick();
+    assert.deepEqual(rows(), { staying: [mine, 'diary/Mine.html'].sort() }, 'a folder the server lists later');
+    await server.restart(['.neo/']);
+    await a.sync.tick();
+    assert.deepEqual(rows(), { 'not-served': [mine, 'diary/Mine.html'].sort() }, 'and one it lists no longer');
+  });
+}
+
+// Rule: the row to upload from is there however many rows there are, also once it is seen.
+test('what stays keeps its row among more than 200 others', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  await a.write('lore/Mine.html', 'mine'); await a.sync.tick();
+  const lines = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
+  view.markSeen(view.snapshot().items.map((i) => i.id));
+  const { items, unseen } = view.snapshot();
+  assert.deepEqual([items.length, items.at(-1)?.kind, items.at(-1)?.seen, unseen], [201, 'staying', true, 0]);
 });

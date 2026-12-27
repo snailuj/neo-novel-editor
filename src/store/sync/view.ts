@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
-import { SYNC_DIR, type Clash, type Sync, type SyncStatus } from './engine.ts';
+import { SYNC_DIR, type Clash, type Staying, type Sync, type SyncStatus } from './engine.ts';
+import { isNote } from './notes.ts';
 import type { OpsQueue } from './ops.ts';
 
 // What the window shows of sync: the engine's status, the ops queue and what needs a look, as one
@@ -14,22 +15,38 @@ import type { OpsQueue } from './ops.ts';
 const BACKUP_AFTER_MS = 60 * 60_000;
 const ITEMS_MAX = 200;
 const SEEN_LINES_MAX = 1000;
+const STAYING_NAMED = 5;
 
 export interface SyncItem {
   /** Made from when, where and what, so it is the same after a restart. */
   id: string;
-  kind: Clash['kind'] | 'backup' | 'not-served';
-  /** '' for the backup and for files the server does not serve. */
+  kind: Clash['kind'] | 'backup' | 'not-served' | 'staying';
+  /** '' for the backup, for files the server does not serve and for what stays. */
   path: string;
   /** not-served: the files that stay on this computer, sorted. */
   paths?: string[];
+  /** '' for what stays, which has no time of its own. */
   at: string;
   keptPath: string | null;
   detail: string | null;
+  staying?: StayingSummary;
   seen: boolean;
 }
 
-export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'retryPaths' | 'history'> {
+/** What is only on this computer, counted, with the first few by path. */
+export interface StayingSummary {
+  books: number;
+  notes: number;
+  files: number;
+  /** Books and notes the server has, but for some of their files. */
+  bookParts: number;
+  noteParts: number;
+  /** `.neo`, the app's own records, comes last. */
+  named: { path: string; part: boolean }[];
+  more: number;
+}
+
+export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'waitsFor' | 'retryPaths' | 'history'> {
   server: string | null;
   pendingCount: number;
   opsQueued: number;
@@ -46,6 +63,10 @@ export interface SyncView {
   subscribe(fn: (state: SyncViewState) => void): () => void;
   /** The kept words of an item; null when it has none here. */
   keptCopy(id: string): Promise<{ path: string; text: string } | null>;
+  /** All of what stays, for the item with this id; null once the list is another. */
+  staying(id: string): Staying[] | null;
+  /** Has what stays go up, as the item with this id lists it. False, with nothing sent, once the list is another. */
+  upload(id: string): Promise<boolean>;
   /** Stops listening, for when the library is swapped. */
   close(): void;
 }
@@ -62,6 +83,20 @@ export interface SyncViewOptions {
 
 const idOf = (...parts: string[]): string => createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, 16);
 const earlier = (a: string | null, b: string | null): string | null => (a === null || (b !== null && b < a) ? b : a);
+
+/** Its id comes from the paths, so a list that changed is a new item. */
+const stayingId = (list: readonly Staying[]): string => idOf('staying', ...list.map((e) => e.path));
+function summaryOf(list: readonly Staying[]): StayingSummary {
+  const out: StayingSummary = { books: 0, notes: 0, files: 0, bookParts: 0, noteParts: 0, named: [], more: 0 };
+  for (const { path: p, files, part = false } of list) {
+    if (p === '.neo') out.files += files;
+    else if (/^book-[^/]*$/.test(p)) out[part ? 'bookParts' : 'books'] += 1;
+    else if (isNote(p)) out[part ? 'noteParts' : 'notes'] += 1;
+    else out.files += 1;
+    if (out.named.length < STAYING_NAMED) out.named.push({ path: p, part }); else out.more += 1;
+  }
+  return out;
+}
 
 export function createSyncView({ sync, ops, root, server, log, now = Date.now, throttleMs = 500 }: SyncViewOptions): SyncView {
   const file = path.join(root, SYNC_DIR, 'seen.jsonl');
@@ -88,7 +123,14 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     return marks;
   }
 
-  /** Every item, newest first, uncapped. */
+  /** What stays, with the app's own records last. */
+  const stayingNow = (): Staying[] => sync.staying().toSorted((a, b) => Number(a.path === '.neo') - Number(b.path === '.neo'));
+  function stayingOf(id: string): Staying[] | null {
+    const list = stayingNow();
+    return list.length && stayingId(list) === id ? list : null;
+  }
+
+  /** Every item, newest first, uncapped. What stays has no time, so it comes last. */
   function everyItem({ history, notServedPaths: offList }: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
     const seen = load();
     const found = new Map<string, Omit<SyncItem, 'seen'>>();
@@ -106,15 +148,17 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       if (notServed?.id !== id) notServed = { id, at: new Date(now()).toISOString() };
       found.set(id, { id, kind: 'not-served', path: '', paths, at: notServed.at, keptPath: null, detail: null });
     }
+    const staying = stayingNow();
+    if (staying.length) found.set(stayingId(staying), { id: stayingId(staying), kind: 'staying', path: '', at: '', keptPath: null, detail: null, staying: summaryOf(staying) });
     return [...found.values()]
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .map((item) => ({ ...item, seen: seen.get(item.id) === true }));
   }
-  /** Every unseen item, so none goes uncounted, and the newest seen ones up to ITEMS_MAX in all. */
+  /** Every unseen item, so none goes uncounted, and the newest seen ones up to ITEMS_MAX in all. What stays is always there: its row is the one place to upload it from. */
   function items(s: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
     const all = everyItem(s);
     let room = ITEMS_MAX - all.filter((i) => !i.seen).length;
-    return all.filter((i) => !i.seen || room-- > 0);
+    return all.filter((i) => !i.seen || i.kind === 'staying' || room-- > 0);
   }
 
   function snapshot(): SyncViewState {
@@ -128,7 +172,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       pendingCount: s.pendingPaths.length + queued.count,
       oldestPendingAt: earlier(s.oldestPendingAt, queued.oldestAt),
       opsQueued: queued.count,
-      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, retryPaths: s.retryPaths, history: s.history,
+      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, waitsFor: s.waitsFor, retryPaths: s.retryPaths, history: s.history,
       items: list,
       unseen: list.filter((i) => !i.seen).length,
     };
@@ -210,6 +254,13 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
         return null;
       }
       return { path: kept, text };
+    },
+    staying: stayingOf,
+    async upload(id) {
+      const list = stayingOf(id);
+      if (!list) return false;
+      await sync.upload(list.map((e) => e.path));
+      return true;
     },
     close() {
       offSync();

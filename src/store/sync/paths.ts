@@ -56,6 +56,15 @@ export function isSynced(p: string, folders?: readonly string[]): boolean {
     && (folders === undefined || (serves(folders, p) && serves(folders, noteBeside(p) ?? p)));
 }
 
+// What other programs keep in a library, compared folded: Obsidian, Syncthing and Windows.
+const LEFTOVER_FOLDERS = new Set(['.obsidian', '.trash', '.stfolder', '.stversions']);
+const LEFTOVER_FILES = new Set(['thumbs.db', 'desktop.ini']);
+/** Whether `p` is another program's and no word of the writer's, so nobody has to hear that it stays here. It travels like any other file where the server lists it. */
+export function isLeftover(p: string): boolean {
+  const parts = p.toLowerCase().split('/');
+  return LEFTOVER_FILES.has(parts[parts.length - 1]) || parts.some((s) => LEFTOVER_FOLDERS.has(s));
+}
+
 /** The file in the local copy for a synced path. A path that is not synced is refused, so a server can never name a file outside the copy. */
 export function localPath(root: string, p: string): string {
   if (!isSynced(p)) throw new StoreError('bad_name', `not a library path: ${JSON.stringify(p)}`);
