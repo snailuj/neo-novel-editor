@@ -75,7 +75,8 @@ export function openDialog(o: { title: string; opener: HTMLElement | null; other
     const stops = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((node) => !node.closest('[inert]') && node.checkVisibility());
     const [first, last] = [stops[0], stops.at(-1)];
     const here = document.activeElement;
-    if (e.shiftKey ? here === first || here === backdrop : here === last) {
+    // with nothing to stop at, unseen or held, the keyboard stays where it is
+    if (!first || (e.shiftKey ? here === first || here === backdrop : here === last)) {
       e.preventDefault();
       (e.shiftKey ? last : first)?.focus();
     }

@@ -75,7 +75,10 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
   const gone = () => t('This page has been moved or deleted, so NEO can’t make a book from it.');
   // what was typed in the page put in its file: whether all of it is there
   const allSaved = async (id: string) => {
-    await o.typed.flush().catch((err: unknown) => { log(`${id}: what was typed did not save: ${why(err)}`); });
+    const flush = () => o.typed.flush().catch((err: unknown) => { log(`${id}: what was typed did not save: ${why(err)}`); });
+    await flush();
+    // a word typed during that save is not in it
+    if (o.typed.unsaved(id)) await flush();
     return !o.typed.unsaved(id);
   };
   const notSaved = () => t('This page has words that aren’t saved yet, so it can’t become a book. Save them first.');
@@ -421,6 +424,10 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
       if (!soon) books.then(chosen.alreadyMade).catch((err: unknown) => { log(why(err)); });
     } catch (err) {
       if (!(err instanceof Stopped)) log(`${id}: ${why(err)}`);
+      if (dialog && left()) {
+        dialog.close();
+        return;
+      }
       tell(dialog ?? opened(opener), err instanceof Stopped ? reasons(err)
         : [t('NEO couldn’t read this page, so it can’t make a book from it: {why}.', { why: why(err) })]);
     }

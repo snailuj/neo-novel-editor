@@ -462,6 +462,11 @@ test('from when the page is read for it the window holds the keyboard, so nothin
       await answers(app, {});
     };
     await reading();
+    // nor does Tab take it out of a window that has nothing to stop at yet
+    for (const key of ['Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key);
+      await expect(taken(page)).toBeFocused();
+    }
     await page.keyboard.type(' Or eleven.');
     await expect(dialog(page)).toHaveCount(0);
     await release(app);
@@ -481,6 +486,22 @@ test('from when the page is read for it the window holds the keyboard, so nothin
     await command(app);
     await expect(dialog(page)).toBeVisible();
   });
+});
+
+test('a word typed while the page is saved for the window is saved too, and does not stop it', async () => {
+  await onRoad(async ({ app, page, library }) => {
+    await editAt(page, 'said ten');
+    await page.keyboard.type(' Or eleven.');
+    await answers(app, { 'pages.edit': 'hold' });
+    await command(app);
+    await expect.poll(() => holding(app)).toBe(1);
+    await page.keyboard.type(' Or twelve.');
+    await answers(app, {});
+    await release(app);
+    await expect(dialog(page).getByLabel('Book title')).toBeFocused();
+    await expect(alert(page)).toHaveText('');
+    expect(onDisk(library, ROAD)).toContain('said ten. Or eleven. Or twelve.');
+  }, { changed: true });
 });
 
 test('words that reach the page after the window is up are in the book or stop it, with every choice kept', async () => {
@@ -592,6 +613,15 @@ const LEFT = {
     await expect.poll(() => holding(app)).toBe(2);
     // the page gone to is read first
     await app.evaluate(() => { globalThis.__held.pop()(); });
+    await shown();
+  },
+  'while it is read, though it could not be': async (app, page, shown) => {
+    await answers(app, { 'pages.read': 'fail late' });
+    await command(app);
+    await expect.poll(() => holding(app)).toBe(1);
+    await answers(app, {});
+    // not by a press, which the window takes: as a link followed from elsewhere does
+    await row(page, 'First pages').dispatchEvent('click');
     await shown();
   },
 };
