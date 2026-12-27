@@ -7,7 +7,7 @@ import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 
 const KEEPER = '<a href="Keeper.html">Keeper</a>';
 
-async function compose(editor: HtmlEditor, texts: string[], meanwhile?: () => void): Promise<void> {
+async function compose(editor: HtmlEditor, texts: string[], meanwhile?: (step: number) => void): Promise<void> {
   await composeThrough(atCaret(editor), texts, undefined, meanwhile);
   // jsdom calls itself Safari, where the first key after composing is dropped
   press(atCaret(editor), "Shift");
@@ -54,13 +54,17 @@ describe("composing in a draft", () => {
     });
   }
 
-  it("moves nothing before it ends, though the caret has left the draft", async () => {
+  it("changes nothing before it ends, though the caret has left the draft", async () => {
     const { editor } = writeAt("one ^two^ three");
     keys(editor, "[kee|");
     select(editor, "<p>one [Keeper|two".length);
     const during: string[] = [];
-    await compose(editor, ["x", "xy"], () => during.push(editor.getDoc().slice(3, -"</p>\n<p>after</p>".length)));
-    expect(during).toEqual(["one [Keeper|twox three", "one [Keeper|twoxy three"]);
+    await compose(editor, ["x", "xy"], (step) => {
+      if (step) select(editor, "<p>o".length);
+      during.push(written(editor));
+    });
+    expect(during).toEqual(["one [Keeper|two^x three", "o^ne [Keeper|twoxy three"]);
+    expect(written(editor).replace("^", "")).toBe('one <a href="Keeper.html">twoxy</a> three');
   });
 });
 

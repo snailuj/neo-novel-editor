@@ -12,6 +12,8 @@ describe("no draft x [", () => {
     ["keeps formatting that the words cross balanced", "<strong>Old ^salt</strong> road^", "[", "<strong>Old </strong>[^salt road^|<strong>salt</strong> road", NAME],
     ["is an ordinary character in code", "<code>a^b</code>", "[", "<code>a[^b</code>", NONE],
     ["is an ordinary character over selected code", "<code>a^bc^</code>", "[", "<code>a[^</code>", NONE],
+    ["leaves formatting alone that ends as the words start", "<em>Old^</em> salt^ road", "[", "<em>Old</em>[^salt^| salt road", NAME],
+    ["leaves formatting alone that starts as the words end", "Old ^salt <em>^road</em>", "[", "Old [^salt^|salt <em>road</em>", NAME],
     ["signs that no name holds are left out of the name", "^see a|b [sic]^", "[", "[^see a b sic^|see a|b [sic]", NAME],
     ["takes the place of whole links in the words", `^Ask ${KEEPER} now^`, "[", "[^Ask Keeper now^|Ask Keeper now", NAME],
   ]);

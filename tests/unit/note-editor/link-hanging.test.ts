@@ -79,12 +79,17 @@ describe("the list of notes", () => {
     expect(stateOf(editor)).toBe(NAME);
   });
 
-  it("follows the notes there are", () => {
+  it("follows the notes there are, and still says which row is highlighted", () => {
     const { editor, town } = writeAt("See ^.");
-    keys(editor, "[t");
+    keys(editor, "[t<Down>");
+    const said = () => document.getElementById(editor.view.contentDOM.getAttribute("aria-activedescendant")!)!.textContent;
+    const was = said();
+    const { length } = rows();
     town.notes.push({ title: "Tar" });
     editor.notesChanged();
+    expect(rows()).toHaveLength(length + 1);
     expect(rows()).toContain("Tar - wiki");
+    expect(said()).toBe(was);
   });
 });
 

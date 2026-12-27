@@ -15,7 +15,7 @@ import { addressOf } from './names.ts';
 import { Patch } from './patch.ts';
 import { textOf } from './render.ts';
 import { modelField, pending, trusted } from './state.ts';
-import { isLink, nextUnit, openAt, outsideLink, runAfter, runAt, runBefore, snap } from './units.ts';
+import { isLink, nextUnit, openAt, runAfter, runAt, runBefore, snap } from './units.ts';
 import { WIKI } from './wiki.ts';
 
 const ends = setDraft.of(null);
@@ -148,8 +148,7 @@ const FRESH = { marker: 1, chosen: null, pick: null } as const;
 function openAtCaret(state: EditorState, { from, to }: Range): TransactionSpec | null {
   const model = state.field(modelField);
   if (inCode(model, from)) return null;
-  const at = from === to ? outsideLink(model, from) : from;
-  const { changes, cursor } = insertText(model, at, from === to ? at : to, "[", pendingWrap(model, at, state.field(pending)));
+  const { changes, cursor } = insertText(model, from, to, "[", pendingWrap(model, from, state.field(pending)));
   return {
     changes, selection: { anchor: cursor }, userEvent: "input.type", scrollIntoView: true,
     effects: setDraft.of({ ...FRESH, from: cursor - 1, to: cursor, bar: null, origin: { kind: "typed" } }),

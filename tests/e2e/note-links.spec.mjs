@@ -132,6 +132,24 @@ test('a click on a link opens it with the caret in it, on half of its first or l
   });
 });
 
+test('[ straight before or after a link makes one of its own beside it, and after a word in italics one in italics', async () => {
+  await withQuay(`<p>${TAX} <em>and</em></p>`, async ({ page, holds }) => {
+    const link = async (at) => {
+      await page.keyboard.press(at === 0 ? 'Home' : 'End');
+      if (at > 0) await caretAt(page, at);
+      await page.keyboard.type('[toll');
+      await expect(chosen(page), `at ${at}`).toContainText('Harbour Master');
+      await page.keyboard.press('Enter');
+    };
+    const TOLLEN = '<a href="Harbour%20Master.html">Old Tollen</a>';
+    await caretAt(page, 0);
+    await link(-1);
+    await link('Salt Tax'.length);
+    await link(0);
+    await holds(`<p>${TOLLEN}${TAX}${TOLLEN} <em>and${TOLLEN}</em></p>`);
+  });
+});
+
 test('[ over words selected by three clicks or by Ctrl+A links them, and only one paragraph\'s', async () => {
   await withQuay('<p>The <em>old</em> tax</p>\n<p>Second line.</p>', async ({ page, holds }) => {
     await line(page, 'The').click({ clickCount: 3 });
