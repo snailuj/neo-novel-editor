@@ -127,5 +127,7 @@ export function startWiki(neo: NeoApiV7) {
     drawLinks,
     pane,
     reindex,
+    /** A few words where NEO says things, gone after a moment. */
+    say,
   };
 }

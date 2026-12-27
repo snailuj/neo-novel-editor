@@ -590,6 +590,7 @@ ipcMain.handle('library:read', () => libraryStore().readLibrary());
 ipcMain.handle('library:write', (_e, data) => libraryStore().writeLibrary(data));
 ipcMain.handle('book:create', (_e, meta) => libraryStore().createBook(meta));
 ipcMain.handle('book:duplicate', (_e, bookId, title) => libraryStore().duplicateBook(bookId, title));
+ipcMain.handle('book:make', (_e, draft) => libraryStore().makeBook(draft));
 // every book folder in the library, shelved or not: for File → Reshelve
 ipcMain.handle('library:listBooks', () => libraryStore().listBooks());
 ipcMain.handle('book:readMeta', (_e, bookId) => libraryStore().readBookMeta(bookId));

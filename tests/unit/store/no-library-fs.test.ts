@@ -19,7 +19,7 @@ const root = path.join(import.meta.dirname, '..', '..', '..');
 const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 const localRequire = createRequire(path.join(root, 'main.js'));
 
-const NAMES = ['library:read', 'library:write', 'library:listBooks', 'book:create', 'book:duplicate', 'book:readMeta',
+const NAMES = ['library:read', 'library:write', 'library:listBooks', 'book:create', 'book:duplicate', 'book:make', 'book:readMeta',
   'book:writeMeta', 'chapter:stamps', 'chapter:read', 'chapter:write', 'chapter:delete', 'aux:read', 'aux:write',
   'snapshot:list', 'snapshot:read', 'snapshot:write', 'snapshot:remove', 'json:read', 'json:write', 'book:delete',
   'spell:setLanguage', 'cover:pick', 'cover:set', 'cover:read', 'cover:remove', 'cover:paint', 'email:draft',
@@ -254,6 +254,8 @@ test('every channel reaches the library only through the store', async () => {
     await main.call('library:write', lib);
     await main.call('library:listBooks');
     const copy = await main.call('book:duplicate', book.id, 'Guard copy');
+    const made = await main.call('book:make', { meta: { title: 'Guard made', chapterOrder: ['ch-m'], chapterTitles: {}, chapterKinds: {}, wordCount: 1, madeFrom: 'writing/guard.html' }, chapters: { 'ch-m': '<p>made</p>' }, stickies: [] });
+    assert.equal((await main.call('chapter:read', made.id, 'ch-m')), '<p>made</p>');
 
     // covers and the painting
     const image = path.join(fs.mkdtempSync(path.join(pc.base, 'img-')), 'cover.png');
