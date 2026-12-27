@@ -190,6 +190,8 @@ test('a link begun with [ over chosen words that hold a suggestion keeps them al
         for (let i = 0; i < from; i++) await page.keyboard.press('ArrowRight');
         for (let i = 0; i < length; i++) await page.keyboard.press('Shift+ArrowRight');
         if (key) await page.keyboard.press(key);
+        // before the next letter, which would replace words that [ had left
+        if (key && what in ACROSS) await expect(page.locator('.hoard-note-editor .cm-content')).not.toContainText('lpha');
         await page.keyboard.type('gran');
         await page.keyboard.press(what in CHOSEN ? 'Enter' : 'Escape');
         await expect.poll(() => pageFile(library, id)).not.toBe(note(name, body));
