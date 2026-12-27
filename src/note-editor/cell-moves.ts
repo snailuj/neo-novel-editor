@@ -8,7 +8,8 @@ import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Pl
 import { dropSpare, type Edit } from './edits.ts';
 import { sound } from './filter.ts';
 import { above, below, type Cell, type Grid } from './grid.ts';
-import { openDrawn } from './links.ts';
+import { outOfSight } from './host.ts';
+import { DRAWN, openDrawn } from './links.ts';
 import { held, takeBack } from './mend.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
@@ -85,8 +86,17 @@ function dropInto(note: EditorView, table: Elem, cell: Cell, way: Way, x: number
 /** The cell a table is gone into by, and the end of its words. */
 const entry = ({ cells }: Grid, way: Way): [Cell, "start" | "end"] => (way > 0 ? [cells[0]!, "start"] : [cells.at(-1)!, "end"]);
 
-/** The next thing seen in a line, or none at its edge. */
-const unitPast = (model: Model, run: Run, pos: number, way: Way): Range | null => (way > 0 ? nextUnit : prevUnit)(model, run, pos);
+/** The next thing seen in a line, or none at its edge, where there may still be something the page hides. */
+function unitPast(state: EditorState, run: Run, pos: number, way: Way): Range | null {
+  const model = state.field(modelField);
+  const next = (at: number): Range | null => {
+    const unit = (way > 0 ? nextUnit : prevUnit)(model, run, at);
+    const sign = unit && hidden.find((s) => s.from <= unit.from && unit.to <= s.to);
+    return sign ? next(way > 0 ? sign.to : sign.from) : unit;
+  };
+  const hidden = state.facet(outOfSight).flatMap((spans) => spans(state));
+  return next(pos);
+}
 
 type Stop = { run: Run } | { table: Elem; grid: Grid };
 
@@ -180,10 +190,9 @@ const step = (way: Way, end: "start" | "end") => (note: EditorView, { table, gri
 const across = (way: Way) => inPlace((note, place) => {
   const view = cellEditors.get(note);
   if (view && !place.lock) {
-    const model = view.state.field(modelField);
     const { head, empty } = view.state.selection.main;
-    const run = runAt(model, head);
-    if (!empty || (run && unitPast(model, run, head, way))) return false;
+    const run = runAt(view.state.field(modelField), head);
+    if (!empty || (run && unitPast(view.state, run, head, way))) return false;
   }
   return step(way, way > 0 ? "start" : "end")(note, place);
 });
@@ -238,7 +247,7 @@ const escape = inPlace((note, { table }) => {
 /** In a cell that is only read, the link is opened from anywhere in it. */
 const openName = inPlace((note, place) => {
   const box = place.lock && tableBox(note, place.table);
-  const link = box && cellsOf(box)[place.cell.index]!.querySelector("[data-href], [data-name]");
+  const link = box && cellsOf(box)[place.cell.index]!.querySelector(DRAWN);
   return !!link && openDrawn(note, link, false);
 });
 
@@ -274,7 +283,7 @@ const inward = (way: Way, vertical: boolean): Move => (note) => {
   if (!empty || inSource(note.state)) return false;
   const model = note.state.field(modelField);
   const run = runAt(model, head);
-  const more = run && (vertical ? !onEdgeLine(note, run, way) : !!unitPast(model, run, head, way));
+  const more = run && (vertical ? !onEdgeLine(note, run, way) : !!unitPast(note.state, run, head, way));
   const stop = more ? null : nextStop(note, model, edgeOf(run, head, way), way, run);
   if (!stop || "run" in stop) return false;
   const x = vertical ? caretX(note, note) : null;
@@ -304,7 +313,7 @@ function besideTable(state: EditorState, way: Way): Beside | null {
   const model = state.field(modelField);
   const run = runAt(model, head);
   const edge = edgeOf(run, head, way);
-  if (run && unitPast(model, run, head, way)) return null;
+  if (run && unitPast(state, run, head, way)) return null;
   return tableNext(model, edge, way, run) ? { model, run, head, edge } : null;
 }
 

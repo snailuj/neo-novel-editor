@@ -39,6 +39,20 @@ export function dropRest({ dom }: EditorView, again = 0): void {
 const STRAY = 4;
 const near = (a: MouseEvent, b: MouseEvent): boolean => Math.abs(a.clientX - b.clientX) <= STRAY && Math.abs(a.clientY - b.clientY) <= STRAY;
 
+/** Does something once the button that is going down has been moved with, and not where it comes up again before. */
+export function onDrag({ dom }: EditorView, first: MouseEvent, answer: () => void): void {
+  const window = dom.ownerDocument.defaultView!;
+  const move = (event: MouseEvent): void => {
+    const held = event.type === "mousemove" && event.buttons % 2 === 1;
+    if (held && near(first, event)) return;
+    window.removeEventListener("mousemove", move, true);
+    window.removeEventListener("mouseup", move, true);
+    if (held) answer();
+  };
+  window.addEventListener("mousemove", move, true);
+  window.addEventListener("mouseup", move, true);
+}
+
 /** Whether what is selected is no longer where the button was pressed. While it is, the press needs no help. */
 function moved(view: EditorView, { clientX: x, clientY: y }: MouseEvent): boolean {
   const { from, to } = view.state.selection.main;

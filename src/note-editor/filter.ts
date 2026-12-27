@@ -6,6 +6,8 @@ import { EditorSelection, EditorState, Prec, Transaction, type Extension, type T
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
 import { composition, unsettled } from './compose.ts';
+import { CLOSES, typing } from './draft-edits.ts';
+import { setDraft } from './draft.ts';
 import { backspace, deleteForward, deleteRange, insertText, newLineOver, splitBlock, type Edit } from './edits.ts';
 import { held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
 import type { Model } from './model.ts';
@@ -83,7 +85,7 @@ function reroute(model: Model, raw: Raw[], tr: Transaction): Edit {
   return edit;
 }
 
-const unchanged = (edit: Edit, raw: Raw[]): boolean =>
+const unchanged = (edit: Edit, raw: readonly Raw[]): boolean =>
   edit.changes.length === raw.length && edit.changes.every((c, i) => c.from === raw[i]!.from && c.to === raw[i]!.to && c.insert === raw[i]!.text);
 
 /** Whether an edit can be kept: it may not leave the tags worse than before. */
@@ -115,6 +117,30 @@ function guardSelection(tr: Transaction): TransactionSpec | readonly Transaction
   return moved === range.head ? tr : [tr, { selection: EditorSelection.cursor(moved), sequential: true }];
 }
 
+/** An edit as it goes in the note: balanced, or not at all. */
+function redone(tr: Transaction, raw: readonly Raw[]): readonly TransactionSpec[] {
+  const model = tr.startState.field(modelField);
+  const first = raw[0]!;
+  const hold = tr.isUserEvent("input.type") ? tr.startState.field(held) : null;
+  const edit = raw.length === 1 ? route(model, first.from, first.to, first.text, tr, hold) : reroute(model, raw.slice(), tr);
+  if (unchanged(edit, raw)) return [tr];
+  if (!sound(model.source, edit)) return [];
+  return [{
+    changes: edit.changes,
+    selection: { anchor: edit.cursor },
+    effects: tr.effects,
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: true,
+    annotations: trusted.of(true),
+  }];
+}
+
+/** What typed text means to a link being typed, which is nothing yet while an input method is still at it. */
+function typedIn(tr: Transaction, raw: readonly Raw[]): ReturnType<typeof typing> {
+  const [only, more] = raw;
+  return PHONE || more || !only?.text || !tr.isUserEvent("input.type") || composing(tr) ? null : typing(tr.startState, only, only.text);
+}
+
 function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   if (!tr.docChanged) return guardSelection(tr);
   const user = tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move");
@@ -122,20 +148,10 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   const raw = rawChanges(tr);
   const open = tr.startState.field(revealed);
   if (open && raw.every((c) => c.from >= open.from && c.to <= open.to)) return tr;
-  const model = tr.startState.field(modelField);
-  const first = raw[0]!;
-  const hold = tr.isUserEvent("input.type") ? tr.startState.field(held) : null;
-  const edit = raw.length === 1 ? route(model, first.from, first.to, first.text, tr, hold) : reroute(model, raw.slice(), tr);
-  if (unchanged(edit, raw)) return tr;
-  if (!sound(model.source, edit)) return [];
-  return {
-    changes: edit.changes,
-    selection: { anchor: edit.cursor },
-    effects: tr.effects,
-    userEvent: tr.annotation(Transaction.userEvent),
-    scrollIntoView: true,
-    annotations: trusted.of(true),
-  };
+  const typed = typedIn(tr, raw);
+  if (typed && typed !== CLOSES) return typed;
+  const edit = redone(tr, raw);
+  return typed && edit.length ? [...edit, { effects: setDraft.of(null) }] : edit;
 }
 
 /** On a phone the caret is the keyboard's while it types: moved then, it would part it from its text. */

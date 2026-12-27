@@ -23,10 +23,16 @@ export interface MatchOptions {
   /** Ids of the notes opened lately, the latest first. */
   recent?: readonly string[];
   limit?: number;
+  /** An order of the caller's own, by each row and its level. */
+  compare?(a: Fit, b: Fit): number;
 }
 
+/** How well a name holds what was typed, the best first: it is all of the name, its start, starts of its words, letters together, letters in order. */
+export const LEVELS = [0, 1, 2, 3, 4] as const;
+const [EXACT, STARTS, WORDS, CONTAINS, IN_ORDER] = LEVELS;
+export interface Fit { row: NameRow; level: number }
+
 const LIMIT = 50;
-const [EXACT, STARTS, WORDS, CONTAINS, IN_ORDER] = [0, 1, 2, 3, 4];
 /** What a letter is worth where ranges are chosen: at a word's start, and next to the one before. */
 const AT_START = 8;
 const RUN = 5;
@@ -47,7 +53,7 @@ interface Query {
   letters: string[];
 }
 
-interface Hit { row: NameRow; name: Name; level: number }
+interface Hit extends Fit { name: Name }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const WORD = /[\p{L}\p{N}]/u;
@@ -229,7 +235,7 @@ export function match(rows: readonly NameRow[], query: string, options: MatchOpt
       .slice(0, limit).map((row) => ({ row, alias: null, ranges: [] }));
   }
   const hits = rows.flatMap((row) => bestOf(row, q) ?? []);
-  hits.sort((a, b) => a.level - b.level || isAlias(a.name) - isAlias(b.name) || rank(a.row) - rank(b.row)
-    || a.name.raw.length - b.name.raw.length || byText(alphabet(a.name), alphabet(b.name)) || byRow(a.row, b.row));
+  hits.sort(options.compare ?? ((a, b) => a.level - b.level || isAlias(a.name) - isAlias(b.name) || rank(a.row) - rank(b.row)
+    || a.name.raw.length - b.name.raw.length || byText(alphabet(a.name), alphabet(b.name)) || byRow(a.row, b.row)));
   return hits.slice(0, limit).map((hit) => ({ row: hit.row, alias: hit.name.alias, ranges: written(hit.name, spansOf(hit, q)) }));
 }

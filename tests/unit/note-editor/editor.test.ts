@@ -122,3 +122,16 @@ describe("going to a place", () => {
     expect(doc.slice(0, editor.view.state.selection.main.head)).toMatch(/Two\.$/);
   });
 });
+
+it("reads a file that starts with a byte order mark as one without, and keeps the mark", () => {
+  const plain = "<!doctype html>\n<html>\n<head>\n<meta name=\"tags\" content=\"tide\">\n<title>Quay</title>\n</head>\n<body>\n<p>Tide.</p>\n</body>\n</html>\n";
+  const lines = (editor: ReturnType<typeof mount>) => [...editor.view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent);
+  const editor = mount(`\uFEFF${plain}`);
+  expect(lines(editor)).toEqual(lines(mount(plain)));
+  expect(lines(editor)).toEqual(["Tide."]);
+  select(editor, `\uFEFF${plain}`.indexOf("Tide.") + 5);
+  type(editor, " In");
+  press(editor, "Enter");
+  type(editor, "Out");
+  expect(editor.getDoc()).toBe(`\uFEFF${plain.replace("Tide.</p>", "Tide. In</p>\n<p>Out</p>")}`);
+});

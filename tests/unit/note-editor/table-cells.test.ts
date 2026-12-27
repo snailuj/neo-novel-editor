@@ -254,14 +254,15 @@ describe('links in a cell', () => {
     target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
   };
 
-  it('open with a press, in a new tab where that is asked for, and the caret stays where it was', () => {
+  it('open with a press, which puts the caret in the cell, or in a new tab where that is asked for, and it stays', () => {
     const { editor, opened } = watched();
     const { head } = editor.view.state.selection.main;
-    click(link(editor), 'click');
     click(link(editor), 'click', { ctrlKey: true });
     click(link(editor), 'auxclick', { button: 1 });
-    expect(opened).toEqual([['keeper.html', false], ['keeper.html', true], ['keeper.html', true]]);
     expect([cellWithCaret(editor), editor.view.state.selection.main.head]).toEqual([null, head]);
+    click(link(editor), 'click');
+    expect(opened).toEqual([['keeper.html', true], ['keeper.html', true], ['keeper.html', false]]);
+    expect(at(editor)).toBe('1,0');
     click(tableCell(editor, 1, 1), 'click');
     expect([opened.length, at(editor)]).toEqual([3, '1,1']);
   });

@@ -4,7 +4,7 @@ import { EditorView, WidgetType } from '@codemirror/view';
 import { noteHost } from './host.ts';
 import type { Elem, Model } from './model.ts';
 import { onPress } from './press.ts';
-import { decodeEntity, renderInert } from './render.ts';
+import { decodeEntity, drawBlock, renderInert } from './render.ts';
 import { reveal, trusted } from './state.ts';
 
 export class HeadWidget extends WidgetType {
@@ -191,15 +191,18 @@ export function showSource(view: EditorView, from: number, length: number): void
 export class BlockWidget extends WidgetType {
   readonly source: string;
   readonly tag: string;
+  private readonly seen: number;
 
-  constructor(source: string, tag: string) {
+  /** `seen` tells one list of notes from the next (host.ts): links lead elsewhere then. */
+  constructor(source: string, tag: string, seen: number) {
     super();
     this.source = source;
     this.tag = tag;
+    this.seen = seen;
   }
 
   override eq(other: BlockWidget): boolean {
-    return other.source === this.source;
+    return other.source === this.source && other.seen === this.seen;
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -217,7 +220,12 @@ export class BlockWidget extends WidgetType {
     button.className = "hne-block-edit";
     button.textContent = "Edit HTML";
     onPress(button, () => showSource(view, view.posAtDOM(box), this.source.length));
-    box.appendChild(renderInert(document, this.source, view.state.facet(noteHost)));
+    const words = drawBlock(view, this.source);
+    for (const link of words.querySelectorAll<HTMLElement>("[data-href], [data-name]")) {
+      link.tabIndex = 0;
+      link.setAttribute("role", "link");
+    }
+    box.appendChild(words);
     return box;
   }
 

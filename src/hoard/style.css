@@ -346,12 +346,28 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-note-editor {
   --hne-text: currentColor; --hne-muted: var(--pc-muted); --hne-accent: var(--pc-accent); --hne-on-accent: var(--paper);
   --hne-border: var(--pc-rule); --hne-tooltip-bg: var(--paper); --hne-code-bg: var(--pc-card);
-  margin-block-end: 12px; font-family: var(--body-font); font-size: 15px; cursor: text;
+  --hne-raised: color-mix(in srgb, var(--pc-muted) 22%, var(--paper)); --hne-selection: color-mix(in srgb, var(--pc-accent) 28%, transparent);
+  margin-block: 12px; font-family: var(--body-font); font-size: 15px; cursor: text;
 }
 /* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */
 .hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; line-height: 1.65; overflow: visible; }
+.hoard-note-editor .cm-editor.hne-source .cm-scroller { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+/* a space at the end of a line hangs there, as on NEO's own pages, and does not start the next */
+.hoard-note-editor .cm-editor .cm-content { white-space: pre-wrap; caret-color: var(--pc-accent); }
 .hoard-note-editor .hne-block-edit { min-block-size: 44px; min-inline-size: 44px; padding-inline: 12px; }
-.hoard-note-editor:focus-within { outline: 2px solid var(--pc-accent); outline-offset: 4px; }
+/* the title is above it, and the page's menu has the rest */
+.hoard-note-editor .hne-head { display: none; }
+/* as on NEO's own pages, headings stay under the title */
+.hoard-note-editor .cm-content { padding-block: 0; }
+.hoard-note-editor .cm-line { padding-inline: 0; }
+.hoard-note-editor .hne-line:is(.hne-h1, .hne-h2, .hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-size: 1em; font-weight: 700; line-height: 1.3; padding-block: 1.1em 0.4em; }
+.hoard-note-editor .hne-line.hne-h1 { font-size: calc(20em / 15); }
+.hoard-note-editor .hne-line:is(.hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-style: italic; }
+.hoard-note-editor .hne-line.hne-p { padding-block: 0 0.6em; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p:not(.hne-item) { padding-block-start: 0.6em; }
+.hoard-note-editor .hne-block { margin-inline: 0; }
+/* a choice of which text to keep stays in sight however far down the note it is asked */
+.hoard-note-mode.waiting { position: sticky; inset-block-start: 44px; z-index: 1; padding-block-end: 8px; background: var(--paper); border-block-end: 1px solid var(--pc-rule); }
 
 .hoard-extra { display: inline-flex; gap: 8px; margin-inline-start: 8px; }
 .hoard-extra[hidden] { display: none; }
@@ -359,11 +375,14 @@ body.light .hoard-tree-error { color: var(--red); }
 
 /* Comments on the page shown (marks/pane-marks.ts): under the page after a rule, drawn on
    its lines with the plugin's own highlights. The cards are NEO's sticky shape on paper. */
-::highlight(hoard-pane-comment) { background-color: var(--pc-mark); }
-::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
-::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
-::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
-::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
+/* in the column alone: a style for the whole window is worked out for every element of a long note */
+:where(.hoard-page-column)::highlight(hoard-pane-comment) { background-color: var(--pc-mark); }
+:where(.hoard-page-column)::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
+/* the words of the card the writer is at, over what already marks them; in full ink, as a struck word's own grey is too faint on it */
+:where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: var(--ink); }
 .hoard-pane-marks { margin-block-start: 40px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
 .hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
 .hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
@@ -374,10 +393,17 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-pane-add:hover, .hoard-pane-suggest:hover { color: var(--pc-accent); }
 .hoard-pane-marks .hoard-alert, .hoard-pane-marks .hoard-status { margin-inline: 0; }
 /* what an undo says (wiki/page-undo.ts), over the foot of the column until the next change: its place is under a long page's text */
-.hoard-pane-marks > .hoard-in-sight {
-  position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3; margin: 0; padding-block: 10px 12px; padding-inline: max(32px, (100% - 575px) / 2);
+.hoard-pane-marks > :is(.hoard-in-sight, .hoard-pinned):not(:empty) {
+  position: absolute; inset-inline: 0; inset-block-end: var(--hoard-foot, 0); z-index: 3; margin: 0; padding-block: 10px 12px; padding-inline: max(32px, (100% - 575px) / 2);
   background: var(--paper); border-block-start: 1px solid var(--pc-rule);
 }
+/* the card of the words the writer is at, or what a choice made on it left (marks/pinned.ts), there while its own place is under the text */
+:is(#split-body, #notes-page) .hoard-pane-marks .hoard-pinned:is(.hoard-mark, .hoard-typed-done, .hoard-typed-problem) {
+  position: absolute; inset-inline: max(20px, (100% - 599px) / 2); inset-block-end: 12px; z-index: 3; margin: 0; max-block-size: 45%; overflow-y: auto;
+  padding: 10px 12px; border: 1px solid var(--pc-muted); border-radius: 6px; background: var(--pc-card);
+}
+:is(#split-body, #notes-page) .hoard-pane-marks .hoard-mark.hoard-pinned { border-inline-start: 6px solid var(--pc-accent); }
+.hoard-typed-cards:has(.hoard-pinned) { position: static; }
 .hoard-pane-composer { cursor: default; }
 .hoard-pane-marks .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
 :is(#split-body, #notes-page) .sticky:is(.hoard-mark, .hoard-pane-composer) {
@@ -389,6 +415,9 @@ body.light .hoard-tree-error { color: var(--red); }
 :is(#split-body, #notes-page) .sticky.hoard-mark.resolved { border-inline-start-color: var(--pc-muted); }
 :is(#split-body, #notes-page) .sticky .s-ch { font-size: 12px; font-style: italic; text-transform: none; letter-spacing: 0; color: var(--pc-muted); }
 :is(#split-body, #notes-page) .sticky .hoard-quote { display: flex; align-items: center; min-block-size: 44px; margin-block: -10px -4px; }
+/* the words a comment on a note is about, which a press goes to */
+.hoard-page-column .sticky button.hoard-quote { inline-size: 100%; padding: 0; background: none; border: none; text-align: start; }
+.hoard-page-column .sticky button.hoard-quote:hover { text-decoration: underline; text-underline-offset: 2px; }
 :is(#split-body, #notes-page) .sticky :is(.hoard-who, .hoard-label) { font-size: 12px; color: var(--pc-muted); }
 :is(#split-body, #notes-page) .sticky textarea { color: var(--ink); }
 :is(#split-body, #notes-page) .sticky .s-actions button { font-size: 12px; color: var(--pc-muted); }
@@ -400,7 +429,7 @@ body.light .hoard-tree-error { color: var(--red); }
 :is(#split-body, #notes-page) .stickies-empty { padding: 0; text-align: start; font-size: 13px; color: var(--pc-muted); }
 /* what a card can do is in sight before the pointer comes to it: a tap has no hover */
 .hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
-/* Suggestions typed in an ordinary HTML note (marks/typed-lines.ts), drawn on its lines with
+/* Suggestions typed in an ordinary HTML note (marks/note-signs.ts), drawn in its editor with
    their signs hidden: words asked for underlined, words that would go struck, a comment in
    brackets, and a whole paragraph or item asked for behind a double rule, so each reads
    without colour. */
@@ -412,16 +441,25 @@ mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, tra
 .hoard-typed-aside::before { content: '['; }
 .hoard-typed-aside::after { content: ']'; }
 /* words that stand for others, and a comment on them, keep clear of what they follow */
-del.hoard-typed + .hoard-typed-sign + ins.hoard-typed, .hoard-typed-sign + .hoard-typed-aside { margin-inline-start: 0.25em; }
-.hoard-wiki-page p.hoard-typed-added {
-  border-inline-start: 4px double var(--pc-accent); padding-inline-start: 0.7em;
-  background-color: color-mix(in srgb, var(--pc-accent) 9%, transparent);
+.hoard-typed-apart { margin-inline-start: 0.25em; }
+.hoard-note-editor .hne-line.hoard-callout { padding-block: 0.15em; border-inline-start-color: var(--pc-accent); color: inherit; }
+.hoard-note-editor .hoard-callout + .hne-gap + .hne-line { padding-block-start: 0.6em; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout] { font-weight: 600; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout]::before {
+  content: attr(data-callout); display: block; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; color: var(--pc-accent);
 }
-/* an item's rule hangs beside its bullet, which stays in line with the others */
-.hoard-wiki-page p.hoard-typed-added.wiki-li { inset-inline-start: -4px; padding-inline-start: 1.4em; }
+.hoard-note-editor .hne-line.hoard-typed-added { position: relative; isolation: isolate; padding-inline-start: 0.95em; }
+.hoard-note-editor .hne-line.hoard-typed-added.hne-item { padding-inline-start: calc(var(--hne-depth, 1) * 1.6em); }
+/* clear of the lines beside it, and round its own words alike */
+.hoard-note-editor .hne-line.hoard-typed-added::after {
+  content: ''; position: absolute; inset-inline: 0; inset-block: 0; z-index: -1;
+  border-inline-start: 4px double var(--pc-accent); background-color: color-mix(in srgb, var(--pc-accent) 9%, transparent);
+}
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item) { padding-block: 0.3em 0.9em; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item) { padding-block-start: 0.9em; }
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-end: 0.6em; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-start: 0.6em; }
 .hoard-typed-added ins.hoard-typed { text-decoration: none; }
-.hoard-typed.active { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); }
-.hoard-wiki-page .hoard-typed.active, .hoard-wiki-page .hoard-typed.active * { color: inherit; }
 
 /* Their cards, above the page's comments. A card's words are the change itself, whole, and
    its small text keeps to a share of the card's own colour, which reads on it in every
@@ -484,7 +522,7 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-search-where { display: block; font-size: 11px; color: var(--muted); }
 .hoard-search-words { display: block; overflow-wrap: anywhere; }
 .hoard-search-words mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; }
-::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 /* Ripple beside the book: two buttons, what waits for the judge, and a card per proposal
    whose buttons show on hover or focus, as a comment's do. A change shows the old words

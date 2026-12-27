@@ -75,7 +75,8 @@ type P5Location = NonNullable<P5Element["sourceCodeLocation"]>;
 
 const TEXT = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "figcaption", "pre"]);
 const FLOW = new Set(["ul", "ol", "figure", "section", "article", "main", "header", "footer", "aside", "nav"]);
-const INLINE = new Set(
+/** Tags that go round words of one line. */
+export const INLINE = new Set(
   ("a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strike strong " +
     "sub sup time u var font big tt label").split(" "),
 );

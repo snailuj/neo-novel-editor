@@ -2,7 +2,7 @@
 
 A small server on your computer serves three pages to your phone's browser:
 
-- Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens to read. **Edit this note** lets you write in it, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
+- Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens ready to type in, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
 - Quick note, for jotting a note or a tick list into the inbox, at `/capture`.
 - Waiting texts, for reading, mending and keeping the texts made from your recordings and photos, at `/waiting`. It is off until you [turn it on](#turn-on-waiting-texts).
 

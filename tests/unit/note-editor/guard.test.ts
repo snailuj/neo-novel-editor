@@ -122,7 +122,7 @@ describe("undo of an edit made through a cell", () => {
     const { from, to } = cell("three");
     through(editor, from, [{ from, to, insert: "four" }]);
     // the > stays, and becomes the end of a tag
-    editor.update(start.replace("three>", "<b>gull</b>"));
+    outside(editor, "four", "<b>gull</b");
     const theirs = editor.getDoc();
     undo(editor.view);
     expect(editor.getDoc()).toBe(theirs);

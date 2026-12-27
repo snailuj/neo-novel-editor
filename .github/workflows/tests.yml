@@ -43,14 +43,18 @@ jobs:
       - name: Quick tests
         if: ${{ !cancelled() }}
         run: npm test
+      # The temp folder is reached by a link, as every Mac's is: a test or a piece of the app
+      # that compares a path with its real path then fails here, where no Mac is needed.
       - name: Unit tests
         if: ${{ !cancelled() }}
-        run: npm run gen && npm run test:unit
+        run: |
+          mkdir "$RUNNER_TEMP/real" && ln -s "$RUNNER_TEMP/real" "$RUNNER_TEMP/link"
+          npm run gen && TMPDIR="$RUNNER_TEMP/link" npm run test:unit
       - name: End-to-end tests
         if: ${{ !cancelled() }}
         run: npm run test:e2e
 
-  # The tests in tests/e2e, in four groups of about 10 minutes side by side. The last group is
+  # The tests in tests/e2e, in groups of about 10 minutes side by side. The last group is
   # every file the others don't name, so a new file is run without a change here.
   playwright:
     strategy:
@@ -63,8 +67,10 @@ jobs:
             files: older-word-loss.spec quit-saves.spec table-cells.spec
           - tests: notes
             files: /notes- undo-places.spec press.spec
+          - tests: one open note
+            files: /note-
           - tests: all others
-            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes-[a-z]+.spec|undo-places.spec|press.spec"
+            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|undo-places.spec|press.spec"
     name: playwright (${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
