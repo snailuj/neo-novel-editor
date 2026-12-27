@@ -70,7 +70,7 @@ const slowSaves = {
 // the merge waits on book.json's answer, so its delete of ch-two comes after the undo
 const lateDelete = {
   ...nothing,
-  before: (fixture) => holdReplies(fixture, 'book:writeMeta', true),
+  before: (fixture) => holdReplies(fixture, 'book:writeMeta', true, 'ch-two'),
   settle: (fixture) => expect.poll(() => held(fixture)).toBe(1),
   happened: async (fixture, bookId) => {
     await expect.poll(async () => (await onDisk(fixture, bookId)).order).toEqual(IDS);
