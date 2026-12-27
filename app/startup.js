@@ -166,7 +166,8 @@ $('#paper-scroll').addEventListener('focusout', (e) => {
   if (sel.rangeCount && e.target.isContentEditable) pagePlace = { el: e.target, range: sel.getRangeAt(0).cloneRange() };
 });
 function focusPage() {
-  if (pagePlace && pagePlace.el.isConnected && !pagePlace.el.closest('[hidden]')) {
+  // a card of the Outline put down since takes no caret
+  if (pagePlace && pagePlace.el.isConnected && pagePlace.el.isContentEditable && !pagePlace.el.closest('[hidden]')) {
     pagePlace.el.focus({ preventScroll: true });
     const sel = window.getSelection();
     sel.removeAllRanges();

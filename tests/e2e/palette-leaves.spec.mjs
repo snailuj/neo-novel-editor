@@ -8,7 +8,8 @@ import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, run } from '../sup
 // - no key that was down as it closed reaches the page, however long it is held, whichever way the
 //   command is carried out; nor does a second quick Enter, or the second click of a double click;
 // - in every field, words typed before it opened are saved as they are when the window is left, no
-//   redraw under it drops them, and the writer goes on typing where they were;
+//   redraw under it drops them, and the writer goes on typing where they were; and one emptied after
+//   it has been open does what it would have done;
 // - a dialog that comes up under it closes it with nothing run, and has the keyboard;
 // - should it fail as it opens, nothing of it stays, and the log says so.
 
@@ -505,4 +506,55 @@ test('to the page the palette is as another window over it: what had the focus h
   } finally {
     await fixture.close();
   }
+});
+
+/** Cards of the Outline, each opened, typed in and emptied: how it is opened, and what is pressed on it then. */
+const EMPTIED = {
+  'a new card, put down with Esc': ['section', ['Escape']],
+  'a new card, put down with Enter': ['section', ['Enter']],
+  'a new card, Backspace once more': ['section', ['Backspace', 'Escape']],
+  'a new card, on to a new chapter': ['section', ['Alt+Enter', 'Escape']],
+  'a new card, with other words after all': ['section', ['r', 'o', 'p', 'e', 'Escape']],
+  'a loose card, put down with Esc': ['loose', ['Escape']],
+  'a loose card, with other words after all': ['loose', ['r', 'o', 'p', 'e', 'Escape']],
+};
+test('a card of the Outline typed in and then emptied is the same with the palette opened over it in between', async () => {
+  test.setTimeout(90_000);
+  const became = [];
+  for (const palette of [false, true]) {
+    const vault = await launch('book');
+    const { page, library } = vault;
+    try {
+      await outline('cards')(page);
+      const board = () => page.evaluate(() => ({
+        cards: [...document.querySelectorAll('.ob-cell')].map((c) => `${c.dataset.kind} ${c.classList.contains('open') ? 'open ' : ''}${c.querySelector('.ob-letter')?.textContent ?? ''} ${c.querySelector('.ob-text').textContent}`),
+        kept: [book.chapterNotes, book.sectionNotes, book.looseCards].map((all) => JSON.stringify(Object.values(all ?? {}).flat().map((note) => note.text ?? note).filter((note) => typeof note === 'string'))),
+        page: [...document.querySelectorAll('#chapters .chapter-body')].map((body) => [...body.children].map((p) => `${p.className} ${p.textContent}`)),
+      }));
+      for (const [name, [kind, keys]] of Object.entries(EMPTIED)) {
+        await page.evaluate((kind) => (kind === 'loose' ? addLooseCard() : newCardAfter(document.querySelector('.ob-cell[data-kind="chapter"]'))), kind);
+        await page.keyboard.type('lantern');
+        const over = async () => { await openPalette(page); await page.waitForTimeout(100); await page.keyboard.press('Escape'); await closed(page); };
+        if (palette) {
+          await over();
+          await expect.poll(() => onDisk(library, 'lantern'), name).toBe(true);
+        }
+        for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
+        // emptied, it is still the writer's to go on with
+        if (palette) await over();
+        for (const key of keys) await page.keyboard.press(key);
+        await page.waitForTimeout(400);
+        became.push([palette, name, await board()]);
+      }
+      await expect.poll(() => onDisk(library, 'lantern')).toBe(false);
+      expect(onDisk(library, 'rope')).toBe(true);
+    } finally {
+      await vault.fixture.close();
+    }
+  }
+  const of = (way) => became.filter(([palette]) => palette === way).map(([, name, board]) => [name, board]);
+  expect(of(true)).toEqual(of(false));
+  // the baseline itself: no card without words is kept, and the words that were are there
+  for (const [name, { kept }] of of(false)) expect(kept.join(), name).not.toContain('""');
+  expect(of(false).at(-1)[1].kept).toEqual([expect.any(String), '["rope"]', '["rope"]']);
 });

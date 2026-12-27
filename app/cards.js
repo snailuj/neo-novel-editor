@@ -674,10 +674,30 @@ function cardBlur() {
 }
 
 // save what's on the open card, and leave it open
-function keepCard({ cell, text, slug }) {
+function keepCard(ed) {
+  const { cell, text, slug } = ed;
   const val = text.textContent.replace(/\s+/g, ' ').trim();
-  if (!slug && val) saveCard(cell, val); // an emptied card may go, and that waits for the writer to put it down
-  else if (slug && !cell.dataset.new) saveSceneCard(cell, val, slug.textContent.replace(/\s+/g, ' ').trim());
+  if (!slug && val) { // an emptied card may go, and that waits for the writer to put it down
+    if (cell.dataset.new) ed.keptNew = true;
+    saveCard(cell, val);
+  } else if (slug && !cell.dataset.new) saveSceneCard(cell, val, slug.textContent.replace(/\s+/g, ' ').trim());
+}
+
+// Whether the open card is a new one. One whose words were saved while it was open (keepCard) and
+// then taken out is new again: its note and its place on the page go, as if never saved.
+function stillNew({ cell, text, keptNew }) {
+  if (!keptNew || cell.dataset.new || text.textContent.trim()) return !!cell.dataset.new;
+  const { ch: chId, sec } = cell.dataset;
+  if (!book || !sec || sectionWritten(chId, sec)) return false;
+  const at = chapterSegments(chId).findIndex((sg) => sg.id === sec);
+  book.sectionNotes[chId] = (book.sectionNotes[chId] || []).filter((s) => s.id !== sec);
+  scheduleMetaSave();
+  syncGhosts(chId);
+  delete cell.dataset.sec;
+  cell.dataset.new = '1';
+  if (at >= 0) cell.dataset.after = String(at - 1);
+  reindexChapterCards(chId);
+  return true;
 }
 
 // save what's on the open card and put it down
@@ -705,9 +725,10 @@ function closeCardEditor(quiet = false) {
     else if (cell.isConnected) { fillCardText(cell, val); renderBoardLater(); }
     return;
   }
+  const gone = stillNew(ed) && !val;
   if (!quiet || val !== ed.before) saveCard(cell, val);
   if (!cell.isConnected) return;
-  if (cell.dataset.new && !val) { cell.remove(); return; }
+  if (gone) { cell.remove(); return; }
   if (cell.dataset.kind !== 'loose') fillCardText(cell, cardNoteOf(cell));
 }
 
@@ -831,7 +852,7 @@ function cardKeys(e) {
   if (e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     const empty = !text.textContent.trim();
-    if (empty && cell.dataset.new && cell.dataset.kind === 'section') {
+    if (empty && stillNew(ed) && cell.dataset.kind === 'section') {
       const chId = cell.dataset.ch;
       cardEditor = null;
       cell.remove();
@@ -844,7 +865,7 @@ function cardKeys(e) {
   }
   if (e.key === 'Backspace' && !text.textContent) {
     e.preventDefault();
-    if (cell.dataset.new) {
+    if (stillNew(ed)) {
       const prev = cell.previousElementSibling;
       cardEditor = null;
       cell.remove();
