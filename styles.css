@@ -53,15 +53,74 @@ button { font: inherit; cursor: pointer; }
 }
 
 #shelf-header {
-  display: flex; align-items: baseline; justify-content: space-between;
+  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; justify-content: space-between;
   margin-bottom: 36px;
 }
 #shelf-header h1 {
   font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent);
 }
-.shelf-header-right { display: flex; gap: 16px; align-items: center; -webkit-app-region: no-drag; }
+/* on a line of its own in a narrow window at a large Interface size, still at the end of it */
+.shelf-header-right { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 16px; align-items: center; margin-inline-start: auto; -webkit-app-region: no-drag; }
 #author-chip { color: var(--muted); font-size: 13px; cursor: pointer; }
 #author-chip:hover { color: #ddd; }
+/* Books | Notes (notes-screen.js), beside NEO's name in the same spot on the shelf and on the Notes
+   screen. The place shown is marked by weight, a tint and an underline, not by colour alone; each
+   button is 32px to look at and 44px to press. The block margins keep the shelf's header the height
+   it had without the switch. */
+#places {
+  display: inline-flex; gap: 2px; margin-block: -8px; margin-inline: 14px auto; padding: 3px; -webkit-app-region: no-drag;
+  border: 1px solid var(--places-line); border-radius: 8px;
+}
+#places button {
+  position: relative; min-width: 64px; min-height: 32px; padding: 0 12px; background: none; border: none; border-radius: 5px;
+  font-size: 13px; color: var(--places-ink);
+}
+#places button::after { content: ''; position: absolute; inset: -6px 0; }
+#places button:hover { color: var(--places-ink-hi); }
+#places button[aria-current="page"] {
+  color: var(--places-ink-hi); font-weight: 600; background: color-mix(in srgb, var(--places-ink-hi) 11%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent); cursor: default;
+}
+:root { --places-line: #3a3a3a; --places-ink: #aaa; --places-ink-hi: #eee; }
+body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c1a17; }
+
+/* ========================= NOTES ========================= */
+
+/* The notes with no book open (notes-screen.js): the list on the panes' colour, the note on paper,
+   and an edge between them that drags. A plugin fills #notes-list and #notes-page. The window's drag
+   strip, 28px, lies over the top of both. */
+#notes-view {
+  position: absolute; inset: 0; display: grid; grid-template-columns: var(--notes-list, 344px) minmax(0, 1fr);
+  background: var(--paper); color: var(--ink);
+}
+#notes-left {
+  /* where NEO's name and all under it start: 60px, less in a list a large Interface size leaves narrow */
+  --notes-indent: clamp(26px, var(--notes-list, 344px) - 240px, 60px);
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  padding-top: 28px; background: var(--pane); color: var(--text); border-inline-end: 1px solid var(--notes-line);
+}
+#notes-top {
+  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; flex: none; min-height: 72px;
+  padding-block: 20px 8px; padding-inline: var(--notes-indent) 8px;
+}
+#notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
+#notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
+#notes-list { flex: 1; min-height: 0; }
+#notes-status { flex: none; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
+#notes-status .plugin-status { padding-block: 8px; }
+#notes-page { min-width: 0; min-height: 0; overflow: hidden; }
+:is(#notes-list, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+/* 44px to take hold of, 11 of them over the list and the rest over the note's margin */
+#notes-edge {
+  position: absolute; z-index: 5; top: 28px; bottom: 0; inset-inline-end: -33px; width: 44px;
+  cursor: col-resize; touch-action: none;
+}
+#notes-edge .split-grip { inset-inline-start: 9px; }
+#notes-edge:is(:hover, :focus-visible, :active) .split-grip { background: var(--accent); }
+#notes-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root { --notes-line: #2c2c2c; }
+body.light { --notes-line: #dedad2; }
+
 /* the rack of pen-name shelves that unfolds when a book is dragged to the name */
 #pen-rack {
   position: fixed; z-index: 90; width: 300px; padding: 10px 14px 6px;
@@ -702,7 +761,14 @@ body.light .print-modal select, body.light .print-modal textarea { background: #
 
 /* ========================= EDITOR ========================= */
 
-#editor-view { position: absolute; inset: 0; animation: neo-fade 0.25s ease; }
+#editor-view {
+  position: absolute; inset: 0; animation: neo-fade 0.25s ease;
+  /* What is docked beside the page, in px with the zoom applied (see "Interface size"). The right
+     side is a pinned right pane (--side-dock) and, beside the book, the page column
+     (--split-dock, from --split-px: split-column.js). */
+  --dock-left: 0px; --side-dock: 0px; --split-dock: 0px;
+  --dock-right: calc(var(--side-dock) + var(--split-dock));
+}
 #bookshelf-view { animation: neo-fade 0.25s ease; }
 @keyframes neo-fade { from { opacity: 0; } to { opacity: 1; } }
 
@@ -734,8 +800,13 @@ body.night #aux-editor * { color: inherit; }
    zones at the window edges. */
 #paper-scroll {
   position: absolute; top: 0; bottom: 40px;
-  left: 50%; transform: translateX(-50%);
-  width: min(calc((var(--sheet-w) + var(--page-gutter)) * var(--page-zoom, 1)), 94%);
+  /* Centred in the room between what is docked on each side: --dock-left and
+     --dock-right on #editor-view (px, 0 when nothing is docked). They already
+     carry --ui-zoom, so this is the one place the page's position is decided. */
+  left: calc(var(--dock-left) + (100% - var(--dock-left) - var(--dock-right)) / 2);
+  transform: translateX(-50%);
+  /* never wider than 94% of that room, so a narrow room never puts the page under a pane or the column */
+  width: min(calc((var(--sheet-w) + var(--page-gutter)) * var(--page-zoom, 1)), calc((100% - var(--dock-left) - var(--dock-right)) * 0.94));
   overflow-y: auto;
 }
 
@@ -1130,9 +1201,7 @@ body.night .ol-part .ol-num, body.night .ol-part-name { color: #918b7d; }
 body.light #editor-view.board-on #outline-views button.on { color: #2b2926; }
 
 /* the board takes the whole window, in the room rather than on a page */
-#editor-view.board-on #paper-scroll { left: 0; right: 0; width: auto; transform: none; }
-#editor-view.board-on.nav-pinned #paper-scroll { left: 248px; }
-#editor-view.board-on.side-pinned #paper-scroll { right: 250px; }
+#editor-view.board-on #paper-scroll { left: var(--dock-left); right: var(--dock-right); width: auto; transform: none; }
 #editor-view.board-on #aux-paper {
   width: auto; max-width: none; background: none; box-shadow: none; border: none;
   margin: 0; padding: 30px clamp(18px, 3vw, 44px) 90px; min-height: 0; color: var(--muted);
@@ -1364,6 +1433,18 @@ body.focus-mode .walk-note { opacity: 0.6; }
   padding: 0 16px 10px 18px; font-size: 12px; text-transform: uppercase;
   letter-spacing: 2px; color: var(--muted);
 }
+/* the tabs: the view's own list, then a plugin's. A lone tab is the old title, so it draws no underline. */
+#nav-tabs { display: flex; flex-wrap: wrap; min-width: 0; margin-inline-start: -10px; }
+.nav-tab {
+  background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  min-height: 44px; padding: 0 10px; font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--muted);
+}
+.nav-tab:hover, .nav-tab[aria-selected="true"] { color: #eee; }
+body.light .nav-tab:hover, body.light .nav-tab[aria-selected="true"] { color: #1c1a17; }
+#nav-tabs.multi .nav-tab[aria-selected="true"] { border-bottom-color: var(--accent); }
+.nav-tab:focus-visible { outline-offset: -2px; }
+#nav-own[hidden], .plugin-nav-body[hidden] { display: none; }
+.plugin-nav-body { padding: 0 12px; }
 #nav-pin { background: none; border: none; color: #555; font-size: 15px; }
 #nav-pin.pinned { color: var(--accent); }
 .nav-item {
@@ -1482,6 +1563,60 @@ body.focus-mode .walk-note { opacity: 0.6; }
   background: none; border: none; color: #555; font-size: 15px;
 }
 #side-pin.pinned { color: var(--accent); }
+
+/* --- The page column (split-column.js; a plugin fills #split-body) ---
+   Beside the book it is the full editor height at the right, left of a pinned right pane; with
+   less than 960px of room (.split-overlay) it lies over the book instead. Closed, it slides out
+   and leaves the tab order (visibility). The divider is its left edge, with a grab area wider
+   than the 1px line: 12px over the book's margin, the rest over the column. */
+:root { --split-grip: #7d7d7d; }
+#split-column {
+  position: fixed; top: 0; bottom: calc(40px * var(--ui-zoom)); z-index: 65; /* over the left hover zone, under the panes */
+  inset-inline-end: var(--side-dock); width: var(--split-px, 0px);
+  padding-inline-end: calc(20px * var(--ui-zoom)); /* the strip where the right pane wakes */
+  background: var(--paper); color: var(--ink);
+  transform: translateX(100%); visibility: hidden;
+}
+#editor-view.split-open:not(.split-overlay) { --split-dock: var(--split-px); }
+#editor-view.split-open #split-column { transform: none; visibility: visible; }
+#editor-view.split-overlay #split-column { box-shadow: -10px 0 36px rgba(0, 0, 0, 0.55); }
+#split-body { height: 100%; overflow-y: auto; zoom: var(--ui-zoom); }
+#split-body:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; }
+#split-divider {
+  position: absolute; top: calc(28px * var(--ui-zoom)); bottom: 0; z-index: 1; /* below the window's drag strip */
+  inset-inline-start: calc(-12px * var(--ui-zoom)); width: max(44px, calc(44px * var(--ui-zoom)));
+  cursor: col-resize; touch-action: none;
+}
+#split-divider::before {
+  content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(12px * var(--ui-zoom));
+  width: 1px; background: var(--split-grip);
+}
+.split-grip {
+  position: absolute; top: 50%; inset-inline-start: calc(12px * var(--ui-zoom) - 2px);
+  width: 5px; height: 36px; margin-top: -18px; border-radius: 3px; background: var(--split-grip);
+}
+#split-divider:hover .split-grip, #split-divider:focus-visible .split-grip, .split-dragging .split-grip { background: var(--accent); }
+#split-divider:focus-visible { outline: 2px solid var(--accent); box-shadow: inset 0 0 0 2px var(--bg); }
+/* While the column is open the right pane wakes on the column's outer strip, not on the page */
+#editor-view.split-open #side-hotzone { width: calc(20px * var(--ui-zoom)); z-index: 66; }
+/* The Find bar is the book's. Beside the column it is centred over the book's side; where that
+   side is narrower than the bar, its fields give up width first and then it wraps. Over an
+   overlaid column it drops below the column's toolbar (the 28px drag strip, then 44px of buttons). The bar is zoomed by --ui-zoom, so
+   lengths already measured on screen are divided by it. */
+#editor-view.split-open:not(.split-overlay) #searchbar {
+  left: calc(50% + (var(--dock-left) - var(--dock-right)) / 2 / var(--ui-zoom));
+  width: max-content; max-width: calc(100% - (var(--dock-left) + var(--dock-right)) / var(--ui-zoom) - 32px);
+  flex-wrap: wrap; justify-content: center;
+}
+#editor-view.split-open:not(.split-overlay) #searchbar input { flex: 1 1 100px; min-width: 0; }
+#editor-view.split-overlay #searchbar { top: calc(28px / var(--ui-zoom) + 48px); }
+@media (prefers-reduced-motion: no-preference) {
+  #split-column { transition: transform 0.18s ease, visibility 0s linear 0.18s; }
+  #editor-view.split-open #split-column { transition: transform 0.18s ease; }
+  #paper-scroll { transition: left 0.18s ease; }
+  /* the column follows the pointer as it drags, with no animation */
+  #editor-view.split-dragging #split-column, #editor-view.split-dragging #paper-scroll { transition: none; }
+}
 .sticky {
   margin: 0 12px 12px; background: #2a2a26; border-radius: 6px;
   padding: 10px 12px; font-size: 13px; line-height: 1.45; color: #ccc;
@@ -1594,8 +1729,9 @@ body.light {
   font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
 }
 .sm-badge::before { content: attr(data-n); }
-/* on the shelf, beside the author and the header's buttons */
-.shelf-header-right .sync-mark { block-size: 44px; margin-inline: 0; font-size: 13px; }
+/* on the shelf, beside the author and the header's buttons: 44px to press, and the block margins keep
+   the header the height its 27px buttons give it, so the Books | Notes switch sits where it does on Notes */
+.shelf-header-right .sync-mark { block-size: 44px; margin-block: -10px; margin-inline: 0; font-size: 13px; }
 /* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */
 body.sync-open #bottombar { opacity: 1; }
 @media (forced-colors: none) {
@@ -1666,7 +1802,8 @@ body.sync-open #bottombar { opacity: 1; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px;
   margin-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); font-size: 12px; color: var(--sync-pop-muted);
 }
-/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge */
+/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge. The bar is zoomed
+   by --ui-zoom, so these widths are the bar's own: 700px of bar (its content box) is about a 1090px window at 150% */
 .ui-zoomed .sync-mark { white-space: nowrap; }
 @container (max-width: 700px) {
   .ui-zoomed #bottombar .sm-word { display: none; }
@@ -1679,12 +1816,23 @@ body.sync-open #bottombar { opacity: 1; }
   #bottombar #counters { gap: 12px; }
   #bottombar .sm-word { display: none; }
 }
-/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen */
+/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen, and
+   inside the bar's own end margin (the container is the bar, so the tabs' margins narrow its gaps) */
 @container (max-width: 520px) {
   /* #tabs and #bottombar lift these over NEO's own shedding rules further down */
   .ui-zoomed #tabs .tab { padding-inline: 4px; }
   .ui-zoomed #tabs .tab.darlings { margin-inline-start: 4px; }
   .ui-zoomed #bottombar #counters { gap: 8px; }
+  .ui-zoomed #bottombar #tabs { margin-inline: -8px; }
+  .ui-zoomed #bottombar .sync-mark { margin-inline-end: 0; }
+}
+/* under 450px of bar (150% and up at the 700px minimum) the mark still has room for its badge */
+@container (max-width: 450px) {
+  .ui-zoomed #bottombar #tabs { margin-inline: -14px; gap: 2px; }
+  .ui-zoomed #tabs .tab { padding-inline: 2px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 2px; }
+  .ui-zoomed #bottombar #counters { gap: 6px; }
+  .ui-zoomed #bottombar .sync-mark { padding-inline: 2px; margin-inline-start: -2px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #sync-pop:not([hidden]) { animation: sync-pop-in 0.12s ease-out; }
@@ -1849,9 +1997,6 @@ body.bright #add-shelf-btn, body.bright #import-btn { color: #b4b4b4; border-col
 body.bright .show-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.26); }
 body.bright .show-scrollbar::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.4); }
 
-/* pinned notes pane: the page column shifts left to clear the pane */
-#editor-view.side-pinned #paper-scroll { left: calc(50% - 125px); }
-
 /* ================================================================== */
 /* ACCESSIBILITY                                                        */
 /* ================================================================== */
@@ -1949,18 +2094,18 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
    dialogs grow together; the page keeps its own size and zoom. Lengths
    that meet the page or the window are corrected for the zoom. */
 :root { --ui-zoom: 1; }
-#bookshelf-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
+#bookshelf-view, #notes-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
 #paper-scroll, #nav-hotzone, #side-hotzone { bottom: calc(40px * var(--ui-zoom)); }
-#editor-view.side-pinned #paper-scroll { left: calc(50% - 125px * var(--ui-zoom)); }
-#editor-view.nav-pinned #paper-scroll { left: calc(50% + 124px * var(--ui-zoom)); }
-#editor-view.nav-pinned.side-pinned #paper-scroll { left: calc(50% - 1px * var(--ui-zoom)); }
-#editor-view.side-pinned:has(#side-pane.wide) #paper-scroll { left: calc(50% - 220px * var(--ui-zoom)); }
-#editor-view.nav-pinned.side-pinned:has(#side-pane.wide) #paper-scroll { left: calc(50% - 96px * var(--ui-zoom)); }
-/* …except the Outline's cards, which fill the room between whichever panes
-   are pinned (these come after the page rules above, so they win, #312) */
-#editor-view.board-on.side-pinned #paper-scroll { left: 0; right: calc(250px * var(--ui-zoom)); }
-#editor-view.board-on.nav-pinned #paper-scroll { left: calc(248px * var(--ui-zoom)); }
-#editor-view.board-on.nav-pinned.side-pinned #paper-scroll { left: calc(248px * var(--ui-zoom)); right: calc(250px * var(--ui-zoom)); }
+/* What is docked beside the page, in px with the zoom applied once (the panes
+   scale by it): the pane widths above. The page centres itself in the room
+   they leave (#paper-scroll), and the Outline's cards fill it. */
+#editor-view { --nav-w: calc(248px * var(--ui-zoom)); --side-w: calc(250px * var(--ui-zoom)); }
+#editor-view:has(#side-pane.wide) { --side-w: calc(440px * var(--ui-zoom)); }
+/* a pinned pane that floats (split-column.js: the page column needs the room) docks nothing */
+#editor-view.nav-pinned:not(.nav-floating) { --dock-left: var(--nav-w); }
+#editor-view.side-pinned:not(.side-floating), #editor-view.darlings-tab { --side-dock: var(--side-w); }
+/* a floating pane's pin keeps its state and says so with a dashed ring, which is not colour alone */
+#nav-pin.floating, #side-pin.floating { border: 1px dashed var(--accent); border-radius: 4px; }
 .modal { max-height: calc(85vh / var(--ui-zoom)); max-width: calc(100vw / var(--ui-zoom) - 32px); }
 .font-list { max-height: calc(50vh / var(--ui-zoom)); }
 .shortcuts-modal {
@@ -1978,6 +2123,7 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
   .ui-zoomed #counters { gap: 12px; }
 }
 @container (max-width: 700px) {
+  .ui-zoomed .tab { padding: 5px 6px; } /* "Book notes" is the longest tab: this is its room */
   .ui-zoomed #zoom-control { display: none; }
   .ui-zoomed #back-to-shelf span[data-i18n] { display: none; }
 }
@@ -2452,9 +2598,7 @@ body.full-screen #dragstrip, body.focus-mode #dragstrip { color: transparent; }
 #editor-view.darlings-tab .side-title-notes, #editor-view.darlings-tab #sticky-list { display: none; }
 #editor-view.darlings-tab .side-title-snaps { display: inline; }
 #editor-view.darlings-tab #snap-list { display: block; }
-/* the pane stays open there, so the page moves over to clear it */
-#editor-view.darlings-tab #paper-scroll { left: calc(50% - 125px * var(--ui-zoom)); }
-#editor-view.darlings-tab.nav-pinned #paper-scroll { left: calc(50% - 1px * var(--ui-zoom)); }
+/* the pane stays open there, so the page moves over to clear it (--dock-right, above) */
 #snap-list { padding-bottom: 12px; }
 .snap-item {
   display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left;

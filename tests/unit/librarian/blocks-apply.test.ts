@@ -1,6 +1,6 @@
 // Applying a reviewed sheet. Rules: only included rows are listed; each page of the
 // library is cut from its one vault page by lines, in source order, under the headings it
-// had, and the list reads as Import List… reads it; the Morning Pages file reads
+// had; the Morning Pages file reads
 // through NEO's own import as one chapter per day with every word kept; a block that
 // changed since review is never written; a re-run replaces what the last run wrote.
 import assert from 'node:assert/strict';
@@ -16,8 +16,6 @@ import { applySheet, blockPicks, bookText } from '../../../src/librarian/blocks/
 import type { Judged } from '../../../src/librarian/blocks/judge.ts';
 import { type Row, rowsFor } from '../../../src/librarian/blocks/sheet.ts';
 import { splitBlocks } from '../../../src/librarian/blocks/split.ts';
-import { readImportList } from '../../../src/hoard/wiki/import-list.ts';
-import { convertPick, picked } from '../../../src/hoard/wiki/picks.ts';
 
 const temps: string[] = [];
 after(() => {
@@ -98,7 +96,7 @@ test('a row whose dest is wiki is listed under to: wiki, after the sources', () 
   assert.match(list, /\nto: sources\n[^\n]*2026-01-02-Later-\(snippets\)\n\nto: wiki\n[^\n]*-> 2026-01-01-Notes-\(snippets\)\n$/);
 });
 
-test('the list reads as an import list, and the blocks of one page under several headings come in with their headings', () => {
+test('the blocks of one page under several headings are listed with their headings', () => {
   const dir = vault();
   const rows = sheet();
   for (const r of rows) {
@@ -109,15 +107,10 @@ test('the list reads as an import list, and the blocks of one page under several
   }
   const out = tempDir();
   applySheet(dir, rows.filter((r) => r.page.includes('01-02')), out, {});
-  const listFile = path.join(out, 'import-list.txt');
-  const list = readImportList(listFile, readFileSync(listFile, 'utf8'));
-  const otter = list.entries.filter((e) => e.name === 'Otter-Ideas');
-  assert.deepEqual(otter.map((e) => [e.section, e.to, e.folder]), [['L4-L4', 'sources', null], ['L7-L7', 'sources', null], ['L12-L12', 'sources', null], ['L13-L13', 'sources', null]]);
-  const [page] = picked(otter.map((e) => ({ path: e.path, name: e.name, section: e.section, sha: e.sha })));
-  let n = 0;
-  const made = convertPick(page!, readFileSync(page!.path), new Map(), () => `b${++n}`);
-  assert.ok(!('why' in made), JSON.stringify(made));
-  assert.deepEqual(made.page.blocks.map((b) => b.text), ['Morning Pages', 'I woke early and the [[Harbour|harbour]] was grey. %% aside %%', 'Later', 'An idea: the otter keeps a ledger of debts.']);
+  const lines = readFileSync(path.join(out, 'import-list.txt'), 'utf8').split('\n').filter((l) => l.endsWith(' -> Otter-Ideas'));
+  const page = readFileSync(path.join(dir, 'Daily/2026-01-02 Week 1.md'), 'utf8').split('\n');
+  const cuts = lines.map((l) => /#L(\d+)-L(\d+)@/.exec(l)!.slice(1).map(Number));
+  assert.deepEqual(cuts.flatMap(([start, end]) => page.slice(start! - 1, end)), ['## Morning Pages', 'I woke early and the [[Harbour|harbour]] was grey. %% aside %%', '### Later', 'An idea: the otter keeps a ledger of debts.']);
 });
 
 test('one dest_page fed from two vault pages is refused, since a page is cut from one', () => {

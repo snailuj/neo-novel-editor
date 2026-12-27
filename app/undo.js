@@ -586,11 +586,11 @@ function rejoinAtCaret() {
 // ⇧⌘Z (Ctrl+Shift+Z, and Ctrl+Y outside the Mac) puts back what ⌘Z took back
 // outside the engine's history. Any typing, anywhere, ends it: a redo never
 // lands over writing made after the undo.
-document.addEventListener('input', () => { redoStack = []; }, true);
+document.addEventListener('input', (e) => { if (!inPageColumn(e.target)) redoStack = []; }, true);
 document.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   const redo = (e.metaKey || e.ctrlKey) && ((e.shiftKey && key === 'z') || (e.ctrlKey && !e.metaKey && !e.shiftKey && key === 'y' && !IS_MAC));
-  if (!redo || $('#editor-view').hidden || !book || !redoStack.length) return;
+  if (!redo || $('#editor-view').hidden || !book || !redoStack.length || inPageColumn(e.target)) return;
   e.preventDefault();
   structuralRedo();
 }, true);
@@ -778,7 +778,7 @@ document.addEventListener('keydown', (e) => {
   // on Linux, Ctrl+Shift+U belongs to the input method (it types a Unicode
   // character by its code), so Read Aloud there is Ctrl+Shift+K (#287)
   if (cmd && e.shiftKey && !e.altKey && keyLetter(e) === (IS_LINUX ? 'k' : 'u')) {
-    if (!book || $('#editor-view').hidden || !featureOn('readAloud')) return;
+    if (!book || $('#editor-view').hidden || !featureOn('readAloud') || inPageColumn(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
     toggleReadAloud();

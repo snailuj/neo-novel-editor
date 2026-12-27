@@ -1,5 +1,5 @@
 // The notes that have suggestions typed in their text, each with how many, at the foot of
-// the Ripple section: one opens in the wiki pane at its first suggestion, where its cards
+// the Ripple section: one opens in the page column at its first suggestion, where its cards
 // are (marks/typed-cards.ts). Nothing is shown when no note has any.
 import type { TypedNote } from '../pages/typed.ts';
 
@@ -18,7 +18,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function startTypedNotes(neo: Pick<NeoApiV4, 'invoke'>, o: {
-  /** A note opened in the side pane at its first typed suggestion. */
+  /** A note opened in the page column at its first typed suggestion. */
   open: (id: string) => Promise<void>;
   /** The list was drawn. */
   drawn: () => void;
