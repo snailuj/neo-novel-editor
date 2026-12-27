@@ -21,6 +21,10 @@ const looks = {
   small: { fontSize: "0.85em" },
 };
 
+/** An arrow up and to the right, half a letter's size, its points measured from the middle of the line. */
+const arrow = `polygon(${[[1.9, -3.4], [6.9, -3.4], [6.9, 1.6], [5.5, 1.6], [5.5, -1], [1, 3.5], [0, 2.5], [4.5, -2], [1.9, -2]]
+  .map(([x, y]) => `${(1.7 + x!) * 0.072}em calc(50% + ${y! * 0.072}em)`).join(", ")})`;
+
 /** The room under a table: the buttons' words in the middle of 44 pixels, and under them, in type this small, the lines there can be of what the strip has to say. */
 const room = (em: number): string => `calc(22px + ${em} * (0.9em + 1.3em * var(--hne-table-said)))`;
 
@@ -179,8 +183,20 @@ export const theme = EditorView.baseTheme({
   ".hne-sub": looks.sub,
   ".hne-sup": looks.sup,
   ".hne-small": looks.small,
-  ".hne-link": { color: accent, textDecoration: "underline", cursor: "pointer" },
-  ".hne-link-missing": { color: muted, textDecorationStyle: "dashed" },
+  // the line's style tells the looks apart, as the colours are near each other; its size is the letters' own in bold too
+  ".hne-link": { color: accent, textDecoration: "underline solid 1px", textUnderlineOffset: "0.22em", cursor: "pointer" },
+  ".hne-link-started": { textDecoration: "underline dotted 2px" },
+  ".hne-link-missing": { color: muted, textDecoration: "underline dashed 1px" },
+  // on another ground than the paper either colour can be too faint
+  "mark .hne-link": { color: "inherit" },
+  // the letter it is given joins the word before it, so it never starts a line; it is drawn on no letter's place, and read out as nothing
+  ".hne-link-arrow::after": {
+    content: '"\\2060" / ""',
+    paddingInlineEnd: "0.75em",
+    backgroundColor: "currentColor",
+    forcedColorAdjust: "none",
+    clipPath: arrow,
+  },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
   ".hne-hr": { padding: "1px 0" },
   ".hne-img": { maxWidth: "100%", verticalAlign: "bottom" },

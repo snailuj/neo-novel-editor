@@ -4,7 +4,7 @@
 import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { noteHost, type NoteRef } from './host.ts';
+import { factsOf, noteHost, type NoteRef } from './host.ts';
 import { linkRange, sendLink } from './links.ts';
 import { escapeAttr, escapeText } from './markup.ts';
 import { enclosing, MARKS } from './marks.ts';
@@ -36,7 +36,7 @@ function options(context: CompletionContext, query: string, apply: (view: Editor
   const notes = context.state.facet(noteHost).suggestNotes(query.replace(/&lt;/g, "<").replace(/&amp;/g, "&"));
   return notes.map((note) => ({
     label: note.title,
-    ...(note.detail === undefined ? {} : { detail: note.detail }),
+    detail: factsOf(note),
     apply: (view: EditorView) => apply(view, note),
   }));
 }
