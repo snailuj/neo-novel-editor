@@ -7,7 +7,7 @@ import type { GitLog } from './runner.ts';
 /**
  * Left out of the history: NEO's temp and backup copies, Finder and iCloud litter, the
  * book snapshots (a second history of whole chapters), the daily backups, emailed
- * exports, the error log, and the catalog NEO regenerates.
+ * exports, a book still being made, the error log, and the catalog NEO regenerates.
  */
 export const IGNORED = [
   '*.tmp',
@@ -17,6 +17,7 @@ export const IGNORED = [
   'book-*/snapshots/',
   'Backups/',
   'Exports/',
+  '.making/',
   'neo-errors.log',
   '_catalog.txt',
 ];

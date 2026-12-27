@@ -17,6 +17,7 @@ test('the first run makes the repository, its ignore and attribute files, and on
   const { library, git, write } = tempLibrary(t);
   write('book-fox-1/snapshots/20261015T101010Z-k-1-2-ab/snapshot.json', '{}');
   write('neo-errors.log', 'an error\n');
+  write('.making/book-new/chapters/ch-1.html', '<p>half a book</p>');
   const result = await keepHistory(git, library, { librarian });
   assert.equal(result.started, true);
   assert.equal(read(library, '.gitignore'), IGNORED.join('\n') + '\n');

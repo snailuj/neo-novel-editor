@@ -145,7 +145,7 @@ test('a name git reports outside the library is dropped and logged, never passed
 
 test('files the library ignores are never committed from a subfolder, and no ignore file is written outside it', async (t) => {
   const { repo, git, write, run, top } = subfolder(t);
-  for (const rel of ['scratch.tmp', 'deep/er/scratch.bak', '.DS_Store', '.neo-tmp-abc', 'wiki/.neo-tmp-xyz', 'book-fox-1/snapshots/s1.html', 'Backups/b.html', 'Exports/e.html', 'neo-errors.log', '_catalog.txt']) write(rel, 'litter');
+  for (const rel of ['scratch.tmp', 'deep/er/scratch.bak', '.DS_Store', '.neo-tmp-abc', 'wiki/.neo-tmp-xyz', 'book-fox-1/snapshots/s1.html', '.making/book-new/chapters/ch-1.html', 'Backups/b.html', 'Exports/e.html', 'neo-errors.log', '_catalog.txt']) write(rel, 'litter');
   const made = await commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
   assert.equal(made?.files, 2);
   assert.deepEqual(run('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), ['library/' + chapter, 'library/library.json']);
