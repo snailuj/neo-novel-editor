@@ -435,6 +435,31 @@ test('Esc goes from the text to the note\'s row and closes nothing, and Tab leav
   });
 });
 
+for (const [where, using] of Object.entries(IN_BOTH)) {
+  test(`${where} Esc in a table's cell goes to the note's text, and the next one out of it`, async () => {
+    await using(async ({ page, open }) => {
+      await open('Sea wall');
+      await expect(lineWith(page, 'keepers')).toBeVisible();
+      const text = page.locator('.hoard-note-editor .cm-content').filter({ visible: true }).first();
+      await clickOn(page, 'inland');
+      await expect(text.locator('.hne-cell-on')).toHaveText('inland');
+      // a list of notes shuts first
+      await page.keyboard.press('End');
+      await page.keyboard.type(' [[Long');
+      await expect(page.locator('.cm-tooltip-autocomplete')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.cm-tooltip-autocomplete')).toHaveCount(0);
+      await expect(text.locator('.hne-cell-on')).toHaveText('inland [[Long');
+      await page.keyboard.press('Escape');
+      await expect(text).toBeFocused();
+      await expect(text.locator('.hne-cell-on')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(text).not.toBeFocused();
+      await expect(text).toBeVisible();
+    });
+  });
+}
+
 // ---- notes that are not the writer's, or do not show ------------------------------------------
 test('the librarian\'s note says whose it is, is typed in as the writer\'s, and takes a suggestion on words just typed', async () => {
   const lore = VAULT[WALL].replace('<body>', '<meta name="type" content="lore">\n<body>');
