@@ -23,7 +23,7 @@ Choose **Notes** at the top of the shelf to work on them with no book open. Next
 
 A note opens to read. Choose **Edit this note**, and `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
 
-- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row.
+- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row. When you stop editing, the cells show as a plain list for now.
 - **Link to other notes.** `[[` offers their names. Click a link to open its note. A name with no note yet is paler. Web links open in your browser.
 
 ### It notices the names
@@ -48,11 +48,13 @@ If you change one chapter on two computers while they are apart, changes to diff
 
 A small mark at the foot of the window says whether your words have reached the server. Click it to see what is waiting, and to read any version that couldn't be joined and was kept aside.
 
-### Your books on your phone
+### Your books and notes on your phone
 
-![Three phone screens: a chapter to read and write in, Quick note with a thought typed in, and a tick list](docs/readme/phone-today.png)
+![Three phone screens: a cell of the ferry timetable being typed in, a search for the word tide with results from several notes, and Quick note with a thought typed in](docs/readme/phone-today.png)
 
-The same server opens your books in your phone's browser. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox. Your other notes aren't on the phone yet.
+The same server opens your books and notes in your phone's browser. Read a note, follow its links and write in it. **Search** looks through every note and book, and you can accept or decline the librarian's suggestions. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox.
+
+Your books and notes need a connection to open. If it drops while you write, your words wait in the browser and go up when it is back.
 
 [The phone guide](docs/guides/phone-browser.md) sets up the server on Windows 11, step by step. The server has no password, so the guide keeps it inside your own private network. These pages have been tested in a browser set up like a phone, not yet on a real one.
 
@@ -84,10 +86,6 @@ The pictures below come from the mock too.
 
 **Links as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler, and the name waits in a list until you write it. Links to web pages work the same way.
 
-![Three phone screens: reading a note, finding one by a few letters, and typing in a table](docs/readme/phone.png)
-
-**Your notes on your phone.** Read, find and edit them in the browser, beside your books.
-
 - **Two keys to anywhere.** Ctrl+O goes to any note or book, Ctrl+P runs any command, and you can set your own keys.
 - **More beside each note:** its properties, an outline and a list of what links here.
 
@@ -96,7 +94,7 @@ The pictures below come from the mock too.
 - 27 December 2026: Turn a long page into a book with chapters.
 - 27 December 2026: A notes screen of its own, and notes in a column beside the book.
 - 27 December 2026: Type in tables, and add or remove rows and columns.
-- 27 December 2026: Your books and Quick note in a phone's browser.
+- 27 December 2026: Your books, notes and search in a phone's browser, and Quick note.
 - 27 December 2026: Changes made on two computers are joined, and a mark shows what has reached your server.
 
 ## Try it
