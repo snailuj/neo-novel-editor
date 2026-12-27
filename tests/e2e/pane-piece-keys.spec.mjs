@@ -28,6 +28,7 @@ const CASES = [
   ['P xx', 'xx', 'Home ArrowRight q', 'Pq xx'],
   ['P xx', 'xx', 'Home ArrowRight Backspace', ' xx'],
   ['P xx', 'xx', 'Home ArrowRight ArrowLeft q', 'qP xx'],
+  ['P xx', 'xx', 'Home ArrowRight ArrowLeft Backspace', up('P xx')],
   ['P xx', 'xx', 'Home Shift+ArrowRight q', 'q xx'],
   ['P xx', 'xx', 'Shift+Home q', 'q'],
   ['P xx', 'xx', 'ArrowLeft ArrowLeft ArrowLeft ArrowLeft q', 'qP xx'],
@@ -54,6 +55,7 @@ const CASES = [
   ['aa P', 'aa', 'End Delete', down('aa P')],
   ['aa P', 'aa', 'End ArrowLeft q', 'aa qP'],
   ['aa P', 'aa', 'End ArrowLeft Delete', 'aa&nbsp;'],
+  ['aa P', 'aa', 'End ArrowLeft ArrowRight Delete', down('aa P')],
   ['aa P', 'aa', 'End Shift+ArrowLeft q', 'aa q'],
   ['aa P', 'aa', 'Shift+End q', 'aaq'],
   ['aa P', 'aa', 'End Enter q', `aa P${NEW}q`],
@@ -222,11 +224,32 @@ test('words selected in a link to a missing page are copied as selected, and the
   try {
     const link = page.locator(`${LINES} .hoard-wiki-missing`);
     const box = await link.boundingBox();
-    await page.mouse.dblclick(box.x + box.width - 6, box.y + box.height / 2);
+    await page.mouse.dblclick(box.x + 6, box.y + box.height / 2);
     await page.keyboard.press('Control+c');
-    expect(await fixture.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('mole');
+    expect(await fixture.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('the');
     expect(pageFile(library)).toBe(html);
   } finally {
     await fixture.close();
+  }
+});
+
+test('a page read again leaves the caret on the side of the link it was on', async () => {
+  const link = PIECES['a web link'];
+  const cases = [[`${link} xx`, 'Home', `q${link} xx`], [`aa ${link}`, 'End', `aa ${link}q`]];
+  for (const [inner, key, want] of cases) {
+    const { fixture, page, library } = await pageBeside(page1(inner), { tracked: false });
+    try {
+      await page.evaluate(() => {
+        document.querySelector('.hoard-wiki-page').focus();
+        const words = [...document.querySelectorAll('.hoard-wiki-page > p')[1].childNodes].find((node) => node.nodeType === 3);
+        getSelection().collapse(words, 1);
+      });
+      await page.keyboard.press(key);
+      await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
+      await page.keyboard.type('q');
+      await expect.poll(() => pageFile(library)).toBe(page1(want));
+    } finally {
+      await fixture.close();
+    }
   }
 });
