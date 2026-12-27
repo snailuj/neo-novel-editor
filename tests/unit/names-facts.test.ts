@@ -14,7 +14,8 @@
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readNote } from '../../src/hoard/names/facts.ts';
+import { isWritten, readNote } from '../../src/hoard/names/facts.ts';
+import { isStarted } from '../../src/hoard/names/types.ts';
 import { WIKILINK } from '../../src/librarian/links.ts';
 import { SAMPLES, type Sample } from './names-samples.ts';
 
@@ -88,6 +89,26 @@ test('a first heading that says a name of the note is not counted, and any other
   for (const [what, body, more] of counted) assert.equal(words('lore/Low Water.html', body + rest), 3 + more, what);
   // the links in a title are links still
   assert.deepEqual(readNote('lore/Low Water.html', '<h1>[[Moon|Low Water]]</h1>').links.map((l) => l.name), ['Moon']);
+});
+
+test('a note is said to have enough in it exactly when its count is not that of one only started', () => {
+  const head = '<meta name="aliases" content="Slack tide">\n';
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
+  const seen = [0, 0];
+  for (const n of [0, 1, 38, 39, 40, 41, 300]) {
+    for (const body of [`<p>${words(n)}</p>`, `<h1>Low Water</h1><p>${words(n)}</p>`, `<h1>Slack tide</h1><p>${words(n)}</p>`, `<h2>Watches kept</h2><p>${words(n)}</p>`, `${`<p>${words(1)}</p>`.repeat(n)}<p>[[Moon|a - b]]</p>`]) {
+      const html = `<!doctype html>\n<title>x</title>\n${head}<body>\n${body}\n</body>\n`;
+      const started = isStarted(readNote('lore/Low Water.html', html));
+      assert.equal(isWritten('lore/Low Water.html', html), !started, `${n}: ${body.slice(0, 40)}`);
+      seen[Number(started)]!++;
+    }
+  }
+  assert.ok(Math.min(...seen) > 9, `${seen}`);
+  // it is asked at each save, so it stops counting once it knows
+  const long = `<p>${words(60)}</p>${`<p>[[Moon]] ${words(20)}</p>`.repeat(5000)}`;
+  const time = (run: () => unknown) => { const at = performance.now(); run(); return performance.now() - at; };
+  const whole = time(() => readNote('lore/Low Water.html', long));
+  assert.ok(time(() => isWritten('lore/Low Water.html', long)) < whole / 10);
 });
 
 test('a page of bare paragraphs is read as a note is, and its fenced paragraphs hold no link', () => {

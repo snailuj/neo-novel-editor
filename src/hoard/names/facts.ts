@@ -11,7 +11,7 @@ import { attr, decode, markup, noteHref, pathFrom, propertyTags, type Markup } f
 import { maskCodeSpans, pageName } from '../../librarian/links.ts';
 import { plainName } from '../../note-editor/names.ts';
 import { titleOf } from '../pages/identity.ts';
-import type { ReadLink, ReadNote } from './types.ts';
+import { WRITTEN, type ReadLink, type ReadNote } from './types.ts';
 
 /** Stands for a unit no [[link]] may be read from: a line break, which no link crosses and collapsed words never hold. */
 const HIDDEN = '\n';
@@ -280,4 +280,14 @@ export function readNote(id: string, html: string): ReadNote {
     words += block.words;
   }
   return { title: titleOf(id), folder: id.slice(0, id.lastIndexOf('/')), aliases, words, links };
+}
+
+/** Whether a note has more in it than one only started (types.ts), its words counted no further than it takes to tell. */
+export function isWritten(id: string, html: string): boolean {
+  let words = 0;
+  for (const block of blocks(id, html, headOf(id, html).aliases)) {
+    words += block.words;
+    if (words >= WRITTEN) return true;
+  }
+  return false;
 }

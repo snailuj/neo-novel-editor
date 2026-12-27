@@ -40,6 +40,7 @@ import { leaveDraft } from '../../note-editor/leaving.ts';
 import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
+import { isWritten } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { titleOf } from '../pages/identity.ts';
@@ -363,12 +364,19 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     session?.editor.notesChanged();
   }
 
+  const askNames = () => { readNames().catch((err: unknown) => { console.warn('hoard: page column: the notes to link to did not list', err); }); };
+
   /** Asked twice: the answer comes from what is known, and only then is the disk looked at. */
   function readNotes() {
-    const read = () => { readNames().catch((err: unknown) => { console.warn('hoard: page column: the notes to link to did not list', err); }); };
-    read();
+    askNames();
     clearTimeout(again);
-    again = setTimeout(read, LOOK_AGAIN);
+    again = setTimeout(askNames, LOOK_AGAIN);
+  }
+
+  /** The file of the note shown changed: the links to it look otherwise once it has enough in it, or no longer has, and only then are the notes read again. */
+  function recount({ id, base }: Session) {
+    const row = names.find((note) => note.id === id);
+    if (revision !== undefined && (!row || isStarted(row) === isWritten(id, base))) askNames();
   }
 
   /** The lines beside a page. They were kept as one text before each was looked for by itself. */
@@ -551,6 +559,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (now !== typed) bringIn(at.editor, now);
     at.base = html;
     kept.drop(at.id);
+    recount(at);
     if (at.editor.getSettled() !== html) later();
     o.changed();
   }
