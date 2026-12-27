@@ -10,6 +10,13 @@ export const bundles = [
     options: { format: 'iife', platform: 'browser', target: 'es2024' },
   },
   {
+    name: 'palette',
+    entry: 'src/palette/window.ts',
+    outfile: 'hoard/palette.js',
+    // NEO's own, in every window whatever plugins it has; it stands with the other built files
+    options: { format: 'iife', platform: 'browser', target: 'es2024' },
+  },
+  {
     name: 'main',
     entry: 'src/hoard/main.ts',
     outfile: 'hoard/main.cjs',
