@@ -103,6 +103,24 @@ test('a fault of the photo itself is an ordinary failure, with nothing claude sa
   await failed('no answer and no sign why', { hang: true }, /did not answer within 5 minutes/, soon);
 });
 
+test('an answer in more than one go is a failure, since only its last part is given as the result', async () => {
+  await failed('cut off and gone on with', { before: 'zebra first half', answer: 'zebra second half' }, /in more than one go/);
+  // either sign is enough
+  const result = { type: 'result', subtype: 'success', is_error: false, result: 'zebra', stop_reason: 'end_turn' };
+  const line = (id: string) => ({ type: 'assistant', message: { id, content: [{ type: 'text', text: 'zebra' }] } });
+  const printed = (...messages: object[]): RunProgram => async () => ({ stdout: messages.map((m) => JSON.stringify(m)).join('\n'), stderr: '' });
+  await failed('two turns', {}, /in more than one go/, printed(line('msg_1'), { ...result, num_turns: 2 }));
+  await failed('two answers', {}, /in more than one go/, printed(line('msg_1'), line('msg_2'), { ...result, num_turns: 1 }));
+  assert.equal(await asked({}, printed(line('msg_1'), line('msg_1'), { ...result, num_turns: 1 })), 'zebra');
+  assert.equal(await asked({ answer: 'one answer', thinks: true }), 'one answer', 'thinking is not an answer of its own');
+});
+
+test('claude out of reach says whether an answer had been paid for by then', async () => {
+  const paid = (step: object, expected: boolean) => assert.rejects(asked(step), (e: unknown) => e instanceof Unavailable && e.paid === expected);
+  await paid({ error: 'rate_limit', status: 429, message: said }, false);
+  await paid({ before: 'zebra first half', error: 'rate_limit', status: 429, message: said }, true);
+});
+
 test('a program that is not there is a fault of the setup', async () => {
   await assert.rejects(ask({ program: path.join(dirs.root, 'no-claude'), lead: [] }, 'sonnet', question(), runProgram),
     (e: unknown) => e instanceof ProgramError && e.fault === 'missing');

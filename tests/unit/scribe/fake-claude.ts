@@ -6,6 +6,10 @@ import { text } from 'node:stream/consumers';
 
 interface Step {
   answer?: string;
+  /** What claude had answered already in the same run, before it was told to go on. */
+  before?: string;
+  /** Answers after thinking, which is printed on a line of its own under the same message id. */
+  thinks?: boolean;
   stop?: string;
   /** The kind of error claude names on the message that ends a failed run. */
   error?: string;
@@ -35,13 +39,20 @@ if (step.silent !== undefined) process.exitCode = step.silent;
 else {
   say({ type: 'system', subtype: 'init', cwd: process.cwd(), tools: [] });
   for (const [error, status] of step.retries ?? []) say({ type: 'system', subtype: 'api_retry', error, error_status: status });
+  // as after an answer that was cut off at the most claude may write
+  if (step.before !== undefined) {
+    say({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: step.before }], stop_reason: null } });
+    say({ type: 'user', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: 'Output token limit hit. Resume directly \u2014 no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.' }] } });
+  }
+  const turns = step.before === undefined ? 1 : 2;
   if (step.hang) setInterval(() => {}, 1000);
   else if (step.error) {
     say({ type: 'assistant', error: step.error, message: { model: '<synthetic>', content: [{ type: 'text', text: step.message ?? '' }] } });
-    say({ type: 'result', subtype: 'success', is_error: true, api_error_status: step.status ?? null, result: step.message ?? '', stop_reason: step.stop ?? 'stop_sequence' });
+    say({ type: 'result', subtype: 'success', is_error: true, num_turns: turns, api_error_status: step.status ?? null, result: step.message ?? '', stop_reason: step.stop ?? 'stop_sequence' });
     process.exitCode = 1;
   } else {
-    say({ type: 'assistant', message: { content: [{ type: 'text', text: step.answer ?? '' }] } });
-    say({ type: 'result', subtype: 'success', is_error: false, api_error_status: null, result: step.answer ?? '', stop_reason: step.stop ?? 'end_turn' });
+    if (step.thinks) say({ type: 'assistant', message: { id: 'msg_2', role: 'assistant', content: [{ type: 'thinking', thinking: 'hm', signature: 'abc' }], stop_reason: null } });
+    say({ type: 'assistant', message: { id: 'msg_2', role: 'assistant', content: [{ type: 'text', text: step.answer ?? '' }], stop_reason: null } });
+    say({ type: 'result', subtype: 'success', is_error: false, num_turns: turns, api_error_status: null, result: step.answer ?? '', stop_reason: step.stop ?? 'end_turn' });
   }
 }

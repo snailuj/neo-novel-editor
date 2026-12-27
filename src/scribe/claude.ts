@@ -24,11 +24,14 @@ export type Trouble = keyof typeof PLAIN;
 export class Unavailable extends Error {
   readonly trouble: Trouble;
   readonly plain: string;
-  constructor(trouble: Trouble, detail: string) {
+  /** Whether claude had answered part of the question first, and so been paid. */
+  readonly paid: boolean;
+  constructor(trouble: Trouble, detail: string, paid = false) {
     super(detail);
     this.name = 'Unavailable';
     this.trouble = trouble;
     this.plain = PLAIN[trouble];
+    this.paid = paid;
   }
 }
 
@@ -42,6 +45,8 @@ interface Message {
   is_error?: boolean;
   stop_reason?: string | null;
   result?: string;
+  num_turns?: number;
+  message?: { id?: string };
 }
 
 /** A line cut short by the end of the run is not JSON, and there is nothing to learn from it. */
@@ -99,18 +104,29 @@ function plainFailure(kind: string, stop: string, failed: ProgramError | null): 
   return 'Claude could not read it and reported an error.';
 }
 
+/** How many times the model answered. One answer is several lines where it thinks first, all under one id. */
+function answersIn(messages: readonly Message[]): number {
+  const lines = messages.filter((m) => m.type === 'assistant' && !m.error);
+  return new Set(lines.map((m, i) => m.message?.id ?? i)).size;
+}
+
 function answerIn(messages: readonly Message[], failed: ProgramError | null, heard: () => void): string {
   const result = messages.findLast((m) => m.type === 'result');
   // an answer that arrived has been paid for, however the program then ended
   if (result && result.is_error === false && result.stop_reason !== 'max_tokens') {
     heard();
+    const answers = answersIn(messages);
+    // told to go on after being cut off or stopped, claude gives only its last words as the result
+    if (result.num_turns !== 1 || answers > 1) {
+      throw new Failure('Claude answered in more than one go, so part of the page may be missing.', `claude: ${result.num_turns} turns, ${answers} answers`);
+    }
     return result.result ?? '';
   }
   const { kind, status, words, stop } = ending(messages);
   const detail = `claude: ${kind || 'no error named'}, status ${status}, exit ${failed?.code ?? null}`;
   if (messages.length === 0 && failed?.fault === 'failed') throw new Unavailable('start', detail);
   const trouble = troubleOf(kind, status, words);
-  if (trouble) throw new Unavailable(trouble, detail);
+  if (trouble) throw new Unavailable(trouble, detail, answersIn(messages) > 0);
   // a fault of the photo is an answer too, where the run got as far as giving one
   if (result) heard();
   throw new Failure(plainFailure(kind, stop, failed), detail);
