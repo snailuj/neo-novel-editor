@@ -40,8 +40,8 @@ export class Library {
   private held = new Map<string, Promise<void>>();
   /** Folders the server does not share. */
   unshared = new Set<string>();
-  /** Each change asked for, in order, and whether it was made. */
-  asked: { channel: string; id: string; html: string; made: boolean }[] = [];
+  /** Each change asked for, in order, whether it was made, and the note that went by the file's name then, besides its title. */
+  asked: { channel: string; id: string; html: string; made: boolean; way: Way; other?: string }[] = [];
   private revision = 1;
   private named = '';
 
@@ -51,7 +51,8 @@ export class Library {
 
   private change(channel: string, id: string, html: string, refused: () => string | null) {
     const why = refused();
-    this.asked.push({ channel, id, html, made: !why });
+    const other = [...this.files].find(([at, text]) => at !== id && readNote(at, text).aliases.some((name) => key(name) === key(titleOf(id))))?.[0];
+    this.asked.push({ channel, id, html, made: !why, way: this.way, other });
     if (!why) this.files.set(id, html);
     return why;
   }
