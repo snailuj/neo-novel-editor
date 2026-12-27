@@ -72,6 +72,8 @@ async function pieceOf({ item, work }: Kept, { config, run, log, save }: Context
     const bytes = await cutPiece(file, wav, piece, `${base}.wav`);
     const heard = bytes === 0 ? [] : await transcribe(config, `${base}.wav`, piece.to - piece.from, run);
     item.finished.push(heard.map(({ from, to, text }) => ({ from: from + piece.from, to: to + piece.from, text })));
+    // three failures over a day of pieces are not three of one piece
+    item.tries = 0;
     await save();
     log('info', 'piece.done', { id: shortId(item.sha256), piece: index + 1, of: plan.length, audioMs: piece.to - piece.from, bytes, segments: heard.length, ms: Date.now() - started });
   } finally {

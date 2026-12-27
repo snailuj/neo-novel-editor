@@ -432,6 +432,28 @@ test('a program that someone else keeps ending is a failure like any other', asy
   assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.failed.txt']);
 });
 
+test('a recording whose record is lost is done from the kept copy, though the dropped file has gone', async () => {
+  await put('memo.wav', 'len=10');
+  await runOnce({ run: async () => { throw new ProgramError('missing', 'ffmpeg', 'could not be started'); } }).catch(() => {});
+  await rm(path.join(itemDir('len=10'), 'record.json'));
+  await rm(path.join(dirs.drop, 'memo.wav'));
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), [`recording ${sha('len=10').slice(0, 12)}.wav.txt`]);
+});
+
+test('tries are counted afresh after each finished piece', async () => {
+  await put('long.wav', THREE);
+  const no = { exit: 1 };
+  await script(dirs.model, [no, no, {}, no, no, {}, no, no, {}]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['long.wav', 'long.wav.txt']);
+  await put('other.wav', 'len=1500');
+  await rm(`${dirs.model}.calls`);
+  await script(dirs.model, [no, no, {}, no, no, no]);
+  assert.equal(await runOnce(), 1, 'three on one piece are still three');
+  assert.deepEqual([(await record('len=1500')).tries, (await record('len=1500')).finished.length], [3, 1]);
+});
+
 test('two failures and then a success leave no note', async () => {
   await put('memo.wav', 'len=10');
   await script(dirs.model, [{ exit: 1 }, { exit: 1 }, {}]);
