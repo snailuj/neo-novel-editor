@@ -81,7 +81,7 @@ const byLine = (select: Command): Command => (view) => {
   return true;
 };
 
-const COMMANDS: [string, CommandName][] = [
+export const COMMANDS: readonly [string, CommandName][] = [
   ["Mod-b", "bold"],
   ["Mod-i", "italic"],
   ["Mod-Shift-x", "strike"],

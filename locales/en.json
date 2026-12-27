@@ -14,6 +14,10 @@
     "one": "{n} chapter added to “{title}”",
     "other": "{n} chapters added to “{title}”"
   },
+  "{n} commands": {
+    "one": "{n} command",
+    "other": "{n} commands"
+  },
   "{n} chapters": {
     "one": "{n} chapter",
     "other": "{n} chapters"
