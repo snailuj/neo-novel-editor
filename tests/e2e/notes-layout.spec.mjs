@@ -249,8 +249,9 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
     await expect.poll(() => showing(page)).toBe('books');
     const HEADER = '#shelf-header :is(h1, #places button, #author-chip, #import-btn, #add-shelf-btn)';
     await expect(page.locator(HEADER)).toHaveCount(6);
-    const top = (selector) => page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().top));
-    expect(await top('#import-btn'), 'the buttons keep one line').toBe(await top('#add-shelf-btn'));
+    const top = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top);
+    // one line, give or take the pixel that another font's rounding moves a button by
+    expect(Math.abs(await top('#import-btn') - await top('#add-shelf-btn')), 'the buttons keep one line').toBeLessThan(2);
     for (const zoom of [3, 2, 1.5]) { // ending at the size the bar is looked at in
       await page.evaluate((zoom) => { document.documentElement.style.setProperty('--ui-zoom', String(zoom)); }, zoom);
       expect(await outside(page, HEADER, 700), `${zoom}`).toEqual([]);

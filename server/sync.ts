@@ -9,13 +9,16 @@
 // nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
 // checked once at open.
 import { access } from 'node:fs/promises';
+import { refuseLinks, telling, unnamed } from './clone-files.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
+import { Discreet, toldError } from './errors.ts';
 import { stoppedOperation } from './history/commit.ts';
-import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspec.ts';
+import { IGNORED, ignoreSpecs, inLibrary, libraryNames, wholeSpecs } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
+import { foldKey } from './paths.ts';
 import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
 
@@ -44,15 +47,29 @@ export interface Sync {
   settled(): Promise<void>;
 }
 
-class Conflict extends Error {}
+class Conflict extends Discreet {}
 /** The library may be half way to a new commit, and could not be put back. */
-class Stuck extends Error {}
+class Stuck extends Discreet {}
 
 /** How many blocking files a sync error names; the rest are counted. */
 const LISTED = 10;
 
 /** The first git whose merge-tree takes -X, which settle.ts needs. */
 const NEEDS = [2, 43];
+
+/** A person is merging by hand, say. The commit would be refused too, in words that give the clone's place on disk. */
+const inTheMiddle = (operation: string) => new Error(`a ${operation} is in progress in the clone, so nothing is committed, pulled or pushed until it is finished or aborted`);
+
+/** What a device is told of clashes that were settled. */
+function settledNote({ paths, copies, unserved, moved }: Settled, at: string): string {
+  const others = unserved.paths.length - moved.length;
+  const where = copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept';
+  return [
+    ...(paths.length ? [`${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed with GitHub at ${at}, and ${where}`] : []),
+    ...(moved.length ? [`${moved.length} ${moved.length === 1 ? 'page was' : 'pages were'} moved out of the served folders on GitHub and clashed at ${at}: ${moved.length === 1 ? 'it is in Conflicts/ as it was' : 'they are in Conflicts/ as they were'} here`] : []),
+    ...(others ? [unnamed(others, `clashed with GitHub at ${at}, and what each side had is in the clone`)] : []),
+  ].join('; ');
+}
 
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
@@ -104,41 +121,42 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   /** Library paths between two commits, relative to the library; `before` null lists everything `after` holds. */
   async function changedPaths(before: string | null, after: string): Promise<string[]> {
-    const spec = wholeSpec(repo);
+    const specs = wholeSpecs(repo);
     const { stdout } = before === null
-      ? await run(['diff-tree', '--root', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', after, '--', spec])
-      : await run(['diff', '--no-renames', '--name-only', '-z', before, after, '--', spec]);
+      ? await run(['diff-tree', '--root', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', after, '--', ...specs])
+      : await run(['diff', '--no-renames', '--name-only', '-z', before, after, '--', ...specs]);
     return libraryNames(repo, stdout.split('\0').filter(Boolean), (level, message, data) => log(level, message, data as Record<string, unknown>));
   }
 
   /**
    * Tracked files with changes the history did not commit, which the move to a new commit
    * could meet: outside the library, inside it and matching the ignore patterns, or inside it
-   * and held back for another reason (the gate refused a librarian edit). They are the person's
+   * and held back for another reason (the gate refused a librarian edit, or the file cannot be
+   * read, or something else has its place). They are the person's
    * to deal with, so they are named and never touched.
    */
   async function blockers(): Promise<{ outside: string[]; ignored: string[]; held: string[] }> {
     const changed = async (spec: string[]) => (await run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames', '--', ...spec]))
       .stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3)).sort();
     const all = await changed([]);
-    const inLibrary = (p: string) => repo.prefix !== '' && p.startsWith(repo.prefix);
+    const inside = (p: string) => inLibrary(repo, p);
     // The same exclude pathspecs the commits carry, so git decides what is ignored exactly as it does there.
-    const notIgnored = new Set(all.some(inLibrary) ? await changed([wholeSpec(repo), ...ignoreSpecs(repo, IGNORED)]) : []);
+    const notIgnored = new Set(all.some(inside) ? await changed([...wholeSpecs(repo), ...ignoreSpecs(repo, IGNORED)]) : []);
     return {
-      outside: all.filter((p) => !inLibrary(p)),
-      ignored: all.filter((p) => inLibrary(p) && !notIgnored.has(p)),
+      outside: all.filter((p) => !inside(p)),
+      ignored: all.filter((p) => inside(p) && !notIgnored.has(p)),
       held: all.filter((p) => notIgnored.has(p)),
     };
   }
 
-  /** Why the pull cannot run, one clause per kind of blocking file; '' when nothing blocks. */
-  function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>): string {
+  /** Why the pull cannot run, one clause per kind of blocking file; '' when nothing blocks. `named` gives the names of files that are not served, for the log alone. */
+  function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>, named: boolean): string {
     const list = (names: string[], show = (p: string) => p) => names.slice(0, LISTED).map(show).join(', ') + (names.length > LISTED ? ` and ${names.length - LISTED} more` : '');
     const why: string[] = [];
-    if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${list(outside)}`);
+    if (outside.length) why.push(`files the server does not commit have uncommitted changes and the pull would change them too, so it cannot pull until they are committed or reverted by hand: ${named ? list(outside) : unnamed(outside.length)}`);
     // Committing an ignored file by hand would only block its next change, so the cure is to stop tracking it.
     if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
-    if (held.length) why.push(`library files are held back from history, for example a librarian edit the gate refused, so it cannot pull until each edit is fixed and committed or reverted: ${list(held)}`);
+    if (held.length) why.push(`library files are held back from history, so it cannot pull until each is put right (a librarian edit the gate refused must be fixed and committed or reverted, and a file that cannot be read, or has a pipe, a folder or a link in its place, must be a file the server can read again): ${list(held)}`);
     return why.join('; ');
   }
 
@@ -160,12 +178,13 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const remote = (await run(['rev-parse', 'FETCH_HEAD^{commit}'])).stdout.trim();
     const server = await history.head();
     if (server && await holds(server, remote)) return null;
-    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [] };
+    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [], unserved: { paths: [], copies: [] }, moved: [] };
     try {
       return await settle({ git, repo, author: history.author, timeoutMs, server, remote });
     } catch (err) {
       if (!(err instanceof Unsettled)) throw err;
-      throw new Conflict(`the remote and the server ${err.paths.length ? `both changed ${err.paths.join(', ')}` : 'could not be merged'}; the server's version stays until the remote's is merged by hand`, { cause: err });
+      const why = (what: string) => `the remote and the server ${what ? `both changed ${what}` : 'could not be merged'}; the server's version stays until the remote's is merged by hand`;
+      throw new Conflict(why(telling(repo, err.paths)), why(err.paths.join(', ')), { cause: err });
     }
   }
 
@@ -175,18 +194,44 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       return await recovery.recover(ended);
     } catch (err) {
       // Set before the hold ends, so no read waiting on it reaches the files.
-      set('rebase_in_progress', `${err instanceof Error ? err.message : String(err)}; library reads and writes are refused until it is undone`);
-      throw new Stuck(current.message);
+      const { message, cause } = err as Error;
+      const until = 'library reads and writes are refused until it is undone';
+      set('rebase_in_progress', `a sync stopped part way and could not be undone (${toldError(cause ?? err)}); ${until}`);
+      throw new Stuck(current.message, `${message}; ${until}`);
     }
   }
 
   /** The next commit would bring back a file that was deleted on the other side and is still on disk. */
   function assertGone(left: string[]): void {
-    if (left.length) throw new Error(`files deleted on the other side are held open by a program on the server, so nothing is committed or synced until it closes them: ${left.join(', ')}`);
+    if (!left.length) return;
+    const why = (names: string) => `files deleted on the other side are held open by a program on the server, so nothing is committed or synced until it closes them: ${names}`;
+    throw new Discreet(why(telling(repo, left)), why(left.join(', ')));
+  }
+
+  function refuseBlocked(blocking: Awaited<ReturnType<typeof blockers>>): void {
+    const why = blockedBy(blocking, true);
+    if (why) throw new Discreet(blockedBy(blocking, false), why);
+  }
+
+  /**
+   * Throws when the move would write or delete a file beyond a link, or one of `changed`, the files
+   * outside the library with changes that nobody committed. The whole clone moves, so every path of
+   * it is asked. A change by hand that the move does not meet stays as it is, staged or not.
+   */
+  async function assertCanMove({ server, commit }: Settled, changed: string[]): Promise<void> {
+    const names = async (args: string[]) => (await run(args)).stdout.split('\0').filter(Boolean);
+    const paths = await names(server ? ['diff', '--no-renames', '--name-only', '-z', server, commit] : ['ls-tree', '-r', '--name-only', '-z', commit]);
+    // A link's mode is 120000.
+    const kept = (await names(['ls-files', '-s', '-z'])).filter((entry) => entry.startsWith('120000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+    refuseLinks(repo, paths, new Set(kept));
+    const met = new Set(paths.map(foldKey));
+    refuseBlocked({ outside: changed.filter((p) => met.has(foldKey(p))), ignored: [], held: [] });
   }
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
-  async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
+  async function move(next: Settled, changed: string[]): Promise<void> {
+    const { server, remote, commit, paths, copies, unserved, moved } = next;
+    await assertCanMove(next, changed);
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {
@@ -195,10 +240,9 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // A git that ran out of time may have a process still at work.
       if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
     }
-    if (!paths.length) return;
-    log('warn', 'sync.clash_settled', { paths, copies, server, remote, commit });
-    const count = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
-    clean = `in sync with the remote; ${count} clashed with GitHub at ${new Date().toISOString()}, and ${copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept'}`;
+    if (!paths.length && !unserved.paths.length) return;
+    log('warn', 'sync.clash_settled', { paths, copies, ...(unserved.paths.length ? { unserved, moved } : {}), server, remote, commit });
+    clean = `in sync with the remote; ${settledNote(next, new Date().toISOString())}`;
   }
 
   async function cycle(): Promise<void> {
@@ -212,15 +256,17 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const { committed, before, head, outside, changed } = await tree.exclusive(async (held) => {
       // First, so a commit or a pull that fails has still raised them. What a git command
       // stopped part way left on disk is not raised: it may be conflict markers.
-      const outside = stoppedOperation(repo.top) ? 0 : await held.rescan(differing);
+      const operation = stoppedOperation(repo.top);
+      const outside = operation ? 0 : await held.rescan(differing);
+      if (operation) throw inTheMiddle(operation);
       const committed = await history.commit('sync');
       // The clone's own HEAD, since the history does not know of a commit or a reset made by hand.
       const before = await history.head();
       // After the commit above, whatever is still changed is a file the server leaves alone.
-      const why = blockedBy(await blockers());
-      if (why) throw new Error(why);
+      const blocking = await blockers();
+      refuseBlocked({ ...blocking, outside: [] });
       const next = await target(branch);
-      if (next) await move(next);
+      if (next) await move(next, blocking.outside);
       const left = next ? await recovery.finish() : [];
       const head = await history.head();
       let changed = 0;
@@ -275,10 +321,10 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       }
       if (err instanceof Conflict) {
         once(`conflict:${message}`, () => log('error', 'sync.conflict', { message, why: err.cause instanceof Error ? err.cause.message : undefined }));
-        return set('conflict', message);
+        return set('conflict', err.told);
       }
       once(`error:${message}`, () => log('error', 'sync.failed', { message }));
-      return set('error', message);
+      return set('error', toldError(err));
     } finally {
       running = false;
     }
