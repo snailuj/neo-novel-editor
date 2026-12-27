@@ -15,9 +15,10 @@ const NEOHOARD = 'Neohoard';
 // What the writer chose or typed. The rest of the folder is Chromium's caches and files the
 // app makes again. `KEY` holds the key that opens secrets.json on Windows. On a Mac, and on
 // Linux with a keyring, the system keeps that key under the app's name, so there the writer
-// probably has to type their API key in again.
+// probably has to type their API key in again. `Local Storage` also holds words of notes not
+// saved yet, under the name `hoard/vaults.json` gives their library: neither is any use alone.
 const KEY = 'Local State';
-const WRITERS = ['settings.json', 'secrets.json', 'secrets.json.bak', 'Local Storage', 'Unsaved'];
+const WRITERS = ['settings.json', 'secrets.json', 'secrets.json.bak', 'Local Storage', 'hoard/vaults.json', 'Unsaved'];
 const KEPT = [...WRITERS, KEY];
 
 // Says what happened, and tells a copy that was cut short from a folder in use
@@ -65,6 +66,7 @@ function copy(from: string, to: string): void {
     for (const name of fs.readdirSync(from)) if (name !== 'LOCK') copy(path.join(from, name), path.join(to, name));
     return;
   }
+  fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.copyFileSync(from, to);
   const fd = fs.openSync(to, 'r+');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }

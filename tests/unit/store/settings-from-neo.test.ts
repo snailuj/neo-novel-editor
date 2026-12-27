@@ -17,6 +17,7 @@ const KEPT: Record<string, string> = {
   'Local Storage/leveldb/000003.log': 'look=night',
   'Local Storage/leveldb/CURRENT': 'MANIFEST-1',
   'Unsaved/book-a-ch-1.html': '<p>words nobody else has</p>',
+  'hoard/vaults.json': '{"last":"D:\\\\Books","names":{}}',
 };
 const LEFT: Record<string, string> = {
   'Local Storage/leveldb/LOCK': '', 'Cache/data_0': 'x', 'hoard/gitattributes': 'x', 'neo-errors.log': 'x', SingletonCookie: '1',
