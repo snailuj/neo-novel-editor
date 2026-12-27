@@ -198,6 +198,15 @@ test('opening without them opens with none of them, even if the failed copy coul
   assert.equal(state(c.to), 'declined');
 });
 
+test('if what a failed copy left can\'t be removed, opening without them is refused and the copy still waits', () => {
+  const c = computer({ own: { [RECORD]: '{"state":"copying"}', 'settings.json': 'half copied' } });
+  const m = mock.method(fs, 'rmSync', (() => { throw refusal(); }) as never);
+  try { assert.throws(() => declineSettingsFromNeo(c.to), /EBUSY/); } finally { m.mock.restore(); }
+  assert.equal(state(c.to), 'copying');
+  assert.equal(bringSettingsFromNeo(c.to).outcome, 'copied');
+  assert.deepEqual(settings(c.to), sorted(KEPT));
+});
+
 test('opening without them removes nothing from a folder that was in use', () => {
   const own = { 'settings.json': 'mine', 'Unsaved/a.html': 'my words' };
   for (const record of [{}, { [RECORD]: '{"state":"copied"}' }, { [RECORD]: 'not json' }] as Record<string, string>[]) {
