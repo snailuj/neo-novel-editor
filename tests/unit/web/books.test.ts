@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebStore } from '../../../src/web/store.ts';
-import { badDrafts } from '../store/support.ts';
+import { badDrafts } from '../../support/bad-drafts.ts';
 import { load, testServer, type TestServer } from './store-support.ts';
 
 const BOOK = 'book-tide';

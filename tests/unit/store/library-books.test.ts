@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { badDrafts, harness } from './support.ts';
+import { badDrafts } from '../../support/bad-drafts.ts';
+import { harness } from './support.ts';
 
 // Rules for the library index and the books in it. A library is a folder of plain files
 // the writer can inspect, sync and back up, so: nothing is ever replaced by something

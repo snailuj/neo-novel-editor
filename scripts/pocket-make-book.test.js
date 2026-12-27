@@ -52,6 +52,25 @@ test('Pocket saves a made book whole, with nothing left in the stage', async (t)
     [book.id, 'The Salt Ledger', 'Anonymous', 90000, ['ch-b', 'ch-a'], { 'ch-a': 'Low Water' }, { 'ch-b': 'part' }, 4, 'writing/salt.html']);
 });
 
+test('Pocket keeps the hub and tab names a made book is given', async (t) => {
+  const h = pocket(t);
+  const base = draft();
+  const extra = { hub: 'projects/salt.html', tabNames: { notes: 'Jottings', outline: 'Plan' } };
+  const book = await h.neo.makeBook({ ...base, meta: { ...base.meta, ...extra } });
+  const meta = JSON.parse(h.read(book.id, 'book.json'));
+  assert.deepStrictEqual({ hub: meta.hub, tabNames: meta.tabNames }, extra);
+});
+
+test('Pocket makes books asked for at once whole, each on its own, even when one of them fails', async (t) => {
+  let writes = 0;
+  const h = pocket(t, (what) => /ch-a\.html/.test(what) && ++writes === 2);
+  const asked = await Promise.allSettled([1, 2, 3].map(() => h.neo.makeBook(draft())));
+  assert.deepStrictEqual(asked.map((a) => a.status), ['fulfilled', 'rejected', 'fulfilled']);
+  const ids = asked.flatMap((a) => (a.value ? [a.value.id] : [])).sort();
+  const names = ['book.json', 'chapters/', 'chapters/ch-a.html', 'chapters/ch-b.html', 'darlings.json', 'notes.html', 'outline.html', 'stickies.json'];
+  assert.deepStrictEqual(h.under(), ids.flatMap((id) => [`${id}/`, ...names.map((f) => `${id}/${f}`)]).sort());
+});
+
 test('Pocket leaves no book and no stage when a write or the rename fails', async (t) => {
   for (const failing of ['ch-b.html', 'ch-a.html', 'notes.html', 'outline.html', 'darlings.json', 'stickies.json', 'book.json', 'the folder']) {
     const h = pocket(t, (what) => what === failing || what.endsWith(`/${failing}.tmp`) || what.endsWith(`/${failing}`));
@@ -61,19 +80,10 @@ test('Pocket leaves no book and no stage when a write or the rename fails', asyn
 });
 
 test('Pocket refuses a draft that is not a whole book, and writes nothing', async (t) => {
+  const { badDrafts } = await import('../tests/support/bad-drafts.ts');
   const h = pocket(t);
-  const base = draft();
-  const meta = (change) => ({ ...base, meta: { ...base.meta, ...change } });
-  for (const [name, bad] of [
-    ['nothing', null],
-    ['an empty book', { ...meta({ chapterOrder: [] }), chapters: {}, stickies: [] }],
-    ['an id with no chapter', meta({ chapterOrder: ['ch-b', 'ch-c'] })],
-    ['a chapter with no id', meta({ chapterOrder: ['ch-b'] })],
-    ['an id that leaves the folder', { ...meta({ chapterOrder: ['../x'] }), chapters: { '../x': '' }, stickies: [] }],
-    ['a sticky of no chapter', { ...base, stickies: [{ id: 's-1', chapterId: 'ch-z' }] }],
-    ['a blank title', meta({ title: ' ' })],
-  ]) {
-    await assert.rejects(h.neo.makeBook(bad), /\[store:/, name);
+  for (const [name, bad] of badDrafts(draft())) {
+    await assert.rejects(h.neo.makeBook(bad), /\[store:unreadable/, name);
     assert.deepStrictEqual(h.under(), [], name);
   }
 });
