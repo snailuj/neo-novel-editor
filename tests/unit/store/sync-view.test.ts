@@ -251,6 +251,35 @@ for (const [name, theirs, records] of [['leaves words out', '<p>theirs</p>', 1],
   });
 }
 
+// Rule: in a merged list, an entry this side added and the server left out is words left out; one
+// that was there before and the other side took out is not.
+const entries = (...ids: string[]) => `${JSON.stringify(ids.map((id) => ({ id, text: `words of ${id}` })), null, 2)}\n`;
+for (const [name, theirs, records] of [['leaves out the entry added here', entries('d1'), 1], ['takes out only an entry the other side took out', entries('a1', 'd1'), 0]] as const) {
+  test(`a merged list that ${name} records ${records} merged clash`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const real = createRemote({ url: client.url, device: 'a' });
+    let merging = false;
+    const a = device(t, null, {
+      remote: {
+        ...real,
+        put: async (p, bytes, base, key) => {
+          if (!merging) return real.put(p, bytes, base, key);
+          const out = await real.put(p, Buffer.from(theirs), base, key);
+          return out.ok ? { ...out, merged: true } as typeof out : out;
+        },
+      },
+    });
+    const DARLINGS = 'book-a/darlings.json';
+    await a.write(DARLINGS, entries('d1', 'd2'));
+    await a.sync.tick();
+    merging = true;
+    await a.write(DARLINGS, entries('a1', 'd1', 'd2'));
+    await a.sync.tick();
+    assert.equal(a.read(DARLINGS), theirs);
+    assert.deepEqual(a.sync.clashes().map((c) => [c.kind, c.path]), records ? [['merged', DARLINGS]] : []);
+  });
+}
+
 const tmpOps = (count = 0, oldestAt: string | null = null) => {
   let listener = () => {};
   const q = { count, oldestAt };

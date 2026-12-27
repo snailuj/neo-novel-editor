@@ -685,8 +685,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       fs.writeFileSync(path.join(baseDir(p), version), bytes);
     } catch (err) { log('sync base', `${p}: not kept, so a clash on it merges without it: ${(err as Error).message}`); }
   }
-  function baseOf(p: string): Buffer | null {
-    const version = files[p]?.version;
+  function baseOf(p: string, version = files[p]?.version): Buffer | null {
     if (!version) return null;
     try { const bytes = fs.readFileSync(path.join(baseDir(p), version)); return blobId(bytes) === version ? bytes : null; } catch { return null; }
   }
@@ -1285,8 +1284,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     await lock(() => {
       const part = out.merged === true && holdsMore(p, job.bytes, got?.bytes ?? null);
       outcome?.(part ? 'part' : 'whole');
-      // a file gone since was not merged with words left out; it was deleted
-      if (part && got) record({ at: new Date().toISOString(), path: p, kind: 'merged', code: 'the server kept its own words where both changed them', version: got.version });
+      // a file gone since was not merged with words left out; it was deleted. Nor is one whose
+      // missing words were all in the copy the save was made on: the other side took those out
+      if (part && got && holdsMore(p, job.bytes, got.bytes, { since: baseOf(p, job.base ?? undefined) })) record({ at: new Date().toISOString(), path: p, kind: 'merged', code: 'the server kept its own words where both changed them', version: got.version });
       if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
       const later = journal.latest(p);
       // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
