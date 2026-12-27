@@ -518,6 +518,7 @@ test('a folder spelled in other capitals here goes under the name the server lis
     a.online = false; await a.sync.tick();
     await a.call('marks.add', { page: 'lore/Old.html', text: 'at first' });
     a.online = true; await ticks(1, a);
+    if (has === 'a note') { assert.equal(await there.read('lore/Old.html'), null, 'it stays here until it is uploaded'); await a.sync.upload(); await ticks(1, a); }
     assert.deepEqual(await texts2(['lore/Old.html', 'lore/Deep/Well.html', 'INDEX.html']), ['old', 'well', 'index'], has);
     assert.deepEqual(texts(await there.read(marksOf('lore/Old.html'))), ['at first']);
 
@@ -581,7 +582,7 @@ test('a page the server refuses for a folder that differs by case, and that it d
     if (!ignores) await server.restart(undefined); // it lists nothing, and so serves all
     await there.write(ignores ? 'Lore/Theirs.html' : 'lore/Theirs.html', 'theirs');
     const a = make('a', undefined, copyWithLore(t, ignores));
-    await ticks(3, a);
+    await ticks(1, a); await a.sync.upload(); await ticks(3, a);
     const sent = ignores ? 'lore' : 'Lore';
     assert.deepEqual([a.read('Lore/Old.html'), await there.read('lore/Old.html'), await there.read('Lore/Old.html')], ['old', null, null]);
     assert.deepEqual(a.clashes().filter(([, p]) => p.endsWith('Old.html')), [['refused', `${sent}/Old.html`, 'old']]);

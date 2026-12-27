@@ -88,7 +88,7 @@ test('a list this version cannot read stops the sync, with the edits waiting, un
     assert.deepEqual([a.sync.pending(), a.sync.status().online], [['lore/a.html'], false]);
     assert.equal(a.logs.filter((l) => /list of folders/.test(l)).length, 1, a.logs.join('\n'));
     await server.restart(LORE);
-    await ticks(2, a);
+    await ticks(1, a); await a.sync.upload(); await ticks(1, a); // its first connect, to a server with files
     assert.equal(await onServer('lore/a.html'), 'words');
     assert.equal(a.read('lore/theirs.html'), 'theirs');
     calm(a);
@@ -433,6 +433,7 @@ test('a book folder outside the list has no chapter put in its list', async (t) 
   let clock = Date.now();
   const server = lister(client.url);
   const a = faulty(t, client.url, { remote: server.remote('a'), now: () => clock });
+  await ticks(1, a);
   const list = JSON.stringify({ id: 'x', chapterOrder: ['c1', 'c9'] });
   assert.equal((await client.put('tales/book.json', list, { 'If-None-Match': '*' })).status, 200); await a.write('tales/chapters/c1.html', '1'); await a.write('tales/chapters/c2.html', '2');
   await ticks(1, a);

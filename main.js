@@ -561,6 +561,9 @@ async function fetchLibraryFromICloud() {
 // ---------------------------------------------------------------------------
 
 ipcMain.handle('sync:status', () => ({ server: serverAddress(), ...libraryStore().sync.status() }));
+// what stays on this computer since it first connected (engine.ts `staying`), and sending it after all
+ipcMain.handle('sync:staying', () => libraryStore().sync.staying());
+ipcMain.handle('sync:upload', (_e, paths) => libraryStore().sync.upload(paths));
 // Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
 ipcMain.handle('sync:connect', async (_e, url) => {
   const out = await store.checkServer(url, os.hostname());
