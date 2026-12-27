@@ -190,14 +190,14 @@ async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<P
 /** With `once`, whether to stop, and whether something was left undone. */
 type Ending = 'finished' | 'gave-up' | null;
 
-/** Counts the looks at which nothing was done and nothing is left but what scribe cannot deal with. */
-function createEnding(): (worked: boolean, coming: number, stuck: number) => Ending {
+/** Counts the looks at which nothing was done, no file was settling, and nothing is left but what scribe cannot deal with. */
+function createEnding(): (worked: boolean, ripening: number, waiting: number, stuck: number) => Ending {
   let looks = 0;
-  return (worked, coming, stuck) => {
-    if (stuck === 0) looks = 0;
-    else if (!worked && coming <= stuck) looks += 1;
+  return (worked, ripening, waiting, stuck) => {
+    if (stuck === 0 || ripening > 0) looks = 0;
+    else if (!worked && waiting <= stuck) looks += 1;
     if (looks >= PATIENCE) return 'gave-up';
-    return coming === 0 && stuck === 0 ? 'finished' : null;
+    return ripening + waiting + stuck === 0 ? 'finished' : null;
   };
 }
 
@@ -222,7 +222,7 @@ async function loop(scribe: Scribe): Promise<Upshot> {
     const unrevived = await revive(scribe, look);
     const { worked, stuck } = await pass(scribe, look, touched);
     const waiting = (await store.list()).items.filter((item) => item.state === 'waiting').length;
-    const end = config.once ? ending(worked, look.ripening.size + waiting, stuck + unrevived + (look.names ? 0 : 1)) : null;
+    const end = config.once ? ending(worked, look.ripening.size, waiting, stuck + unrevived + (look.names ? 0 : 1)) : null;
     if (end === 'gave-up') return { touched, gaveUp: true };
     // work takes long enough for more to have been dropped, so look once more before leaving
     if (end === 'finished' && (!worked || await quiet())) break;

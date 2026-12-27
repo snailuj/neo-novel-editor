@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs, { existsSync } from 'node:fs';
-import { readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
@@ -397,6 +397,16 @@ test('--once ends with 1 after five looks at a folder that cannot be read, and t
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
   assert.equal((await callsOf(dirs.model)).length, 1);
+});
+
+test('--once does not give up while a file is still settling, however many looks that takes', async () => {
+  // a record that is a folder can never be read, so this run can only end by giving up
+  await mkdir(path.join(dirs.store, 'items', 'a'.repeat(64), 'record.json'), { recursive: true });
+  await put('memo.wav', 'len=10');
+  const run = start({}, { everySeconds: 2 });
+  assert.equal(await run.done, 1);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+  assert.equal(run.sleeps(), 15 + 5, 'thirty seconds to settle, and then five looks');
 });
 
 test('--once goes on when the folder comes back in time', async () => {
