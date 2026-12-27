@@ -27,8 +27,8 @@ export interface Words { title: string; text: string; changed: boolean }
 /** What came of the last thing asked of an item. `blank`: there was nothing to keep. */
 export interface Said { ok: boolean; text: string; blank?: true }
 
-/** `title` null: the one suggested from the text. `apart`: the server has said that the item's note was not made from these words. */
-interface Draft { title: string | null; text: string; apart?: true }
+/** `title` null: the one suggested from the text. */
+interface Draft { title: string | null; text: string }
 
 export interface Desk {
   listing(): Listing;
@@ -94,7 +94,7 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
 
   const draftOf = (id: string) => held.get(id) ?? store.get<Draft>(DRAFT + id);
   const find = (id: string) => items?.find((item) => item.id === id);
-  const isChanged = (id: string, draft: Draft) => draft.apart === true || draft.title !== null || draft.text !== (find(id)?.text ?? draft.text);
+  const isChanged = (id: string, draft: Draft) => draft.title !== null || draft.text !== (find(id)?.text ?? draft.text);
 
   function forget(id: string): void {
     store.remove(DRAFT + id);
@@ -103,7 +103,7 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
 
   /** Stores the draft, or drops it where it says nothing the server's text does not. */
   function save(id: string, draft: Draft): void {
-    if (!draft.apart && draft.title === null && draft.text === find(id)?.text) { forget(id); return; }
+    if (draft.title === null && draft.text === find(id)?.text) { forget(id); return; }
     if (store.set(DRAFT + id, draft)) held.delete(id); else held.set(id, draft);
   }
 
@@ -174,7 +174,8 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
     const { title, text } = words(id);
     const same = title === sent.title && text === sent.text;
     if (yours && (same || draftOf(id) === null)) { forget(id); return 'all'; }
-    save(id, { title, text, apart: true });
+    // under a title of its own it is a change, even where the words are as they came
+    save(id, { title, text });
     return yours ? 'later' : 'none';
   }
 
