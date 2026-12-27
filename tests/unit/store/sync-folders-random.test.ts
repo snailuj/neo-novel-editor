@@ -13,7 +13,8 @@ import { faulty, lister, type Faulty } from './sync-support.ts';
 // At every step a file outside the list is as it was before the sync ran, and unless the server
 // started again under it, a device asks nothing about one. At the end, with everything served
 // again, the devices and the server hold the same, nothing waits, and every word typed is on the
-// server, in a kept copy, or was in a file when someone deleted that.
+// server, in a kept copy, or was in a file when someone deleted that. What a device had before its
+// first connect may stay there until it is uploaded: it names all of that, and nothing else.
 //
 // NEO_FOLDER_SEEDS=from-to runs other seeds; a failure prints its seed and history.
 
@@ -26,7 +27,7 @@ function rng(seed: number): () => number {
   return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-interface Seen { lists: number; outside: number; deleted: number; moved: number; faults: number; crashes: number; clashes: number; refused: number }
+interface Seen { lists: number; outside: number; deleted: number; moved: number; faults: number; crashes: number; clashes: number; refused: number; stayed: number; uploads: number }
 
 async function history(t: TestContext, seed: number, seen: Seen): Promise<void> {
   const next = rng(seed);
@@ -83,6 +84,7 @@ async function history(t: TestContext, seed: number, seen: Seen): Promise<void> 
       return String(folders);
     },
     async fault(d) { const f = { kind: pick(['lost', 'drop'] as const), call: pick(['put', 'put', 'remove', 'get', 'changes'] as const) }; d.faults.push(f); seen.faults += 1; return `${f.call} ${f.kind}`; },
+    async upload(d) { const some = d.sync.staying().filter(() => int(2)).map((e) => e.path); await d.sync.upload(some); seen.uploads += some.length; return some.join(' '); },
     async crash(d) { if (int(2)) d.sync.saveIndex(); d.crash(); seen.crashes += 1; return null; },
     async sync(d) {
       const how = pick(['tick', 'tick', 'push', 'pull'] as const);
@@ -99,14 +101,24 @@ async function history(t: TestContext, seed: number, seen: Seen): Promise<void> 
     },
   };
   const told = () => `seed ${seed}:\n  ${said.join('\n  ')}\n`;
+  // in every third history both devices and the server hold files before they first meet
+  const before = seed % 3 === 0 ? ['write', 'write', 'there', 'write', 'write', 'write', 'there', 'write'] : [];
   for (let i = 0; i < 45; i += 1) {
     const d = pick(devices);
-    const what = pick(['write', 'write', 'write', 'remove', 'move', 'there', 'there', 'list', 'fault', 'crash', 'sync', 'sync', 'sync', 'sync']);
+    const what = before.pop() ?? pick(['write', 'write', 'write', 'remove', 'move', 'there', 'there', 'list', 'fault', 'crash', 'upload', 'sync', 'sync', 'sync', 'sync']);
     said.push(`${name(d)} ${what}`);
     said[said.length - 1] += ` ${await steps[what](d) ?? ''}`;
   }
   for (const d of devices) d.faults.length = 0;
   await server.restart(undefined);
+  for (let i = 0; i < 4; i += 1) for (const d of devices) await d.sync.tick();
+  const had = await onServer();
+  for (const d of devices) {
+    const stays = d.sync.staying().map((e) => e.path);
+    assert.deepEqual(stays, Object.keys(d.files()).filter((p) => had[p] === undefined).sort(), `${name(d)} does not name all that is only there. ${told()}`);
+    seen.stayed += stays.length;
+    await d.sync.upload();
+  }
   for (let i = 0; i < 4; i += 1) for (const d of devices) await d.sync.tick();
 
   const end = await onServer();
@@ -121,7 +133,7 @@ async function history(t: TestContext, seed: number, seen: Seen): Promise<void> 
 }
 
 test('random histories under a changing list of folders lose no word and touch nothing outside it', async (t) => {
-  const seen: Seen = { lists: 0, outside: 0, deleted: 0, moved: 0, faults: 0, crashes: 0, clashes: 0, refused: 0 };
+  const seen: Seen = { lists: 0, outside: 0, deleted: 0, moved: 0, faults: 0, crashes: 0, clashes: 0, refused: 0, stayed: 0, uploads: 0 };
   for (let seed = FROM; seed <= TO; seed += 1) await t.test(`seed ${seed}`, (s) => history(s, seed, seen));
   t.diagnostic(JSON.stringify(seen));
   if (TO - FROM > 20) for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no history had any ${k}`);

@@ -24,6 +24,7 @@ const syncUi = {
   pop: null,
   opener: null, // the mark the popover opened from
   trying: false,
+  uploading: false,
   faceTimer: 0,
   drawn: '', // the popover's last drawn model, so a snapshot that changes nothing redraws nothing
   earlierOpen: false,
@@ -166,7 +167,7 @@ function syncPopModel() {
   const now = Date.now();
   const face = syncFaceOf(s, now);
   const groups = syncRowGroups(s);
-  const ctx = { now, nameOf: syncNameOf, canOpen: (p) => !!syncChapterOf(p), missing: syncUi.missing };
+  const ctx = { now, nameOf: syncNameOf, canOpen: (p) => !!syncChapterOf(p), missing: syncUi.missing, uploading: syncUi.uploading };
   const row = (item) => ({ id: item.id, seen: item.seen, ...syncRowView(item, ctx) });
   return {
     face,
@@ -183,9 +184,16 @@ function syncRowEl(r) {
   const li = syncEl('li', { className: 'syp-item' + (r.seen ? ' seen' : '') });
   li.appendChild(syncEl('div', { className: 'syp-item-title' }, r.title));
   if (r.sentence) li.appendChild(syncEl('p', {}, r.sentence));
+  if (r.lines.length) {
+    const ul = syncEl('ul', { className: 'syp-list' });
+    for (const line of r.lines) ul.appendChild(syncEl('li', {}, line));
+    li.appendChild(ul);
+  }
   const foot = syncEl('div', { className: 'syp-item-foot' });
   foot.appendChild(syncEl('span', {}, r.when));
-  const act = r.action && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': r.action.kind, 'data-id': r.id, 'data-key': 'act:' + r.id, 'aria-label': r.action.aria }, r.action.label);
+  const act = r.action && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': r.action.kind, 'data-id': r.id, 'data-key': 'act:' + r.id, 'aria-label': r.action.aria, 'aria-disabled': r.action.busy ? 'true' : null }, r.action.label);
+  const more = r.more && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'list', 'data-id': r.id, 'data-key': 'list:' + r.id, 'aria-label': r.more.aria }, r.more.label);
+  if (more) foot.firstChild.replaceWith(more);
   if (r.seen) {
     const pair = syncEl('span', { className: 'syp-pair' });
     if (act) pair.appendChild(act);
@@ -359,6 +367,39 @@ async function syncTry() {
   if (syncOpen()) syncPopDraw();
 }
 
+// What is only on this computer, as the row lists it: a list that changed meanwhile sends nothing
+async function syncUploadStaying(id) {
+  if (syncUi.uploading) return; // single flight, as in syncTry
+  syncUi.uploading = true;
+  syncUi.alert.textContent = '';
+  syncUi.status.textContent = t('Uploading…');
+  syncPopDraw();
+  let sent = null;
+  try { sent = await window.neo.syncUpload(id); } catch (err) { console.error('sync upload', err); }
+  let after = syncUi.state;
+  try { after = await window.neo.syncStatus(); } catch { /* the last snapshot will do */ }
+  syncUi.uploading = false;
+  const result = syncUploadResult(sent, after);
+  if (syncOpen()) {
+    syncUi.status.textContent = result.role === 'status' ? result.text : '';
+    syncUi.alert.textContent = result.role === 'alert' ? result.text : '';
+  }
+  syncMarkTake(after);
+}
+
+// Everything a row names only the first few of
+async function syncShowList(item, button) {
+  if (syncUi.keptBusy) return;
+  syncUi.keptBusy = true;
+  let list = item.paths && item.paths.map((path) => ({ path }));
+  try { list ??= await window.neo.syncStaying(item.id); } catch (err) { console.error('sync staying', err); }
+  if (!list) { syncUi.keptBusy = false; return; } // another list by now: the next snapshot draws its row
+  syncTextDialog({ title: SYNC_ROW_KINDS[item.kind].title(), about: t('The server does not have these. Read-only.'), text: syncStayingText(list, syncNameOf) }, () => {
+    syncUi.keptBusy = false;
+    syncFocusRow(button.dataset.key);
+  });
+}
+
 async function syncRowAction(kind, id, button) {
   const item = (syncUi.state.items || []).find((i) => i.id === id);
   if (!item) return;
@@ -371,6 +412,8 @@ async function syncRowAction(kind, id, button) {
     if (chId) { switchTab('manuscript'); goToChapterTop(chId); }
     return;
   }
+  if (kind === 'list') { syncShowList(item, button); return; }
+  if (kind === 'upload') { syncUploadStaying(id); return; }
   if (kind === 'copy') {
     const text = [name, item.detail, item.at].filter(Boolean).join('\n');
     try { await navigator.clipboard.writeText(text); } catch (err) { console.error('sync copy', err); }
@@ -441,6 +484,15 @@ function syncKeptFragment(html) {
 // function so it can move to the notes column when that lands.
 // copy: { name, at, path, text }; back() puts the focus where it came from.
 function showSyncKeptCopy(copy, back) {
+  syncTextDialog({
+    title: t('Your version of {name}', { name: copy.name }),
+    about: t('Kept aside {when}. Read-only.', { when: syncWhen(copy.at, Date.now()) }),
+    text: copy.text,
+    isHtml: /\.html?$/i.test(copy.path)
+  }, back);
+}
+// NEO's own dialog with a text to read and copy
+function syncTextDialog({ title, about, text: words, isHtml }, back) {
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop sync-kept-backdrop';
   bd.innerHTML = `
@@ -455,15 +507,14 @@ function showSyncKeptCopy(copy, back) {
       </div>
     </div>`;
   // text goes in as text, never as markup
-  bd.querySelector('#sk-title').textContent = t('Your version of {name}', { name: copy.name });
-  bd.querySelector('#sk-about').textContent = t('Kept aside {when}. Read-only.', { when: syncWhen(copy.at, Date.now()) });
-  const isHtml = /\.html?$/i.test(copy.path);
+  bd.querySelector('#sk-title').textContent = title;
+  bd.querySelector('#sk-about').textContent = about;
   const body = isHtml ? document.createElement('div') : document.createElement('pre');
   body.className = 'sk-text';
   body.tabIndex = 0; // the keys can scroll it
-  body.setAttribute('aria-label', t('Your version of {name}', { name: copy.name }));
-  if (isHtml) body.appendChild(syncKeptFragment(copy.text));
-  else body.textContent = copy.text;
+  body.setAttribute('aria-label', title);
+  if (isHtml) body.appendChild(syncKeptFragment(words));
+  else body.textContent = words;
   bd.querySelector('.sk-holder').replaceWith(body);
   const copyBtn = bd.querySelector('.sk-copy');
   const closeBtn = bd.querySelector('.sk-close');
@@ -474,7 +525,7 @@ function showSyncKeptCopy(copy, back) {
     back();
   };
   copyBtn.onclick = async () => {
-    const text = isHtml ? [...body.children].map((p) => p.textContent).join('\n\n') : copy.text;
+    const text = isHtml ? [...body.children].map((p) => p.textContent).join('\n\n') : words;
     try { await navigator.clipboard.writeText(text); } catch (err) { console.error('sync copy', err); }
     bd.querySelector('.sk-status').textContent = t('Copied');
   };

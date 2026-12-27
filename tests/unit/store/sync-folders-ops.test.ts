@@ -518,6 +518,7 @@ test('a folder spelled in other capitals here goes under the name the server lis
     a.online = false; await a.sync.tick();
     await a.call('marks.add', { page: 'lore/Old.html', text: 'at first' });
     a.online = true; await ticks(1, a);
+    if (has === 'a note') { assert.equal(await there.read('lore/Old.html'), null, 'it stays here until it is uploaded'); await a.sync.upload(); await ticks(1, a); }
     assert.deepEqual(await texts2(['lore/Old.html', 'lore/Deep/Well.html', 'INDEX.html']), ['old', 'well', 'index'], has);
     assert.deepEqual(texts(await there.read(marksOf('lore/Old.html'))), ['at first']);
 
@@ -581,13 +582,32 @@ test('a page the server refuses for a folder that differs by case, and that it d
     if (!ignores) await server.restart(undefined); // it lists nothing, and so serves all
     await there.write(ignores ? 'Lore/Theirs.html' : 'lore/Theirs.html', 'theirs');
     const a = make('a', undefined, copyWithLore(t, ignores));
-    await ticks(3, a);
+    await ticks(1, a); await a.sync.upload(); await ticks(3, a);
     const sent = ignores ? 'lore' : 'Lore';
     assert.deepEqual([a.read('Lore/Old.html'), await there.read('lore/Old.html'), await there.read('Lore/Old.html')], ['old', null, null]);
     assert.deepEqual(a.clashes().filter(([, p]) => p.endsWith('Old.html')), [['refused', `${sent}/Old.html`, 'old']]);
     assert.ok(a.logs.some((l) => l.includes(`${sent}/Old.html`) && l.includes('case_clash')), a.logs.join('\n'));
     assert.deepEqual([a.sync.pending(), a.sync.status().clashes], [[], 2]);
     assert.equal(server.asked.filter((r) => r === `PUT ${sent}/Old.html`).length, 1, 'and it is not tried on every tick');
+  }
+});
+
+// Rule: a name of what stays here since the first connect ends with its file, also when another program took that and nothing has looked since.
+test('a note renamed in the app to the name of one that stayed and is gone is renamed everywhere', async (t) => {
+  for (const online of [true, false]) {
+    const { there, ran, make } = await setup(t, undefined);
+    await there.write('lore/X.html', 'the x words');
+    const [a, b] = [make('a'), make('b')];
+    await a.write('lore/Mine.html', 'mine'); await ticks(2, a, b);
+    assert.deepEqual(a.sync.staying(), [{ path: 'lore/Mine.html', files: 1 }]);
+    a.online = online; await a.sync.tick();
+    fs.rmSync(path.join(a.root, 'lore', 'Mine.html'));
+    await a.call('pages.rename', { id: 'lore/X.html', newPath: 'Mine.html', openBookId: null });
+    a.online = true; await ticks(3, a, b);
+    assert.deepEqual([b.files(), a.files()], [{ 'lore/Mine.html': 'the x words' }, { 'lore/Mine.html': 'the x words' }], `online: ${online}`);
+    assert.deepEqual([await there.read('lore/X.html'), a.sync.staying()], [null, []]);
+    assert.ok(ran.includes('pages.rename lore/X.html'), `as an op: ${ran}`);
+    calm(a); calm(b);
   }
 });
 
