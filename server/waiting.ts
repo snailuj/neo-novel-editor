@@ -128,6 +128,8 @@ async function finish(tray: Tray, id: string, mark: Mark, begun: Attempt, librar
     await markKept(tray, id, at, begun);
     return at;
   }
+  // nothing was written under any of them, so another title may be tried
+  await tray.marks.set(id, mark);
   throw new ApiError('no_free_name', 409, `no free name for the page after ${LAST} tries`);
 }
 

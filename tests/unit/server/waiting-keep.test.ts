@@ -272,6 +272,26 @@ test('a Keep the server refused leaves nothing behind, so the next one takes its
   assert.deepEqual(pages(h), ['Second.html']);
 });
 
+test('a Keep that found no free name leaves nothing behind either, so another title is taken', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [one]);
+  const { log } = captureLog();
+  const waiting = await openWaiting({ store: dir, state: h.state, log });
+  const made: string[] = [];
+  const library = {
+    lists: () => true,
+    read: async () => null,
+    create: async (p: string) => {
+      if (p.startsWith('inbox/Taken')) throw new ApiError('stale', 412, 'a file is there');
+      made.push(p);
+    },
+  };
+  const ask = (title: string) => waiting.handle(`/${ids[0]}/keep`, { method: 'POST', key: 'press-1', json: async () => ({ title, text: 'Words.' }), library });
+  await assert.rejects(ask('Taken'), (e: unknown) => e instanceof ApiError && e.code === 'no_free_name');
+  assert.deepEqual((await ask('Free')).json, { path: 'inbox/Free.html', yours: true });
+  assert.deepEqual(made, ['inbox/Free.html']);
+});
+
 test('the page says where it came from only in names the vault knows', async (t) => {
   const origin = /<meta name="provenance.origin"/;
   const converter = /<meta name="provenance.converter"/;
