@@ -38,3 +38,8 @@ export const linkedName = (words: string): string => fileWords(
   words.replace(/\s+/g, ' ').replace(new RegExp(UNLINKABLE, 'gu'), ''),
   (text) => (new TextEncoder().encode(text).length <= ROOM ? text : clip(text)),
 );
+
+const two = (n: number) => String(n).padStart(2, '0');
+export const isoDay = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+/** What a note is called when its words name nothing. */
+export const datedName = (now: Date): string => `Note ${isoDay(now)} ${two(now.getHours())}.${two(now.getMinutes())}`;
