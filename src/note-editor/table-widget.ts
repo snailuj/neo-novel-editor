@@ -123,16 +123,19 @@ export class TableWidget extends WidgetType {
   readonly source: string;
   readonly filled: Filled | null;
   readonly grid: Grid;
+  private readonly seen: number;
 
-  constructor(source: string, filled: Filled | null) {
+  /** `seen` tells one list of notes from the next (host.ts): links lead elsewhere then. */
+  constructor(source: string, filled: Filled | null, seen: number) {
     super();
     this.source = source;
     this.filled = filled;
+    this.seen = seen;
     this.grid = readGrid(source)!;
   }
 
   override eq(other: TableWidget): boolean {
-    return other.source === this.source && other.filled?.page === this.filled?.page;
+    return other.source === this.source && other.filled?.page === this.filled?.page && other.seen === this.seen;
   }
 
   private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
@@ -228,7 +231,7 @@ export class TableWidget extends WidgetType {
   private redraw(box: HTMLElement, view: EditorView, was: TableWidget, held: HTMLElement | undefined): void {
     const cells = cellsOf(box);
     for (const [i, cell] of this.grid.cells.entries()) {
-      if (cells[i] !== held && this.content(cell) !== was.content(was.grid.cells[i]!)) fillCell(cells[i]!, this.content(cell), view);
+      if (cells[i] !== held && (this.seen !== was.seen || this.content(cell) !== was.content(was.grid.cells[i]!))) fillCell(cells[i]!, this.content(cell), view);
     }
   }
 

@@ -16,9 +16,13 @@
 // - opening a note to edit and closing it again writes nothing.
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
-import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
+import { key } from '../../librarian/links.ts';
+import { createHtmlEditor, type HtmlEditor, type NoteHost, type NoteRef } from '../../note-editor/index.ts';
+import { match } from '../names/match.ts';
+import type { NameRow, NamesAnswer } from '../names/types.ts';
 import { openOutside } from '../web-link.ts';
-import { resolverOf, type Resolver } from './links.ts';
+import { titleOf } from '../pages/identity.ts';
+import { resolverOf } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
@@ -62,7 +66,10 @@ interface Session {
 }
 
 const SAVE_AFTER = 800;
-const SUGGESTIONS = 20;
+/** Time for the look at the disk that asking for the notes sets off. */
+const LOOK_AGAIN = 1000;
+/** How many notes opened lately are remembered, to be offered first. */
+const RECENT = 50;
 const MAC = /Mac/.test(navigator.platform);
 
 const button = (className: string, text: string) => {
@@ -79,15 +86,6 @@ function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
   const { main } = view.state.selection;
   const [anchor, head] = [followed(main.anchor, was, text), followed(main.head, was, text)];
   update(text, anchor === null || head === null ? null : { anchor, head });
-}
-
-/** Pages whose titles hold the words, those that start with them first. */
-export function matching(pages: readonly Listed[], query: string): Listed[] {
-  const words = query.trim().toLowerCase();
-  const rank = (page: Listed) => page.title.toLowerCase().indexOf(words);
-  return pages.filter((page) => rank(page) !== -1)
-    .sort((a, b) => Number(rank(a) > 0) - Number(rank(b) > 0) || a.title.localeCompare(b.title))
-    .slice(0, SUGGESTIONS);
 }
 
 /** Words typed from `base`. `sent` is what was sent to be saved of them with no answer yet. */
@@ -119,33 +117,57 @@ function keptWords<T>(name: string) {
 
 const NO_NOTE = 'There is no note at that link yet.';
 
-type NoteLinks = Pick<NoteHost, 'linkExists' | 'openLink' | 'nameExists' | 'openName'>;
+type NoteLinks = Pick<NoteHost, 'linkExists' | 'openLink' | 'noteNamed' | 'noteAt' | 'openName' | 'suggestNotes'>;
 
-/** Where a note's links lead: an `<a>` by its address, a typed [[name]] as the reading view takes it. */
+/** What `make` makes of a list, once for each list and not for each link drawn. */
+function onceFor<List, Made>(make: (list: List) => Made): (list: List) => Made {
+  let last: { list: List; made: Made } | null = null;
+  return (list) => (last?.list === list ? last : (last = { list, made: make(list) })).made;
+}
+
+/** The other names that only one note goes by, by their link key. */
+function aliasIndex(names: readonly NameRow[]): Map<string, { id: string; alias: string } | null> {
+  const byKey = new Map<string, { id: string; alias: string } | null>();
+  for (const { id, aliases } of names) {
+    for (const alias of aliases) {
+      const held = byKey.get(key(alias));
+      if (held?.id !== id) byKey.set(key(alias), held === undefined ? { id, alias } : null);
+    }
+  }
+  return byKey;
+}
+
+/** Where a note's links lead, an `<a>` by its address and a typed [[name]] by its note's title or other name, and the notes to offer for one. */
 export function noteLinks(o: {
   from(): string | null;
   pages(): readonly Listed[];
+  /** The notes by all their names. */
+  names(): readonly NameRow[];
+  /** The ids of the notes opened lately, the last first. */
+  recent(): readonly string[];
   open(id: string): void;
   tell(text: string): void;
   /** A link that is not to a note. */
   outside(href: string): void;
 }): NoteLinks {
-  // indexed once for each list read, not for each link drawn
-  let index: { of: readonly Listed[]; to: Resolver } | null = null;
-  const named = (name: string) => {
-    const list = o.pages();
-    if (index?.of !== list) index = { of: list, to: resolverOf(list) };
-    return index.to.get(name);
+  const titlesOf = onceFor((pages: readonly Listed[]) => resolverOf(pages));
+  const aliasesOf = onceFor(aliasIndex);
+  const named = (name: string): { id: string; alias?: string } | null => {
+    const id = titlesOf(o.pages()).get(name);
+    return id === undefined ? (aliasesOf(o.names()).get(key(name)) ?? null) : { id };
   };
+  const refTo = (id: string): NoteRef =>
+    ({ title: titleOf(id), href: hrefTo(o.from() ?? '', id), detail: id.split('/').slice(0, -1).join(' / ') });
   // no address is followed or checked until the editor has its note
   const pageAt = (href: string): string | null => {
     const from = o.from();
     const to = from === null ? null : noteHref(href);
     return to ? pathFrom(from!, to.file) : null;
   };
+  const listed = (id: string) => o.pages().some((page) => page.id === id);
   const linkExists = (href: string) => {
     const id = pageAt(href);
-    return id === null || o.pages().some((page) => page.id === id);
+    return id === null || listed(id);
   };
   return {
     linkExists,
@@ -155,11 +177,23 @@ export function noteLinks(o: {
       else if (!linkExists(href)) o.tell(NO_NOTE);
       else o.open(id);
     },
-    nameExists: (name) => named(name) !== undefined,
+    noteNamed: (name) => {
+      const found = named(name);
+      return found && { ...refTo(found.id), ...(found.alias !== undefined && { alias: found.alias }) };
+    },
+    noteAt: (href) => {
+      const id = pageAt(href);
+      return id !== null && listed(id) ? refTo(id) : null;
+    },
     openName: (name) => {
-      const id = named(name);
-      if (id) o.open(id);
+      const found = named(name);
+      if (found) o.open(found.id);
       else o.tell(NO_NOTE);
+    },
+    suggestNotes: (query) => {
+      const rows = o.names().filter((row) => row.id !== o.from());
+      return match(rows, query, { recent: o.recent() })
+        .map(({ row, alias, ranges }) => ({ ...refTo(row.id), ...(alias !== null && { alias }), ...(ranges.length > 0 && { ranges }) }));
     },
   };
 }
@@ -172,6 +206,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
   let pages: Listed[] = [];
+  let names: NameRow[] = [];
+  let revision: number | undefined;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  /** The notes shown in the pane, the last first. */
+  let recent: string[] = [];
   const kept = keptWords<Draft>('hoard-note-drafts');
   /** Lines typed that a note may lack, as they read. */
   const beside = keptWords<string>('hoard-note-beside');
@@ -209,8 +248,26 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   const readPages = async () => {
     pages = await neo.invoke('pages.list') as Listed[];
-    return pages;
+    // offered by title until the notes' other names are read
+    if (revision === undefined) names = pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: 0, mtime: 0 }));
   };
+
+  /** Reads the notes by all their names, if they have changed, and draws the links by them. */
+  async function readNames() {
+    const now = await neo.invoke('pages.names', revision === undefined ? {} : { since: revision }) as NamesAnswer;
+    if (!now.rows) return;
+    await readPages();
+    ({ revision, rows: names } = now);
+    session?.editor.notesChanged();
+  }
+
+  /** Asked twice: the answer comes from what is known, and only then is the disk looked at. */
+  function readNotes() {
+    const read = () => { readNames().catch((err: unknown) => { console.warn('hoard: wiki pane: the notes to link to did not list', err); }); };
+    read();
+    clearTimeout(again);
+    again = setTimeout(read, LOOK_AGAIN);
+  }
 
   /** `follow`: words now beside the page are scrolled to. */
   function refresh(follow = true) {
@@ -268,15 +325,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     ...noteLinks({
       from: () => session?.id ?? null,
       pages: () => pages,
+      names: () => names,
+      recent: () => recent,
       open: (id) => { pane.open(id).catch((err: unknown) => { o.warn(`The note could not be opened: ${String(err)}. Try the link again.`); }); },
       tell: o.tell,
       outside: (href) => { openOutside(neo, href, o.tell); },
     }),
-    suggestNotes: async (query) => {
-      const from = session?.id ?? '';
-      return matching((await readPages()).filter((page) => page.id !== from), query)
-        .map((page) => ({ title: page.title, href: hrefTo(from, page.id), detail: page.id.split('/').slice(0, -1).join(' / ') }));
-    },
+    readNotes,
+    tell: o.tell,
   };
 
   // ---- saving -------------------------------------------------------------------------
@@ -435,6 +491,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const editor = createHtmlEditor(box, { doc: base, host, label: `Text of ${page.title}`, onChange: () => { if (session) later(); } });
     if (typed !== base) editor.update(typed);
     session = { id: page.id, editor, base, conflict: null };
+    readNotes();
     refresh();
     o.changed(true);
   }
@@ -534,6 +591,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The pane drew a page, or none: the same note takes in what the file now holds; another ends the editing. */
   function shown() {
     const page = o.page();
+    if (page && recent[0] !== page.id) recent = [page.id, ...recent.filter((id) => id !== page.id)].slice(0, RECENT);
     if (session && page?.id === session.id) {
       if (session.conflict === null) take(session, session.base, page.html);
       else if (session.sent !== undefined && page.html !== session.conflict) askAgain(session, page.html);
@@ -552,6 +610,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The note renamed or moved: what is kept by its id follows it. */
   function renamed(from: string, to: string) {
     if (session?.id === from) session.id = to;
+    recent = recent.map((id) => (id === from ? to : id));
     const waiting = kept.get(from);
     if (waiting) { kept.drop(from); kept.keep(to, waiting); }
     const words = beside.get(from);

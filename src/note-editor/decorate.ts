@@ -6,7 +6,7 @@ import { RangeSet, StateField, type EditorState, type Extension, type Range as R
 import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
 import { filledIn } from './filled.ts';
 import { readGrid } from './grid.ts';
-import { linkLook, noteHost, type NoteHost } from './host.ts';
+import { linkLook, noteHost, notesSeen, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
 import { composed, composing, modelField, revealed, showsSource } from './state.ts';
 import { pieces } from './units.ts';
@@ -26,8 +26,14 @@ interface Build {
   model: Model;
   source: string;
   host: NoteHost;
+  seen: number;
   deco: Ranged<Decoration>[];
   atomic: Ranged<Decoration>[];
+}
+
+function buildOf(state: EditorState): Build {
+  const model = state.field(modelField);
+  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), deco: [], atomic: [] };
 }
 
 const hidden = Decoration.replace({});
@@ -176,19 +182,19 @@ function drawSource(build: Build, item: Item): void {
   }
 }
 
-function blockWidget(model: Model, block: Elem): WidgetType {
+function blockWidget({ model, seen }: Build, block: Elem): WidgetType {
   const source = model.source.slice(block.from, block.to);
   const table = block.tag === "table" && readGrid(source) !== null;
-  return table ? new TableWidget(source, filledIn(model, block)) : new BlockWidget(source, block.tag);
+  return table ? new TableWidget(source, filledIn(model, block), seen) : new BlockWidget(source, block.tag, seen);
 }
 
 function drawBlock(build: Build, block: Elem): void {
-  swap(build, block.from, block.to, Decoration.replace({ widget: blockWidget(build.model, block), block: true }));
+  swap(build, block.from, block.to, Decoration.replace({ widget: blockWidget(build, block), block: true }));
 }
 
 function picture(state: EditorState): Picture {
   const model = state.field(modelField);
-  const build: Build = { model, source: model.source, host: state.facet(noteHost), deco: [], atomic: [] };
+  const build = buildOf(state);
   const items: Item[] = [
     ...model.runs.map((run) => ({ from: run.task ? run.task.from : run.from, to: run.to, run })),
     ...model.blocks.map((block) => ({ from: block.from, to: block.to, block })),
@@ -212,8 +218,7 @@ function picture(state: EditorState): Picture {
 
 /** The picture with just one run or table drawn again; everything else only moves. */
 function redraw(value: Picture, tr: Transaction, start: number, end: number, draw: (build: Build) => void): Picture {
-  const model = tr.state.field(modelField);
-  const build: Build = { model, source: model.source, host: tr.state.facet(noteHost), deco: [], atomic: [] };
+  const build = buildOf(tr.state);
   draw(build);
   const update = (set: DecorationSet, add: Ranged<Decoration>[]) =>
     set.map(tr.changes).update({ filterFrom: start, filterTo: end, filter: (from, to) => from < start || to > end, add, sort: true });
@@ -228,17 +233,28 @@ function composes(tr: Transaction): boolean {
   return plain;
 }
 
+/** Whether something other than the text and the notes it links to changes what is drawn. */
+const turned = ({ startState, state }: Transaction): boolean =>
+  startState.field(revealed, false) !== state.field(revealed, false) || startState.facet(noteHost) !== state.facet(noteHost);
+
+/** Whether the notes that links lead to are not what they were. */
+const relisted = ({ startState, state }: Transaction): boolean => startState.field(notesSeen, false) !== state.field(notesSeen);
+
+/** Whether to leave the links as they are drawn: drawing one anew would end the composing. They are drawn when that is done. */
+function waits(value: Picture, tr: Transaction): boolean {
+  if (!tr.docChanged) return relisted(tr) && tr.state.field(composed) !== null;
+  return composes(tr) && (value.behind === true || !tr.state.field(modelField).edited);
+}
+
 const pictureField = StateField.define<Picture>({
   create: picture,
   update(value, tr) {
-    const same = tr.startState.field(revealed, false) === tr.state.field(revealed, false) && tr.startState.facet(noteHost) === tr.state.facet(noteHost);
+    const same = !turned(tr);
+    if (same && waits(value, tr)) return { deco: value.deco.map(tr.changes), atomic: value.atomic.map(tr.changes), behind: true };
+    const anew = !same || relisted(tr);
+    if (!tr.docChanged && !anew && !(value.behind && !tr.state.field(composed))) return value;
+    if (anew || value.behind) return picture(tr.state);
     const { edited, editedTable } = tr.state.field(modelField);
-    // Drawing a link anew would end the composing. It is drawn when that is done.
-    if (same && tr.docChanged && composes(tr) && (value.behind || !edited)) {
-      return { deco: value.deco.map(tr.changes), atomic: value.atomic.map(tr.changes), behind: true };
-    }
-    if (!tr.docChanged && same && !(value.behind && !tr.state.field(composed))) return value;
-    if (!same || value.behind) return picture(tr.state);
     if (edited) return redraw(value, tr, lineStart(edited), edited.to, (build) => drawRun(build, edited));
     if (editedTable) return redraw(value, tr, editedTable.from, editedTable.to, (build) => drawBlock(build, editedTable));
     return picture(tr.state);
@@ -249,7 +265,7 @@ const pictureField = StateField.define<Picture>({
   ],
 });
 
-export const decorations: Extension = pictureField;
+export const decorations: Extension = [notesSeen, pictureField];
 
 /** The two sets on screen, for checking one way of building them against another. */
 export const pictureOf = (state: EditorState): DecorationSet[] => {

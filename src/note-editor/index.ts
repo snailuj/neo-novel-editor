@@ -6,11 +6,11 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
-import { editorAtCaret, placeField } from './cell-state.ts';
+import { cellEditors, editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { cellGuard, heldToCell } from './guard.ts';
-import { noteHost, type NoteHost, type NoteRef } from './host.ts';
+import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
@@ -20,7 +20,7 @@ import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 
-export type { NoteHost, NoteRef };
+export type { NoteHit, NoteHost, NoteRef };
 export type Mode = "live" | "source";
 export type CommandName =
   | "bold" | "italic" | "strike" | "code" | "link" | "paragraph" | "heading1" | "heading2" | "heading3"
@@ -54,6 +54,8 @@ export interface HtmlEditor {
    * there, and the text round it is not touched, so that a word still being composed goes on.
    */
   update(doc: string, caret?: Caret | null): void;
+  /** The host's notes have changed: links look anew, and so does a list of notes that is open. */
+  notesChanged(): void;
   getMode(): Mode;
   setMode(mode: Mode): void;
   setReadOnly(on: boolean): void;
@@ -157,6 +159,9 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       // in a table cell it is said even so, or the cell is looked for again (keep-place.ts)
       const said = caret && (state.field(placeField, false) || goes.anchor !== caret.anchor || goes.head !== caret.head);
       view.dispatch({ changes, selection: said ? caret : undefined, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
+    },
+    notesChanged() {
+      for (const at of [view, cellEditors.get(view)]) at?.dispatch({ effects: notesChanged.of(null) });
     },
     getMode: () => mode,
     setMode(next) {
