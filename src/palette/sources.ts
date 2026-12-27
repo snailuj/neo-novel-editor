@@ -33,8 +33,7 @@ const bookOpen = () => document.getElementById('editor-view')?.hidden === false;
 
 /** Presses a key where the writer is, who has been put back there. False when nothing there took it. */
 function press(key: string, at: Element | null): boolean {
-  const pressed = new KeyboardEvent('keydown', { ...asKeyPress(key, MAC), bubbles: true, cancelable: true });
-  return !(at ?? document.body).dispatchEvent(pressed);
+  return !(at ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { ...asKeyPress(key, MAC), bubbles: true, cancelable: true }));
 }
 
 function whyNot({ role, place, enabled }: MenuCommand, spot: Spot): string | null {
@@ -45,9 +44,13 @@ function whyNot({ role, place, enabled }: MenuCommand, spot: Spot): string | nul
   return place === 'books' ? t('This is for books. Go to Books first.') : t('This is turned off in the menu just now.');
 }
 
+/** Tells the page that a key went by. That ends its hold on an italic or a dash it has just made of what was typed (app/typing-rules.js), or the next undo would be of that. */
+const pressNothing = () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Unidentified', bubbles: true })); };
+
 /** As a click on the menu's item does it. NEO's own undo is asked for by its key, and the browser's by the menu. */
 async function runItem({ id, role, key }: MenuCommand) {
-  if ((role === 'undo' || role === 'redo') && key && press(key, document.activeElement)) return;
+  if (role !== 'undo' && role !== 'redo') pressNothing();
+  else if (key && press(key, document.activeElement)) return;
   await app.neo!.runMenuCommand(id);
 }
 
@@ -58,15 +61,16 @@ const fromMenu: Source = (spot) => (app.neo?.menuCommands?.() ?? [])
 
 const fromPlugins: Source = () => (app.NeoPlugins?.commands() ?? []).map(({ plugin, id, title }) => ({
   id: `plugin:${plugin}.${id}`, words: title, key: null, place: '', blocked: null,
-  run: () => new Promise((_resolve, reject) => { app.NeoPlugins!.runCommand(plugin, id, reject); }),
+  run: () => new Promise((_resolve, reject) => { pressNothing(); app.NeoPlugins!.runCommand(plugin, id, reject); }),
 }));
 
 /** `at`: 'words' for a key that works on the book's text where the caret is, 'book' for one that works anywhere in a book. */
-interface PageKey { id: string; words: string; key: string; at: 'words' | 'book'; feature?: string }
+interface PageKey { id: string; words: string; key: string; at: 'words' | 'book'; feature?: string; pressed?: string }
 const pageKeys = (): PageKey[] => [
   { id: 'key/bold', words: t('Bold'), key: 'CmdOrCtrl+B', at: 'words' },
   { id: 'key/italic', words: t('Italic'), key: 'CmdOrCtrl+I', at: 'words' },
-  { id: 'key/underline', words: t('Underline'), key: 'CmdOrCtrl+U', at: 'words' },
+  // by ⌘, which the page takes anywhere: Ctrl+U is half a screen while Vim keys move about
+  { id: 'key/underline', words: t('Underline'), key: 'CmdOrCtrl+U', at: 'words', pressed: 'Cmd+U' },
   { id: 'key/strikethrough', words: t('Strikethrough'), key: 'CmdOrCtrl+Shift+S', at: 'words' },
   { id: 'key/placeholder', words: t('Insert a placeholder note'), key: 'CmdOrCtrl+Shift+X', at: 'words' },
   { id: 'key/darling', words: t('Move selected text to Darlings'), key: 'CmdOrCtrl+Shift+D', at: 'words' },
@@ -79,12 +83,12 @@ const pageKeys = (): PageKey[] => [
   { id: 'key/page-column', words: t('Show or hide the page beside the book'), key: 'CmdOrCtrl+\\', at: 'book' },
 ];
 
-const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature || app.featureOn?.(feature) !== false).map(({ id, words, key, at }) => {
+const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature || app.featureOn?.(feature) !== false).map(({ id, words, key, at, pressed = key }) => {
   const inWords = !!spot.element?.closest('#chapters .chapter-body');
   return {
     id, words, key, place: 'book',
     blocked: !bookOpen() ? t('Open a book first.') : at === 'words' && !inWords ? t('Put the caret in the book first.') : null,
-    run: () => (press(key, at === 'words' ? document.activeElement : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
+    run: () => (press(pressed, at === 'words' ? document.activeElement : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
   };
 });
 

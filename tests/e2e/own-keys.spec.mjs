@@ -390,3 +390,58 @@ test('the shortcuts window shows the writer\'s key in the row of its command, an
     await fixture.close();
   }
 });
+
+const PLAIN = 'The harbour floods twice a day.';
+test('straight after NEO has put typing right, a command is what the next undo takes back, and what was typed stays right', async () => {
+  const { app, page, fixture } = await launch('book');
+  try {
+    const html = () => page.locator('#chapters .chapter-body p').first().innerHTML();
+    await page.evaluate(() => { delete library.markdownOff; });
+    await give(page, { pasteAndMatchStyle: 'Alt+V' });
+    await app.evaluate(({ clipboard }) => { clipboard.writeText(' ropes'); });
+    for (const [way, act] of [['its own key', () => page.keyboard.press('Alt+v')], ['the palette', () => run(page, 'Paste and Match Style')]]) {
+      await choose(page, '#chapters .chapter-body p', 31);
+      // with nothing in between, the next undo is of the italic
+      await page.keyboard.type(' So *very*');
+      await page.keyboard.press('Control+z');
+      expect(await html()).toMatch(/ So \*very\*$/);
+      for (let i = 0; i < 12 && await html() !== PLAIN; i++) await page.keyboard.press('Control+z');
+      await page.keyboard.type(' So *very*');
+      const written = await html();
+      expect(written, way).toMatch(/ So <(i|em)>very<\/\1>$/);
+      await act();
+      await expect.poll(html, { message: way }).toContain('ropes');
+      await page.keyboard.press('Control+z');
+      expect(await html(), way).toBe(written);
+      for (let i = 0; i < 12 && await html() !== PLAIN; i++) await page.keyboard.press('Control+z');
+      expect(await html()).toBe(PLAIN);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('Vim keys: an own key is a command\'s while they move about too, and one taken off Underline still moves half a screen', async () => {
+  const { page, fixture } = await launch('book', { library: { vimKeys: true } });
+  try {
+    await give(page, { 'key/underline': 'Alt+U', 'key/bold': 'CmdOrCtrl+D' });
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    const html = () => page.locator('#chapters .chapter-body p').first().innerHTML();
+    await page.keyboard.press('Control+u');
+    expect(await html(), 'writing, it does nothing').toBe('The harbour floods twice a day.');
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => vimNav)).toBe(true);
+    await page.evaluate(() => { window.half = []; window.vimHalfPage = (way) => { window.half.push(way); }; });
+    await page.keyboard.press('Control+u');
+    expect(await page.evaluate(() => window.half), 'moving, it is Vim\'s').toEqual([-1]);
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    await page.keyboard.press('Alt+u');
+    expect(await html()).toMatch(/<u>harbour<\/u>/);
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    await page.keyboard.press('Control+d');
+    expect(await html()).toMatch(/<(b|strong)>/);
+    expect(await page.evaluate(() => [vimNav, window.half])).toEqual([true, [-1]]);
+  } finally {
+    await fixture.close();
+  }
+});

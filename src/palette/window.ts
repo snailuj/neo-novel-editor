@@ -523,6 +523,8 @@ function ask(e: KeyboardEvent) {
 // ---- the writer's own keys ------------------------------------------------------------------
 /** A press no command could have: a letter, or a key that moves the caret, with nothing held. */
 const isTyping = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:F\d+|Enter)$/.test(e.key);
+/** Vim's two for half a screen, while its keys move about (app/vim.js): what they did for a command they never did there. */
+const isVims = (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && /^[du]$/i.test(e.key) && document.body.classList.contains('vim-nav');
 function placeOf(element: Element | null): KeyPlace {
   if (element?.closest('#chapters .chapter-body')) return 'words';
   return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
@@ -532,13 +534,13 @@ function placeOf(element: Element | null): KeyPlace {
  * Does what a key of the writer's own asks for, as choosing the command in the palette does: where
  * the caret is, and saying why where it can't be done. The key a command had is swallowed, so that
  * neither NEO, the browser nor the menu acts on it. False for any other key, which goes on.
- * Vim's moving about is like the rest of NEO here: a key with Ctrl or Alt is a command's before it is Vim's.
+ * While Vim keys move about it is the same, as it is for NEO's own keys with Ctrl: they are a command's.
  */
 function ownKey(e: KeyboardEvent): boolean {
   if (!e.isTrusted || isTyping(e) || !anyOwn()) return false; // one the code presses is a command at work
   const spot = spotNow();
   const asks = answer(commandsAt(spot), namesOf(e, MAC), placeOf(spot.element), MAC);
-  if (!asks) return false;
+  if (!asks || (asks === 'dead' && isVims(e))) return false;
   stop(e);
   const once = () => { held.add(codeOf(e)); }; // till it is let go
   if (asks === 'dead') { once(); return true; }
