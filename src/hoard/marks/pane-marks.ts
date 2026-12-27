@@ -167,8 +167,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   const isNote = () => !!page && isHtmlNote(page.html);
   /** An ordinary HTML note's text as the writer has it now. */
   const noteNow = () => notes.text() ?? page!.html;
-  const paragraphs = () => (isNote() ? noteTexts(noteNow(), readText) : lines().map((line) => line.textContent ?? ''));
-  const lettersNow = () => pageLetters(isNote() ? paragraphHtml(noteNow()) : lines().map((line) => line.innerHTML));
+  /** The same as its file is to have it, which is what a card is about and a change is made to. */
+  const noteSettled = () => notes.settled() ?? page!.html;
+  const paragraphs = (note = noteSettled) => (isNote() ? noteTexts(note(), readText) : lines().map((line) => line.textContent ?? ''));
+  const lettersNow = (note = noteSettled) => pageLetters(isNote() ? paragraphHtml(note()) : lines().map((line) => line.innerHTML));
 
   // ---- drawing ---------------------------------------------------------------------
   const paint = () => {
@@ -314,7 +316,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   };
 
   const redraw = (asked = false) => {
-    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: lettersNow }) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs: () => paragraphs(noteNow), letters: () => lettersNow(noteNow) }) : null;
     paint();
     render(asked);
   };

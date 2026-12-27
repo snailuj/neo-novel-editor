@@ -2,14 +2,15 @@
 // So what it types or composes is made just where it says, a link's edge or not, and the caret
 // is its own while it does. That its text comes through whole is tested in note-edit.spec.mjs.
 
-import { describe, expect, it } from './kit.ts';
+import { describe, expect, it, until } from './kit.ts';
+import { acceptCompletion, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 
 const userAgent = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 // CodeMirror and the editor look at the browser once, as they load
 Object.defineProperty(globalThis, "navigator", { value: { userAgent, vendor: "Google Inc.", platform: "Linux armv8l", maxTouchPoints: 5 }, configurable: true });
 const { runScopeHandlers } = await import('@codemirror/view');
-const { composeThrough, inCell, mount, pressOn, select, tableCell } = await import('./mount.ts');
+const { composeThrough, inCell, mount, pressOn, select, tableCell, type } = await import('./mount.ts');
 
 const A = '<a href="k.html">';
 const NOTE = `<p>by ${A}Quay</a>s and [[Tar]], <strong>[[Sea|old Pier]]</strong>${A}<em>Oak</em></a> on</p>`;
@@ -162,4 +163,53 @@ describe("on a phone, a caret at a link's inner edge", () => {
   };
   it("goes just outside it, so that a new word does", () => expect(headAfter(false)).toBe(inside + "</a>".length));
   it("stays while a word is composed", () => expect(headAfter(true)).toBe(inside));
+});
+
+// the drafts of draft.ts are for real keys so far
+describe("on a phone, a link", () => {
+  const picked = async (editor: HtmlEditor) => {
+    await until(() => expect(currentCompletions(editor.view.state)).toHaveLength(1));
+    // the list takes no choice so soon after it shows
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    expect(acceptCompletion(editor.view)).toBe(true);
+    return editor.getDoc();
+  };
+
+  it("does not begin with [, which is an ordinary character", () => {
+    const editor = mount("<p>see  now</p>");
+    select(editor, "<p>see ".length);
+    type(editor, "[a ]b|[");
+    expect(editor.getDoc()).toBe("<p>see [a ]b|[ now</p>");
+    expect(editor.view.dom.querySelector(".hne-draft, .hne-chooser")).toBe(null);
+  });
+
+  it('is written by choosing a note after "[["', async () => {
+    const editor = mount("<p>see </p>");
+    select(editor, 7);
+    type(editor, "[[Kee");
+    startCompletion(editor.view);
+    expect(await picked(editor)).toBe('<p>see <a href="keeper.html">Keeper</a></p>');
+  });
+
+  it("goes round the selection through the link command", async () => {
+    const editor = mount("<p>the keeper</p>");
+    select(editor, 7, 13);
+    editor.view.focus();
+    editor.run("link");
+    expect(await picked(editor)).toBe('<p>the <a href="keeper.html">keeper</a></p>');
+  });
+
+  it("is taken off by the link command, and its words stay", () => {
+    const editor = mount('<p>the <a href="keeper.html">keeper</a></p>');
+    select(editor, '<p>the <a href="keeper.html">kee'.length);
+    editor.run("link");
+    expect(editor.getDoc()).toBe("<p>the keeper</p>");
+  });
+
+  it("that is tapped opens, and the caret stays at its edge", () => {
+    const editor = mount('<p>the <a href="keeper.html">keeper</a></p>');
+    select(editor, "<p>the ".length);
+    editor.view.dom.querySelector("[data-href]")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(editor.view.state.selection.main.head).toBe("<p>the ".length);
+  });
 });

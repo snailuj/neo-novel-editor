@@ -194,9 +194,12 @@ export function noteWords(o: NoteWordsOptions) {
   const extension: Extension = [
     placedField,
     EditorView.updateListener.of(({ view, transactions }) => {
-      const moved = transactions.some((tr) => tr.docChanged || tr.selection || tr.effects.length);
+      const moved = transactions.some((tr) => tr.docChanged || tr.selection);
+      const told = transactions.some((tr) => tr.effects.length);
       if (transactions.some((tr) => tr.docChanged || !tr.newSelection.eq(tr.startState.selection))) picked = null;
-      if (moved && (editorAtCaret(view).hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(chosenAt(view.state));
+      const at = chosenAt(view.state);
+      // words clicked in a block shown whole have no caret in them: a scroll, or comments read again, leaves them chosen
+      if ((moved || (told && at)) && (editorAtCaret(view).hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(at);
       else if (chosen && !spanFor(view.state, chosen)) choose(null);
       paint(view);
     }),
@@ -213,7 +216,8 @@ export function noteWords(o: NoteWordsOptions) {
       view.contentDOM.addEventListener('mousedown', (e) => {
         began = { x: e.clientX, y: e.clientY };
         picked = null;
-        const box = (e.target as Element).closest<HTMLElement>('.hne-block > :last-child')?.parentElement;
+        // the room beside its button is the box's too
+        const box = (e.target as Element).closest('button') ? null : (e.target as Element).closest<HTMLElement>('.hne-block');
         if (box && !e.button) pick(view, box, e);
       });
       view.contentDOM.addEventListener('click', (e) => { pressed(view, e); });

@@ -106,6 +106,10 @@ function add(model: Model, run: Run, link: Found): void {
   for (const list of [parent.children, run.inlines, model.elements]) place(list, elem);
 }
 
+/** Whether the reading view, which looks for links in a paragraph's text, takes what stands at a place in it for a link to a name. */
+export const readsAs = (text: string, at: number, link: string, name: string): boolean =>
+  [...maskCodeSpans(text).matchAll(WIKILINK)].some((m) => !m.groups!["embed"] && m.index === at && m[0].length === link.length && m.groups!["target"]!.trim() === name);
+
 /** Adds the typed links to a model that has just been read. */
 export function addTypedLinks(model: Model): void {
   for (const run of model.runs) for (const link of linksOf(model, run)) add(model, run, link);

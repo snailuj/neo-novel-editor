@@ -6,26 +6,33 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
-import { editorAtCaret, placeField } from './cell-state.ts';
+import { cellEditors, editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
+import { chooser } from './chooser.ts';
 import { activeCommands, runCommand } from './commands.ts';
+import { settledDoc } from './draft-edits.ts';
+import { draftField, heldPaired, readDraft } from './draft.ts';
 import { cellGuard, heldToCell } from './guard.ts';
-import { noteHost, type NoteHost, type NoteRef } from './host.ts';
+import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
+import { leaveDraft, leaving } from './leaving.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
-import { shownIn } from './phone.ts';
+import { PHONE, shownIn } from './phone.ts';
 import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 import { snap } from './units.ts';
 
-export type { NoteHost, NoteRef };
+export type { NoteHit, NoteHost, NoteRef };
 export type Mode = "live" | "source";
 export type CommandName =
   | "bold" | "italic" | "strike" | "code" | "link" | "paragraph" | "heading1" | "heading2" | "heading3"
   | "bulletList" | "numberedList" | "taskList" | "quote" | "rule" | "undo" | "redo";
+
+/** What starts a link as it is typed. */
+export const LINK_SIGN = PHONE ? "[[" : "[";
 
 export interface EditorOptions {
   doc: string;
@@ -34,6 +41,7 @@ export interface EditorOptions {
   readOnly?: boolean;
   /** The text box's name for assistive technology. */
   label?: string;
+  /** The text has changed, or what the file is to have of it. */
   onChange?(doc: string): void;
   onSelectionChange?(): void;
   extensions?: Extension[];
@@ -47,6 +55,8 @@ export interface Caret {
 export interface HtmlEditor {
   view: EditorView;
   getDoc(): string;
+  /** The note as it would be were the link being typed left now, which is what the file is to have. */
+  getSettled(): string;
   /** Opens another note: a new history, the cursor at its first text. */
   setDoc(doc: string): void;
   /**
@@ -55,6 +65,8 @@ export interface HtmlEditor {
    * there, and the text round it is not touched, so that a word still being composed goes on.
    */
   update(doc: string, caret?: Caret | null): void;
+  /** The host's notes have changed: links look anew, and so does a list of notes that is open. */
+  notesChanged(): void;
   getMode(): Mode;
   setMode(mode: Mode): void;
   setReadOnly(on: boolean): void;
@@ -67,7 +79,7 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-const page: Extension = [live, cells, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
+const page: Extension = [chooser, live, cells, PHONE ? [] : leaving, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
 
 /** The page's own colours, so HTML view reads as well in the dark as live mode does. */
 const markup = HighlightStyle.define([
@@ -89,6 +101,22 @@ const locked = (on: boolean): Extension => [EditorState.readOnly.of(on), EditorV
 /** Where a note opens: at the start of its first text. */
 function firstText(state: EditorState): number {
   return state.field(modelField, false)?.runs[0]?.from ?? 0;
+}
+
+/** Whether the link being typed has its note, which changes what the file is to have. */
+const taken = (state: EditorState): boolean => !!state.field(draftField, false)?.chosen?.taken;
+
+/** Where the caret in a link being typed goes in a new text of the note, when that has the link's characters in one place, as the old one has. */
+function withDraft(state: EditorState, doc: string): Caret | null {
+  const r = readDraft(state);
+  if (!r || r.part === "outside") return null;
+  const typed = state.sliceDoc(r.draft.from, r.draft.to);
+  const at = doc.indexOf(typed);
+  const was = state.sliceDoc();
+  if (was.indexOf(typed) !== r.draft.from || was.includes(typed, r.draft.from + 1)) return null;
+  if (at < 0 || doc.includes(typed, at + 1)) return null;
+  const { anchor, head } = state.selection.main;
+  return { anchor: anchor - r.draft.from + at, head: head - r.draft.from + at };
 }
 
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
@@ -118,7 +146,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) options.onChange?.(update.state.sliceDoc());
+          if (update.docChanged || taken(update.state) !== taken(update.startState)) options.onChange?.(update.state.sliceDoc());
           if (update.selectionSet) options.onSelectionChange?.();
         }),
         options.extensions ?? [],
@@ -127,7 +155,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     return state.update({ selection: EditorSelection.cursor(firstText(state)) }).state;
   };
 
-  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldToCell(trs))) });
+  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldPaired(heldToCell(trs)))) });
   shown.view = view;
 
   /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */
@@ -146,24 +174,30 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   return {
     view,
     getDoc: () => view.state.sliceDoc(),
+    getSettled: () => settledDoc(view.state),
     setDoc(doc) {
       // A new state, so undo cannot reach back into the previous note.
       keepingFocus(() => { view.setState(newState(doc)); });
     },
-    update(doc, caret) {
+    update(doc, known) {
       const { state } = view;
       const [was, { main }] = [state.sliceDoc(), state.selection];
       if (was === doc) return;
+      const caret = known ?? withDraft(state, doc);
       const changes = state.changes(caret ? differencesRound(was, doc, main.head, caret.head) : differences(was, doc));
       const goes = main.map(changes);
       // in a table cell it is said even so, or the cell is looked for again (keep-place.ts)
       const said = caret && (state.field(placeField, false) || goes.anchor !== caret.anchor || goes.head !== caret.head);
       view.dispatch({ changes, selection: said ? caret : undefined, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
     },
+    notesChanged() {
+      for (const at of [view, cellEditors.get(view)]) at?.dispatch({ effects: notesChanged.of(null) });
+    },
     getMode: () => mode,
     setMode(next) {
       if (next === mode) return;
       mode = next;
+      leaveDraft(view);
       keepingFocus(() => {
         view.dispatch({ effects: modes.reconfigure(mode === "live" ? page : source) });
         if (mode === "source" || view.state.field(placeField, false)) return;
@@ -175,6 +209,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     },
     setReadOnly(on) {
       readOnly = on;
+      leaveDraft(view);
       view.dispatch({ effects: locks.reconfigure(locked(on)) });
     },
     run(command) {

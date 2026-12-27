@@ -191,15 +191,18 @@ export function showSource(view: EditorView, from: number, length: number): void
 export class BlockWidget extends WidgetType {
   readonly source: string;
   readonly tag: string;
+  private readonly seen: number;
 
-  constructor(source: string, tag: string) {
+  /** `seen` tells one list of notes from the next (host.ts): links lead elsewhere then. */
+  constructor(source: string, tag: string, seen: number) {
     super();
     this.source = source;
     this.tag = tag;
+    this.seen = seen;
   }
 
   override eq(other: BlockWidget): boolean {
-    return other.source === this.source;
+    return other.source === this.source && other.seen === this.seen;
   }
 
   toDOM(view: EditorView): HTMLElement {

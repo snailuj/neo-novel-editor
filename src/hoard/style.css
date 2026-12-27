@@ -346,6 +346,7 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-note-editor {
   --hne-text: currentColor; --hne-muted: var(--pc-muted); --hne-accent: var(--pc-accent); --hne-on-accent: var(--paper);
   --hne-border: var(--pc-rule); --hne-tooltip-bg: var(--paper); --hne-code-bg: var(--pc-card);
+  --hne-raised: color-mix(in srgb, var(--pc-muted) 22%, var(--paper)); --hne-selection: color-mix(in srgb, var(--pc-accent) 28%, transparent);
   margin-block: 12px; font-family: var(--body-font); font-size: 15px; cursor: text;
 }
 /* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */

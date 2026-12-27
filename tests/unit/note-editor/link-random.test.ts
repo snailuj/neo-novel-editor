@@ -3,6 +3,7 @@
 // source here, without the editor's own model, so the two can disagree.
 
 import { afterEach, describe, expect, it } from './kit.ts';
+import { setDraft } from '../../../src/note-editor/draft.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 import { snap } from '../../../src/note-editor/units.ts';
 import { composeThrough, mount, paste, select, type } from './mount.ts';
@@ -135,7 +136,11 @@ describe("what is typed stays in the order and the place it was typed, whatever 
         if (snap(model, at, -1) !== at) continue;
         const run = rng.pick(SIGNS) + rng.pick(SIGNS) + rng.pick(SIGNS);
         const links = count();
-        type(editor, run);
+        // a "[" starts a link being typed, which link-keys-random.test.ts is about; here it is left at once
+        for (const char of run) {
+          type(editor, char);
+          editor.view.dispatch({ effects: setDraft.of(null) });
+        }
         const wanted = source.slice(0, at) + run + source.slice(at);
         expect(editor.getDoc(), `${source.slice(0, at)}^${source.slice(at)} + ${run}`).toBe(wanted);
         expect(editor.view.state.selection.main.head, `the caret after ${run} in ${wanted}`).toBe(at + run.length);

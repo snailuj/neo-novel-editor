@@ -12,6 +12,8 @@ const HARBOUR = 'lore/Lamp Harbour.html';
 const OWN = 'inbox/Own.html';
 const SEAL = 'lore/Seal.html';
 const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`projects/Plan ${String(i).padStart(2, '0')}.html`, note(`Plan ${i}`, '<p>A plan.</p>', 'project')]));
+const FULL = 'Words that go on to the far edge of the box and past it, so that each line of them is a full one, '.repeat(3);
+const PIECES = 'lore/Pieces.html';
 let v;
 test.beforeEach(async () => {
   v = await vault({
@@ -19,6 +21,8 @@ test.beforeEach(async () => {
     'lore/Wren.html': note('Wren', '<p>Wren keeps the ferry book.</p>'),
     [OWN]: '<p data-block="b1">First own line.</p><p data-block="b2">Second own line.</p>',
     [SEAL]: note('Seal', '<h2>Winter</h2>\n<ul><li>Fish</li></ul>\n<h2>Lamps</h2>\n<p>The last line.</p>'),
+    [PIECES]: note('Pieces', `<div>${FULL}</div>\n<p>${FULL}</p>\n<details open><summary>${FULL}</summary><p>${FULL}</p></details>\n<div>Short.</div>
+<table><tr><th>${FULL}</th><th>Lamp</th></tr><tr><td><a href="Wren.html">${FULL}</a></td><td>Ninth</td></tr></table>\n<ul><li>${FULL}</li></ul>\n<pre>${FULL}</pre>\n<div><pre>${FULL}</pre></div>\n<p>The end.</p>`),
     'inbox/Buy string.html': note('Buy string', '<p>Blue.</p>', 'inbox'),
     ...many,
   });
@@ -93,6 +97,49 @@ test('nothing reaches past the sides of a small screen, and every control is big
   for (const [i, box] of boxes.entries()) {
     expect(box.height, box.name).toBeGreaterThanOrEqual(44);
     if (i) expect(box.left, `${box.name} beside ${boxes[i - 1].name}`).toBeGreaterThanOrEqual(boxes[i - 1].right - 0.5);
+  }
+});
+
+test('no letter of a note lies under a control while the caret is nowhere in it', async () => {
+  const { page } = await v.phone();
+  await open(page, PIECES);
+  await expect(page.locator('.hoard-note-editor .hne-block')).toHaveCount(4);
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+    const { covered, letters, wide, controls } = await page.evaluate(() => {
+      const note = document.querySelector('.hoard-note-editor .cm-content');
+      const CONTROL = 'button, input, select, [role=button], .hne-table-strip';
+      const walker = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
+      const covered = [];
+      let letters = 0;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const own = node.parentElement;
+        if (own.closest(CONTROL)) continue;
+        for (let i = 0; i < node.length; i++) {
+          if (!node.data[i].trim()) continue;
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          let box = range.getBoundingClientRect();
+          if (!box.width) continue;
+          if (box.top < 150 || box.bottom > innerHeight - 150) {
+            own.closest('.hoard-col-scroll').scrollTop += box.top - innerHeight / 2;
+            box = range.getBoundingClientRect();
+          }
+          const control = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest(CONTROL);
+          letters += 1;
+          if (control) covered.push(`${node.data[i]} of "${node.data.slice(0, 20)}" under ${control.textContent}`);
+        }
+      }
+      const wide = [...note.children].filter((el) => el.getBoundingClientRect().right > document.querySelector('#notes-page .hoard-col-inner').getBoundingClientRect().right + 1).map((el) => el.className);
+      return { covered, letters, wide, controls: [...note.querySelectorAll('.hne-block-edit')].filter((b) => b.getClientRects().length).length };
+    });
+    expect(wide, `wider than the column at ${width}`).toEqual([]);
+    expect(covered, `at ${width}`).toEqual([]);
+    expect(letters).toBeGreaterThan(1000);
+    expect(controls).toBeGreaterThan(3);
+    await shot(page, `pieces-${width}`);
   }
 });
 
