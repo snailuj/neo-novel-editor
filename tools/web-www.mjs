@@ -1,5 +1,5 @@
 // Builds the folder the server serves to a phone's browser: Pocket's page, with the storage
-// half of its bridge replaced by one over the server's API, and the quick capture page.
+// half of its bridge replaced by one over the server's API, the quick capture page and the waiting tray.
 //   node tools/web-www.mjs [--out <dir>]      (npm run web; web/www by default)
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
@@ -39,12 +39,12 @@ index = edit(index, '<h1>NEO</h1>', '<h1>Neohoard</h1>');
 index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />');
 index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="web-shell.js"></script>\n  <script src="pocket-bridge.js"></script>\n  <script src="web-bridge.js"></script>');
 await writeFile(path.join(out, 'index.html'), index);
-for (const file of ['web.css', 'capture.html', 'capture.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
+for (const file of ['web.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
   await cp(path.join(root, 'web', file), path.join(out, file), { recursive: true });
 }
 
 await build({
-  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts' },
+  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', waiting: 'src/web/waiting.ts' },
   absWorkingDir: root,
   outdir: out,
   bundle: true,
