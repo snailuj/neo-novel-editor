@@ -12,7 +12,7 @@ const LONE = '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta nam
 const VAULT = {
   'lore/First.html': note('First', '<p>First line.</p>\n<p>Second line.</p>\n<p>Third line.</p>'),
   'lore/Wall.html': note('Wall', `<p>The ${SWAP} wall leans.</p>\n<p>End here.</p>`),
-  'lore/Sums.html': note('Sums', '<p>If 5 < 6 and <b>bold</b> then words here.</p>'),
+  'lore/Sums.html': note('Sums', '<p>If 5 < 6 and <b>bold</b> then words here.</p>\n<p>A {==marked==} word.</p>'),
   'lore/Quarry.html': note('Quarry', `<p>Before it.</p>\n${TABLE}\n<p>After it, <a href="Nowhere.html">nobody</a> or <a href="Wall.html">a wall</a>.</p>`),
   'lore/Marked file.html': `\ufeff${LONE}`,
 };
@@ -96,7 +96,7 @@ test('a page just made is written in from its first line', async () => {
 });
 
 test('words copied beside a suggestion are the words shown, and leave no signs where they are pasted', async () => {
-  await using('Wall', async ({ page, file, copied, library, id }) => {
+  await using('Wall', async ({ page, file, copied }) => {
     const before = file();
     for (const [words, text, html] of [
       ['stone wall', 'stone wall', 'stone wall'],
@@ -117,12 +117,6 @@ test('words copied beside a suggestion are the words shown, and leave no signs w
     await page.keyboard.press('End');
     await page.keyboard.press('Control+v');
     await expect.poll(file).toBe(before.replace('End here.', 'End here.stone wall'));
-    // a comment is on the words, not on the signs beside them
-    await dragOver(page, 'timber');
-    await page.getByRole('button', { name: 'Comment on selection' }).click();
-    await page.keyboard.type('Oak?');
-    await page.keyboard.press('Control+Enter');
-    await expect.poll(() => readMarks(library, id).map((m) => m.anchor.exact)).toEqual(['timber']);
   });
 });
 
@@ -170,14 +164,17 @@ test('formatting over the end of a suggestion is refused and says why, and over 
   });
 });
 
-test('a comment marks its own words after a < typed as it is', async () => {
+test('a comment marks its own words after a < typed as it is, and not the hidden signs beside them', async () => {
   await using('Sums', async ({ page, library, id }) => {
-    await dragOver(page, 'words here');
-    await page.getByRole('button', { name: 'Comment on selection' }).click();
-    await page.keyboard.type('Which?');
-    await page.keyboard.press('Control+Enter');
-    await expect.poll(() => readMarks(library, id).map((m) => m.anchor.exact)).toEqual(['words here']);
-    await expect.poll(() => marked(page, 'hoard-pane-comment')).toEqual(['words here']);
+    const words = ['words here', 'marked'];
+    for (const [i, on] of words.entries()) {
+      await dragOver(page, on);
+      await page.getByRole('button', { name: 'Comment on selection' }).click();
+      await page.keyboard.type('Which?');
+      await page.keyboard.press('Control+Enter');
+      await expect.poll(() => readMarks(library, id).map((m) => m.anchor.exact)).toEqual(words.slice(0, i + 1));
+      await expect.poll(() => marked(page, 'hoard-pane-comment')).toEqual(words.slice(0, i + 1));
+    }
   });
 });
 
