@@ -19,9 +19,11 @@ function editableOf(range) {
 function openSearch(fromVim = false) {
   if ($('#editor-view').hidden || !book) { toast(t('Open a book first')); return; }
   const sel = window.getSelection();
-  const preset = sel && !sel.isCollapsed ? sel.toString().slice(0, 80).trim() : '';
+  // a selection in the page column is not the book's words: Find opens, but takes nothing from it
+  const inColumn = !!(sel && inPageColumn(sel.anchorNode));
+  const preset = sel && !sel.isCollapsed && !inColumn ? sel.toString().slice(0, 80).trim() : '';
   // ⌘F again from the bar itself keeps the place it first came from
-  if (sel && sel.rangeCount && editableOf(sel.getRangeAt(0))) searchHome = sel.getRangeAt(0).cloneRange();
+  if (sel && sel.rangeCount && !inColumn && editableOf(sel.getRangeAt(0))) searchHome = sel.getRangeAt(0).cloneRange();
   searchFromVim = fromVim;
   $('#searchbar').hidden = false;
   const inp = $('#search-input');
