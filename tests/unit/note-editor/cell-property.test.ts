@@ -1,13 +1,16 @@
 // The safety of typing in a table: whatever is done in a cell, the table keeps its rows and
-// cells, and no byte outside that cell changes. Held over seeded random editing of the real
-// editor, by a parser and a comparison the editor does not use for it.
+// cells, and no byte outside that cell changes, but for one empty row or column that goes in
+// or one that comes out, with every other cell to the letter. Held over seeded random editing
+// of the real editor, by a parser and a comparison the editor does not use for it.
 
 import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { history } from '@codemirror/commands';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
+import { alter } from '../../../src/note-editor/cell-moves.ts';
 import { readGrid } from '../../../src/note-editor/grid.ts';
-import { throughCell, trusted } from '../../../src/note-editor/state.ts';
+import type { Act } from '../../../src/note-editor/shape.ts';
+import { reshape, throughCell, trusted } from '../../../src/note-editor/state.ts';
 import { assertHeld } from './held.ts';
 import { cellWithCaret, copy, inCell, mount, paste, press, pressOn, select } from './mount.ts';
 import { CHARS, MARKERS, PASTES, random, typeChar, type Random } from './random.ts';
@@ -66,14 +69,28 @@ const GO: Step[] = [
     press(inCell(e), key, { shiftKey: key !== 'Enter' && r.next() < 0.3 });
   }],
 ];
-const BACK: Step[] = [['undo', 5, (e) => { e.run('undo'); }], ['redo', 4, (e) => { e.run('redo'); }]];
-/** An edit that says it was made in the caret's cell and may be anything: a fault in the editor, for the guard to stop. */
+const ACTS: Act[] = ['row-below', 'row-above', 'column-after', 'column-before', 'remove-row', 'remove-column', 'remove-table'];
+/** Does something, and brings a table that goes with it straight back. */
+function sparing(e: HtmlEditor, act: () => void): void {
+  const tables = () => e.view.dom.querySelectorAll('.hne-table').length;
+  const count = tables();
+  act();
+  if (tables() < count) e.run('undo');
+}
+const RESHAPE: Step = ['reshape', 14, (e, r) => {
+  const { rows } = cellWithCaret(e)!.closest('table')!;
+  // a table does not grow for ever
+  const act = r.pick(ACTS.filter((a) => /^remove/.test(a) || (/^row/.test(a) ? rows.length < 7 : rows[0]!.cells.length < 6)));
+  sparing(e, () => { alter(e.view, act); });
+}];
+const BACK: Step[] = [['undo', 5, (e) => { e.run('undo'); }], ['redo', 4, (e) => { sparing(e, () => { e.run('redo'); }); }]];
+/** An edit that says it was made in the caret's cell, or to its row, and may be anything: a fault in the editor, for the guard to stop. */
 const FAULT: Step = ['fault', 6, (e, r) => {
   const { from, to } = cellOf(e);
   const reach = r.pick([0, 0, 12]);
   const near = () => Math.min(Math.max(from - reach + r.int(to - from + 2 * reach + 1), 0), e.getDoc().length);
   const [a, b] = [near(), near()].sort((x, y) => x - y) as [number, number];
-  e.view.dispatch({ changes: { from: a, to: b, insert: r.pick(['', 'x', 'y', '<b>', '</td><td>', '</tr><tr><td>', '<p>x</p>', '</table>', '<!--']) }, effects: throughCell.of(from), annotations: trusted.of(true), userEvent: 'input.fault' });
+  e.view.dispatch({ changes: { from: a, to: b, insert: r.pick(['', 'x', 'y', '<b>', '</td><td>', '</tr><tr><td>', '<p>x</p>', '</table>', '<!--', '<tr><td></td></tr>', '<tr><td></td><td></td></tr>']) }, effects: r.pick([throughCell.of(from), reshape.of('')]), annotations: trusted.of(true), userEvent: 'input.fault' });
 }];
 const OUTSIDE: Step[] = [['another hand', 6, (e, r) => {
   const doc = e.getDoc();
@@ -86,8 +103,8 @@ const OUTSIDE: Step[] = [['another hand', 6, (e, r) => {
   const rows = [...table[0].matchAll(/<tr\b[\s\S]*?(?=<tr\b|<\/tbody|<\/thead|<\/table)/gi)];
   const row = r.pick(rows);
   const [at, more] = [table.index + row.index, r.pick([row[0] + row[0], '<tr><td>tide</td></tr>' + row[0]])];
-  // a table keeps its last row, and does not grow for ever
-  const now = rows.length === 1 ? more : rows.length > 4 ? '' : r.pick(['', more]);
+  // a table keeps its last row of cells, and does not grow for ever
+  const now = rows.filter(([cells]) => /<t[dh]/i.test(cells)).length === 1 ? more : rows.length > 4 ? '' : r.pick(['', more]);
   e.update(doc.slice(0, at) + now + doc.slice(at + row[0].length));
 }]];
 
@@ -141,10 +158,53 @@ interface Tally {
   cells: Set<string>;
   took: Set<string>;
   refused: Set<string>;
+  /** The steps that put in or took out a row or column. */
+  reshaped: Set<string>;
 }
 
-function assertStep(name: string, before: string, after: string, cell: number): void {
+/** The rows of a note's tables with each cell to the letter, and all the rest of the note but the space in it. */
+function written(doc: string): { rows: string[][]; rest: string } {
+  const rows: string[][] = [];
+  let [rest, end] = ['', 0];
+  const visit = (node: DefaultTreeAdapterMap['parentNode']): void => {
+    for (const child of node.childNodes) {
+      const at = 'tagName' in child ? child.sourceCodeLocation : null;
+      if (at && 'tagName' in child && child.tagName === 'tr') rows.push([]);
+      if (at && 'tagName' in child && /^t[dh]$/.test(child.tagName)) {
+        rows.at(-1)!.push(doc.slice(at.startOffset, at.endOffset));
+        rest += doc.slice(end, at.startOffset);
+        end = at.endOffset;
+      } else if ('childNodes' in child) visit(child);
+    }
+  };
+  visit(parse(doc, { sourceCodeLocationInfo: true }));
+  return { rows, rest: (rest + doc.slice(end)).replace(/\s+/g, '') };
+}
+
+/** One row more, or one cell more in each row that reaches so far, and nothing else but space around them. Those that come new are empty. */
+function assertOneLine(before: string, after: string): void {
+  const [was, now] = [written(before), written(after)];
+  const [less, more] = was.rows.flat().length < now.rows.flat().length ? [was, now] : [now, was];
+  const without = <T>(list: readonly T[], match: (rest: T[]) => boolean): T | undefined => list.find((_, i) => match(list.toSpliced(i, 1)));
+  const same = (a: unknown) => (b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const row = more.rows.length > less.rows.length;
+  const line = row ? without(more.rows, same(less.rows)) : more.rows.flatMap((r, i) => (same(r)(less.rows[i]) ? [] : [without(r, same(less.rows[i]))]));
+  expect(line?.length && line.every((c) => c !== undefined), 'more or less than one row or column went in or out').toBeTruthy();
+  if (more === now) expect(line!.join('').replace(/<t([dh])>\s*<\/t\1>\s*/gi, ''), 'what is new is not empty').toBe('');
+  const tags = [...more.rest.matchAll(/<tr[^>]*>(?:<\/tr>)?/gi)].map((m) => more.rest.slice(0, m.index) + more.rest.slice(m.index + m[0].length));
+  expect(row ? tags : [more.rest], 'something between the cells changed').toContain(less.rest);
+}
+
+/** The steps that may put in or take out a row or a column. */
+const RESHAPES = ['move', 'reshape', 'undo', 'redo', 'fault'];
+
+function assertStep(name: string, before: string, after: string, cell: number, tally: Tally): void {
   if (name === 'rows') return;
+  if (RESHAPES.includes(name) && JSON.stringify(shape(after)) !== JSON.stringify(shape(before))) {
+    tally.reshaped.add(name);
+    // undoing it gives a row its words back
+    return name === 'undo' || name === 'redo' ? assertOneLine(...([before, after].sort((a, b) => b.length - a.length) as [string, string])) : assertOneLine(before, after);
+  }
   expect(shape(after), 'the table lost or gained a row or a cell').toEqual(shape(before));
   if (after === before) return;
   expect(GO.map(([n]) => n), 'a move changed the note').not.toContain(name);
@@ -160,11 +220,14 @@ interface Run {
   /** What the editor logged since the last step. */
   complaints: unknown[];
   tally: Tally;
+  /** How many cells the note began with. */
+  size: number;
 }
 
 /** Does one step and holds the note against what it was. */
-function takeStep({ editor, steps, rng, complaints, tally }: Run, log: string[]): void {
+function takeStep({ editor, steps, rng, complaints, tally, size }: Run, log: string[]): void {
   const cell = drawn(editor).indexOf(cellWithCaret(editor)!);
+  const whole = drawn(editor).length === size;
   const before = editor.getDoc();
   const [op, , act] = choose(steps, rng);
   const [faulty, shared] = [steps.includes(FAULT), steps.includes(OUTSIDE[0]!)];
@@ -172,7 +235,7 @@ function takeStep({ editor, steps, rng, complaints, tally }: Run, log: string[])
   try {
     act(editor, rng);
     assertHeld(editor);
-    assertStep(op, before, editor.getDoc(), cell);
+    assertStep(op, before, editor.getDoc(), cell, tally);
     // a fault kept inside the cell can still spoil that cell's own words
     if (!faulty) assertShown(editor);
     // faults are there to be refused, and what another hand wrote over cannot always be undone
@@ -187,7 +250,7 @@ function takeStep({ editor, steps, rng, complaints, tally }: Run, log: string[])
   if (editor.getDoc() === before) return;
   tally.changed++;
   tally.took.add(op);
-  if (!shared && !faulty && IN_CELL.some(([n]) => n === op)) tally.cells.add(`${tally.note} ${cell}`);
+  if (whole && !shared && !faulty && IN_CELL.some(([n]) => n === op)) tally.cells.add(`${tally.note} ${cell}`);
 }
 
 function hammer(name: string, start: string, steps: readonly Step[], seed: number, tally: Tally): void {
@@ -195,7 +258,7 @@ function hammer(name: string, start: string, steps: readonly Step[], seed: numbe
   const complaints: unknown[] = [];
   const watch = (['warn', 'error'] as const).map((kind) => mock.method(console, kind, (...args: unknown[]) => { complaints.push(args); }));
   const editor = mount(start, { extensions: [history({ minDepth: 100000 })] });
-  const run: Run = { editor, steps, rng: random(seed), complaints, tally };
+  const run: Run = { editor, steps, rng: random(seed), complaints, tally, size: drawn(editor).length };
   const log: string[] = [];
   try {
     for (let step = 0; step < STEPS; step++) {
@@ -206,7 +269,9 @@ function hammer(name: string, start: string, steps: readonly Step[], seed: numbe
       if (length > 160) { select(inCell(editor), 0, length); press(inCell(editor), 'Backspace'); }
     }
     if (steps.includes(OUTSIDE[0]!)) return;
-    while (editor.run('undo'));
+    for (let now = editor.getDoc(); editor.run('undo'); now = editor.getDoc()) {
+      expect(complaints.map((c) => JSON.stringify(c)), `an undo was refused, from ${JSON.stringify(now)}`).toEqual([]);
+    }
     expect(editor.getDoc(), 'undo did not return the starting bytes').toBe(start);
   } catch (cause) {
     throw new Error(`note "${name}", seed ${seed}\n  ${cause}`);
@@ -218,7 +283,7 @@ function hammer(name: string, start: string, steps: readonly Step[], seed: numbe
 const inCellOrNull = (editor: HtmlEditor) => (cellWithCaret(editor) ? inCell(editor) : null);
 
 describe('random editing in table cells', () => {
-  const tally: Tally = { note: '', steps: 0, changed: 0, cells: new Set(), took: new Set(), refused: new Set() };
+  const tally: Tally = { note: '', steps: 0, changed: 0, cells: new Set(), took: new Set(), refused: new Set(), reshaped: new Set() };
 
   it.each(NOTES)('keeps every row and cell and every byte around the cell, and undoes exactly: %s', (name, start) => {
     for (let round = 0; round < 2; round++) hammer(name, start, [...IN_CELL, ...GO, ...BACK], BASE_SEED + round * 7919 + start.length, tally);
@@ -228,6 +293,14 @@ describe('random editing in table cells', () => {
     hammer(name, start, [...IN_CELL, ...GO, ...BACK, ...OUTSIDE], BASE_SEED + 104729 + start.length, tally);
   });
 
+  it.each(NOTES)('and with rows and columns going in and coming out: %s', (name, start) => {
+    for (let round = 0; round < 2; round++) hammer(name, start, [...IN_CELL, RESHAPE, ...GO, ...BACK, ...BACK], BASE_SEED + 350377 + round * 7919 + start.length, tally);
+  });
+
+  it.each(NOTES)('and with another hand at that: %s', (name, start) => {
+    hammer(name, start, [...IN_CELL, RESHAPE, ...GO, ...BACK, ...OUTSIDE], BASE_SEED + 479001 + start.length, tally);
+  });
+
   it.each(NOTES)('and with faults in the editor itself, for the guard to stop: %s', (name, start) => {
     hammer(name, start, [...IN_CELL, FAULT, ...GO, ...BACK], BASE_SEED + 224737 + start.length, tally);
   });
@@ -235,9 +308,10 @@ describe('random editing in table cells', () => {
   it('reached every cell that takes typing, and every kind of step changed something', () => {
     // all but the filled-in table's two headings and one page name
     expect(tally.cells.size).toBe(6 + 4 + 4 + 7 + 2);
-    expect(tally.steps).toBe(NOTES.length * 4 * STEPS);
+    expect(tally.steps).toBe(NOTES.length * 7 * STEPS);
     expect(tally.changed).toBeGreaterThan(tally.steps / 3);
-    expect([...tally.took].sort()).toEqual([...IN_CELL, FAULT, ...BACK, ...OUTSIDE].map(([n]) => n).filter((n) => !['place', 'select'].includes(n)).sort());
+    expect([...tally.took].sort()).toEqual([...IN_CELL, RESHAPE, GO[1]!, FAULT, ...BACK, ...OUTSIDE].map(([n]) => n).filter((n) => !['place', 'select'].includes(n)).sort());
     expect([...tally.refused]).toContain('fault');
+    expect([...tally.reshaped]).toEqual(expect.arrayContaining(['move', 'reshape', 'undo', 'redo']));
   });
 });

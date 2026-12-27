@@ -5,7 +5,7 @@
 import { EditorSelection, EditorState, Transaction, type TransactionSpec } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
-import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
+import { backspace, deleteForward, deleteRange, insertText, newLineOver, splitBlock, type Edit } from './edits.ts';
 import type { Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
@@ -32,8 +32,10 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
     return deleteRange(model, from, to);
   }
   if (text === "\n" && !tr.isUserEvent("input.paste")) {
+    const fresh = newLineOver(model, from, to);
+    if (fresh) return fresh;
     if (from === to) return splitBlock(model, from);
-    const cleared = deleteRange(model, from, to);
+    const cleared = deleteRange(model, from, to, true);
     const next = model.read(applyChanges(model.source, cleared.changes));
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
