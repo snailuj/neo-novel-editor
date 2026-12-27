@@ -30,3 +30,48 @@ test('a line repeated 4 or more times in a row is a place Whisper may have got s
   assert.deepEqual(stuckRuns(lines('so', 'so', 'b', 'so', 'so')), []);
   assert.deepEqual(stuckRuns(lines('[BLANK_AUDIO]', '[BLANK_AUDIO]', '[BLANK_AUDIO]', '[BLANK_AUDIO]')), []);
 });
+
+// sixteen words, as long as the phrase a real model got stuck on
+const PHRASE = 'and then we walked down to the river and sat there until it got quite dark';
+
+/** One segment for each count, 3 s each, holding that many of the words in order. */
+function cut(words: string, ...counts: number[]) {
+  const all = words.split(' ');
+  assert.equal(counts.reduce((sum, n) => sum + n, 0), all.length, 'the counts use every word');
+  return counts.map((n, i) => at(i * 3, i * 3 + 3, all.splice(0, n).join(' ')));
+}
+const times = (n: number, words: string) => Array<string>(n).fill(words).join(' ');
+
+test('a phrase said 4 times is found, though its repeats are spread unevenly over the segments', () => {
+  const stuck = cut(`so here it is ${times(4, PHRASE)} then home again`, 4, 7, 20, 3, 25, 9, 3);
+  assert.deepEqual(spans(stuckRuns(stuck)), [[3, 18]]);
+  assert.deepEqual(stuckRuns(cut(`so here it is ${times(3, PHRASE)} then home again`, 4, 7, 20, 3, 18, 3)), []);
+});
+
+test('a part repeat on the end belongs to the run', () => {
+  const stuck = cut(`${times(4, PHRASE)} and then we stopped`, 64, 3, 1);
+  assert.deepEqual(spans(stuckRuns(stuck)), [[0, 6]]);
+});
+
+test('repeats are compared without capitals or punctuation', () => {
+  const stuck = [at(0, 6, "I don't know, really."), at(6, 12, 'i dont know really I Don’t'), at(12, 18, '"Know" -- REALLY? I don\'t know... really!')];
+  assert.deepEqual(spans(stuckRuns(stuck)), [[0, 18]]);
+});
+
+test('a phrase of 40 words is found and one of 41 is not', () => {
+  const phrase = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+  assert.deepEqual(spans(stuckRuns(cut(times(4, phrase(40)), 70, 90))), [[0, 6]]);
+  assert.deepEqual(stuckRuns(cut(times(4, phrase(41)), 74, 90)), []);
+});
+
+test("Whisper's notes among the repeats are passed over", () => {
+  const stuck = [at(0, 6, 'keep the kettle on keep the kettle on'), at(6, 9, '[BLANK_AUDIO]'), at(9, 15, 'keep the kettle (coughs) on'), at(15, 18, '*music* keep the kettle on')];
+  assert.deepEqual(spans(stuckRuns(stuck)), [[0, 18]]);
+});
+
+test('runs that share a segment are one place to check, and runs apart are two', () => {
+  const one = [at(0, 9, 'red green red green red green red green'), at(9, 18, 'red green blue jay blue jay blue jay'), at(18, 27, 'blue jay')];
+  assert.deepEqual(spans(stuckRuns(one)), [[0, 27]]);
+  const two = [at(0, 9, 'red green red green red green red green'), at(9, 18, 'blue jay blue jay blue jay blue jay')];
+  assert.deepEqual(spans(stuckRuns(two)), [[0, 9], [9, 18]]);
+});
