@@ -2,10 +2,10 @@ import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu } from '../support/library-pages.mjs';
-import { LINES, PAGE, pageAuthors, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
+import { NOTE_LINES as LINES, PAGE, dragOver, pageAuthors, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
 
 // Typing in an ordinary HTML note in the page column (wiki/note-edit.ts), with real keys. Rules:
-// only the bytes the writer changed change; opening and closing writes nothing; the change
+// only the bytes the writer changed change; opening and leaving writes nothing; the change
 // is the writer's in the history, on the librarian's note too; a change made to the file
 // elsewhere is merged in when it is in another place and waits for the writer when it is
 // not, with nothing lost either way; the window's own chords leave the editor alone.
@@ -33,22 +33,24 @@ const extra = {
 };
 const EDITOR = '.hoard-note-editor .cm-content';
 const file = (library) => pageFile(library, NOTE);
-const editing = (page) => page.getByRole('button', { name: 'Done' });
 
 async function withNote(run, options = {}) {
   const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { ...extra, ...options.extra } });
   const { fixture, page } = beside;
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
-    await expect(page.locator(LINES)).toHaveCount(6);
+    await expect(page.locator(LINES)).toHaveCount(options.lines ?? 5);
     await run(beside);
   } finally {
     await fixture.close();
   }
 }
-const edit = async (page) => {
-  await page.getByRole('button', { name: 'Edit this note' }).click();
-  await expect(page.locator(EDITOR)).toBeFocused();
+/** The writer goes on from the note, and comes back to it. */
+const leaveAndReturn = async (page) => {
+  await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
+  await expect(page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
+  await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
+  await expect(page.locator(EDITOR)).toBeVisible();
 };
 /** The caret put after `words`, by a click there and then keys, as a writer would. */
 const caretAfter = async (page, words) => {
@@ -56,27 +58,26 @@ const caretAfter = async (page, words) => {
   await page.keyboard.press('End');
 };
 
-test('typing changes only the words typed, as the writer\'s; opening and closing changes nothing', async () => {
+test('typing changes only the words typed, as the writer\'s; opening and leaving changes nothing', async () => {
   await withNote(async ({ page, library }) => {
-    await edit(page);
     await expect(page.locator(PAGE)).toBeHidden();
-    await editing(page).click();
-    await expect(page.locator(LINES).nth(1)).toHaveText('The wall is timber & old.');
+    await caretAfter(page, 'Boats');
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await leaveAndReturn(page);
+    await expect(page.locator(LINES).nth(0)).toHaveText('The wall is timber & old.');
     expect(file(library)).toBe(HARBOUR);
     expect(await page.evaluate(() => window.hoard.paneMarks.state().note.pending)).toBe(false);
     // the column is as wide as it was while the note was typed in, and stays once the pointer
     // has gone; the pane on the right was never opened
     const wide = () => page.locator('#split-column').evaluate((c) => c.getBoundingClientRect().width);
     const before = await wide();
-    await edit(page);
+    await caretAfter(page, 'Boats');
     expect(await wide()).toBe(before);
-    await editing(page).click();
     await page.mouse.move(400, 400);
     await expect(page.locator('#editor-view')).toHaveClass(/split-open/);
     await expect(page.locator('#side-pane')).not.toHaveClass(/open|wide/);
     await page.evaluate(() => window.hoard.wiki.pane.open('lore/Harbour.html'));
 
-    await edit(page);
     await caretAfter(page, 'Ropes');
     await page.keyboard.type(' & <nets>');
     await page.keyboard.press('Enter');
@@ -84,18 +85,17 @@ test('typing changes only the words typed, as the writer\'s; opening and closing
     if (process.env.EDIT_SHOT) await page.screenshot({ path: process.env.EDIT_SHOT });
     const after = HARBOUR.replace('<li>Ropes</li>', '<li>Ropes &amp; &lt;nets></li>\n<li>Bells</li>');
     await expect.poll(() => file(library)).toBe(after);
-    await editing(page).click();
-    await expect(page.locator(LINES)).toHaveCount(7);
-    await expect(page.locator(LINES).nth(4)).toHaveText('Bells');
+    await leaveAndReturn(page);
+    await expect(page.locator(LINES)).toHaveCount(6);
+    await expect(page.locator(LINES).nth(3)).toHaveText('Bells');
     // the note is the librarian's (type lore), and the change is still the writer's
     await expect.poll(() => pageAuthors(library, NOTE)[0], { timeout: 10_000 }).toBe('Ada Author');
   });
 });
 
-test('the editor\'s own keys work beside an open book, and Esc ends the editing', async () => {
+test('the editor\'s own keys work beside an open book, and Esc goes to the book and closes nothing', async () => {
   await withNote(async ({ page, library }) => {
     const book = await page.locator('.chapter-body').innerHTML();
-    await edit(page);
     await caretAfter(page, 'Boats');
     await page.keyboard.type(' ');
     await page.keyboard.press('Control+b');
@@ -112,7 +112,7 @@ test('the editor\'s own keys work beside an open book, and Esc ends the editing'
     await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Tide Works');
     await page.keyboard.press('Escape');
     await expect(page.locator('.cm-tooltip-autocomplete')).toHaveCount(0);
-    await expect(editing(page)).toBeVisible();
+    await expect(page.locator(EDITOR)).toBeFocused();
     await page.keyboard.type(' ');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Control+Space');
@@ -121,17 +121,17 @@ test('the editor\'s own keys work beside an open book, and Esc ends the editing'
     await page.keyboard.press('Enter');
     await expect.poll(() => file(library)).toContain('<li>Boats <a href="../projects/Tide%20Works.html">Tide Works</a></li>');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeFocused();
+    expect(await page.evaluate(() => !!document.activeElement.closest('#chapters'))).toBe(true);
+    await expect(page.locator(EDITOR)).toBeVisible();
     await expect(page.locator('#editor-view')).toBeVisible();
     expect(await page.locator('.chapter-body').innerHTML()).toBe(book);
-    await expect(page.locator(`${PAGE} .hoard-wiki-link`)).toHaveText('Tide Works');
+    await expect(page.locator(`${EDITOR} .hne-link`)).toHaveText('Tide Works');
   });
 });
 
 test('a change made elsewhere is merged in, or waits for the writer when it is in the same place', async () => {
   await withNote(async ({ page, library }) => {
     const elsewhere = (text) => writeFile(path.join(library, ...NOTE.split('/')), text);
-    await edit(page);
     // in another place
     await elsewhere(HARBOUR.replace('Noon', 'Dusk'));
     await caretAfter(page, 'Boats');
@@ -169,8 +169,8 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
     await page.getByRole('button', { name: 'Use the file\'s text' }).click();
     await expect(page.locator(EDITOR)).not.toContainText('Boats!');
     expect(file(library)).toBe(HARBOUR);
-    await editing(page).click();
-    await expect(page.locator(LINES).nth(2)).toHaveText('Boats');
+    await leaveAndReturn(page);
+    await expect(page.locator(LINES).nth(1)).toHaveText('Boats');
   });
 });
 
@@ -180,7 +180,6 @@ test('a paragraph moved elsewhere takes the words typed in it along, and the car
   const lines = (...names) => HARBOUR.replace(/<h1>[^]*<\/table>/, names.map((name) => `<p>The ${name} is open.</p>`).join('\n'));
   const moved = lines('gate', 'quay', 'pier', 'dock', 'wall', 'boat');
   await withNote(async ({ page, library }) => {
-    await edit(page);
     await caretAfter(page, 'The wall');
     await page.keyboard.type(' Mine.');
     await writeFile(path.join(library, ...NOTE.split('/')), moved);
@@ -189,12 +188,11 @@ test('a paragraph moved elsewhere takes the words typed in it along, and the car
     // the next words go on from there
     await page.keyboard.type(' More.');
     await expect.poll(() => file(library)).toBe(moved.replace('wall is open.', 'wall is open. Mine. More.'));
-  }, { extra: { [NOTE]: lines('gate', 'wall', 'quay', 'pier', 'dock', 'boat') } });
+  }, { extra: { [NOTE]: lines('gate', 'wall', 'quay', 'pier', 'dock', 'boat') }, lines: 6 });
 });
 
 test('words still unsaved are saved when the pane moves on', async () => {
   await withNote(async ({ page, library }) => {
-    await edit(page);
     await caretAfter(page, 'Ropes');
     await page.keyboard.type(' wet');
     await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
@@ -205,18 +203,17 @@ test('words still unsaved are saved when the pane moves on', async () => {
 
 test('a comment follows its line while the note is typed in, and the page shown again leaves the writer typing', async () => {
   await withNote(async ({ page, library }) => {
-    await selectIn(page, 'Ropes');
+    await dragOver(page, 'Ropes');
     await page.locator('.hoard-pane-add').click({ force: true });
     await page.locator('#hoard-pane-compose-text').fill('How many?');
     await page.locator('#hoard-pane-compose-text').press('Control+Enter');
     await expect.poll(() => readMarks(library, NOTE).length).toBe(1);
-    const commented = () => page.evaluate(() => [...CSS.highlights.get('hoard-pane-comment') ?? []].map((r) => [r.toString(), [...document.querySelectorAll('.hoard-wiki-page > p')].findIndex((p) => p.contains(r.startContainer))]));
-    await expect.poll(commented).toEqual([['Ropes', 3]]);
-    await edit(page);
+    const commented = () => page.evaluate((lines) => [...CSS.highlights.get('hoard-pane-comment') ?? []].map((r) => [r.toString(), [...document.querySelectorAll(lines)].findIndex((p) => p.contains(r.startContainer))]), LINES);
+    await expect.poll(commented).toEqual([['Ropes', 2]]);
     await caretAfter(page, 'Boats');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Bells');
-    await expect.poll(commented).toEqual([['Ropes', 4]]);
+    await expect.poll(commented).toEqual([['Ropes', 3]]);
     await page.evaluate(() => window.hoard.wiki.pane.reload());
     await page.keyboard.type(' ring');
     await expect.poll(() => file(library)).toContain('<li>Bells ring</li>\n<li>Ropes</li>');
@@ -233,7 +230,7 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await tree.getByLabel('Title of the new page in lore').fill('Salt & Tar');
     await page.keyboard.press('Enter');
     await expect(page.locator('.hoard-wiki-title')).toHaveText('Salt & Tar');
-    await edit(page);
+    await expect(page.locator(EDITOR)).toBeVisible();
     await page.locator(`${EDITOR} .cm-line`).last().click();
     await page.keyboard.type('It smells of ');
     await page.keyboard.type('[[harb');
@@ -244,7 +241,6 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await expect.poll(made).toMatch(/^<!doctype html>\n<meta charset="utf-8">\n<title>Salt &amp; Tar<\/title>\n<meta name="created" content="\d{4}-\d\d-\d\d">\n<body>\n<h1>Salt &amp; Tar<\/h1>\n<p>It smells of <a href="Harbour\.html">Harbour<\/a><\/p>\n<\/body>\n$/);
     // the note it links to, renamed and then moved
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
-    await edit(page);
     await caretAfter(page, 'Ropes');
     await page.keyboard.type(' too');
     await rowMenu(page, 'Harbour', 'Rename page…');

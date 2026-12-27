@@ -126,7 +126,8 @@ export const LINES = '.hoard-wiki-page > p';
 
 /** An ordinary HTML note's text, in the editor it opens in. */
 export const NOTE = '.hoard-note-editor .cm-content';
-export const NOTE_LINES = '.hoard-note-editor .cm-line';
+/** Its lines, and each cell of a table in it. The first heading is not one where it only says the title. */
+export const NOTE_LINES = '.hoard-note-editor :is(.cm-line, .hne-block :is(td, th))';
 
 /** Where the words of a note are on the screen, from their first letter to their last. */
 export const wordsAt = (page, words) => page.evaluate(({ words, NOTE }) => {
