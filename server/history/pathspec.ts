@@ -22,6 +22,9 @@ export const IGNORED = [
   '_catalog.txt',
 ];
 
+/** What a library's own .gitignore need not say: one written before NEO made books in one step does not. */
+const NEVER = ['.making/'];
+
 export interface LibraryRepo {
   /** The top of the work tree. */
   top: string;
@@ -56,12 +59,12 @@ const escapeGlob = (s: string): string => s.replace(/[\\*?[\]]/g, (c) => `\\${c}
 
 /**
  * The ignore patterns as exclude pathspecs, for a library that cannot have a .gitignore of
- * its own. A pattern with no slash but a trailing one matches at any depth, as in
+ * its own; one that has is left to it, but for NEVER. A pattern with no slash but a trailing one matches at any depth, as in
  * .gitignore; one with a slash inside is anchored to the library.
  */
 export function ignoreSpecs(repo: LibraryRepo, patterns: readonly string[]): string[] {
-  if (repo.prefix === '') return [];
-  return [...patterns, ...(repo.ignore ?? [])].map((pattern) => {
+  const left = repo.prefix === '' ? patterns.filter((pattern) => NEVER.includes(pattern)) : [...patterns, ...(repo.ignore ?? [])];
+  return left.map((pattern) => {
     const dir = pattern.endsWith('/');
     const body = dir ? pattern.slice(0, -1) : pattern;
     const anchored = body.includes('/');
