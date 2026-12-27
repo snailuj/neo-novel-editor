@@ -124,9 +124,10 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
   let last = 0;
   function emit(): void {
     timer = null;
-    last = Date.now();
     let state: SyncViewState;
-    try { state = snapshot(); } catch (err) { log('sync view', err); return; }
+    try { state = snapshot(); } catch (err) { last = Date.now(); log('sync view', err); return; }
+    // the window counts from delivery: a slow snapshot (the first opens the library) must not shorten the gap subscribers see
+    last = Date.now();
     for (const fn of subscribers) { try { fn(state); } catch (err) { log('sync view', err); } }
   }
   /** The snapshot is read when the timer fires, so the last change of a burst is in it. */
