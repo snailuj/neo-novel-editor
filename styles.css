@@ -1577,6 +1577,15 @@ body.light {
 .sync-mark:hover, .sync-mark[aria-expanded="true"] { color: var(--sync-hi); }
 .sync-mark:focus-visible { outline-offset: -2px; }
 .sm-icon { inline-size: 14px; block-size: 14px; flex: none; }
+/* one icon per face in each mark, the face's own shown (app/sync-mark.js) */
+.sync-mark .sm-icon[data-icon] { display: none; }
+.sync-mark:not([data-face]) .sm-icon[data-icon="offline"],
+.sync-mark[data-face="local"] .sm-icon[data-icon="local"],
+.sync-mark[data-face="checking"] .sm-icon[data-icon="checking"],
+.sync-mark[data-face="insync"] .sm-icon[data-icon="insync"],
+.sync-mark[data-face="waiting"] .sm-icon[data-icon="waiting"],
+.sync-mark[data-face="offline"] .sm-icon[data-icon="offline"],
+.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"] { display: inline; }
 /* digits on gold, so it reads as a count and not a tint */
 .sm-badge {
   display: inline-block; min-inline-size: 18px; block-size: 18px; padding-inline: 5px; border-radius: 9px;
