@@ -15,6 +15,7 @@ import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { pathFrom } from '../../src/librarian/html-note.ts';
 import { applyToText } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
+import { diskWriter, type LibraryWriter } from '../../src/hoard/writer.ts';
 import { pagesLibrary } from './pages-support.ts';
 import { isolateGitConfig, log, tempDir, tempLibrary } from './server/history/git-support.ts';
 
@@ -99,8 +100,8 @@ function link(pick: (n: number) => number, at: string, inNote: boolean, was: Nam
     ['code', () => ({ before: `<code>${typed(oldT, w)}</code>`, after: `<code>${typed(newT, w)}</code>`, back: `<code>${typed(oldT, w)}</code>`, leads: null, counted: renamed })],
   ];
   if (inNote) {
-    // the note's own addresses follow it without being counted, unless their words change too
-    const lead = (): Link => ({ before: a(at, ids.from, w), after: a(here, ids.to, after), back: a(at, ids.from, back), leads: ids.to, counted: !self || (renamed && after !== w) });
+    // the note's own addresses follow it without being counted
+    const lead = (): Link => ({ before: a(at, ids.from, w), after: a(here, ids.to, after), back: a(at, ids.from, back), leads: ids.to, counted: !self });
     kinds.push(['a', lead], ['a', lead], ['a', lead], ['a', lead],
       ['a-other', () => ({ before: a(at, ids.other, w), after: a(here, ids.other, w), back: a(at, ids.other, w), leads: ids.other, counted: false })],
       ['a-code', () => ({ before: `<code>${a(at, ids.from, w)}</code>`, after: `<code>${a(here, ids.to, w)}</code>`, back: `<code>${a(at, ids.from, w)}</code>`, leads: ids.to, counted: !self })]);
@@ -261,6 +262,49 @@ for (const who of ['author', 'librarian'] as const) {
     await half.store.recover(null);
     for (const rel of ['lore/Quay.html', 'lore/Bay.html', 'wiki/Kelp.html', 'book-fox-1/chapters/c1.html']) assert.equal(half.get(rel), whole.get(rel), rel);
     assert.equal(half.get('wiki/Kelp.html'), who === 'author' ? '<p>[[Quay|Quay]]</p>' : '<p>[[Quay|Harbour]]</p>');
+  });
+}
+
+// An-Interrupted-Rename-Ends-The-Same: wherever a rename is cut short, running it again leaves the
+// bytes that one left alone does. The names are chosen so that one rename's new words are its old ones.
+const [GUILD, OLD] = ['Guild (Tidewake)', 'Guild (Tidewake) (old)'];
+for (const [was, now, folder] of [[GUILD, OLD, ''], [OLD, GUILD, ''], [OLD, GUILD, 'Deep/'], [GUILD, 'Guild (Saltmarsh)', ''], ['Guild', GUILD, '']] as const) {
+  test(`cut short before any one write or move, a rename run again ends the same: ${was} to ${folder}${now}`, async (t) => {
+    const link = (at: string, words: string) => `<a href="${at}${encodeURIComponent(was)}.html">${words}</a>`;
+    const words = [was, was.replace(/ \([^()]*\)$/, ''), 'the guild'];
+    const lines = (at: string) => `<p>${words.map((w) => `${link(at, w)} [[${was}|${w}]]`).join(' ')}</p>`;
+    const files = { [`lore/${was}.html`]: note(was, lines('')), 'lore/Bay.html': note('Bay', lines('')), 'wiki/Kelp.html': `<p>[[${was}|${was}]]</p>` };
+    const ends = [`lore/${folder}${now}.html`, 'lore/Bay.html', 'wiki/Kelp.html'];
+    const go = (store: PageStore) => store.rename(`lore/${was}.html`, `${folder}${now}.html`, null);
+    let [left, cut] = [Infinity, false];
+    const step = () => { if (--left < 0) { cut = true; throw new Error('stopped'); } };
+    const writer: LibraryWriter = {
+      write: (...a) => { step(); return diskWriter.write(...a); },
+      move: (...a) => { step(); return diskWriter.move(...a); },
+      remove: (...a) => { step(); return diskWriter.remove(...a); },
+    };
+    const lib = () => {
+      const made = pagesLibrary(t, { writer });
+      for (const [rel, text] of Object.entries(files)) made.put(rel, text);
+      return made;
+    };
+    const whole = lib();
+    await go(whole.store);
+    if (was !== 'Guild') assert.ok(whole.get(ends[0]!).includes(`>${now}</a>`), 'the words of its own links follow');
+    let cuts = 0;
+    for (; ; cuts++) {
+      const half = lib();
+      [left, cut] = [cuts, false];
+      await go(half.store).catch(() => {});
+      left = Infinity;
+      if (!cut) break;
+      if (cuts % 2) await half.store.recover(null);
+      if (half.has(`lore/${was}.html`)) await go(half.store);
+      await half.store.recover(null);
+      for (const rel of ends) assert.equal(half.get(rel), whole.get(rel), `${rel}, cut before step ${cuts + 1}`);
+      assert.ok(!half.has('.neo/pages/.rename.json'), 'nothing is left to finish');
+    }
+    assert.ok(cuts >= 6, 'every step was cut');
   });
 }
 

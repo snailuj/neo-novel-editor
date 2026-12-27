@@ -150,12 +150,12 @@ const rewordOf = (plan: HoardRenameV1): Reword | null => (plan.words ? rewording
 /** One file's links to a renamed page changed: a note's words and addresses for it, then the [[links]] `retarget` answers for. */
 function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null; reword: Reword | null }): Rewritten {
   const note = isHtmlNote(html);
-  // the renamed note's links to itself lead to its new place already, since the move readdressed them
-  const worded = note && r.reword ? rewordLinks(rel, html, rel === r.newId ? r.newId : r.id, r.reword) : { html, changed: 0 };
+  // the move did the renamed note's links to itself, words and addresses in one write, so none here has the old address
+  const worded = note && r.reword ? rewordLinks(rel, html, r.id, r.reword) : { html, changed: 0 };
   const byAddress = note ? readdress(rel, worded.html, r.id, r.newId) : worded;
   const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget, r.reword) : { html: byAddress.html, rewritten: 0, skipped: 0 };
-  // a reworded link is one of those readdressed, the renamed note's own apart
-  return { ...out, rewritten: out.rewritten + Math.max(byAddress.changed, worded.changed) };
+  // a reworded link is one of those readdressed
+  return { ...out, rewritten: out.rewritten + byAddress.changed };
 }
 
 /** Whether a rename met a page that is gone or a place that is taken, which running it again would only meet again. */
@@ -692,7 +692,7 @@ export class PageStore {
       if (html !== null && isHtmlNote(html) && changesFolder && !(existsSync(to) && sameFile(from, to))) {
         this.#contained(tree, from);
         this.#contained(tree, to);
-        const next = movedNote(html, plan.from, plan.to);
+        const next = movedNote(html, plan.from, plan.to, rewordOf(plan));
         const there = readNow(to);
         if (there !== null && there !== next && there !== made) throw this.#takenAt(from, to);
         if (there !== next) await this.#writer.write(to, next, there);
@@ -703,7 +703,7 @@ export class PageStore {
       await this.#moveFile(from, to, tree);
       const now = readNow(to);
       if (now === null || changesFolder || !isHtmlNote(now)) return;
-      const next = movedNote(now, plan.from, plan.to);
+      const next = movedNote(now, plan.from, plan.to, rewordOf(plan));
       if (next !== now) await this.#writer.write(to, next, now);
     };
     await this.#untilFresh(plan, step);
