@@ -602,9 +602,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const title = 'id' in link ? titleOf(link.id) : pageName(link.name.replace(/\/+$/, '')).trim();
     if ('name' in link && namesFile(title)) o.tell(t('That link names a file, not a note.'));
     else if (!title) o.tell(noNote());
-    else if (!await namesFor()) return;
-    else if ('id' in link) startAt(link.id, title);
-    else startBy(link.name, title);
+    else if (await namesFor()) {
+      if ('id' in link) startAt(link.id, title);
+      else startBy(link.name, title);
+    }
   }
 
   function startBy(name: string, title: string) {

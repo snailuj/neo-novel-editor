@@ -22,7 +22,7 @@ import type { GitLayer, Paired } from '../../../server/history/layer.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
-import { editsFor, relink, retargeting, rewording, sparing, type Retarget, type WindowEdit } from './rewrite.ts';
+import { editsFor, relink, retargeting, rewording, sparing, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
