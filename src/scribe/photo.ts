@@ -64,11 +64,9 @@ interface Job extends Kept {
   source: string;
 }
 
-async function question({ work, context }: Job, picture: string, prompt: string): Promise<string> {
+function question({ work, context }: Job, picture: string, prompt: string): Promise<string> {
   const { config, run } = context;
-  const answer = await ask(config.claude!, config.claudeModel, { picture, prompt, cwd: work }, run);
-  context.answered();
-  return answer;
+  return ask(config.claude!, config.claudeModel, { picture, prompt, cwd: work, heard: context.answered }, run);
 }
 
 async function layOut(job: Job): Promise<Photo> {

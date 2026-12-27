@@ -385,6 +385,16 @@ test('when claude answers again the waiting is over, and the next wait starts fr
   assert.equal(events('claude.back').length, 2, 'and once at the end');
 });
 
+test('a photo\'s own fault is an answer too, and ends the wait', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT, LIMIT, { error: 'invalid_request', status: 400 }, LIMIT, layout(0, whole), { answer: 'words' }]);
+  const run = timed((minute) => { if (minute === 60) run.stop.abort(); }, 40);
+  await run.done;
+  assert.deepEqual(run.at, [0, 5, 15, 20, 25, 25], 'the next wait is five minutes again');
+  assert.equal(events('claude.back').length, 2);
+  assert.equal(events('item.try-failed').length, 1);
+});
+
 test('recordings go on while photos wait', async () => {
   await put('page.jpg', 'a photo');
   await script(steps, [LIMIT]);

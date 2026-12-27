@@ -99,15 +99,20 @@ function plainFailure(kind: string, stop: string, failed: ProgramError | null): 
   return 'Claude could not read it and reported an error.';
 }
 
-function answerIn(messages: readonly Message[], failed: ProgramError | null): string {
+function answerIn(messages: readonly Message[], failed: ProgramError | null, heard: () => void): string {
   const result = messages.findLast((m) => m.type === 'result');
   // an answer that arrived has been paid for, however the program then ended
-  if (result && result.is_error === false && result.stop_reason !== 'max_tokens') return result.result ?? '';
+  if (result && result.is_error === false && result.stop_reason !== 'max_tokens') {
+    heard();
+    return result.result ?? '';
+  }
   const { kind, status, words, stop } = ending(messages);
   const detail = `claude: ${kind || 'no error named'}, status ${status}, exit ${failed?.code ?? null}`;
   if (messages.length === 0 && failed?.fault === 'failed') throw new Unavailable('start', detail);
   const trouble = troubleOf(kind, status, words);
   if (trouble) throw new Unavailable(trouble, detail);
+  // a fault of the photo is an answer too, where the run got as far as giving one
+  if (result) heard();
   throw new Failure(plainFailure(kind, stop, failed), detail);
 }
 
@@ -117,9 +122,11 @@ export interface Question {
   prompt: string;
   /** The folder claude runs in. */
   cwd: string;
+  /** Told when claude's service has answered, whatever it said of this picture. */
+  heard?: () => void;
 }
 
-export async function ask(claude: Command, model: string, { picture, prompt, cwd }: Question, run: RunProgram): Promise<string> {
+export async function ask(claude: Command, model: string, { picture, prompt, cwd, heard = () => {} }: Question, run: RunProgram): Promise<string> {
   const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await readFile(picture)).toString('base64') } };
   const input = `${JSON.stringify({ type: 'user', message: { role: 'user', content: [image, { type: 'text', text: prompt }] } })}\n`;
   const args = [
@@ -129,9 +136,9 @@ export async function ask(claude: Command, model: string, { picture, prompt, cwd
   ];
   try {
     const { stdout } = await run(claude, args, { timeoutMs: TIME_LIMIT, input, cwd });
-    return answerIn(messagesIn(stdout), null);
+    return answerIn(messagesIn(stdout), null, heard);
   } catch (e) {
     if (!(e instanceof ProgramError) || (e.fault !== 'failed' && e.fault !== 'timeout')) throw e;
-    return answerIn(messagesIn(e.stdout), e);
+    return answerIn(messagesIn(e.stdout), e, heard);
   }
 }
