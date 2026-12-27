@@ -673,12 +673,13 @@ test('a word being composed stays in its cell when a button is pressed, and the 
   });
 });
 
-/** Makes the pane as wide as a phone's screen: one that isn't pinned shuts when the window changes, and it is never this narrow in the app yet. */
+/** Makes the pane as wide as a phone's screen, and pins it: one that isn't pinned shuts when the window shrinks from under the pointer, sometimes after it is opened here. It is never this narrow in the app yet. */
 async function narrow(page, width) {
   const screen = await page.context().newCDPSession(page);
   await screen.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
   await page.evaluate((width) => {
     const pane = document.getElementById('side-pane');
+    pane.dataset.pinned = '1';
     pane.classList.add('open');
     pane.style.width = `${width}px`;
   }, width);
@@ -960,9 +961,10 @@ test('on a narrow screen a finger finds every button, 44 pixels or more, inside 
     };
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await touch.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
-    // a pane that isn't pinned shuts when the window changes, and it is never this narrow in the app yet
+    // pinned, as in `narrow` above
     await page.evaluate(() => {
       const pane = document.getElementById('side-pane');
+      pane.dataset.pinned = '1';
       pane.classList.add('open');
       pane.style.width = '320px';
     });
