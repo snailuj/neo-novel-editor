@@ -227,7 +227,7 @@ function noteChars(items: readonly Item[], id: string, refIds: ReadonlySet<strin
   for (const n of numbers) {
     const forms = /^\d+$/.test(n) ? [`[${n}]`, `${n}.`, n] : [`[${n}]`, n];
     const first = lines[0] ?? '';
-    const found = forms.find((form) => first === form || first.startsWith(`${form} `) || (form === n && first.startsWith(`${n}\uE008`)));
+    const found = forms.find((form) => first === form || first.startsWith(`${form} `));
     if (found) {
       lines[0] = first.slice(found.length);
       break;

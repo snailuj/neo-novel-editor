@@ -343,8 +343,6 @@
     makeBook: async (draft) => {
       checkDraft(draft);
       await ready;
-      const clear = async () => { try { await FS().rmdir({ ...at('.making'), recursive: true }); } catch { /* none there */ } };
-      await clear();
       const { meta, chapters, stickies } = draft;
       const seed = slugify(meta.title);
       const id = 'book-' + (seed ? seed + '-' : '') + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -379,7 +377,8 @@
         await FS().rename({ from: from.path, to: to.path, directory: from.directory, toDirectory: to.directory });
         return book;
       } finally {
-        await clear();
+        // all of .making, so what a killed app left goes too
+        try { await FS().rmdir({ ...at('.making'), recursive: true }); } catch { /* none there */ }
       }
     },
     // the folder moves to "Deleted Books" inside the library, where it can

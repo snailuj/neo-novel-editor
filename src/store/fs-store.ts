@@ -419,11 +419,6 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       checkDraft(draft);
       ensureLibrary();
       const making = path.join(root, '.making');
-      // (a stage a crash left behind; one save at a time runs here, so none is in use)
-      const clear = () => {
-        try { fs.rmSync(making, { recursive: true, force: true }); } catch (err) { log('make: stage not removed', err); }
-      };
-      clear();
       const { meta, chapters, stickies } = draft;
       const id = newBookId(meta.title);
       const dest = bookDir(id);
@@ -459,7 +454,8 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         log('make', err);
         throw err;
       } finally {
-        clear();
+        // all of .making, so what a crash left goes too (one save at a time runs here)
+        try { fs.rmSync(making, { recursive: true, force: true }); } catch (err) { log('make: stage not removed', err); }
       }
       writeCatalog();
       return book;
