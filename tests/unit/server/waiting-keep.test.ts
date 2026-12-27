@@ -237,11 +237,13 @@ test('a refusal while an earlier Keep is being finished does not let go of its p
 test('a Keep the server refused leaves nothing behind, so the next one takes its own words', async (t) => {
   const h = tempHoard(t);
   const { dir, ids } = await scribeStore(h, [one]);
-  let held = true;
-  const hold = () => (held ? new ApiError('rebase_in_progress', 503, 'git is stopped') : null);
-  const { client } = await tray(t, h, dir, { tree: { hold } });
-  assert.equal((await keep(client, ids[0], 'First', 'First words.')).status, 503);
-  held = false;
+  // refused as the page is saved, so the Keep had begun
+  const writeFile: WriteDurable = async (file, data, how) => {
+    if (file.endsWith('First.html')) throw new ApiError('busy', 503, 'another program changed the page');
+    await writeFileDurable(file, data, async () => {}, how);
+  };
+  const { client } = await tray(t, h, dir, { tree: { writeFile } });
+  assert.equal((await keep(client, ids[0], 'First', 'First words.')).json.code, 'busy');
   assert.equal((await keep(client, ids[0], 'Second', 'Second words.')).json.path, 'inbox/Second.html');
   assert.deepEqual(pages(h), ['Second.html']);
 });
