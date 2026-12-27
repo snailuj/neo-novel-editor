@@ -151,7 +151,7 @@ const UNSAFE = [
 test('script, event attributes, style and javascript links are inert in the pane and kept in the file', async () => {
   const words = `one ${UNSAFE.join(' two ')} last`;
   await withPane(async ({ page, file, caret }) => {
-    expect(await page.locator(LINES).evaluateAll((lines) => lines.flatMap((line) => [...line.querySelectorAll(':not(.hoard-wiki-guard)')]
+    expect(await page.locator(LINES).evaluateAll((lines) => lines.flatMap((line) => [...line.querySelectorAll(':not(img.hoard-wiki-guard:not([src]))')]
       .filter((e) => /^(?:script|a|img|iframe|svg|circle|style)$/i.test(e.localName) || [...e.attributes].some((a) => a.name.startsWith('on') || a.name === 'style' || a.name === 'href' || a.name === 'src'))
       .map((e) => e.outerHTML)))).toEqual([]);
     await page.getByText('hot', { exact: true }).click({ force: true });
