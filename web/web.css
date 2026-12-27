@@ -2,10 +2,68 @@
 
 /* the line at the top takes room rather than lying over the page */
 :root { --net: 0px; }
-#bookshelf-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
+#bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
 #shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
+
+/* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
+#notes-view { bottom: var(--kb); }
+#notes-left, #notes-page .hoard-page-column { padding-block-start: 0; }
+#notes-top h1 { letter-spacing: 2px; }
+#notes-all { display: none; }
+/* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
+#notes-view :is(input, textarea, select) { font-size: 16px; }
+
+/* The bar at the foot of the list's side, and the plugin's section it can put in the list's place
+   (src/web/notes-sections.ts). The section is the one beside a book, so its colours are the pane's. */
+#notes-list[hidden] { display: none; }
+#notes-section { flex: 1; min-height: 0; overflow-y: auto; padding-block-end: 16px; }
+#notes-section:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+#notes-section .plugin-side { margin-top: 0; padding-inline: 14px; }
+#notes-section .plugin-side-title { margin-inline: 12px 4px; }
+#notes-section .plugin-side-body :is(p, li, h4, button, blockquote, .hoard-who) { font-size: 14px; }
+#notes-section .hoard-search { margin-inline: 12px; }
+#notes-section .hoard-search :is(input, select, .hoard-search-hit) { min-block-size: 44px; }
+#notes-section .hoard-search-field { min-inline-size: 0; }
+#notes-section .hoard-search .hoard-status { margin-block: 10px; }
+#notes-section :is(.hoard-search-where, .hoard-search-label) { font-size: 12px; }
+#notes-section :is(.hoard-status, .hoard-alert) { margin-inline: 0; }
+#notes-tabs { display: flex; flex: none; border-block-start: 1px solid var(--notes-line); }
+#notes-tabs button {
+  flex: 1; min-block-size: 48px; min-inline-size: 44px; padding: 0 8px; background: none; border: 0; border-block-start: 2px solid transparent;
+  color: var(--places-ink); font: inherit; font-size: 13px;
+}
+#notes-tabs button[aria-current] { border-block-start-color: var(--accent); color: var(--text); font-weight: 600; }
+#notes-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notes-all [data-back][hidden] { display: none; }
+/* there is no packets folder to open here, and a card has no hover to wait for */
+.hoard-ripple-folder { display: none; }
+:is(#side-pane, #notes-section) :is(.hoard-ripple-card, .hoard-mark) :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+:is(#side-pane, #notes-section) .hoard-ripple-run { min-block-size: 44px; padding-inline: 14px; border: 1px solid var(--muted); border-radius: 8px; background: none; color: inherit; }
+.hoard-ripple button[aria-disabled='true'] { opacity: 0.4; }
+#notes-section .hoard-ripple-card .s-actions { display: flex; justify-content: space-between; margin-inline: -4px; }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 4px; color: var(--text); }
+
+/* one side at a time: notes-screen.js says which, by the same width */
+@media (max-width: 699.98px) {
+  #notes-view { grid-template-columns: minmax(0, 1fr); }
+  #notes-left, #notes-page, #notes-all { grid-area: 1 / 1; }
+  #notes-left { --notes-indent: 26px; border: 0; }
+  #notes-edge { display: none; }
+  #notes-top { align-items: center; }
+  /* out of sight and still laid out, so that the list is where it was left */
+  #notes-view[data-side="note"] #notes-left { visibility: hidden; }
+  #notes-view:not([data-side="note"]) #notes-page { display: none; }
+  /* over the start of the note's own toolbar, which leaves it the room */
+  #notes-view[data-side="note"] #notes-all {
+    display: block; z-index: 3; align-self: start; justify-self: start; inline-size: 104px; min-block-size: 44px;
+    padding: 0; padding-inline-start: 14px; text-align: start; background: none; border: 0; font: inherit; font-size: 14px; color: var(--accent);
+  }
+  #notes-all:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #notes-page .hoard-col-scroll { padding-inline: 18px 14px; }
+  #notes-page .hoard-col-bar { padding-inline-start: 90px; }
+}
 
 #web-net, #web-down {
   color: #d6d2c6;

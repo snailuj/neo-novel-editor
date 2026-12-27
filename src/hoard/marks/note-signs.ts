@@ -1,7 +1,6 @@
 // An ordinary HTML note as its editor shows it, past what the editor knows of itself: the
 // suggestions typed in it are drawn as what they ask for, with the signs and attributes that
-// hold them hidden (typed-marks.ts); a typed [[link]] is followed like any other; a callout
-// says its kind; and a heading that says again what the page's own title says is not shown.
+// hold them hidden (typed-marks.ts); a callout says its kind; and a heading that says again what the page's own title says is not shown.
 //
 // Rules:
 // - A-Suggestion-Stays-Whole: an edit of the writer's leaves each suggestion as one that can
@@ -20,14 +19,15 @@ import { chain, changeList } from '../../note-editor/chain.ts';
 import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import type { Elem, Model } from '../../note-editor/model.ts';
-import { dressing, inCells, outOfSight } from '../../note-editor/host.ts';
+import { dressing, inCells, linkLook, outOfSight, type NoteHost } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
+import { lineBreak } from '../../note-editor/markup.ts';
 import { applyChanges, type Change } from '../../note-editor/patch.ts';
 import { sanitise, textBlocks } from '../../note-editor/sanitise.ts';
 import { inSource, modelField, reshape, throughCell, trusted } from '../../note-editor/state.ts';
 import { GapWidget, TextWidget } from '../../note-editor/widgets.ts';
 import { linksIn } from '../wiki/links.ts';
-import { lettersOf, readText, type Span } from './note-places.ts';
+import { lettersBefore, type Span } from './note-places.ts';
 
 export const PARTS: Record<Part, { tagName: 'span' | 'del' | 'ins' | 'mark'; class: string }> = {
   sign: { tagName: 'span', class: 'hoard-typed hoard-typed-sign' },
@@ -43,7 +43,7 @@ interface Shown {
   signs: readonly Span[];
   /** What is hidden or said of a line, before what the editor draws. */
   deco: DecorationSet;
-  /** What a suggestion's words and a typed link are drawn as, after it, so that a letter the editor draws for an entity is among them. */
+  /** What a suggestion's words are drawn as, after it, so that a letter the editor draws for an entity is among them. */
   words: DecorationSet;
   atomic: RangeSet<Decoration>;
   /** Where the note goes on after a heading that only says its title, and where that heading ends; 0 when it is shown. */
@@ -100,14 +100,6 @@ const typedSigns = (model: Model, mark: TypedMark): Range<Decoration>[] => shown
 const typedParts = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part !== 'sign')
   .map(({ part, span }) => Decoration.mark({ ...PARTS[part], inclusive: true }).range(...span));
 
-const linkAttributes = (target: string) => ({ class: 'hne-link', 'data-href': `[[${decode(target)}]]` });
-
-function typedLinks({ source, runs }: Model): Range<Decoration>[] {
-  if (!source.includes('[[')) return [];
-  return runs.filter((run) => !run.pre).flatMap((run) => linksIn([source.slice(run.from, run.to)]).map(({ off, len, target }) => Decoration
-    .mark({ attributes: linkAttributes(target) }).range(run.from + off, run.from + off + len)));
-}
-
 /** Wraps the letters from `off` to `end` of some words, each stretch of text in a wrapper of its own. */
 function wrap(words: Node, off: number, end: number, tagName: string, attributes: Record<string, string>): HTMLElement[] {
   const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
@@ -131,10 +123,13 @@ function wrap(words: Node, off: number, end: number, tagName: string, attributes
   return out;
 }
 
-/** The suggestions and links typed in words that no editor draws, drawn as in the text. */
-function dress(words: Node, source: string): void {
-  const off = (byte: number) => lettersOf(source.slice(0, byte), readText).length;
-  if (source.includes('[[')) for (const link of linksIn([source])) wrap(words, off(link.off), off(link.off + link.len), 'span', linkAttributes(link.target));
+/** The suggestions typed in words that no editor draws, drawn as in the text, and with a host the links typed in them. */
+function dress(words: Node, source: string, host: NoteHost | null): void {
+  const off = (byte: number) => lettersBefore(source, byte, !host);
+  for (const { off: at, len, target } of host ? linksIn([source]) : []) {
+    const { class: name, attributes } = linkLook(host!, { name: decode(target) });
+    wrap(words, off(at), off(at + len), 'span', { class: name, ...attributes });
+  }
   for (const { mark, part, span } of typedMarks(source).flatMap((mark) => partsOf(source, mark).map((p) => ({ mark, ...p })))) {
     const [first] = wrap(words, off(span[0]), off(span[1]), PARTS[part].tagName, { class: PARTS[part].class });
     if (part !== 'sign' || !parts(mark, span[1])) continue;
@@ -163,8 +158,8 @@ function read(state: EditorState, titleHides: boolean): Shown {
   const all = typedMarks(model.source).map((mark) => ({ mark, from: mark.start, to: mark.end }));
   const drawn = all.filter((m) => !model.blocks.some((block) => meets(block, m)));
   const first = titleHides ? afterTitle(model, state.field(titleField)) : 0;
-  const [links, lines] = [typedLinks(model), callouts(model)];
-  if (!all.length && !first && !links.length && !lines.length) return NONE;
+  const lines = callouts(model);
+  if (!all.length && !first && !lines.length) return NONE;
   const signs = drawn.flatMap(({ mark }) => partsOf(model.source, mark))
     .flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to }] : []));
   const atomic = signs.map(({ from, to }) => hidden.range(from, to));
@@ -175,7 +170,7 @@ function read(state: EditorState, titleHides: boolean): Shown {
   return {
     marks: all.map(({ from, to }) => ({ from, to })), signs, first, headed: first && model.runs[0]!.block.to,
     deco: Decoration.set([...title, ...lines, ...drawn.flatMap(({ mark }) => [...addedLines(model, mark), ...typedSigns(model, mark)])], true),
-    words: Decoration.set([...links, ...drawn.flatMap(({ mark }) => typedParts(model, mark))], true),
+    words: Decoration.set(drawn.flatMap(({ mark }) => typedParts(model, mark)), true),
     atomic: RangeSet.of([...title, ...atomic], true),
   };
 }
@@ -287,7 +282,7 @@ function withEmptied(model: Model, edit: Edit): Edit {
 
 /** A delete that takes only hidden signs, made of the letter past them that the writer sees. */
 function pastSigns(model: Model, { signs }: Shown, all: Span, forward: boolean): Edit | null {
-  const sign = signsAt(signs, all.from + 1);
+  const sign = signsAt(signs, forward ? all.from + 1 : all.to - 1);
   if (!sign || !within(sign, all)) return null;
   return forward ? deleteForward(model, sign.to) : backspace(model, sign.from);
 }
@@ -388,6 +383,15 @@ function clearFirst(view: EditorView, lines: boolean, tell: (why: Refused) => vo
   return false;
 }
 
+/** A line made for the caret above a table, or another block, that the note begins with under its title: nothing else that is shown could hold what is put there. */
+function lineAbove(view: EditorView): void {
+  const { state } = view;
+  const { empty, head } = state.selection.main;
+  const block = state.field(modelField, false)?.blocks.find((b) => b.from === head);
+  if (!block || !empty || head !== state.field(shownField).first || state.readOnly || inSource(state)) return;
+  view.dispatch({ changes: { from: head, insert: `<p></p>${lineBreak(state.field(modelField), block)}` }, selection: { anchor: head + 3 }, userEvent: 'input.type', annotations: trusted.of(true) });
+}
+
 /** What is copied: a suggestion's signs only with all of it, and none of them where the words are to be read. */
 function toCopy(model: Model, sel: Span, asRead: boolean): { model: Model; sel: Span } {
   const signs = typedMarks(model.source).filter((m) => m.start < sel.to && sel.from < m.end && (asRead || !(sel.from <= m.start && m.end <= sel.to)))
@@ -408,11 +412,17 @@ const signsOf = (tell: (why: Refused) => void): Extension => [
   Prec.highest([
     keymap.of([{ key: 'Enter', run: (view) => clearFirst(view, true, tell), shift: (view) => clearFirst(view, false, tell) }]),
     // an address pasted over words makes a link of them
-    EditorView.domEventHandlers({ paste: (event, view) => !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(event.clipboardData?.getData('text/plain') ?? '') && clearFirst(view, hasLines(event.clipboardData), tell) }),
+    EditorView.domEventHandlers({ paste: (event, view) => {
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      if (text || event.clipboardData?.getData('text/html')) lineAbove(view);
+      return !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(text) && clearFirst(view, hasLines(event.clipboardData), tell);
+    } }),
+    // words composed there have no place to be put in after they are begun
+    EditorView.domEventObservers({ compositionstart: (_event, view) => { lineAbove(view); } }),
     EditorView.inputHandler.of((view, from, to, insert) => {
       const doc = view.state.doc;
-      if (from === to) return false;
-      clearFirst(view, false, tell);
+      if (from === to) lineAbove(view);
+      else clearFirst(view, false, tell);
       if (view.state.doc === doc) return false;
       const at = view.state.selection.main.head;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.type' });

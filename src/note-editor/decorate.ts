@@ -6,10 +6,11 @@ import { RangeSet, StateField, type EditorState, type Extension, type Range as R
 import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
 import { filledIn } from './filled.ts';
 import { readGrid } from './grid.ts';
-import { isMissing, noteHost, type NoteHost } from './host.ts';
+import { linkLook, noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
-import { modelField, revealed, showsSource } from './state.ts';
+import { composed, composing, modelField, revealed, showsSource } from './state.ts';
 import { pieces } from './units.ts';
+import { WIKI } from './wiki.ts';
 import { TableWidget } from './table-widget.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
 
@@ -17,6 +18,8 @@ interface Picture {
   deco: DecorationSet;
   /** What the cursor steps over as one thing. */
   atomic: DecorationSet;
+  /** Only moved along since something being composed made, broke or renamed a typed link. */
+  behind?: boolean;
 }
 
 interface Build {
@@ -41,16 +44,16 @@ const MARKS: Record<string, string> = {
   sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
 };
 
+/** Inclusive, or a widget at either end of the words, such as a character reference's, would be drawn outside it. */
+const over = (spec: { class: string; attributes?: Record<string, string> }): Decoration => Decoration.mark({ ...spec, inclusive: true });
+
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
+  if (elem.tag === WIKI) return over(linkLook(host, { name: elem.attrs["name"]! }));
   const name = MARKS[elem.tag];
   if (!name) return null;
-  if (elem.tag !== "a") return Decoration.mark({ class: name });
+  if (elem.tag !== "a") return over({ class: name });
   const href = elem.attrs["href"];
-  if (href === undefined) return null;
-  return Decoration.mark({
-    class: isMissing(host, href) ? `${name} hne-link-missing` : name,
-    attributes: { "data-href": href, title: href },
-  });
+  return href === undefined ? null : over(linkLook(host, { href }));
 }
 
 /** The checkbox holding a position, looked up when it is clicked. */
@@ -217,14 +220,27 @@ function redraw(value: Picture, tr: Transaction, start: number, end: number, dra
   return { deco: update(value.deco, build.deco), atomic: update(value.atomic, build.atomic) };
 }
 
+/** True when a change is to text being composed beside a link, and holds no markup. */
+function composes(tr: Transaction): boolean {
+  if (!composing(tr) || !tr.startState.field(composed, false)?.stood || !tr.state.field(composed)) return false;
+  let plain = true;
+  tr.changes.iterChanges((from, to, _a, _b, insert) => { plain &&= !/[<\n]|&lt;/.test(tr.startState.sliceDoc(from, to) + insert.toString()); });
+  return plain;
+}
+
 const pictureField = StateField.define<Picture>({
   create: picture,
   update(value, tr) {
     const same = tr.startState.field(revealed, false) === tr.state.field(revealed, false) && tr.startState.facet(noteHost) === tr.state.facet(noteHost);
-    if (!tr.docChanged && same) return value;
     const { edited, editedTable } = tr.state.field(modelField);
-    if (same && edited) return redraw(value, tr, lineStart(edited), edited.to, (build) => drawRun(build, edited));
-    if (same && editedTable) return redraw(value, tr, editedTable.from, editedTable.to, (build) => drawBlock(build, editedTable));
+    // Drawing a link anew would end the composing. It is drawn when that is done.
+    if (same && tr.docChanged && composes(tr) && (value.behind || !edited)) {
+      return { deco: value.deco.map(tr.changes), atomic: value.atomic.map(tr.changes), behind: true };
+    }
+    if (!tr.docChanged && same && !(value.behind && !tr.state.field(composed))) return value;
+    if (!same || value.behind) return picture(tr.state);
+    if (edited) return redraw(value, tr, lineStart(edited), edited.to, (build) => drawRun(build, edited));
+    if (editedTable) return redraw(value, tr, editedTable.from, editedTable.to, (build) => drawBlock(build, editedTable));
     return picture(tr.state);
   },
   provide: (field) => [

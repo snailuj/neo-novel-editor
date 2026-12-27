@@ -148,6 +148,10 @@ export interface OpsQueue {
   /** Sends the queued ops in order, stopping at one the server puts off or does not answer, and brings down the files of those that are done. */
   flush(r: Remote): Promise<void>;
   pending(): number;
+  /** How many ops wait, and when the oldest was made. */
+  queued(): { count: number; oldestAt: string | null };
+  /** Calls `fn` after an op joins or leaves the queue. Returns the unsubscribe. */
+  onChange(fn: () => void): () => void;
 }
 
 export interface OpsQueueOptions {
@@ -189,6 +193,10 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   // in the order they were made
   let credits: Credit[] = [];
   let next = 1;
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const fn of listeners) { try { fn(); } catch (err) { log('sync change', err); } }
+  };
   // the op the server is putting off, and why: logged once, traced after that
   let stuck: { id: number; why: string } | null = null;
 
@@ -557,6 +565,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     append(op);
     queue!.push(op);
     sweepAhead();
+    changed();
     return out;
   }
 
@@ -620,10 +629,13 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         stuck = null;
         q.splice(q.indexOf(op), 1);
         finished = true;
+        changed();
       }
       if (finished) { compact(); sweepAhead(); }
     },
     pending: () => load().length,
+    queued: () => ({ count: load().length, oldestAt: load().reduce<string | null>((min, op) => (min === null || op.at < min ? op.at : min), null) }),
+    onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
   };
   // read now, so the paths of ops queued before a restart are held before the first send
   load();

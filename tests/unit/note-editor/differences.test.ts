@@ -2,7 +2,7 @@
 // them covers a line both texts have in the same order.
 
 import { describe, expect, it } from './kit.ts';
-import { applyChanges, differences } from '../../../src/note-editor/patch.ts';
+import { applyChanges, differences, differencesRound } from '../../../src/note-editor/patch.ts';
 
 describe('where two texts differ', () => {
   it('leaves the lines between two changes out', () => {
@@ -42,5 +42,19 @@ describe('where two texts differ', () => {
     const start = performance.now();
     expect(differences(was, now).length).toBe(1);
     expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('says nothing of the text at the caret, however many changes there are on either side of it', () => {
+    const [was, now] = ["a\nword\nb\nword\nc\nd\n", "x\na\nword\ny\nword\nc\nz\n"];
+    // the second "word" is the caret's, though the first is as good a match for it
+    const [at, to] = [was.indexOf("word\nc") + 2, now.indexOf("word\nc") + 2];
+    const changes = differencesRound(was, now, at, to);
+    expect(applyChanges(was, changes)).toBe(now);
+    expect(changes).toEqual([{ from: 0, to: 0, insert: "x\n" }, { from: 7, to: 8, insert: "y" }, { from: 16, to: 17, insert: "z" }]);
+    // a line like the caret's own that comes in above it, and one that comes in below
+    expect(differencesRound("word\n", "word\nword\n", 2, 7)).toEqual([{ from: 0, to: 0, insert: "word\n" }]);
+    expect(differencesRound("word\n", "word\nword\n", 2, 2)).toEqual([{ from: 5, to: 5, insert: "word\n" }]);
+    // of the places a change can be put, the one furthest from the caret
+    expect(differencesRound("a\nword\nb\n", "a\na\nword\nb\nb\n", 4, 6)).toEqual([{ from: 0, to: 0, insert: "a\n" }, { from: 9, to: 9, insert: "b\n" }]);
   });
 });

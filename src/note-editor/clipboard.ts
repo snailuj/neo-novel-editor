@@ -9,7 +9,7 @@ import { deleteRange, type Edit } from './edits.ts';
 import { isBare, isCell, type Elem, type Model, type Range } from './model.ts';
 import { applyChanges } from './patch.ts';
 import { copied, insertBlocks, insertPlain } from './paste.ts';
-import { forCell, safeHref, sanitise } from './sanitise.ts';
+import { safeHref, sanitise } from './sanitise.ts';
 import { inSource, modelField } from './state.ts';
 import { runAfter } from './units.ts';
 
@@ -81,8 +81,7 @@ function fromClipboard(event: ClipboardEvent, view: EditorView): boolean {
     return true;
   }
   const html = event.clipboardData.getData("text/html");
-  const read = html ? sanitise(html) : [];
-  const blocks = isCell(model) ? forCell(read) : read;
+  const blocks = html ? sanitise(html, isCell(model)) : [];
   if (blocks.length) return apply(view, pastTable(model, insertBlocks(model, from, to, blocks)), "input.paste");
   return text ? apply(view, insertPlain(model, from, to, text), "input.paste") : true;
 }

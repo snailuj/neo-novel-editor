@@ -177,6 +177,12 @@ body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb
   padding-inline: 0.2em; cursor: default; user-select: all;
 }
 .hoard-wiki-chip-link { text-decoration: underline dotted; }
+.hoard-wiki-chip-link[role='link'] { cursor: pointer; }
+.hoard-wiki-chip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* beside a link or an image at a line's edge, where the caret stands (wiki/pane-caret.ts) */
+.hoard-wiki-guard { inline-size: 0; block-size: 1.15em; vertical-align: text-bottom; }
+/* what is not drawn is not copied (drawGuards, wiki/pane-caret.ts) */
+.cap-copying .hoard-wiki-guard { display: none; }
 .hoard-wiki-chip-image::before { content: 'Image: ' attr(data-alt); color: var(--muted); font-style: italic; }
 .hoard-wiki-chip-image[data-alt='']::before { content: 'Image'; }
 
@@ -536,3 +542,119 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple-card .s-actions { opacity: 0; }
 .hoard-ripple-card:hover .s-actions, .hoard-ripple-card:focus-within .s-actions { opacity: 1; }
 .hoard-ripple button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The window that turns a page into a book (book/window.ts), in NEO's .modal, .fr-choice,
+   .btn-gold and .btn-quiet. NEO's rules for a dialog's labels and inputs are for a field under its
+   name, so a row, a choice and a box take their own here. The list scrolls and the rest stays in
+   view; in a window too low for that the whole dialog scrolls. */
+.hoard-book {
+  --book-line: color-mix(in srgb, var(--muted) 30%, var(--bg-soft)); --book-field: var(--bg); --book-text: #ddd;
+  --book-edge: color-mix(in srgb, var(--muted) 85%, var(--book-field)); color-scheme: dark;
+}
+body.light .hoard-book { --book-field: #fff; --book-text: #2b2926; color-scheme: light; }
+.hoard-book .modal {
+  display: flex; flex-direction: column; inline-size: 640px; max-inline-size: calc(100vw / var(--ui-zoom, 1) - 32px);
+  max-block-size: calc((100vh - 48px) / var(--ui-zoom, 1)); padding: 22px 38px 16px; color: var(--book-text);
+}
+.hoard-book .modal > * { flex: none; }
+.hoard-book h2 { margin-block-end: 4px; font-size: 24px; line-height: 1.25; }
+.hoard-book h3 { font-size: 13px; font-weight: 400; line-height: 1.4; }
+.hoard-book :is(p, label, ul) { margin: 0; }
+.hoard-book ul { padding: 0; list-style: none; }
+.hoard-book .hoard-book-about { margin-block-end: 14px; }
+.hoard-book :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hoard-book-unseen { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.hoard-book-earlier { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-end: 14px; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); }
+.hoard-book-earlier p { flex: 1 1 240px; min-inline-size: 0; font-size: 13px; overflow-wrap: anywhere; }
+
+.hoard-book-form { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-block-end: 14px; font-size: 13px; }
+.hoard-book .modal input[type='text'] {
+  min-block-size: 44px; margin: 0; padding-inline: 12px; font: inherit; font-size: 14px;
+  background: var(--book-field); border-color: var(--book-edge);
+}
+.hoard-book .modal input[type='text']:focus { border-color: var(--accent); }
+.hoard-book .modal input[type='text'][aria-invalid='true'] { border-color: var(--red); border-width: 2px; }
+.hoard-book-levels { display: contents; }
+.hoard-book-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.hoard-book .modal .fr-choice {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-block-size: 44px; padding: 0 8px;
+  background: var(--book-field); border: 1px solid var(--book-edge); border-radius: 6px;
+  color: inherit; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.hoard-book .modal .fr-choice:hover { border-color: var(--accent); }
+.hoard-book .fr-choice span { font-size: 13px; color: inherit; }
+.hoard-book .modal .fr-choice:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--book-field)); font-weight: 600; }
+.hoard-book :is(input[type='radio'], input[type='checkbox']) { flex: none; inline-size: 16px; block-size: 16px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.hoard-book input[type='radio'] { inline-size: 14px; block-size: 14px; }
+/* the ring goes round all that a press takes, not the box alone */
+.hoard-book :is(.fr-choice, .hoard-book-row) input:focus-visible { outline: none; }
+.hoard-book :is(.fr-choice, .hoard-book-row):has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hoard-book .hoard-book-hint { grid-column: 2; margin-block-start: -4px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
+.hoard-book-cols { display: flex; align-items: baseline; justify-content: space-between; margin-block-end: 6px; }
+.hoard-book-cols span { padding-inline-end: 24px; font-size: 12px; color: var(--muted); }
+.hoard-book .modal > .hoard-book-list {
+  flex: 0 1 auto; min-block-size: min(180px, 40vh); overflow-y: scroll; scrollbar-width: thin;
+  background: var(--book-field); border: 1px solid var(--book-line); border-radius: 6px;
+}
+.hoard-book .hoard-book-row {
+  display: flex; align-items: center; gap: 11px; min-block-size: 44px; padding-block: 6px;
+  padding-inline: calc(13px + min(var(--depth), 3) * 27px) 12px; font-size: 13px; line-height: 1.35; cursor: pointer;
+}
+.hoard-book .hoard-book-row:has(:focus-visible) { outline-offset: -2px; border-radius: 4px; }
+.hoard-book-row:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.hoard-book-row:has(:disabled), .hoard-book-row :disabled { cursor: default; }
+.hoard-book-row:has(:disabled):hover { background: none; }
+li:not(:first-child) > .hoard-book-part { border-block-start: 1px solid var(--book-line); }
+.hoard-book-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.hoard-book-part .hoard-book-name { font-weight: 600; }
+.hoard-book-untitled { font-style: italic; }
+/* beside the name, and under it where they do not both fit */
+.hoard-book-reason { display: inline-block; margin-inline-start: 8px; font-size: 12px; font-style: normal; font-weight: 400; }
+.hoard-book-reason::before { content: '\00b7\00a0\00a0' / ''; }
+.hoard-book-words { flex: none; font-variant-numeric: tabular-nums; }
+.hoard-book-off, .hoard-book-part .hoard-book-words { color: var(--muted); }
+
+.hoard-book-way { margin-block-start: 12px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.hoard-book-way h3 { color: var(--book-text); }
+.hoard-book-way ul { min-block-size: calc(var(--lines, 1) * 1lh); }
+/* empty it takes no room, and is there all the same, so what comes into it is read out */
+.hoard-book .hoard-book-alert:not(:empty) { margin-block-start: 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--red); }
+.hoard-book .hoard-book-alert:not(:empty)::before { content: '\26A0\FE0E\00a0\00a0' / ''; }
+.hoard-book-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--book-line); }
+.hoard-book .hoard-book-total { flex: 1 1 240px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.hoard-book-total span { display: block; }
+.hoard-book-total span + span { color: var(--muted); }
+.hoard-book-foot button { min-block-size: 44px; padding-inline: 20px; }
+.hoard-book-foot .btn-quiet { padding-inline: 14px; color: color-mix(in srgb, var(--muted) 60%, var(--book-text)); }
+.hoard-book-foot .btn-quiet:hover { color: var(--book-text); }
+.hoard-book-foot .btn-gold[aria-disabled='true'] { opacity: 0.5; cursor: default; filter: none; }
+/* it is still at work, so its words stay easy to read */
+.hoard-book [aria-busy='true'] .btn-gold[aria-disabled='true'], .hoard-book .modal[aria-busy='true'] .btn-gold[aria-disabled='true'] { opacity: 1; cursor: progress; }
+.hoard-book-small.modal { inline-size: 480px; }
+.hoard-book-said { display: grid; gap: 10px; margin-block: 6px 4px; }
+.hoard-book-said p { overflow-wrap: anywhere; }
+
+/* 44px to press, 30px to look at */
+.hoard-book-open {
+  position: relative; flex: none; min-block-size: 30px; padding-inline: 12px; background: none; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 60%, transparent); font-size: 12px; color: inherit;
+}
+.hoard-book-open::after { content: ''; position: absolute; inset-inline: 0; inset-block: -8px; }
+.hoard-book-open:hover { border-color: currentColor; }
+
+/* The line under the bar of a page that became a book (book/made.ts). */
+.hoard-book-became {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-block-size: 48px; margin-block: -20px 20px; padding-block: 8px;
+  border-block-end: 1px solid var(--pc-rule); font-size: 12px; line-height: 1.45; color: var(--pc-muted);
+}
+.hoard-book-became p { flex: 1 1 240px; min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
+.hoard-book-became .hoard-book-open { color: var(--ink); }
+.hoard-book-became .hoard-book-open:hover { color: var(--pc-accent); }
+
+@media (max-width: 760px) {
+  .hoard-book .modal { padding-inline: 18px; }
+  .hoard-book-form { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .hoard-book .hoard-book-hint { grid-column: 1; margin-block-start: 0; }
+}

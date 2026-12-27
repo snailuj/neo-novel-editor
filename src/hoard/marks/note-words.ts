@@ -7,13 +7,14 @@
 // A table's cell and a block shown whole are drawn out of the editor's reach, and their words
 // are found by their letters; the cell with the caret has an editor of its own, and is asked.
 import { StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
-import { Decoration, EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
 import { editorAtCaret, gridOf } from '../../note-editor/cell-state.ts';
 import { inCells } from '../../note-editor/host.ts';
+import { linkAt, openDrawn } from '../../note-editor/links.ts';
 import { modelField } from '../../note-editor/state.ts';
 import { cellsOf, seated } from '../../note-editor/table-widget.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
-import { byteAt, lettersOf, readText, spanOf, type Span } from './note-places.ts';
+import { byteAt, lettersBefore, readText, spanOf, type Span } from './note-places.ts';
 import { shownField, wordsOf } from './note-signs.ts';
 import { NAMES } from './view.ts';
 
@@ -36,8 +37,6 @@ const placedField = StateField.define<readonly Placed[]>({
     return now;
   },
 });
-
-const letters = (html: string) => lettersOf(html, readText);
 
 /** What the note's own editor does not draw: a cell of a table, or a block shown whole. */
 interface Piece {
@@ -82,7 +81,8 @@ function onScreen(view: EditorView, span: Span): Range | null {
   const at = pieceOf(view, span);
   if (!at) return drawnIn(view, span);
   if (at.typed) return drawnIn(at.typed.view, { from: span.from - at.typed.from, to: span.to - at.typed.from });
-  return rangeIn(at.el, letters(at.source.slice(0, span.from - at.from)).length, letters(view.state.sliceDoc(span.from, span.to)).length);
+  const [off, end] = [span.from, span.to].map((byte) => lettersBefore(at.source, byte - at.from, at.inTable)) as [number, number];
+  return rangeIn(at.el, off, end - off);
 }
 
 /** The card of the words the caret is in. Words selected are for a new comment, so no card stands over its button. */
@@ -99,20 +99,11 @@ function chosenAt(state: EditorState): Chosen | null {
 const spanFor = (state: EditorState, chosen: Chosen): Span | undefined => ('mark' in chosen
   ? state.field(placedField).find((p) => p.id === chosen.mark) : state.field(shownField).marks[chosen.typed]);
 
-/** The address of the link typed as [[words]] that the caret is in. */
-function typedLinkAt(state: EditorState): string | null {
-  const { head } = state.selection.main;
-  let href: string | null = null;
-  state.field(shownField).words.between(head, head, (_from, _to, deco: Decoration) => { href ??= (deco.spec as { attributes?: Record<string, string> }).attributes?.['data-href'] ?? null; });
-  return href;
-}
-
 export interface NoteWordsOptions {
   /** The writer came to words that have a card, or left them. */
   chose(chosen: Chosen | null): void;
   /** The writer asked for that card, or what stands in its place, from the keyboard; false when there is none. */
   toCard(): boolean;
-  open(href: string): void;
 }
 
 export function noteWords(o: NoteWordsOptions) {
@@ -145,10 +136,10 @@ export function noteWords(o: NoteWordsOptions) {
     const target = e.target as Element;
     const el = target.closest('.hne-block > :last-child, .hne-cell-read');
     if (!el) return;
-    const link = target.closest('.hne-block [data-href]');
+    const link = target.closest('.hne-block') && linkAt(target);
     if (link && Math.hypot(e.clientX - began.x, e.clientY - began.y) < DRAG) {
       e.preventDefault();
-      o.open(link.getAttribute('data-href')!);
+      openDrawn(view, link, e.ctrlKey || e.metaKey);
       return;
     }
     const caret = document.caretRangeFromPoint(e.clientX, e.clientY);
@@ -197,24 +188,21 @@ export function noteWords(o: NoteWordsOptions) {
 
   /** The caret came to a place, in the text or in a cell. */
   const came = EditorView.domEventObservers({ focus: () => { if (note) choose(chosenAt(note.state)); } });
-  const toLink = keymap.of([{ key: 'Mod-Enter', run(view) {
-    const href = typedLinkAt(view.state);
-    if (href) o.open(href);
-    return !!href || o.toCard();
-  } }]);
+  // the editor's own Mod-Enter, on a link, comes before it
+  const toCard = keymap.of([{ key: 'Mod-Enter', run: () => o.toCard() }]);
 
   const extension: Extension = [
     placedField,
     EditorView.updateListener.of(({ view, transactions }) => {
       const moved = transactions.some((tr) => tr.docChanged || tr.selection || tr.effects.length);
-      if (transactions.some((tr) => tr.docChanged)) picked = null;
+      if (transactions.some((tr) => tr.docChanged || !tr.newSelection.eq(tr.startState.selection))) picked = null;
       if (moved && (editorAtCaret(view).hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(chosenAt(view.state));
       else if (chosen && !spanFor(view.state, chosen)) choose(null);
       paint(view);
     }),
     came,
-    toLink,
-    inCells.of([came, toLink]),
+    toCard,
+    inCells.of([came, toCard]),
   ];
 
   return {
@@ -231,8 +219,8 @@ export function noteWords(o: NoteWordsOptions) {
       view.contentDOM.addEventListener('click', (e) => { pressed(view, e); });
       view.contentDOM.addEventListener('keydown', (e) => {
         if (!e.ctrlKey && !e.metaKey) picked = null;
-        const link = e.key === 'Enter' && (e.target as Element).closest('.hne-block [data-href]');
-        if (link) o.open(link.getAttribute('data-href')!);
+        const link = e.key === 'Enter' && (e.target as Element).closest('.hne-block') && linkAt(e.target);
+        if (link) openDrawn(view, link, false);
       });
       paint(view);
     },

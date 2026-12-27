@@ -35,7 +35,7 @@ export async function launchProfile(existingProfile, options = {}) {
     const startedAt = performance.now();
     // Not the developer's NEO_* settings (NEO_PLUGIN_DIRS would load their plugins), only the harness's own.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('NEO_')));
-    Object.assign(env, { NEO_TEST_PROFILE: profile, NEO_TEST_VISIBLE: options.visible === true ? '1' : '0', ...(options.server ? { NEO_SERVER: options.server } : {}) });
+    Object.assign(env, { NEO_TEST_PROFILE: profile, NEO_TEST_VISIBLE: options.visible === true ? '1' : '0', ...(options.server ? { NEO_SERVER: options.server } : {}), ...(options.userAgent ? { NEO_TEST_USER_AGENT: options.userAgent } : {}) });
     // options.env: what a spec sets on purpose, such as NEO_PLUGIN_DIRS to load fixture plugins
     Object.assign(env, options.env);
     delete env.ELECTRON_RUN_AS_NODE;

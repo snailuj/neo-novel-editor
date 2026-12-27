@@ -109,15 +109,17 @@ test('a write answered after a later change was seen does not take the index bac
   const server = await testServer(t);
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
+  let landed = () => {};
+  const onServer = new Promise<void>((resolve) => { landed = resolve; });
   const slow: typeof fetch = async (input, init) => {
     const res = await fetch(input, init);
-    if (init?.method === 'PUT') await held;
+    if (init?.method === 'PUT') { landed(); await held; }
     return res;
   };
   const files = createServerFiles({ url: server.url, device: 'phone', fetch: slow });
   await files.refresh();
   const writing = files.write('a.txt', enc('mine'), null);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await onServer;
   await server.put('a.txt', 'theirs, later');
   await files.refresh();
   release();

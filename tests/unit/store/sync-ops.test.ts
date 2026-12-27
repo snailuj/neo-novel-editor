@@ -1887,7 +1887,9 @@ test('the server merges the page and the librarian\'s line is not on it: the wri
   online.on = true;
   await d.sync.tick();
   assert.equal(d.read(NOTE), p3('one A', 'two', 'three B'));
-  assert.deepEqual(kept(), [[NOTE, p3('one', 'two', 'three mine')]]);
+  // the words kept, then a record of the save the server merged with words left out, which keeps none
+  assert.deepEqual(kept(), [[NOTE, p3('one', 'two', 'three mine')], [NOTE, null]]);
+  assert.deepEqual(d.sync.clashes().map((c) => c.kind), ['stale', 'merged']);
 });
 
 test('a page deleted on the server meanwhile goes up again as a new file, and the server is told of the librarian\'s edit in it', async (t) => {
@@ -1998,3 +2000,27 @@ for (const restarts of [false, true]) {
     assert.deepEqual(aside.sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
   });
 }
+
+// Rule: the queue says how many ops wait and since when, and tells listeners each time it grows or shrinks.
+test('queued() counts the waiting ops, and listeners hear each one join and leave', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  const heard: number[] = [];
+  ops.onChange(() => { throw new Error('boom'); });
+  const off = ops.onChange(() => { heard.push(ops.queued().count); });
+  assert.deepEqual(ops.queued(), { count: 0, oldestAt: null });
+  await call('notes.add', { page: 'p', text: 'first' });
+  const first = ops.queued().oldestAt!;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await call('notes.add', { page: 'q', text: 'second' });
+  assert.deepEqual(ops.queued(), { count: 2, oldestAt: first });
+  assert.equal(new Date(first).toISOString(), first);
+  assert.deepEqual(heard, [1, 2]);
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(heard, [1, 2, 1, 0]);
+  assert.deepEqual(ops.queued(), { count: 0, oldestAt: null });
+  assert.ok(d.logs.some((l) => l.includes('boom')));
+  off();
+});

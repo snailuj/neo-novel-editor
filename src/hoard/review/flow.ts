@@ -236,7 +236,8 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
   /** The buttons a suggestion's card offers. */
   function cardActions(mark: Mark, chId: string): CardAction[] {
     if (!isSuggestion(mark.kind)) return [];
-    const ofLibrarians = page.isLibrarians(chId) && !isSwap(mark);
+    // the librarian reviews what the writer asks for on its page, and what it asks for itself is the writer's to rule on
+    const ofLibrarians = page.isLibrarians(chId) && !isSwap(mark) && mark.created.who === 'author';
     // What the librarian did on its own page is not the writer's to open again.
     if (!waits(mark)) return ofLibrarians && mark.state === 'accepted' ? [] : [{ label: 'Open again', run: () => openAgain(chId, mark) }];
     const accept = (label: string, does: Does) => ({ label, run: () => decide(chId, mark, 'accepted', does) });

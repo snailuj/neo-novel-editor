@@ -17,7 +17,7 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
 // Wait a beat and try again (up to ~0.6 s) before calling the save failed, so a passing
 // glance never reaches the writer as "NEO can't save". A folder that really refuses writes
 // still fails, and is still explained.
-function renameIntoPlace(from: string, to: string, platform: string): void {
+export function renameIntoPlace(from: string, to: string, platform: string): void {
   for (let wait = 5; ; wait *= 2) {
     try { return fs.renameSync(from, to); } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
@@ -64,8 +64,12 @@ export function writeFileDurable(file: string, data: string | Buffer, platform: 
     fs.closeSync(fd);
   }
   renameIntoPlace(tmp, file, platform);
-  // the swap itself, on systems that let a folder be pushed too
-  if (platform !== 'win32') {
-    try { const d = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* fine */ }
-  }
+  // the swap itself
+  syncDir(path.dirname(file), platform);
+}
+
+/** Pushes a folder's list of names to the disk, on systems that let a folder be pushed. */
+export function syncDir(dir: string, platform: string): void {
+  if (platform === 'win32') return;
+  try { const d = fs.openSync(dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* fine */ }
 }

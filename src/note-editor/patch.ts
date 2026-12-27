@@ -19,14 +19,27 @@ export function applyChanges(source: string, changes: readonly Change[]): string
   return out + source.slice(done);
 }
 
-/** The one span where two texts differ. */
-export function difference(was: string, now: string): Change | null {
+/** How many characters two texts start with alike, up to `most`. */
+function sameStart(a: string, b: string, most: number): number {
+  let n = 0;
+  while (n < most && a[n] === b[n]) n++;
+  return n;
+}
+
+/** How many characters two texts end with alike, up to `most`. */
+function sameEnd(a: string, b: string, most: number): number {
+  let n = 0;
+  while (n < most && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  return n;
+}
+
+/** The one span where two texts differ: of the places that give the same text the last, or the first when `early`. */
+export function difference(was: string, now: string, early = false): Change | null {
   if (was === now) return null;
   const most = Math.min(was.length, now.length);
-  let from = 0;
-  while (from < most && was[from] === now[from]) from++;
-  let tail = 0;
-  while (tail < most - from && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  const lead = early ? 0 : sameStart(was, now, most);
+  const tail = sameEnd(was, now, most - lead);
+  const from = early ? sameStart(was, now, most - tail) : lead;
   return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
 }
 
@@ -34,41 +47,70 @@ export function difference(was: string, now: string): Change | null {
 const MOST = 1_000_000;
 const lines = (text: string): string[] => text.split(/(?<=\n)/);
 
+/** Lines of one text that stand in place of lines of another. */
+interface Swap {
+  gone: Range;
+  come: Range;
+}
+
+/** The lines two lists have in common, in pairs and in order. Of lines that repeat, the first are taken for the same. */
+function inBoth(a: readonly string[], b: readonly string[]): [number, number][] {
+  // how many lines the rest of each has in common, from each pair of lines on
+  const common = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+  }
+  const pairs: [number, number][] = [];
+  for (let [i, j] = [0, 0]; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) pairs.push([i++, j++]);
+    else if (common[i + 1]![j]! >= common[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/** Where two lists of lines differ, in order. */
+function swaps(a: readonly string[], b: readonly string[]): Swap[] {
+  const out: Swap[] = [];
+  let [i, j] = [0, 0];
+  for (const [nextI, nextJ] of [...inBoth(a, b), [a.length, b.length] as const]) {
+    if (nextI > i || nextJ > j) out.push({ gone: { from: i, to: nextI }, come: { from: j, to: nextJ } });
+    [i, j] = [nextI + 1, nextJ + 1];
+  }
+  return out;
+}
+
+/** The same, but the last of lines that repeat are taken for the same. */
+function lastSwaps(a: readonly string[], b: readonly string[]): Swap[] {
+  const back = ({ from, to }: Range, { length }: readonly string[]): Range => ({ from: length - to, to: length - from });
+  return swaps(a.toReversed(), b.toReversed()).map(({ gone, come }) => ({ gone: back(gone, a), come: back(come, b) })).reverse();
+}
+
 /**
  * Where two texts differ, a run of lines at a time, so that whatever stands unchanged between
  * two changes is left alone: what is drawn of it, the caret in it, and what undo knows of it.
+ * Of the places that give the same text each change has the last, or the first when `early`.
  */
-export function differences(was: string, now: string): Change[] {
-  const whole = difference(was, now);
+export function differences(was: string, now: string, early = false): Change[] {
+  const whole = difference(was, now, early);
   if (!whole) return [];
   // asked to look from before the start, lastIndexOf looks at the first letter
   const start = whole.from && was.lastIndexOf("\n", whole.from - 1) + 1;
   const tail = was.length - (was.indexOf("\n", whole.to) + 1 || was.length);
   const [a, b] = [lines(was.slice(start, was.length - tail)), lines(now.slice(start, now.length - tail))];
   if (a.length * b.length > MOST) return [whole];
-  // how many lines the rest of each has in common, from each pair of lines on
-  const common = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
-  }
-  const out: Change[] = [];
-  let [at, gone, come] = [start, "", ""];
-  const flush = () => {
-    const change = difference(gone, come);
-    if (change) out.push({ from: at + change.from, to: at + change.to, insert: change.insert });
-    [at, gone, come] = [at + gone.length, "", ""];
-  };
-  for (let i = 0, j = 0; i < a.length || j < b.length; ) {
-    if (i < a.length && a[i] === b[j]) {
-      flush();
-      at += a[i]!.length;
-      i++;
-      j++;
-    } else if (j >= b.length || (i < a.length && common[i + 1]![j]! >= common[i]![j + 1]!)) gone += a[i++]!;
-    else come += b[j++]!;
-  }
-  flush();
-  return out;
+  const text = (list: readonly string[], { from, to }: Range) => list.slice(from, to).join("");
+  return (early ? lastSwaps : swaps)(a, b).flatMap(({ gone, come }) => {
+    const at = start + text(a, { from: 0, to: gone.from }).length;
+    const change = difference(text(a, gone), text(b, come), early);
+    return change ? [{ from: at + change.from, to: at + change.to, insert: change.insert }] : [];
+  });
+}
+
+/** Where two texts differ on each side of a place at `at` in the first and `to` in the second, each as far from it as can be. */
+export function differencesRound(was: string, now: string, at: number, to: number): Change[] {
+  const after = differences(was.slice(at), now.slice(to));
+  return [...differences(was.slice(0, at), now.slice(0, to), true), ...after.map((c) => ({ ...c, from: c.from + at, to: c.to + at }))];
 }
 
 export class Patch {

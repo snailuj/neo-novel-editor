@@ -156,10 +156,10 @@ test('a press on a block shown whole leaves no words of a cell chosen, so a comm
 test('[[a name]] in a cell is a link, whether or not the cell is typed in, and one press follows it once', async () => {
   await withStones(async ({ page, library }) => {
     const link = cell(page, 2, 0).locator('.hne-link');
-    await expect(link).toHaveText('[[Granite]]');
+    await expect(link).toHaveText('Granite');
     await click(page, 'is hard');
     await expect(cell(page, 2, 0)).toHaveClass(/hne-cell-on/);
-    await expect(link).toHaveText('[[Granite]]');
+    await expect(link).toHaveText('Granite');
     await click(page, 'Granite');
     await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Granite');
     await openNote(page, 'Stones');

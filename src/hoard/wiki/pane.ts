@@ -34,15 +34,17 @@
 // table B), so one field is open at a time. Not built from B yet: Save failed with Save
 // again, Gone as read-only text, "Opening…" after 300 ms, and a scroll place per stop.
 import { isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
+import { paragraphHtml } from '../html.ts';
 import { titleOf } from '../pages/identity.ts';
-import { titleIndex } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
+import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
-import { linksIn } from './links.ts';
+import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
+import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
@@ -51,11 +53,14 @@ import { rowName, type Listed, type Row } from './tree.ts';
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the column's editing and marks see it. */
 export interface ShownPage { id: string; title: string; html: string }
-interface Resolver {
-  /** The page being drawn, which an ordinary HTML note's links are relative to. */
-  from: string;
-  get(target: string): string | undefined;
-}
+/** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
+export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
+
+/** A paragraph's only break is NEO's empty line, which is not drawn. */
+const isEmptyLine = (from: Element) => from.tagName === 'BR' && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
+
+/** Where a paragraph's markup is in the file, or null where that cannot be told: its tags are then drawn as NEO's own, and its breaks not at all. */
+type Sources = Map<Node, Source> | null;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -99,12 +104,16 @@ const FOUND = 'hoard-wiki-found';
 // letters of HTML past which a note takes a second or more to draw
 const LONG = 200_000;
 
-/** The paragraphs of one of NEO's own pages, one for each the main side counts (html.ts). An ordinary HTML note is its editor's to show (note-edit.ts). */
-function pageBlocks(page: string): HTMLTemplateElement {
+/** The paragraphs of one of NEO's own pages, one for each the main side counts (html.ts), and the bytes each one's markup is in. An ordinary HTML note is its editor's to show (note-edit.ts). */
+function pageBlocks(page: string): { paragraph: HTMLElement; sources: Sources }[] {
+  if (isHtmlNote(page)) return [];
   // read inertly: nothing in it runs or loads
   const inert = document.createElement('template');
-  if (!isHtmlNote(page)) inert.innerHTML = page;
-  return inert;
+  inert.innerHTML = page;
+  const paragraphs = [...inert.content.querySelectorAll('p')];
+  const inner = paragraphHtml(page);
+  const alike = inner.length === paragraphs.length;
+  return paragraphs.map((paragraph, i) => ({ paragraph, sources: alike ? sourcesIn(paragraph, inner[i]!) : null }));
 }
 
 export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
@@ -131,6 +140,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const leaving: (() => Promise<void>)[] = [];
   const beforeLeaving = async () => { for (const fn of leaving) await fn(); };
   const renamedListeners: ((from: string, to: string) => void)[] = [];
+  const actions: ((page: ShownPage) => PageAction | null)[] = [];
   // while the tree renames or moves a page, saves wait (held), so none goes to an id that
   // is gone; released once everything that knows the page by id has its new one
   let held: Promise<void> = Promise.resolve();
@@ -271,16 +281,29 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     return out;
   };
 
+  // A chip for a link is a link to the keyboard too.
+  const openable = (chip: HTMLElement, href: string) => {
+    const go = () => { openOutside(neo, href, (text) => { status.textContent = text; }); };
+    chip.setAttribute('role', 'link');
+    chip.tabIndex = 0;
+    chip.addEventListener('click', go);
+    chip.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      go();
+    });
+  };
+
   // A link keeps its words, so the page's text reads as its file's does; an image has none,
   // and says what it is through its label and the stylesheet.
   const chipOf = (source: Element): HTMLElement => {
     const chip = el('span', CHIP);
-    chip.contentEditable = 'false';
-    chip.setAttribute(CHIP_SOURCE, source.outerHTML);
     if (source.tagName === 'A') {
       chip.classList.add('hoard-wiki-chip-link');
       chip.textContent = source.textContent;
-      chip.title = `Link to ${source.getAttribute('href') ?? 'nowhere'}, kept as written`;
+      const href = source.getAttribute('href');
+      chip.title = `Link to ${href ?? 'nowhere'}, kept as written`;
+      if (href !== null) openable(chip, href);
     } else {
       const alt = source.getAttribute('alt') ?? '';
       chip.classList.add('hoard-wiki-chip-image');
@@ -292,26 +315,52 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     return chip;
   };
 
-  const copyInline = (from: Node, to: Node, pages: Resolver, inCode: boolean) => {
+  // Drawn for a piece of the page that is typed around but not in: a save writes its bytes.
+  // One with nothing to show, a break among them, is not locked, for the caret stops at a
+  // locked piece and would not pass through it.
+  const piece = (node: HTMLElement, bytes: string | undefined) => {
+    if (node.textContent || node.className) node.contentEditable = 'false';
+    if (bytes !== undefined) node.setAttribute(CHIP_SOURCE, bytes);
+    return node;
+  };
+
+  // NEO's formatting as its own element, any other tag the file holds as a plain span, each
+  // with that tag where its own would not say it, and none of the page's attributes. Null for
+  // a tag drawn as its words alone.
+  const standIn = (from: Element, source: Source | undefined): HTMLElement | null => {
+    if (!source && !INLINE.has(from.tagName)) return null;
+    const kept = document.createElement(INLINE.has(from.tagName) ? from.localName : 'span');
+    if (source && source.open !== `<${kept.localName}>`) kept.setAttribute(TAG_SOURCE, source.open);
+    if (kept.tagName === 'SPAN' && !from.childElementCount) kept.setAttribute(TAG_WORDS, from.textContent ?? '');
+    return kept;
+  };
+
+  // A link, an image, a break or an element with no words to type in, or null for one with words.
+  const pieceOf = (from: Element, source: Source | undefined, pages: Resolver): HTMLElement | null => {
+    const note = from.tagName === 'A' ? noteHref(from.getAttribute('href') ?? '') : null;
+    if (note) return piece(linkNode(pathFrom(pages.from, note.file), from.textContent ?? '', pages), source?.whole);
+    if (from.tagName === 'A' || from.tagName === 'IMG') return piece(chipOf(from), source?.whole ?? from.outerHTML);
+    if (!source || !heldWhole(from)) return null;
+    return piece(from.tagName === 'BR' ? el('br') : el('span', '', from.textContent ?? ''), source.whole);
+  };
+
+  const copyElement = (from: Element, to: Node, pages: Resolver, sources: Sources, inCode: boolean) => {
+    const source = sources?.get(from);
+    if (isEmptyLine(from)) return;
+    const whole = pieceOf(from, source, pages);
+    const kept = whole ?? standIn(from, source);
+    if (!whole) copyInline(from, kept ?? to, pages, sources, inCode || from.tagName === 'CODE');
+    if (kept) to.appendChild(kept);
+  };
+
+  const copyInline = (from: Node, to: Node, pages: Resolver, sources: Sources, inCode: boolean) => {
     for (const child of from.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         const text = child.textContent ?? '';
         if (inCode) to.appendChild(document.createTextNode(text));
         else for (const node of linked(text, pages)) to.appendChild(node);
-      } else if (child instanceof Element) {
-        const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
-        if (note) {
-          to.appendChild(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages));
-        } else if (child.tagName === 'A' || child.tagName === 'IMG') {
-          to.appendChild(chipOf(child));
-        } else if (INLINE.has(child.tagName)) {
-          const kept = document.createElement(child.tagName.toLowerCase());
-          copyInline(child, kept, pages, inCode || child.tagName === 'CODE');
-          to.appendChild(kept);
-        } else {
-          copyInline(child, to, pages, inCode);
-        }
-      }
+      } else if (child instanceof Element) copyElement(child, to, pages, sources, inCode);
+      else if (sources?.has(child)) to.appendChild(piece(el('span'), sources.get(child)!.whole));
     }
   };
 
@@ -340,13 +389,6 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
-  // A page's links: a stored page by its address, as an ordinary HTML note links, or by title, wiki first.
-  const resolverOf = (library: readonly Listed[], from = ''): Resolver => {
-    const index = titleIndex(library);
-    const ids = new Set(library.map((page) => page.id));
-    return { from, get: (target) => (ids.has(target) ? target : index.resolve(target)?.id) };
-  };
-
   // A link found when it is followed, against the list read again, so a page made, moved or
   // removed outside the tree since the page was drawn is reached or said gone. Dropped if
   // the writer has gone to another page meanwhile.
@@ -369,18 +411,19 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   let resolver: Resolver | null = null;
+  let library: readonly Listed[] = [];
   const render = (page: { title: string; html: string }, pages: Resolver) => {
     resolver = pages;
     title.textContent = page.title;
     CSS.highlights?.delete(FOUND);
-    const lines = [...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
+    const lines = pageBlocks(page.html).map(({ paragraph: source, sources }) => {
       const line = el('p', 'hoard-wiki-line');
       for (const name of source.classList) if (BLOCK_CLASS.test(name)) line.classList.add(name);
       for (const key of BLOCK_DATA) {
         const value = source.getAttribute(`data-${key}`);
         if (value !== null) line.setAttribute(`data-${key}`, value);
       }
-      copyInline(source, line, pages, line.classList.contains('wiki-code'));
+      copyInline(source, line, pages, sources, line.classList.contains('wiki-code'));
       return line;
     });
     body.replaceChildren(...lines);
@@ -522,7 +565,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const mine = ++asked;
     const got = await readSaying(id, () => mine === asked);
     if (!got) return;
-    const { page, library } = got;
+    const { page } = got;
     const was = drawingOver(id);
     const caret = words ? null : was;
     stored = page ? { id, title: page.title, html: page.html } : null;
@@ -534,6 +577,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       status.textContent = 'That page is no longer there. It may have been moved or removed outside NEO.';
     } else {
       status.textContent = '';
+      library = got.library;
       render(page, resolverOf(library, id));
       if (words) found = markAt(words);
     }
@@ -576,16 +620,19 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (!id) return;
     const box = actionsButton.getBoundingClientRect();
     const raw = noteView?.raw() ?? null;
+    const more = actions.flatMap((fn) => fn({ ...stored! }) ?? []);
     const choice = await notesMenu(box.left, box.bottom, [
       ...(raw !== null ? [{ label: raw ? t('Show live preview (Ctrl+Shift+H)') : t('Show raw HTML (Ctrl+Shift+H)'), value: 'raw' }, '-' as const] : []),
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
+      ...more,
       '-',
       { label: at.words.inList, value: 'show' },
     ], { from: actionsButton });
     if (choice === 'rename' || choice === 'move') tree.edit(choice, id).catch(warn(`${choice} did not start`));
     else if (choice === 'raw') noteView?.setRaw(!raw);
     else if (choice === 'show') tree.reveal(id).catch(warn('Pages did not show'));
+    else more.find((action) => action.value === choice)?.run(id, actionsButton);
   });
   // on the place itself, which holds the keyboard after a click on one of its buttons (app/startup.js)
   const rawKey = (e: KeyboardEvent) => {
@@ -636,8 +683,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** The page a [[link]] names, by title, opened here: 'missing' when no page has it. */
     follow: (target: string) => follow(target),
     go,
-    /** Whether a link leads to a page, against the list read with the page shown. */
-    leads: (target: string) => !!resolver?.get(target),
+    /** The list read with the page shown. */
+    library: () => library,
     noteView(view: NoteView) { noteView = view; },
     back,
     forward,
@@ -672,6 +719,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     beforeLeave(fn: () => Promise<void>) { leaving.push(fn); },
     /** Told when the tree renames or moves a page, before the column reads it again. */
     onRenamed(fn: (from: string, to: string) => void) { renamedListeners.push(fn); },
+    /** Adds to the page's menu: an item for the page shown, or null for one that has none. */
+    addAction(fn: (page: ShownPage) => PageAction | null) { actions.push(fn); },
     /** Resolves once no rename or move is under way; a save waits for it. */
     held: () => held,
   };
