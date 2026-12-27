@@ -16,7 +16,11 @@ export interface Refused { ok: false; status: number; code: string; version?: st
  */
 export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
-export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
+/** `job`: the server goes on with it, and `result` is null; what comes of it is asked for by this id. */
+export type OpResult = { ok: true; result: unknown; seq: number; job?: string } | (Refused & { reason?: string; message?: string });
+
+/** Work the server goes on with after it has answered the op (server/jobs.ts). */
+export interface JobAnswer { state: 'running' | 'done' | 'failed' | 'interrupted'; result?: unknown; error?: { message: string } }
 
 export interface Remote {
   readonly url: string;
@@ -79,7 +83,10 @@ const NOT_A_STATE = "not a library server's state";
 
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
-export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
+export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote & {
+  /** Throws SyncOffline where the library server gave no answer of its own; a job it does not know is a failed one. */
+  job(id: string): Promise<JobAnswer>;
+} {
   const base = url.replace(/\/+$/, '');
 
   async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string>; answers5xx?: boolean } = {}): Promise<Response> {
@@ -177,7 +184,18 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
         return out;
       }
       const body = await json(res);
-      return { ok: true, result: body.result ?? null, seq: Number(body.seq) };
+      return { ok: true, result: body.result ?? null, seq: Number(body.seq), ...(typeof body.job?.id === 'string' ? { job: body.job.id } : {}) };
+    },
+    async job(id) {
+      const route = `/v1/ops/jobs/${encodeURIComponent(id)}`;
+      const res = await call('GET', route);
+      if (!ok(res)) {
+        const { code, message } = await refused(res);
+        if (code === 'unknown' || message === undefined || ABOUT_THE_REQUEST.has(res.status)) throw new SyncOffline(`GET ${route}: ${res.status}, not the library server's answer`, { status: res.status });
+        return { state: 'failed', error: { message } };
+      }
+      const { state, result, error } = await json(res);
+      return { state, result, error };
     },
     async remove(p, baseVersion) {
       const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });

@@ -112,11 +112,11 @@ const extras = extraCalls({
 });
 
 const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000 });
+/** Tells the line at the top, and has the page look out for the server's return. */
+const unanswered = (err: unknown): never => { files.answers(); throw err; };
 const plugin = pluginCalls({
-  op: (channel, payload, key) => remote.op(channel, payload, key).catch((err) => {
-    files.answers(); // tells the line at the top, and has the page look out for the server's return
-    throw err;
-  }),
+  op: (channel, payload, key) => remote.op(channel, payload, key).catch(unanswered),
+  job: (id) => remote.job(id).catch(unanswered),
   t,
   newKey: () => `${device}-${random()}`,
   wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),

@@ -99,3 +99,20 @@ test('a page the server does not serve is told as such, and a proxy\'s 403 is no
   assert.deepEqual(await own.op('git.credit', {}), { ok: false, status: 403, code: 'not_served', message: 'not served: lore/a.html' });
   await assert.rejects(proxy.op('git.credit', {}), SyncOffline);
 });
+
+// Rule: work the server goes on with is named in the op's answer and looked at by that name; only
+// the library server's own word ends it.
+test('a long op answers with its job, and a look at it says running, done, failed or no answer', async () => {
+  let answer = Response.json({ job: { id: 'j 1', channel: 'ripple.run', state: 'running' }, seq: 4 }, { status: 202 });
+  const routes: string[] = [];
+  const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async (url) => { routes.push(String(url)); return answer; } });
+  const begun = await remote.op('ripple.run', {});
+  assert.deepEqual(begun, { ok: true, result: null, seq: 4, job: 'j 1' });
+  const look = (status: number, body: unknown) => { answer = Response.json(body, { status }); return remote.job('j 1'); };
+  assert.equal((await look(200, { id: 'j 1', state: 'running' })).state, 'running');
+  assert.deepEqual((await look(200, { id: 'j 1', state: 'done', result: { n: 1 } })).result, { n: 1 });
+  assert.deepEqual(await look(404, { code: 'unknown_job', message: 'no job j 1' }), { state: 'failed', error: { message: 'no job j 1' } });
+  await assert.rejects(look(404, 'a page of the network\'s own'), SyncOffline);
+  await assert.rejects(look(403, { code: 'forbidden', message: 'sign in' }), SyncOffline);
+  assert.equal(routes[1], 'http://127.0.0.1:9/v1/ops/jobs/j%201');
+});

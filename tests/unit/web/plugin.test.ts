@@ -3,12 +3,13 @@
 // made once; one that was refused is not sent again.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SyncOffline, type OpResult } from '../../../src/store/sync/remote.ts';
+import { SyncOffline, type JobAnswer, type OpResult } from '../../../src/store/sync/remote.ts';
 import { pluginCalls } from '../../../src/web/plugin.ts';
 
 type Answer = OpResult | Error;
 
-function page(answers: Answer[], { opened = true } = {}) {
+function page(answers: Answer[], { opened = true, looks = [] as (JobAnswer | Error)[] } = {}) {
+  const asked: string[] = [];
   const sent: { channel: string; payload: unknown; key?: string }[] = [];
   const waits: number[] = [];
   const addresses: string[] = [];
@@ -21,14 +22,22 @@ function page(answers: Answer[], { opened = true } = {}) {
       if (answer instanceof Error) throw answer;
       return answer;
     },
+    job: async (id) => {
+      asked.push(id);
+      const answer = looks.shift();
+      assert.ok(answer, 'looked at the job more often than the test has answers for');
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
     t: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name])),
     newKey: () => `key-${++n}`,
     wait: async (ms) => { waits.push(ms); },
     openAddress: (href) => { addresses.push(href); return opened; },
   });
-  return { ask: (channel: string, payload?: unknown) => calls.pluginInvoke('hoard', channel, payload), calls, sent, waits, addresses };
+  return { ask: (channel: string, payload?: unknown) => calls.pluginInvoke('hoard', channel, payload), calls, sent, waits, addresses, asked };
 }
 const ok = (result: unknown): OpResult => ({ ok: true, result, seq: 1 });
+const begun = (job: string): OpResult => ({ ok: true, result: null, seq: 1, job });
 const lost = () => new SyncOffline('no answer');
 
 test('the plugin is listed with files beside the page and gets what the server answered', async () => {
@@ -64,13 +73,27 @@ test('a refusal that passes is waited out', async () => {
   assert.deepEqual(sent.map((s) => s.key), ['key-1', 'key-1']);
 });
 
+test('work the server goes on with is looked at until it ends, through a lost connection, and never started again', async () => {
+  const { ask, sent, asked } = page([lost(), begun('j1')], { looks: [{ state: 'running' }, lost(), lost(), lost(), lost(), { state: 'done', result: { said: 'done' } }] });
+  assert.deepEqual(await ask('ripple.run', { tell: true }), { said: 'done' });
+  assert.deepEqual(sent.map((s) => s.key), ['key-1', 'key-1']);
+  assert.deepEqual(asked, Array(6).fill('j1'));
+});
+
+test('work that fails, or that the server was stopped in, says why in the server\'s words', async () => {
+  for (const state of ['failed', 'interrupted'] as const) {
+    const { ask } = page([begun('j1')], { looks: [{ state, error: { message: 'the server stopped' } }] });
+    await assert.rejects(ask('ripple.run'), { message: 'the server stopped' });
+  }
+});
+
 test('what only the desktop does is answered here and never sent', async () => {
   const { ask, sent, addresses } = page([]);
   assert.equal(await ask('vault'), await ask('vault'));
   await ask('link.open', { href: 'https://example.invalid/a' });
   assert.deepEqual(addresses, ['https://example.invalid/a']);
   await assert.rejects(ask('link.open', { href: 'javascript:alert(1)' }), /not a web or email address/);
-  for (const channel of ['git.keep-history', 'wiki.import', 'ripple.folder', 'ripple.run', 'search.query']) await assert.rejects(ask(channel), { message: 'that is done in Neohoard on your computer' }, channel);
+  for (const channel of ['git.keep-history', 'wiki.import', 'ripple.folder', 'search.query']) await assert.rejects(ask(channel), { message: 'that is done in Neohoard on your computer' }, channel);
   assert.deepEqual(addresses, ['https://example.invalid/a']);
   assert.deepEqual(sent, []);
 });
