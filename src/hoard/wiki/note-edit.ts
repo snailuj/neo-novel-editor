@@ -29,6 +29,7 @@ import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
+import { saveWarning, type Warnings } from './save-warning.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
@@ -41,7 +42,7 @@ interface Pane {
   held(): Promise<void>;
 }
 
-export interface NoteEditOptions {
+export interface NoteEditOptions extends Warnings {
   /** The library's name, which words are kept under (vault.ts). */
   vault: string;
   page(): ShownPage | null;
@@ -51,7 +52,6 @@ export interface NoteEditOptions {
   /** The editor opened or closed. */
   changed(editing: boolean): void;
   tell(text: string): void;
-  warn(text: string): void;
 }
 
 interface Session {
@@ -426,6 +426,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (now !== html) later();
   }
 
+  const warning = saveWarning(o);
+  const notSaved = (why: string) => warning.failed(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
+
   async function round() {
     const at = session;
     if (!at) return;
@@ -438,6 +441,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const sent = at.editor.getDoc();
     if (sent === at.base) {
       keep(at);
+      warning.saved();
       return;
     }
     at.sent = sent;
@@ -450,11 +454,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.sent = undefined;
     if ('html' in saved) {
       at.putBack = false;
+      warning.saved();
       take(at, sent, saved.html);
     } else if ('conflict' in saved) stand(at, saved.conflict);
     else {
       keep(at);
-      o.warn(`Your change was not saved: ${saved.why}. It is still in the editor; type again to retry.`);
+      notSaved(saved.why);
     }
   }
 
@@ -467,7 +472,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
         session.sent = undefined;
         keep(session);
       }
-      o.warn(`Your change was not saved: ${err instanceof Error ? err.message : String(err)}. It is still in the editor; type again to retry.`);
+      notSaved(err instanceof Error ? err.message : String(err));
     });
     return saving;
   }
