@@ -199,6 +199,14 @@ describe("the note list changes underneath x", () => {
     expect(offered(editor)).toEqual(["*Tide Tables", "Tar", "Lantern Guild (Tidewake)", "none t"]);
   });
 
+  it("choosing a note: the highlight stays on the first one too, when another comes before it", () => {
+    const { editor, town } = writeAt("See ^.");
+    keys(editor, "[t");
+    town.notes.unshift({ title: "Tar" });
+    editor.notesChanged();
+    expect(offered(editor)).toEqual(["Tar", "*Tide Tables", "Harbour Master", "Lantern Guild (Tidewake)", "none t"]);
+  });
+
   it("typing words: the link leads where it says now", () => {
     const { editor, town } = writeAt("See ^.");
     keys(editor, "[kee|her");

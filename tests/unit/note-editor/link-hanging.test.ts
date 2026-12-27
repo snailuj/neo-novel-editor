@@ -2,7 +2,7 @@
 // and the finished link's buttons. Where they stand on the screen is held by the e2e tests.
 import { afterEach, describe, expect, it } from './kit.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
-import { atCaret, GUILD, IN_LINK, KEEPER, keys, NAME, PLACES, stateOf, writeAt, written } from './link-draft.ts';
+import { atCaret, GUILD, IN_LINK, KEEPER, keys, MENDING, NAME, PLACES, stateOf, writeAt, written } from './link-draft.ts';
 import { select } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -79,17 +79,19 @@ describe("the list of notes", () => {
     expect(stateOf(editor)).toBe(NAME);
   });
 
-  it("follows the notes there are, and still says which row is highlighted", () => {
+  it("follows the notes there are, and says which row is highlighted once there is one", () => {
     const { editor, town } = writeAt("See ^.");
-    keys(editor, "[t<Down>");
-    const said = () => document.getElementById(editor.view.contentDOM.getAttribute("aria-activedescendant")!)!.textContent;
-    const was = said();
-    const { length } = rows();
+    const was = town.notes.splice(0);
+    keys(editor, "[");
+    expect([rows(), active(editor)]).toEqual([[], null]);
+    town.notes.push(...was);
+    editor.notesChanged();
+    expect(active(editor)).toBe("Harbour Masterwiki");
+    keys(editor, "t<Down>");
     town.notes.push({ title: "Tar" });
     editor.notesChanged();
-    expect(rows()).toHaveLength(length + 1);
     expect(rows()).toContain("Tar - wiki");
-    expect(said()).toBe(was);
+    expect(active(editor)).toBe("Harbour Masterwiki");
   });
 });
 
@@ -193,6 +195,17 @@ describe("the strip under a finished link", () => {
     expect(strip()).toEqual(["Leads to Keeper, wiki"]);
     editor.setMode("source");
     expect(strip()).toEqual([]);
+  });
+
+  it("is there at both edges of a link of one letter, but not while its end is mended", () => {
+    const { editor } = writeAt('See <a href="Keeper.html">Ke</a>^.');
+    keys(editor, "<Backspace>");
+    expect([written(editor), stateOf(editor)]).toEqual(['See <a href="Keeper.html">K^</a>.', MENDING]);
+    expect(strip()).toEqual([]);
+    keys(editor, "<Left>");
+    expect(strip()).toEqual(["Leads to Keeper, wiki"]);
+    keys(editor, "<Right>");
+    expect(strip()).toEqual(["Leads to Keeper, wiki"]);
   });
 });
 
