@@ -1,4 +1,4 @@
-// The plugin API, versions 1 to 7, as types. plugins.js implements the window half
+// The plugin API, versions 1 to 8, as types. plugins.js implements the window half
 // (what activate(neo) receives) and plugins-main.js the main half (what a manifest's
 // `main` entry's activate(host) receives); this file follows them.
 
@@ -335,6 +335,22 @@ interface NeoApiV7 extends NeoApiV6 {
   notes(): NeoNotesScreen;
 }
 
+/**
+ * A whole book, as addBook takes it: BookDraft in src/store/types.ts, which has the parts. The
+ * author and the names of its tabs are the library's where the draft has none.
+ */
+type NeoBookDraft = import('../store/types.ts').BookDraft;
+
+/** What activate(neo) receives for API 8: API 7, and books. */
+interface NeoApiV8 extends NeoApiV7 {
+  /**
+   * Makes a book in one step and puts it on the first shelf of the writer's current name.
+   * `shelved` is false when the book was saved and the shelf was not: the book is in the
+   * library, and asking again would make a second. Rejects when no book was made.
+   */
+  addBook(draft: NeoBookDraft): Promise<{ id: string; shelved: boolean }>;
+}
+
 interface NeoPluginBase {
   /** The id in the plugin's plugin.json. */
   id: string;
@@ -387,10 +403,15 @@ interface NeoPluginV7 extends NeoPluginBase {
   activate(neo: NeoApiV7): void | Promise<void>;
 }
 
-type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7;
+interface NeoPluginV8 extends NeoPluginBase {
+  apiVersion: 8;
+  activate(neo: NeoApiV8): void | Promise<void>;
+}
+
+type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7 | NeoPluginV8;
 
 declare const NeoPlugins: {
-  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7)[];
+  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[];
   register(plugin: NeoPlugin): void;
   /**
    * true when a value is a place: an object with chId a non-empty string, pIdx, off and

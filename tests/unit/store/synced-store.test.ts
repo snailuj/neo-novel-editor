@@ -37,6 +37,7 @@ test('each write method journals everything it changed before it resolves', asyn
   steps.push(['dropUnsaved', async () => { assert.equal(await store.dropUnsaved((await store.keepUnsaved(id, 'ch-b', '<p>not needed</p>'))!), true); }]);
   steps.push(['deleteChapter', () => store.deleteChapter(id, 'ch-a')]);
   steps.push(['duplicateBook', () => store.duplicateBook(id, 'Copy')]);
+  steps.push(['makeBook', () => store.makeBook({ meta: { title: 'Made', chapterOrder: ['ch-m'], chapterTitles: {}, chapterKinds: {}, wordCount: 1, madeFrom: 'writing/made.html' }, chapters: { 'ch-m': '<p>made</p>' }, stickies: [] })]);
   steps.push(['writeLibrary', async () => store.writeLibrary({ ...(await store.readLibrary()), firstRunDone: true })]);
   steps.push(['trashBook', () => store.trashBook(id, { trash: async (folder) => { fs.rmSync(folder, { recursive: true }); }, reveal: () => {} })]);
   for (const [name, step] of steps) {

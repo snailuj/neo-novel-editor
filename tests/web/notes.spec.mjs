@@ -9,12 +9,16 @@ const SHOTS = process.env.PHONE_SHOTS;
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `notes-${name}.png`) }); };
 
 const HARBOUR = 'lore/Lamp Harbour.html';
+const OWN = 'inbox/Own.html';
+const SEAL = 'lore/Seal.html';
 const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`projects/Plan ${String(i).padStart(2, '0')}.html`, note(`Plan ${i}`, '<p>A plan.</p>', 'project')]));
 let v;
 test.beforeEach(async () => {
   v = await vault({
-    [HARBOUR]: note('Lamp Harbour', '<p>A harbour of nine lamps, seen from <a href="Wren.html">the ferry</a>.</p>\n<p>The last line.</p>'),
+    [HARBOUR]: note('Lamp Harbour', '<p>A harbour of nine lamps, seen from <a href="Wren.html">the ferry</a>.</p>\n<h2>Lamps</h2>\n<p>The last line.</p>'),
     'lore/Wren.html': note('Wren', '<p>Wren keeps the ferry book.</p>'),
+    [OWN]: '<p data-block="b1">First own line.</p><p data-block="b2">Second own line.</p>',
+    [SEAL]: note('Seal', '<h2>Winter</h2>\n<ul><li>Fish</li></ul>\n<h2>Lamps</h2>\n<p>The last line.</p>'),
     'inbox/Buy string.html': note('Buy string', '<p>Blue.</p>', 'inbox'),
     ...many,
   });
@@ -126,6 +130,119 @@ test('words typed with no connection are said to be unsaved, go when the connect
   await page.reload();
   await open(page, HARBOUR);
   await expect.poll(() => v.read(HARBOUR)).toContain('The last line. Typed in the tunnel. And out.');
+});
+
+/** The server does what `channel` asks `n` times, and the page never hears of it. */
+async function loseAnswers(page, channel, n) {
+  let left = n;
+  await page.route(`**/v1/ops/${channel}`, async (route) => {
+    if (left-- <= 0) return route.continue();
+    await route.fetch();
+    return route.abort('connectionreset');
+  });
+}
+const alerts = (page) => page.locator('#notes-page .hoard-pane-marks [role=alert]').evaluateAll((all) => all.map((el) => el.textContent).filter(Boolean));
+/** What a phone does with a page as another app comes in front of it. */
+const hide = (page) => page.evaluate(() => {
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  delete document.visibilityState;
+});
+const show = (page) => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+/** The words kept in the browser for a note, whatever they are kept as. */
+const keptFor = async (context, id) => (await context.storageState()).origins.flatMap((o) => o.localStorage)
+  .filter(({ name }) => name.startsWith('hoard-')).map(({ value }) => JSON.stringify(JSON.parse(value)[id] ?? '')).join();
+
+test('a phone put down over a note says nothing of the note, read or written in', async () => {
+  const { page, errors } = await v.phone();
+  await open(page, HARBOUR);
+  const before = v.read(HARBOUR);
+  for (const words of ['', ' Typed.']) {
+    if (words) {
+      await typeIn(page, words);
+      await expect.poll(() => v.read(HARBOUR)).toContain(`line.${words}`);
+    }
+    await hide(page);
+    await show(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(1000);
+    expect(await alerts(page)).toEqual([]);
+    await expect(page.locator('#notes-page .hoard-note-beside')).toBeHidden();
+    expect(v.read(HARBOUR)).toBe(before.replace('The last line.', `The last line.${words}`));
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const [name, answer] of [['a server that hangs', () => {}], ['no connection', (route) => route.abort('internetdisconnected')]]) {
+  test(`all that was typed with ${name} is kept in the browser as the phone is put down`, async () => {
+    const { context, page } = await v.phone();
+    for (const [id, line] of [[HARBOUR, 'The last line.'], [OWN, 'Second own line.']]) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await open(page, id);
+      if (id === HARBOUR) await page.getByRole('button', { name: 'Edit this note' }).tap();
+      await page.route('**/v1/ops/pages.edit', answer);
+      await body(page).locator(id === HARBOUR ? '.hoard-note-editor .cm-line' : 'p', { hasText: line }).tap();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' One');
+      await page.waitForTimeout(1500); // its save is under way
+      await page.keyboard.type(' two');
+      await hide(page);
+      await expect.poll(() => keptFor(context, id)).toContain(`${line} One two`);
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await page.goto('about:blank');
+      await page.goBack();
+    }
+  });
+}
+
+test('two tabs keep the unsent words of two notes, neither losing the other\'s', async () => {
+  const one = await v.phone();
+  const two = await v.phone({ context: one.context });
+  await one.context.route('**/v1/ops/pages.edit', (route) => route.abort('internetdisconnected'));
+  await open(one.page, HARBOUR);
+  await open(two.page, SEAL);
+  for (const [{ page }, words] of [[one, ' First.'], [two, ' Second.'], [one, ' Third.']]) {
+    if (await page.getByRole('button', { name: 'Edit this note' }).isVisible()) await typeIn(page, words);
+    else await page.keyboard.type(words);
+    await hide(page);
+  }
+  await expect.poll(() => keptFor(one.context, HARBOUR)).toContain('First. Third.');
+  expect(await keptFor(one.context, SEAL)).toContain('Second.');
+});
+
+test('a line added, or a comment made, whose answers are lost is there once when the page hears again', async () => {
+  const { page } = await v.phone();
+  await open(page, OWN);
+  await loseAnswers(page, 'pages.edit', 3);
+  await body(page).getByText('Second own line.').tap();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Third typed line.');
+  await expect.poll(() => alerts(page), { timeout: 15_000 }).toEqual([expect.stringContaining('the server does not answer')]);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(1500);
+  await page.keyboard.type(' More.');
+  await expect.poll(() => v.read(OWN)).toContain('Third typed line. More.');
+  const ids = [...v.read(OWN).matchAll(/data-block="([^"]*)"/g)].map(([, id]) => id);
+  expect(ids).toHaveLength(3);
+  expect(new Set(ids).size).toBe(3);
+
+  await all(page).tap();
+  await open(page, HARBOUR);
+  await loseAnswers(page, 'marks.add', 3);
+  await body(page).locator('p', { hasText: 'The last line.' }).first().evaluate((p) => {
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await page.getByRole('button', { name: 'Comment on selection' }).tap();
+  await page.locator('.hoard-pane-marks textarea:visible').first().fill('Which line?');
+  await page.getByRole('button', { name: 'Add comment' }).tap();
+  await expect.poll(() => alerts(page), { timeout: 15_000 }).toEqual([expect.stringContaining('the server does not answer')]);
+  await page.getByRole('button', { name: 'Add comment' }).tap();
+  await expect(page.locator('#notes-page .hoard-mark')).toHaveCount(1);
+  expect(JSON.parse(v.read(`.neo/marks/${HARBOUR}.json`)).marks).toHaveLength(1);
 });
 
 test('a new note is made in the folder chosen and opens to be written in', async () => {

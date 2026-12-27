@@ -22,6 +22,7 @@ import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
 import { openOutside } from '../web-link.ts';
+import { onLeaving } from './leaving.ts';
 import { resolverOf, type Resolver } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
@@ -126,21 +127,28 @@ export function keptWords<T>(name: string, vault: string) {
   };
   // those under the bare name were kept before a library had one of its own
   const drafts = new Map<string, T>([...read(own), ...read(name)]);
-  const write = () => {
+  // another tab keeps the words of other notes in the same place, so what is there now takes this note's alone
+  const write = (ids: Iterable<string>) => {
     try {
-      if (drafts.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(drafts)));
+      const now = new Map(read(own));
+      for (const id of ids) {
+        const draft = drafts.get(id);
+        if (draft === undefined) now.delete(id);
+        else now.set(id, draft);
+      }
+      if (now.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(now)));
       else localStorage.removeItem(own);
       localStorage.removeItem(name);
     } catch (err) {
       console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
-  if (localStorage.getItem(name) !== null) write();
+  if (localStorage.getItem(name) !== null) write(drafts.keys());
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
-    keep(id: string, draft: T) { drafts.set(id, draft); write(); },
-    drop(id: string) { if (drafts.delete(id)) write(); },
+    keep(id: string, draft: T) { drafts.set(id, draft); write([id]); },
+    drop(id: string) { if (drafts.delete(id)) write([id]); },
   };
 }
 
@@ -570,7 +578,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   window.addEventListener('blur', () => { if (timer) flush(); });
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
-  window.addEventListener('beforeunload', () => {
+  onLeaving(() => {
     if (!session) return;
     keep(session);
     if (nothingToSave(session)) return;
@@ -634,6 +642,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     flush,
     keepTyped,
     saved,
+    /** Whether words typed in a note are not in its file, now that a save has been tried: those in the editor, or kept since another page was shown. */
+    unsaved: (id: string) => (session?.id === id ? !nothingToSave(session) : kept.get(id) !== undefined),
     editing: () => !!session,
     /** For tests and the console. */
     state: () => ({ editing: session?.id ?? null, conflict: typeof session?.conflict === 'string', pending: !!timer, kept: kept.ids(), text: session?.editor.getDoc() ?? null, beside: besideNow(o.page()?.id ?? '') || null }),
