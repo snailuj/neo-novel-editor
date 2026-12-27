@@ -96,12 +96,6 @@ export interface History {
    */
   around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly Moved[]): Promise<Paired<T>>;
   /**
-   * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
-   * commit without an edit until the returned release is called: for a job like an import,
-   * which learns its paths as it writes them and commits them itself.
-   */
-  keepOut(writes: ReadonlyMap<string, unknown>): () => void;
-  /**
    * Claims a librarian edit whose words are in the library, or will be, and in no commit of
    * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
    */
@@ -179,7 +173,7 @@ export class RebaseInProgress extends ApiError {
 
 /** What hoard's log says of a librarian commit made now, for `device`. */
 function logEntry(device: string, channel = currentChannel() ?? ''): LogEntry {
-  const [operation, did] = channel.startsWith('ripple.') ? ['ripple', 'applied a proposal of Ripple\'s'] : channel === 'wiki.import' ? ['import', 'imported pages'] : ['edit', 'edited a page'];
+  const [operation, did] = channel.startsWith('ripple.') ? ['ripple', 'applied a proposal of Ripple\'s'] : ['edit', 'edited a page'];
   return { operation: operation!, text: `Neohoard's librarian ${did}, asked from ${device}.` };
 }
 
@@ -256,8 +250,6 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const refused = new Map<string, string[]>();
   /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
   const editing = new Map<string, number>();
-  /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
-  const keptOut = new Set<ReadonlyMap<string, unknown>>();
   /** A file git holds, by its version or as `commit:path`; null when it holds none. */
   async function blob(name: string): Promise<string | null> {
     try {
@@ -434,7 +426,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     if (!edit) pending = new Set();
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
-      const exclude = edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])];
+      const exclude = edit ? undefined : [...editing.keys()];
       if (exclude) await creditClaims(new Set([...exclude, ...gate.refused()]), reason, names);
       const made = await commitAll(git, repo, {
         who: edit?.who ?? whoFor(reason), reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
@@ -569,14 +561,6 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   return {
     repo, git, author: options.author, pullMarker, recovery, gate, around,
-    keepOut(writes) {
-      keptOut.add(writes);
-      return () => {
-        if (!keptOut.delete(writes)) return;
-        // A device write held out while the job ran is the author's: let the idle commit take it.
-        if (pending.size) checkpoints.wrote();
-      };
-    },
     async credit(claim) {
       // first, as what follows says whether a file is there
       if (!repo.serves(claim.path)) throw notServed(claim.path);

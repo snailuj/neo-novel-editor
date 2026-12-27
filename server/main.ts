@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   const repo = await realpath(config.repo);
   const hoard = await openHoardTools({ repo, state: config.state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: { command: config.uv } });
   const ops = await openOps(library, {
-    log, state: config.state, ...(config.oldVault ? { oldVault: config.oldVault } : {}),
+    log, state: config.state,
     // the meaning model's vectors live in the state folder, outside the clone
     embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
   });

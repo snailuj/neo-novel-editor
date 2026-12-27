@@ -2,7 +2,6 @@
 // details, Ripple's jobs and cards, an answer kept for a retry, a job's result) is told only
 // while the page itself is served. Each check has its twin on a served page.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +11,6 @@ import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
 import { PageStore } from '../../../src/hoard/pages/store.ts';
 import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
-import { tempDir } from './history/git-support.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, type Hoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
@@ -189,39 +187,6 @@ test('an answer or a job kept for a retry is not told, or run again, once the se
 
   const back = await askAll(await serving(t, h, ['wiki', 'lore']));
   assert.deepEqual([back.done!.json, back.poll!.json], [same.done!.json, same.poll!.json], 'the answers are there again with the list they were given under');
-});
-
-test('Import List reads no manifest above a path a sidecar names, and tells of no page a link stands for', async (t) => {
-  const hoard = tempDir(t, 'other-hoard-');
-  const vaultDir = tempDir(t, 'old-vault-');
-  const page = '# Pier\n\nThe pier.\n';
-  write(hoard, '_meta/MANIFEST.jsonl', `${JSON.stringify({ src: 'Pier.md', dest: 'lore/x.md', method: 'verbatim', src_sha256: createHash('sha256').update(page).digest('hex') })}\n`);
-  write(vaultDir, '.obsidian/app.json', '{}');
-  write(vaultDir, 'Pier.md', page);
-  write(vaultDir, 'Shed.md', '# Shed\n\nThe shed.\n');
-  const from = (file: string) => JSON.stringify({ version: 1, source: { path: file, name: path.basename(file, '.md'), sha256: 'a'.repeat(64) }, frontmatter: null, imported: at });
-  const linked = 'wiki/Shed.html';
-  const h = cloneOf(t, { [WHARF]: note('Words.'), [detailsOf(WHARF)]: from(path.join(hoard, 'lore', 'Wharf.md')), [detailsOf(linked)]: from(path.join(vaultDir, 'Shed.md')), 'secret.html': note('Secret.') });
-  symlinkSync('../secret.html', path.join(h.repo, linked));
-  const s = await serving(t, h, ['wiki'], { oldVault: vaultDir });
-  const { result } = (await s.op('wiki.import', { from: 'old-vault', list: { name: 'l.txt', text: 'to: wiki\nPier.md\nShed.md\n' } })).json;
-  assert.deepEqual([result.count, result.detail], [2, 'Coming in: Pier, Shed.']);
-});
-
-test('Import List takes nothing of the clone from an old vault that holds it, by a link or not', async (t) => {
-  const above = tempDir(t, 'above-');
-  const h = cloneOf(t, { [WHARF]: note('Words.'), 'lore/Pier.md': '# Pier\n\nThe pier.\n' });
-  const inside = path.join(above, 'clone');
-  renameSync(h.repo, inside);
-  write(above, 'Kept.md', '# Kept\n\nKept words.\n');
-  const link = path.join(tempDir(t, 'link-'), 'vault');
-  symlinkSync(above, link, 'junction');
-  for (const oldVault of [above, link]) {
-    const s = await serving(t, { ...h, repo: inside }, ['wiki'], { oldVault });
-    const { result } = (await s.op('wiki.import', { from: 'old-vault', list: { name: 'l.txt', text: 'to: wiki\nKept.md\nclone/lore/Pier.md\n' } })).json;
-    assert.deepEqual([result.count, result.left.map((l: { path: string; why: string }) => [l.path, /does not serve/.test(l.why)])], [1, [['clone/lore/Pier.md', true]]], JSON.stringify(result));
-    await s.stop();
-  }
 });
 
 test('a page whose folder a pull swaps for a link while it is read or blamed is not told', async (t) => {

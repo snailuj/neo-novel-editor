@@ -11,7 +11,6 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
-import { tempDir } from './history/git-support.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { filesUnder, opDone } from './ops-support.ts';
@@ -49,21 +48,6 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   const client = clientFor(server, 'tablet');
   return { h, library, ops, lines, client, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
 }
-
-test('Import List on a server given a list refuses every page inside the clone, as inside the library or as not served, and says so rather than failing', async (t) => {
-  const { library, op } = await served(t);
-  const seq = library.tree.currentSeq();
-  const text = ['writing/Field Notes.md', '_deprecated/Gone.md', '../outside.md', 'to: wiki'].join('\n');
-  const preview = await op('wiki.import', { list: { name: 'part.txt', text }, from: 'hoard' });
-  assert.equal(preview.status, 200, JSON.stringify(preview.json));
-  assert.equal(preview.json.result.count, 0);
-  assert.deepEqual(preview.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why]), [
-    ['writing/Field Notes.md', 'it is inside the library'],
-    ['_deprecated/Gone.md', 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link'],
-    ['../outside.md', 'it is outside the hoard checkout'],
-  ]);
-  assert.equal(library.tree.currentSeq(), seq);
-});
 
 test('the hoard projects of a clone served by list are still listed', async (t) => {
   const { client } = await served(t);
@@ -340,23 +324,6 @@ test('the library check resolves no citation to an unlisted page, and reads a li
   ]);
 });
 
-test('Import List leaves out, with why, a page bound for an unlisted tree, and brings in one bound for a listed tree', async (t) => {
-  const oldVault = tempDir(t, 'neo-old-vault-');
-  write(oldVault, 'Kept.md', '# Kept\n');
-  write(oldVault, 'Wharf.md', '# Wharf\n');
-  const { h, op } = await served(t, pagesAround, { oldVault });
-  const list = { name: 'part.txt', text: ['Kept.md', 'to: wiki', 'Wharf.md'].join('\n') };
-  const preview = await op('wiki.import', { list, from: 'old-vault' });
-  assert.equal(preview.status, 200, JSON.stringify(preview.json));
-  assert.deepEqual([preview.json.result.count, preview.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why])],
-    [1, [['Wharf.md', 'the server does not serve wiki/']]]);
-  const done = await op('wiki.import', { list, from: 'old-vault', apply: true });
-  assert.equal(done.status, 200, JSON.stringify(done.json));
-  assert.equal(existsSync(path.join(h.repo, 'sources', 'Kept.html')), true);
-  assert.equal(onDisk(h.repo, UNLISTED), WHARF);
-  assert.equal(existsSync(path.join(h.repo, '.neo', 'pages', 'wiki')), false);
-});
-
 test('a ripple run leaves a waiting job of an unlisted page as it is, and packets a listed one\'s', async (t) => {
   const open = (n: number, page: string) => `${JSON.stringify({
     version: 1, type: 'job', id: `j-20000000000${n}`, at: '2026-12-01T10:00:00Z', state: 'open', origin: 'asked',
@@ -418,7 +385,6 @@ for (const [at, to] of LINKS) {
     for (const channel of ops.channels) answers.push([channel, await op(channel, null)] as const);
     for (const [channel, payload] of [
       ['marks.list', { page: LISTED }], ['companion.state', null], ['companion.quiet', { page: LISTED, quiet: true }], ['ripple.run', {}], ['ripple.embed', {}], ['ripple.ask', { page: LISTED }],
-      ['wiki.import', { list: { name: 'l.txt', text: 'a.md' }, from: 'hoard', apply: true }],
     ] as const) answers.push([channel, await op(channel, payload)] as const);
     for (const [channel, reply] of answers) {
       assert.deepEqual([reply.status, reply.json.code, reply.json.path, reply.job], [409, 'linked', at, null], `${channel}: ${JSON.stringify(reply.json)}`);

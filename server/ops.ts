@@ -17,7 +17,6 @@ import { PageRefused, parseId } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
-import { ListError } from '../src/hoard/wiki/import-list.ts';
 import { ownerOf } from '../src/hoard/review/owner.ts';
 import { Ripple, type Steady } from '../src/hoard/ripple/engine.ts';
 import { topUp } from '../src/hoard/ripple/embed-cli.ts';
@@ -28,7 +27,6 @@ import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
 import { refuseLinked } from './folders.ts';
 import { GateRefused } from './history/gate.ts';
-import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
@@ -58,11 +56,8 @@ export interface Ops {
 
 type Handler = (payload: unknown) => unknown;
 
-/**
- * The ops that can outrun a request, each with when it runs as a job (always, unless it
- * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
- */
-interface Long { check(payload: unknown): void; long(payload: unknown): boolean; key?(payload: unknown): string }
+/** Checks the payload of an op that can outrun a request, before its job starts, so a bad one is still a 400 at once. */
+type Check = (payload: unknown) => unknown;
 
 /** Channels that change nothing: a key on one is ignored, since keeping its answer would only cost room. */
 const READS: ReadonlySet<string> = new Set([
@@ -91,7 +86,6 @@ function storeErrorOf(err: unknown, channel: string): unknown {
   // The channels throw TypeError for a payload their schema or their own checks refuse,
   // and RangeError for a mark or a page that is not there.
   if (err instanceof TypeError) return new ApiError('bad_payload', 400, err.message);
-  if (err instanceof ListError) return new ApiError('bad_list', 400, err.message);
   if (err instanceof RangeError) return new ApiError('not_found', 404, err.message);
   return Object.assign(err instanceof Error ? err : new Error(String(err)), { channel });
 }
@@ -108,8 +102,6 @@ export interface OpsOptions {
    * with its cache in the state folder.
    */
   embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
-  /** The old vault's checkout, for Import List lists that read from it. */
-  oldVault?: string;
 }
 
 export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
@@ -117,7 +109,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   const { library: dir, serves } = history.repo;
   const refuseLinks = () => refuseLinked(dir);
   const handlers = new Map<string, Handler>();
-  const longs = new Map<string, Long>();
+  const longs = new Map<string, Check>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
   const host: ChannelHost = {
     handle(channel, fn) {
@@ -205,7 +197,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     const summary = await inLane(() => ripple.run());
     return { ...summary, said: describeRun(summary) };
   });
-  longs.set('ripple.run', { check: (payload) => checked('ripple.run', validateHoardRippleRunV1, payload), long: () => true });
+  longs.set('ripple.run', (payload) => checked('ripple.run', validateHoardRippleRunV1, payload));
   host.handle('ripple.embed', (payload) => inLane(async () => {
     checked('ripple.embed', validateHoardRippleRunV1, payload);
     const notes: string[] = [];
@@ -234,7 +226,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     log('info', 'ripple.embed.timing', timing);
     return { ...timing, notes };
   }));
-  longs.set('ripple.embed', { check: (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload), long: () => true });
+  longs.set('ripple.embed', (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload));
   host.handle('ripple.ask', (payload) => ripple.ask(checked('ripple.ask', validateHoardRippleAskV1, payload)));
   host.handle('ripple.decide', (payload) => {
     const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
@@ -242,13 +234,6 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   });
   host.handle('ripple.overview', () => ripple.overviewOfPart());
 
-  const importer = serverImport({
-    sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
-    library: dir, writer, history, tree, pages, marks, ripple, refusal: library.refusal, log, serves,
-  });
-  host.handle('wiki.import', (payload) => importer.run(payload));
-  // the same list asked again gets the running import; another list waits for it to end
-  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
   const keys = await openOpKeys({ state: options.state, scope: tree.scope, log: options.log, ...options.keys });
   const channels = [...handlers.keys()].sort();
@@ -269,11 +254,11 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
 
   /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
   function isLong(channel: string, payload: unknown): boolean {
-    const long = longs.get(channel);
-    if (!long) return false;
+    const check = longs.get(channel);
+    if (!check) return false;
     try {
-      long.check(payload);
-      return long.long(payload);
+      check(payload);
+      return true;
     } catch (err) {
       throw apiErrorOf(err, channel, dir);
     }
@@ -291,7 +276,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
       if (idem && keys.has(idem.key)) throw new ApiError('key_reused', 422, `idempotency key ${idem.key} was used for a different op or payload`);
       const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
-      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload), channel), longs.get(channel)!.key?.(payload), idem);
+      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload), channel), idem);
       // a key that joined a job another key started is answered with it as a replay
       const replayed = prior !== null || (idem !== undefined && job.idems?.[0]?.key !== idem.key);
       return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(replayed ? { replayed: true as const } : {}) };

@@ -1,7 +1,6 @@
 // What an import makes of the files it was given, whatever it fills: a tree of
-// page files (page-import.ts). A pick is a file, or an import list's entry
-// (import-list.ts): a page with a name of its own, or sections of a page joined into one
-// (a split). Sorting reads the picked files and says what importing each would do, given
+// page files (page-import.ts). A pick is a file, which may be given a name and a folder of
+// its own. Sorting reads the picked files and says what importing each would do, given
 // what the destination already holds; it never writes.
 //
 // A page whose source changed since it came in is an update while the destination has
@@ -11,22 +10,15 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { split } from '../../librarian/frontmatter.ts';
 import { key } from '../../librarian/links.ts';
 import { AttachmentFinder, attachmentsIn } from './attachments.ts';
 import { convertPage, type ConvertedPage } from './convert.ts';
 import { type HoardIndex, vaultRoot } from './hoard-manifest.ts';
-import { lineRange } from './import-list.ts';
-import { section } from './sections.ts';
 
-/**
- * A file to import, or an import list's entry: a name of its own, the folder of its tree
- * it goes in, or one section of it (a heading, or a line range with the start of the hash
- * the file had then).
- */
-export interface Pick { path: string; name?: string | null; folder?: string | null; section?: string | null; sha?: string | null; lookIn?: readonly string[] }
+/** A file to import, with a name of its own and the folder of its tree it goes in, where they are given. */
+export interface Pick { path: string; name?: string | null; folder?: string | null }
 
-export interface Picked { path: string; name: string; folder: string | null; sections: string[]; sha: string | null; lookIn?: readonly string[] }
+export interface Picked { path: string; name: string; folder: string | null }
 /** An attachment a page names, and the file found for it. */
 export interface Found { target: string; file: string }
 export interface Converted { sha256: string; page: ConvertedPage; attachments: Found[]; missing: string[] }
@@ -55,8 +47,6 @@ export interface SortContext<At, Where extends object> {
   where(at: At): Where;
   /** Why a name cannot be a page's there, or null when it can. */
   refuseName?(name: string): string | null;
-  /** Whether a page or an image may be read; absent, any may. */
-  mayRead?(file: string): boolean;
   /** The day a page that comes in beside another is dated, YYYY-MM-DD. */
   day: string;
   blockId(): string;
@@ -66,7 +56,8 @@ export const sha256 = (data: string | Buffer) => createHash('sha256').update(dat
 export const nameOf = (file: string) => path.basename(file).replace(/\.md$/i, '');
 // Paths compare as the file system does: without case on Windows.
 export const samePath = (file: string) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
-export const pickKey = (p: { path: string; sections: readonly string[] }) => [samePath(p.path), ...p.sections].join('\n');
+/** A source's key. A page an earlier import cut from sections of a file is not that whole file's page. */
+export const pickKey = (p: { path: string; sections?: readonly string[] }) => [samePath(p.path), ...(p.sections ?? [])].join('\n');
 const byName = (a: Picked, b: Picked) => {
   const [ka, kb] = [key(a.name), key(b.name)];
   if (ka !== kb) return ka < kb ? -1 : 1;
@@ -74,66 +65,20 @@ const byName = (a: Picked, b: Picked) => {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 };
 
-/** Each file once, or each list entry's sections joined into the page it names. */
+/** Each file once, by name. */
 export function picked(picks: readonly (string | Pick)[]): Picked[] {
-  const out: Picked[] = [];
-  const whole = new Set<string>();
-  const parts = new Map<string, Picked>();
+  const out = new Map<string, Picked>();
   for (const raw of picks) {
     const pick: Pick = typeof raw === 'string' ? { path: raw } : raw;
-    const name = pick.name || nameOf(pick.path);
-    const folder = pick.folder ?? null;
-    if (pick.section) {
-      const k = `${samePath(pick.path)}\n${key(name)}`;
-      const into = parts.get(k);
-      if (into) {
-        if (!into.sections.includes(pick.section)) into.sections.push(pick.section);
-        into.sha ??= pick.sha ?? null;
-        continue;
-      }
-      const p = { path: pick.path, name, folder, sections: [pick.section], sha: pick.sha ?? null, lookIn: pick.lookIn ?? [] };
-      parts.set(k, p);
-      out.push(p);
-      continue;
-    }
-    if (whole.has(samePath(pick.path))) continue;
-    whole.add(samePath(pick.path));
-    out.push({ path: pick.path, name, folder, sections: [], sha: null, lookIn: pick.lookIn ?? [] });
+    const k = samePath(pick.path);
+    if (!out.has(k)) out.set(k, { path: pick.path, name: pick.name || nameOf(pick.path), folder: pick.folder ?? null });
   }
-  return out.sort(byName);
+  return [...out.values()].sort(byName);
 }
 
-/**
- * The Markdown a pick brings in, converted: the page, or its sections or line ranges
- * joined, without the frontmatter of the page they were cut from; or why it cannot be.
- */
-export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, AttachmentFinder>, blockId: () => string, mayRead?: (file: string) => boolean): Converted | { why: string } {
-  let text = bytes.toString('utf8');
-  if (p.sha && !sha256(bytes).startsWith(p.sha)) return { why: 'it changed after the list was made, so its lines may have moved' };
-  if (p.sections.length) {
-    const whole = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
-    // a file's last newline ends its last line and starts none
-    const lines = whole.replace(/\n$/, '').split('\n');
-    let body: string;
-    try {
-      ({ body } = split(whole));
-    } catch (err) {
-      return { why: err instanceof Error ? err.message : String(err) };
-    }
-    const cut: string[] = [];
-    for (const heading of p.sections) {
-      const range = lineRange(heading);
-      if (range) {
-        if (range.end > lines.length) return { why: `it has only ${lines.length} lines, not ${range.end}` };
-        cut.push(lines.slice(range.start - 1, range.end).join('\n').replace(/\s+$/, ''));
-        continue;
-      }
-      const part = section(body, heading);
-      if (part === null) return { why: `it has no heading “${heading}”` };
-      cut.push(part);
-    }
-    text = `${cut.join('\n\n')}\n`;
-  }
+/** The Markdown a pick brings in, converted, or why it cannot be. */
+function convertPick(p: Picked, bytes: Buffer, finders: Map<string, AttachmentFinder>, blockId: () => string): Converted | { why: string } {
+  const text = bytes.toString('utf8');
   let page: ConvertedPage;
   try {
     page = convertPage(text, blockId);
@@ -141,10 +86,8 @@ export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, Attac
     return { why: err instanceof Error ? err.message : String(err) };
   }
   const root = vaultRoot(p.path) ?? path.dirname(path.resolve(p.path));
-  const lookIn = p.lookIn ?? [];
-  const finderKey = [root, ...lookIn].join('\0');
-  let finder = finders.get(finderKey);
-  if (!finder) finders.set(finderKey, finder = new AttachmentFinder(root, lookIn, mayRead));
+  let finder = finders.get(root);
+  if (!finder) finders.set(root, finder = new AttachmentFinder(root));
   const attachments: Found[] = [];
   const missing: string[] = [];
   for (const target of attachmentsIn(text)) {
@@ -155,25 +98,19 @@ export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, Attac
   return { sha256: sha256(bytes), page, attachments, missing };
 }
 
-/** What a pick's file holds, or why it is not read. */
-function bytesOf(file: string, mayRead?: (file: string) => boolean): Buffer | string {
-  if (mayRead?.(file) === false) return 'the server does not serve it';
-  try {
-    return readFileSync(file);
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'the file is not there' : String(err);
-  }
-}
-
 /** What importing these picks would do, given what the destination holds. Reads; never writes. */
 export function sortPicks<At, Where extends object>(picks: readonly (string | Pick)[], c: SortContext<At, Where>): VerdictOf<Where>[] {
   const finders = new Map<string, AttachmentFinder>();
   return picked(picks).map((p): VerdictOf<Where> => {
-    const bytes = bytesOf(p.path, c.mayRead);
-    if (typeof bytes === 'string') return { ...p, kind: 'unreadable', why: bytes };
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(p.path);
+    } catch (err) {
+      return { ...p, kind: 'unreadable', why: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'the file is not there' : String(err) };
+    }
     const known = c.bySource.get(pickKey(p));
     if (known && known.sha256 === sha256(bytes)) return { ...p, name: known.title, kind: 'same' };
-    if (!known && !p.sections.length) {
+    if (!known) {
       const held = c.hoard?.verdict(p.path, sha256(bytes));
       if (held) return { ...p, kind: held };
     }
@@ -182,7 +119,7 @@ export function sortPicks<At, Where extends object>(picks: readonly (string | Pi
       if (refused) return { ...p, kind: 'unreadable', why: refused };
       if (c.names.has(key(p.name))) return { ...p, kind: 'clash' };
     }
-    const made = convertPick(p, bytes, finders, c.blockId, c.mayRead);
+    const made = convertPick(p, bytes, finders, c.blockId);
     if ('why' in made) return { ...p, kind: 'unreadable', why: made.why };
     if (!known) {
       c.names.add(key(p.name));

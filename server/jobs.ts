@@ -1,8 +1,7 @@
 // Ops that can outrun a request run as jobs: the op answers 202 with the job, and
 // `GET /v1/ops/jobs/<id>` gives its state, then its result or its error, as the hoard tool
-// jobs do (hoard.ts). One job per channel runs at a time: the same ask (by its key) while
-// it runs gets the running job, and a different one is refused as busy. Ended jobs are
-// kept, oldest dropped first, up to `keep`.
+// jobs do (hoard.ts). One job per channel runs at a time: asking again while it runs gets
+// the running job. Ended jobs are kept, oldest dropped first, up to `keep`.
 //
 // With `dir` (a folder in the server's state, outside the library), every job's record is
 // written there when it starts and when it ends, so a poll after a restart still finds it.
@@ -38,11 +37,10 @@ export interface OpJob {
 
 export interface OpJobs {
   /**
-   * A new job running `run`, or the running job for `channel` when it was asked with the
-   * same `key`, which then answers `idem` too. A running job asked with another key is a 409
-   * `busy` naming it.
+   * A new job running `run`, or the job already running for `channel`, which then answers
+   * `idem` too.
    */
-  start(channel: string, run: () => Promise<unknown>, key?: string, idem?: { key: string; fp: string }): OpJob;
+  start(channel: string, run: () => Promise<unknown>, idem?: { key: string; fp: string }): OpJob;
   /**
    * The job that answers Idempotency-Key `key`: the newest started under it, unless that one
    * failed with a refusal that can pass on its own (op-keys' isFinal), or the server cut it
@@ -61,7 +59,7 @@ const INTERRUPTED = { code: 'interrupted', message: 'the server stopped before t
 export async function openJobs(o: { scope: Scope; log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown; dir?: string }): Promise<OpJobs> {
   const keep = o.keep ?? 50;
   const jobs = new Map<string, OpJob>();
-  const running = new Map<string, { job: OpJob; done: Promise<void>; key: string }>();
+  const running = new Map<string, { job: OpJob; done: Promise<void> }>();
   const ended: string[] = [];
   const syncDir = makeSyncDir(o.log);
   const file = (id: string) => path.join(o.dir!, `${id}.json`);
@@ -130,16 +128,15 @@ export async function openJobs(o: { scope: Scope; log: Log; seq: () => number; k
       if (newest.state === 'failed' && newest.error && !isFinal({ refusal: { code: newest.error.code, status: newest.error.status, message: newest.error.message, extra: {} } })) return null;
       return newest;
     },
-    start(channel, run, key = '', idem) {
+    start(channel, run, idem) {
       const live = running.get(channel);
-      if (live?.key === key) {
+      if (live) {
         if (idem && !live.job.idems?.some((i) => i.key === idem.key)) {
           live.job.idems = [...(live.job.idems ?? []), idem];
           save(live.job).catch(() => {}); // save logs its own failure
         }
         return live.job;
       }
-      if (live) throw new ApiError('busy', 409, `${channel} is running another job; wait for it to end`, { job: live.job.id });
       const t0 = performance.now();
       const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null, scope: o.scope.said, ...(idem ? { idems: [idem] } : {}) };
       jobs.set(job.id, job);
@@ -170,7 +167,7 @@ export async function openJobs(o: { scope: Scope; log: Log; seq: () => number; k
         }
         return end('failed');
       });
-      running.set(channel, { job, done, key });
+      running.set(channel, { job, done });
       return job;
     },
     get(id) {
