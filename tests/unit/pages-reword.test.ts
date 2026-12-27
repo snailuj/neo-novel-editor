@@ -268,7 +268,10 @@ for (const who of ['author', 'librarian'] as const) {
 // An-Interrupted-Rename-Ends-The-Same: wherever a rename is cut short, running it again leaves the
 // bytes that one left alone does. The names are chosen so that one rename's new words are its old ones.
 const [GUILD, OLD] = ['Guild (Tidewake)', 'Guild (Tidewake) (old)'];
-for (const [was, now, folder] of [[GUILD, OLD, ''], [OLD, GUILD, ''], [OLD, GUILD, 'Deep/'], [GUILD, 'Guild (Saltmarsh)', ''], ['Guild', GUILD, '']] as const) {
+for (const [was, now, folder, reads] of [
+  [GUILD, OLD, '', [OLD, GUILD]], [OLD, GUILD, '', [GUILD, 'Guild']], [OLD, GUILD, 'Deep/', [GUILD, 'Guild']],
+  [GUILD, 'Guild (Saltmarsh)', '', ['Guild (Saltmarsh)', 'Guild']], ['Guild', GUILD, '', ['Guild', 'Guild']],
+] as const) {
   test(`cut short before any one write or move, a rename run again ends the same: ${was} to ${folder}${now}`, async (t) => {
     const link = (at: string, words: string) => `<a href="${at}${encodeURIComponent(was)}.html">${words}</a>`;
     const words = [was, was.replace(/ \([^()]*\)$/, ''), 'the guild'];
@@ -290,7 +293,7 @@ for (const [was, now, folder] of [[GUILD, OLD, ''], [OLD, GUILD, ''], [OLD, GUIL
     };
     const whole = lib();
     await go(whole.store);
-    if (was !== 'Guild') assert.ok(whole.get(ends[0]!).includes(`>${now}</a>`), 'the words of its own links follow');
+    for (const at of ends.slice(0, 2)) assert.deepEqual([...whole.get(at).matchAll(/>([^<]*)<\/a>/g)].map((m) => m[1]), [...reads, 'the guild'], `the words of the links in ${at}`);
     let cuts = 0;
     for (; ; cuts++) {
       const half = lib();
