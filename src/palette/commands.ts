@@ -19,8 +19,8 @@ export interface Command {
   run(): unknown;
 }
 
-export interface Row { command: Command; ranges: [number, number][] }
-export interface Group { name: 'lately' | 'all' | 'found'; rows: Row[] }
+export interface Row<C extends Command = Command> { command: C; ranges: [number, number][] }
+export interface Group<C extends Command = Command> { name: 'lately' | 'all' | 'found'; rows: Row<C>[] }
 
 const LATELY = 5;
 
@@ -29,7 +29,7 @@ export const lately = (ids: readonly string[], id: string): string[] => [id, ...
 const same = (command: Command) => command.words.toLowerCase();
 
 /** Bold in a book and bold in a note are two commands: only the one that works here is shown. */
-function oneOfEach(commands: readonly Command[]): Command[] {
+function oneOfEach<C extends Command>(commands: readonly C[]): C[] {
   const works = new Set(commands.filter((c) => !c.blocked).map(same));
   return commands.filter((c) => !c.blocked || !works.has(same(c)));
 }
@@ -60,9 +60,9 @@ function byFit(offered: Map<string, Command>, recent: readonly string[]): (a: Fi
 }
 
 /** The groups to show, none of them empty. */
-export function listed(commands: readonly Command[], typed: string, recent: readonly string[]): Group[] {
+export function listed<C extends Command>(commands: readonly C[], typed: string, recent: readonly string[]): Group<C>[] {
   const offered = new Map(oneOfEach(commands).map((c) => [c.id, c]));
-  const plain = (list: Command[]): Row[] => list.map((command) => ({ command, ranges: [] }));
+  const plain = (list: C[]): Row<C>[] => list.map((command) => ({ command, ranges: [] }));
   if (typed.trim()) {
     const found = match([...offered.values()].map(rowOf), typed, { limit: offered.size, compare: byFit(offered, recent) });
     return found.length ? [{ name: 'found', rows: found.map(({ row, ranges }) => ({ command: offered.get(row.id)!, ranges })) }] : [];
@@ -70,7 +70,7 @@ export function listed(commands: readonly Command[], typed: string, recent: read
   const used = recent.flatMap((id) => offered.get(id) ?? []);
   const all = [...offered.values()].filter((c) => !used.includes(c))
     .sort((a, b) => a.words.localeCompare(b.words, undefined, { sensitivity: 'base' }));
-  return ([{ name: 'lately', rows: plain(used) }, { name: 'all', rows: plain(all) }] as Group[]).filter((group) => group.rows.length);
+  return ([{ name: 'lately', rows: plain(used) }, { name: 'all', rows: plain(all) }] as Group<C>[]).filter((group) => group.rows.length);
 }
 
 // ---- keys -------------------------------------------------------------------------------

@@ -177,7 +177,7 @@ for (const side of ['shelf', 'book', 'notes']) {
       const before = await rows(page);
       const dead = before.map((row, i) => [row, i]).filter(([row]) => !row.works);
       expect(dead.length).toBeGreaterThan(side === 'book' ? 0 : 20);
-      const option = page.locator(`${PALETTE} [role="option"]`);
+      const option = page.locator(`${PALETTE} .palette-row`);
       for (const [row, i] of dead) {
         await option.nth(i).click({ force: true });
         await expect(page.locator('#palette-why'), row.words).not.toBeEmpty();
@@ -190,7 +190,7 @@ for (const side of ['shelf', 'book', 'notes']) {
       expect(await page.evaluate(() => localStorage.getItem('neo.palette.lately'))).toBe(null);
       // the twin: one that can work here runs from the same list, by a click
       await openPalette(page);
-      await page.locator(`${PALETTE} [role="option"]`, { hasText: /^About NEO$/ }).click();
+      await page.locator(`${PALETTE} .palette-words`, { hasText: /^About NEO$/ }).click();
       expect(await next(vault, 'About NEO')).toEqual([{ type: 'about' }]);
     } finally {
       await vault.fixture.close();
@@ -401,8 +401,8 @@ test('the keys move over the whole list and keep the chosen row in sight; no let
     const at = async () => {
       const seen = await page.evaluate((chosen) => {
         const el = document.querySelector(chosen);
-        const [a, b] = [el.getBoundingClientRect(), el.closest('[role="listbox"]').getBoundingClientRect()];
-        return { inSight: a.top >= b.top - 1 && a.bottom <= b.bottom + 1, active: document.querySelector(':focus').getAttribute('aria-activedescendant') === el.id, i: [...document.querySelectorAll('[role="option"]')].indexOf(el), only: el.closest('[role="listbox"]').querySelectorAll('[aria-selected="true"]').length };
+        const [a, b] = [el.getBoundingClientRect(), el.closest('[role="grid"]').getBoundingClientRect()];
+        return { inSight: a.top >= b.top - 1 && a.bottom <= b.bottom + 1, active: document.querySelector(':focus').getAttribute('aria-activedescendant') === el.id, i: [...document.querySelectorAll('.palette-row')].indexOf(el), only: el.closest('[role="grid"]').querySelectorAll('[aria-selected="true"]').length };
       }, CHOSEN);
       expect(seen).toMatchObject({ inSight: true, active: true, only: 1 });
       return seen.i;
@@ -456,7 +456,7 @@ test('what is typed, deleted, chosen, cut and pasted in its field comes out as i
 
 test('used lately: the last five run, the latest first, there again after a restart', async () => {
   const vault = await launch('notes');
-  const lately = (page) => page.locator(`${PALETTE} [role="group"][aria-label="Used lately"] .palette-words`).allInnerTexts();
+  const lately = (page) => page.locator(`${PALETTE} [role="rowgroup"][aria-label="Used lately"] .palette-words`).allInnerTexts();
   let again;
   try {
     const ran = ['Page: Paper', 'Page: Light', 'Page: Night', 'Brighter Interface', 'Page: Paper', 'Page: Light', 'About NEO'];

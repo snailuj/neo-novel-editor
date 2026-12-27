@@ -138,7 +138,7 @@ test('in a note: each of its commands by its own key does what its first key or 
     for (const [spot, go] of Object.entries(SPOTS)) {
       await go();
       await openPalette(page);
-      const offered = await page.evaluate(() => [...document.querySelectorAll('.palette-row')].filter((el) => /^note\//.test(el.dataset.id) && el.getAttribute('aria-disabled') !== 'true').map((el) => [el.dataset.id, el.querySelector('.palette-words').textContent]));
+      const offered = await page.evaluate(() => [...document.querySelectorAll('.palette-row')].filter((el) => /^note\//.test(el.dataset.id) && !el.querySelector('[aria-disabled]')).map((el) => [el.dataset.id, el.querySelector('.palette-words').textContent]));
       await page.keyboard.press('Escape');
       const own = Object.fromEntries(offered.map(([id], i) => [id, FREE[i]]));
       for (const [id, words] of offered.filter(([id]) => !/raw|comment|suggest/.test(id))) {

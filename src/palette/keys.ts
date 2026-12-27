@@ -11,6 +11,9 @@ export interface Keyed extends Command { first: string | null; own: boolean }
 export type Here = 'words' | 'note' | 'elsewhere';
 type Press = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'getModifierState'>;
 
+/** A key with nothing held. */
+export const plain = (e: Omit<Press, 'getModifierState'>) => !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+
 const MODIFIER = /^(?:Shift|Control|Alt|Meta|AltGraph|CapsLock|NumLock|ScrollLock|Fn|FnLock|Hyper|Super)$/;
 /** What stands at a place on a US keyboard, for a press with Shift, which types something else. */
 const PLACES: Record<string, string> = {

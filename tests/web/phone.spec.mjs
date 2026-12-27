@@ -137,9 +137,9 @@ test('with a keyboard, Ctrl+P lists what the page can do with no menu, runs it w
   const { page, errors } = await phone();
   await shelf(page);
   const palette = page.getByRole('dialog', { name: 'Run a command' });
-  const row = (words) => palette.getByRole('option', { name: words });
+  const row = (words) => palette.getByRole('row', { name: words });
   await page.keyboard.press('Control+p');
-  await expect(row(/^Bold In a book/)).toHaveAttribute('aria-disabled', 'true');
+  await expect(row(/^Bold In a book/).getByRole('gridcell', { name: 'Bold', exact: true })).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.type('bold');
   await expect(palette.getByText('Open a book first.')).toBeVisible();
   await shot(page, 'palette');

@@ -26,8 +26,10 @@
 //   the second click of a double click. All else is the writer's from the first key on, a space too.
 import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
-import { answer, pressed as namesOf, type Here as KeyPlace } from './keys.ts';
-import { addSource, anyOwn, commandsAt, tellMenu } from './own-keys.ts';
+import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
+import { make } from './make.ts';
+import { addSource, anyOwn, commandsAt, setKeys, tellMenu } from './own-keys.ts';
+import { recorder, type Hint, type Recorder, type Told } from './recorder.ts';
 import { MAC, type Source, type Spot } from './sources.ts';
 
 const app = window as unknown as {
@@ -155,23 +157,30 @@ function carryOut(command: Command) {
 }
 
 // ---- the dialog -----------------------------------------------------------------------------
-const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '', attributes: Record<string, string> = {}): HTMLElementTagNameMap[K] => {
-  const el = document.createElement(tag);
-  el.className = className;
-  el.textContent = text;
-  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
-  return el;
-};
-
 function placeWords({ place }: Command): string {
   if (place === 'book') return t('In a book');
   if (place === 'books') return t('In Books');
   return place === 'note' ? t('In a note') : '';
 }
 
-function drawRow({ command, ranges }: Row, index: number): HTMLElement {
-  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': command.id, role: 'option', 'aria-selected': 'false', ...(command.blocked && { 'aria-disabled': 'true' }) });
-  const words = make('span', 'palette-words');
+/** Its key, which is also the way to another; plain, where it keeps the one it has. */
+function drawKey({ words, key, own, ...command }: Keyed): HTMLElement {
+  const cell = make('span', 'palette-key-cell', '', { role: 'gridcell' });
+  const keys = key && withKeys(key, MAC);
+  if (fixed({ key: command.first }, MAC)) {
+    cell.append(make('kbd', '', keys!));
+    return cell;
+  }
+  const button = make('button', 'palette-key', keys ? '' : t('Set key'), { type: 'button', tabindex: '-1' });
+  if (keys) button.append(make('kbd', '', keys), own ? ` ${t('(yours)')}` : '');
+  button.setAttribute('aria-label', keys ? t('Change the key of {command}, now {keys}', { command: words, keys: button.textContent }) : t('Set key: {command}', { command: words }));
+  cell.append(button);
+  return cell;
+}
+
+function drawRow({ command, ranges }: Row<Keyed>, index: number): HTMLElement {
+  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': command.id, role: 'row', 'aria-selected': 'false' });
+  const words = make('span', 'palette-words', '', { role: 'gridcell', ...(command.blocked && { 'aria-disabled': 'true' }) });
   let at = 0;
   for (const [from, to] of ranges) {
     words.append(command.words.slice(at, from), make('b', '', command.words.slice(from, to)));
@@ -180,8 +189,8 @@ function drawRow({ command, ranges }: Row, index: number): HTMLElement {
   words.append(command.words.slice(at));
   el.append(words);
   const where = placeWords(command);
-  if (where) el.append(' ', make('span', 'palette-place', where));
-  if (command.key) el.append(' ', make('kbd', '', withKeys(command.key, MAC)));
+  if (where) el.append(' ', make('span', 'palette-place', where, { role: 'gridcell' }));
+  el.append(' ', drawKey(command));
   return el;
 }
 
@@ -200,38 +209,43 @@ const DELETES: Record<string, (before: string, after: string) => [string, string
   deleteHardLineBackward: (before) => [before, ''],
 };
 
-const plain = (e: KeyboardEvent) => !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+const isTab = (e: KeyboardEvent) => e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey;
+/** A button with the keyboard has these two to itself. */
+const isButtons = (e: KeyboardEvent) => e.target instanceof HTMLButtonElement && plain(e) && (e.key === 'Enter' || e.key === ' ');
 /** A key of the menu's, which would work on what is under the palette: any but those of the field's text, and to close NEO. */
 const isMenus = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !/^(?:[acvxqw]|Backspace|Delete|Home|End|Arrow.*)$/i.test(e.key);
 
-interface Open { close(): void; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void; box: HTMLElement }
+interface Open { close(): void; key(e: KeyboardEvent): void; recording(): Recorder | null; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void; box: HTMLElement }
 let open: Open | null = null;
 
 function openPalette(): Open {
   let here = hereNow();
   const { spot } = here;
-  const commands = commandsAt(spot);
+  let commands = commandsAt(spot);
   const box = make('div', 'modal-backdrop', '', { id: 'command-palette' });
   const dialog = make('div', 'palette', '', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'palette-name' });
   const top = make('div', 'palette-top');
   const leave = make('button', 'm-cancel btn-quiet', t('Close'), { type: 'button' });
   top.append(make('label', '', t('Run a command'), { id: 'palette-name', for: 'palette-field' }), make('kbd', '', withKeys('CmdOrCtrl+P', MAC)), leave);
   const field = make('input', 'palette-field', '', {
-    id: 'palette-field', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list',
+    id: 'palette-field', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list', 'aria-haspopup': 'grid',
     'aria-describedby': 'palette-why', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
   });
-  const list = make('div', 'palette-list', '', { id: 'palette-list', role: 'listbox', 'aria-labelledby': 'palette-name' });
+  const list = make('div', 'palette-list', '', { id: 'palette-list', role: 'grid', 'aria-labelledby': 'palette-name' });
   const foot = make('div', 'palette-foot');
   const reason = make('p', 'palette-why', '', { id: 'palette-why', role: 'status' });
   const hints = make('p', 'palette-hints', '', { 'aria-hidden': 'true' });
-  for (const [pressed, does] of [['↑ ↓', t('Move')], ['Enter', t('Run')], ['Esc', t('Close')]]) hints.append(make('kbd', '', pressed), ` ${does} `);
+  const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', t('Run')], [withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')], ['Esc', t('Close')]];
+  const hint = (now: Hint[]) => { hints.replaceChildren(...now.flatMap(([pressed, does]) => [make('kbd', '', pressed), ` ${does} `])); };
   const count = make('p', 'palette-count', '', { role: 'status' });
   foot.append(reason, hints);
   dialog.append(top, field, list, foot, count);
   box.append(dialog);
 
-  let rows: Row[] = [];
+  let rows: Row<Keyed>[] = [];
   let chosen = -1;
+  let recording: Recorder | null = null;
+  let told: Told | null = null;
   let saying: ReturnType<typeof setTimeout> | undefined;
 
   function choose(index: number) {
@@ -246,33 +260,88 @@ function openPalette(): Open {
     else field.removeAttribute('aria-activedescendant');
     reason.textContent = rows[chosen]?.command.blocked ?? '';
   }
+  const rowOf = (id: string) => list.querySelector<HTMLElement>(`.palette-row[data-id="${CSS.escape(id)}"]`);
+  /** Says it in the foot, again though it says the same. */
+  function say(text: string) {
+    reason.textContent = '';
+    requestAnimationFrame(() => { reason.textContent = text; });
+  }
 
   function draw() {
     const groups = listed(commands, field.value, readLately());
     rows = groups.flatMap((group) => group.rows);
     list.replaceChildren(...groups.map((group) => {
       const name = GROUPS[group.name]();
-      const el = make('div', 'palette-group', '', { role: 'group', 'aria-label': name || t('All commands') });
+      const el = make('div', 'palette-group', '', { role: 'rowgroup', 'aria-label': name || t('All commands') });
       if (name) el.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
       el.append(...group.rows.map((row) => drawRow(row, rows.indexOf(row))));
       return el;
     }));
     if (!rows.length) list.append(make('p', 'palette-none', t('No command has those letters. Try fewer.')));
+    hint(LIST);
+    if (told) tellIn(rowOf(told.id));
     choose(0);
     // once the typing stops, so each letter is not read over by a number
     clearTimeout(saying);
     saying = setTimeout(() => { count.textContent = rows.length ? t('{n} commands', { n: rows.length }) : list.textContent; }, SAY_AFTER);
   }
 
+  /** What was done in a row, and the way back. */
+  function tellIn(row: HTMLElement | null) {
+    const undo = make('button', '', t('Undo'), { type: 'button', tabindex: '-1' });
+    undo.addEventListener('click', (e) => { if (e.detail < 2) putBack(); });
+    const cell = make('p', 'palette-told', told!.text, { role: 'gridcell' });
+    cell.append(' ', undo);
+    row?.append(cell);
+  }
+  function putBack() {
+    const { id, before } = told!;
+    setKeys(before).then(() => { back(id, null, t('Undone.')); }, (err: unknown) => { failed('undo of a key', t('Undo'), err); });
+  }
+
+  /** The part of a row that gives it a key. A row that keeps the one it has says so. */
+  function record(command: Keyed | undefined) {
+    if (!command) return;
+    const kept = fixed({ key: command.first }, MAC);
+    if (kept) { say(kept); return; }
+    const row = rowOf(command.id)!;
+    const now = recorder(command, commands, {
+      cancel: () => { back(command.id); },
+      set: (done) => { if (recording === now) back(command.id, done, done.text); },
+      state(hints, taken) {
+        hint(hints);
+        for (const el of list.querySelectorAll('.palette-clash')) el.classList.remove('palette-clash');
+        for (const { id } of taken) rowOf(id)?.classList.add('palette-clash');
+      },
+    });
+    recording = now;
+    reason.textContent = '';
+    row.querySelector('.palette-told')?.remove();
+    const button = row.querySelector('.palette-key')!;
+    if (!command.key) button.textContent = t('No key yet');
+    row.append(now.el);
+    now.input.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+    keepHeld();
+  }
+  /** The list again, on the same row, with the keys as they are now. */
+  function back(id: string, done = told, said = '') {
+    const top = list.scrollTop;
+    recording = null;
+    told = done;
+    commands = commandsAt(spot);
+    draw();
+    list.scrollTop = top;
+    choose(rows.findIndex(({ command }) => command.id === id));
+    if (open) field.focus({ preventScroll: true });
+    if (said) { clearTimeout(saying); count.textContent = said; }
+    keepHeld();
+  }
+
   function run(row: Row | undefined) {
     if (!row) return;
     const { command } = row;
-    if (command.blocked) {
-      // said again, though it says the same
-      reason.textContent = '';
-      requestAnimationFrame(() => { reason.textContent = command.blocked; });
-      return;
-    }
+    if (command.blocked) { say(command.blocked); return; }
     keepLately(command.id);
     close();
     hush(['Enter']);
@@ -312,7 +381,7 @@ function openPalette(): Open {
     if (box.contains(focused()) || asked(box)) return; // a dialog is given way to, and at once
     here = hereNow();
     tellPage(here.spot.element);
-    field.focus({ preventScroll: true });
+    (recording?.input ?? field).focus({ preventScroll: true });
   }
 
   /** Types in the field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text under the palette. */
@@ -333,17 +402,32 @@ function openPalette(): Open {
     Home: () => 0, End: () => rows.length - 1,
     PageDown: () => Math.min(rows.length - 1, chosen + page()), PageUp: () => Math.max(0, chosen - page()),
   };
+  /** The next of the palette's controls, or the one before. */
+  function tab({ shiftKey }: KeyboardEvent) {
+    const stops = (recording ? [recording.input, ...recording.el.querySelectorAll('button')] : [field, ...list.querySelectorAll<HTMLElement>('[aria-selected="true"] button')]).concat(leave.offsetParent ? leave : []);
+    const at = stops.indexOf(focused() as HTMLElement);
+    stops[(at + (shiftKey ? stops.length - 1 : 1)) % stops.length]!.focus();
+  }
   const ACTS: Record<string, (e: KeyboardEvent) => void> = {
-    Tab: (e) => { (e.target === field && leave.offsetParent ? leave : field).focus(); },
+    Tab: tab,
     Escape: close,
-    Enter: (e) => { if (!e.repeat && plain(e)) run(rows[chosen]); },
+    Enter: (e) => {
+      if (e.repeat) return;
+      if (plain(e)) run(rows[chosen]);
+      else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) record(rows[chosen]?.command);
+    },
   };
 
   function key(e: KeyboardEvent) {
-    if (e.target === leave && (e.key === 'Enter' || e.key === ' ')) { hush(['Enter', e.key]); return; }
+    if (isButtons(e)) { hush(['Enter', e.key]); return; }
+    if (recording && !isTab(e)) {
+      if (e.key === 'Enter') hush(['Enter']);
+      recording.key(e);
+      return;
+    }
     const to = plain(e) ? MOVES[e.key] : undefined;
     const act = ACTS[e.key];
-    if (to && rows.length) choose(to());
+    if (to && rows.length) { field.focus(); choose(to()); }
     act?.(e);
     if (e.key in ACTS || to || isMenus(e)) e.preventDefault();
   }
@@ -353,14 +437,25 @@ function openPalette(): Open {
     e.stopImmediatePropagation();
     if (e.target !== field) e.preventDefault();
     if (e.target === box) close();
+    else if (e.target === field && recording) back(recording.id);
   }
 
   leave.addEventListener('click', close);
   list.addEventListener('click', (e) => {
-    const el = (e.target as Element).closest('.palette-row');
-    if (!el) return;
-    choose([...list.querySelectorAll('.palette-row')].indexOf(el));
-    run(rows[chosen]);
+    const on = e.target as Element;
+    const el = on.closest('.palette-row');
+    // the second click of a double click is on what the first one brought
+    if (!el || e.detail > 1 || on.closest('.palette-record, .palette-told')) return;
+    const at = [...list.querySelectorAll('.palette-row')].indexOf(el);
+    const forKey = on.closest('.palette-key');
+    if (recording) {
+      const same = recording.id === rows[at]!.command.id;
+      if (!same) back(recording.id);
+      if (same || !forKey) return;
+    }
+    choose(at);
+    if (forKey) record(rows[at]!.command);
+    else run(rows[at]);
   });
   document.body.append(box);
   try {
@@ -372,7 +467,7 @@ function openPalette(): Open {
     throw err;
   }
   dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
-  return { close, key, edit, typed: draw, taken, pressed, box };
+  return { close, key, recording: () => recording, edit, typed: draw, taken, pressed, box };
 }
 
 // ---- the keys -------------------------------------------------------------------------------
@@ -381,9 +476,9 @@ const QUICK = 300;
 /** The keys that do nothing until then. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
 let quiet: { until: number; keys: readonly string[]; whatever: boolean } = { until: 0, keys: [], whatever: false };
 const hush = (keys: readonly string[], whatever = false) => { quiet = { until: performance.now() + QUICK, keys, whatever }; };
-function isQuiet({ key, timeStamp }: KeyboardEvent): boolean {
-  if (open || timeStamp >= quiet.until) return false;
-  if (quiet.keys.includes(key)) return true;
+function isQuiet(e: KeyboardEvent): boolean {
+  if (e.timeStamp >= quiet.until) return false;
+  if (plain(e) && quiet.keys.includes(e.key)) return true;
   if (!quiet.whatever) quiet.until = 0;
   return false;
 }
@@ -467,13 +562,14 @@ function ownKey(e: KeyboardEvent): boolean {
 window.addEventListener('keydown', (e) => {
   if (isLeftOver(e)) { stop(e); return; }
   if (composing(e)) { if (open) e.stopImmediatePropagation(); return; }
-  if (isPaletteKey(e)) { ask(e); return; }
+  if (isPaletteKey(e) && !open?.recording()) { ask(e); return; }
   if (!open) { ownKey(e); return; }
   e.stopImmediatePropagation();
   open.key(e);
 }, true);
 
 window.addEventListener('keyup', (e) => {
+  open?.recording()?.held(e);
   down.delete(codeOf(e));
   if (held.delete(codeOf(e))) stop(e);
 }, true);

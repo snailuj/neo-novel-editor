@@ -674,24 +674,46 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
   flex: none; height: 44px; margin: 8px 16px 12px; padding: 0 12px; font-size: 16px;
   background: var(--bg); color: inherit; border: 1px solid var(--places-ink); border-radius: 6px;
 }
-.palette :is(.palette-field, .m-cancel):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.palette :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .palette-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; border-top: 1px solid var(--places-line); }
 .palette-head { padding: 12px 16px 4px; font-size: 12px; color: var(--places-ink); }
 .palette-row {
-  display: flex; align-items: center; gap: 12px; min-height: 44px; padding-block: 4px; padding-inline: 13px 16px; font-size: 13px; cursor: pointer;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; padding-block: 4px; padding-inline: 13px 16px; font-size: 13px; cursor: pointer;
   border-inline-start: 3px solid transparent;
 }
 .palette-row:hover { background: color-mix(in srgb, var(--places-ink-hi) 5%, transparent); }
 .palette-row[aria-selected="true"] { background: color-mix(in srgb, var(--places-ink-hi) 10%, transparent); border-inline-start-color: var(--accent); }
-.palette-words { min-width: 0; overflow-wrap: anywhere; }
+.palette-words { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 200px); overflow-wrap: anywhere; }
 .palette-words b { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .palette-place { flex: none; font-size: 12px; color: var(--places-ink); }
 .palette kbd {
   flex: none; font-family: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
 }
-.palette-row kbd { margin-inline-start: auto; padding: 1px 6px; border: 1px solid var(--places-line); border-radius: 4px; }
-.palette-row[aria-disabled="true"] { color: var(--places-ink); cursor: default; }
-.palette-row[aria-disabled="true"] kbd { border-color: transparent; }
+.palette-row kbd { padding: 1px 6px; border: 1px solid var(--places-line); border-radius: 4px; }
+.palette-row:has(> [aria-disabled]) { color: var(--places-ink); cursor: default; }
+.palette-row:has(> [aria-disabled]) kbd { border-color: transparent; }
+/* the key is a button as tall as its row, and gives the command another */
+.palette-key-cell { margin-inline-start: auto; }
+.palette :is(.palette-key, .palette-acts button, .palette-told button) { font-family: inherit; background: none; cursor: pointer; }
+.palette-key { min-width: 44px; min-height: 44px; margin-block: -4px; margin-inline-end: -8px; padding-inline: 8px; font-size: 12px; text-align: end; color: var(--places-ink); border: none; border-radius: 6px; }
+.palette-key kbd { color: var(--places-ink-hi); }
+.palette-key:hover { color: var(--places-ink-hi); }
+.palette-key:hover kbd, .palette-row.palette-clash kbd { border-color: var(--accent); }
+.palette-row.palette-clash kbd { outline: 1px solid var(--accent); font-weight: 700; color: var(--places-ink-hi); }
+.palette-record { flex-basis: 100%; padding-bottom: 12px; line-height: 1.5; color: var(--places-ink-hi); cursor: default; }
+.palette-record-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.palette-record input {
+  width: 200px; max-width: 100%; min-height: 44px; padding: 0 12px; font-family: inherit; font-size: 16px; font-weight: 600; text-align: center;
+  color: inherit; background: var(--bg); border: 2px solid var(--accent); border-radius: 6px; caret-color: transparent;
+}
+.palette .palette-record input:focus-visible { outline-offset: -2px; }
+.palette-warns:not(:empty)::before { content: '!'; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-inline-end: 8px; font-size: 12px; font-weight: 600; line-height: 1; border: 1px solid currentColor; border-radius: 50%; }
+.palette-warns:not(:empty) + .palette-says { color: var(--places-ink); }
+.palette-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.palette :is(.palette-acts, .palette-told) button { min-width: 44px; min-height: 44px; padding-inline: 16px; font-size: 13px; color: var(--places-ink-hi); border: 1px solid var(--places-ink); border-radius: 6px; }
+.palette .palette-acts .first { font-weight: 600; border-color: var(--accent); }
+.palette :is(.palette-acts, .palette-told) button:hover { border-color: var(--accent); }
+.palette-told { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; flex-basis: 100%; padding-bottom: 8px; color: var(--places-ink-hi); cursor: default; }
 .palette-none { padding: 24px 16px; font-size: 13px; }
 .palette-foot { flex: none; min-height: 37px; padding: 8px 16px; font-size: 12px; color: var(--places-ink); border-top: 1px solid var(--places-line); }
 .palette-why { color: var(--places-ink-hi); }
@@ -703,7 +725,7 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
   .palette { width: 100%; max-width: none; height: calc(100dvh / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
   .palette-top .m-cancel.btn-quiet { display: block; }
   .palette-top kbd, .palette-hints { display: none; }
-  .palette-row { flex-wrap: wrap; row-gap: 0; } /* the place and the key go under long words, which are not broken for them */
+  .palette-words { max-width: 100%; } /* the place and the key go under long words, which are not broken for them */
 }
 
 /* NEO → Options… (File → Options… off the Mac): the features, then the settings */
