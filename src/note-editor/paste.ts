@@ -2,13 +2,13 @@
 // clipboard as whole, balanced markup.
 
 import { chain } from './chain.ts';
-import { containerAt, deleteRange, insertMarkup, landing, splitPoint, type Edit } from './edits.ts';
-import { closeTag, escapeText, lineBreak, openTag, openWithoutId, removeElem } from './markup.ts';
+import { containerAt, deleteRange, insertMarkup, landing, newLineOver, splitPoint, type Edit } from './edits.ts';
+import { closeTag, escapeText, lineBreak, openTag, openWithoutId } from './markup.ts';
 import { isBare, isCell, type Elem, type Model, type Run } from './model.ts';
 import { applyChanges, Patch } from './patch.ts';
 import { decodeEntity } from './render.ts';
 import { textBlocks, write, type Block } from './sanitise.ts';
-import { nextUnit, openAt, prevUnit, runAt, snap } from './units.ts';
+import { isLink, nextUnit, openAt, outsideLink, prevUnit, runAt, snap } from './units.ts';
 import { isBareWiki } from './wiki.ts';
 
 /** How far before the end of some markup the cursor goes: inside its last tags. */
@@ -77,14 +77,15 @@ function intoBlock(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
   const nl = lineBreak(model, b);
   const atStart = !prevUnit(model, run, pos);
   const atEnd = !nextUnit(model, run, pos);
-  if (!b.closed) patch.insert(b.closeFrom, `</${b.tag}>`);
   const written = (list: Block[]) => list.map(write).join(nl);
   if (atStart && atEnd && b.tag === "p") {
     const html = written(blocks);
-    removeElem(patch, b);
+    // the line breaks round it part what comes in its place
+    patch.delete(b.from, b.to);
     patch.insert(b.from, html);
     return edit(patch, b.from, html.length - tail(html));
   }
+  if (!b.closed) patch.insert(b.closeFrom, `</${b.tag}>`);
   const { head, middle, last } = parts(blocks);
   if (!head && atStart) {
     const above = written(last ? middle : blocks);
@@ -109,7 +110,7 @@ function place(model: Model, aimed: number, blocks: Block[]): Edit {
   const pos = landing(model, aimed);
   const run = runAt(model, pos);
   // A link cannot hold another: a browser would end the first where the second starts.
-  const inLink = !!run && openAt(run, pos).some((e) => e.tag === "a");
+  const inLink = !!run && openAt(run, outsideLink(model, pos)).some(isLink);
   const inline = (html: string) => insertMarkup(model, pos, pos, inLink ? html.replace(/<\/?a\b(?:"[^"]*"|[^">])*>/g, "") : html);
   // Code takes the words and nothing else.
   if (run?.pre) return insertMarkup(model, pos, pos, escapeText(words(blocks.map(write).join("\n"))));
@@ -130,7 +131,7 @@ function place(model: Model, aimed: number, blocks: Block[]): Edit {
 export function insertBlocks(model: Model, from: number, to: number, blocks: Block[]): Edit {
   if (!blocks.length) return { changes: [], cursor: from };
   if (from === to) return place(model, snap(model, from, -1), blocks);
-  const cleared = deleteRange(model, from, to);
+  const cleared = newLineOver(model, from, to) ?? deleteRange(model, from, to, true);
   const next = model.read(applyChanges(model.source, cleared.changes));
   return chain(model, cleared, place(next, cleared.cursor, blocks));
 }

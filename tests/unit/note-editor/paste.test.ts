@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from './kit.ts';
 import { marked, withCursor } from './marked.ts';
-import { copy, mount, paste } from './mount.ts';
+import { copy, mount, paste, select } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -77,6 +77,26 @@ describe("pasting rich text", () => {
     expect(pasted('<p><a href="k.html">see</a> |now</p>', { html })).toBe('<p><a href="k.html">see</a> <a href="keeper.html">the <strong>keeper</strong></a>|now</p>');
   });
 
+  it("keeps a link pasted at the edge of another, outside it", () => {
+    const html = '<a href="keeper.html">keeper</a>';
+    for (const [open, close] of [['<a href="k.html">', "</a>"], ["[[Sea|", "]]"]] as const) {
+      const link = `${open}Quay${close}`;
+      const [start, end] = [`<p>${open}`.length, `<p>${open}Quay`.length];
+      for (const [from, to, gives] of [
+        [end, end, `${link}${html}^ now`],
+        [start, start, `${html}^${link} now`],
+        // from the end of its words over what follows it
+        [end, end + `${close} no`.length, `${link}${html}^w`],
+      ] as const) {
+        const editor = mount(`<p>${link} now</p>`);
+        select(editor, from, to);
+        paste(editor, { html });
+        const { head } = editor.view.state.selection.main;
+        expect(`${editor.getDoc().slice(0, head)}^${editor.getDoc().slice(head)}`).toBe(`<p>${gives}</p>`);
+      }
+    }
+  });
+
   it("never puts a block between list items", () => {
     const editor = open("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     editor.view.dispatch({ selection: { anchor: "<ul>\n<li>a</li>".length } });
@@ -107,6 +127,44 @@ describe("pasting rich text", () => {
   it("splits the block around pasted blocks", () => {
     expect(pasted("<p><em>a|z</em></p>", { html: "<h3>mid</h3>" })).toBe("<p><em>a</em></p>\n<h3>mid</h3>\n<p><em>|z</em></p>");
     expect(pasted("<p>ab|</p>", { html: "<ol><li>n</li></ol>" })).toBe("<p>ab</p>\n<ol>\n<li>n|</li>\n</ol>");
+  });
+});
+
+/**
+ * Whatever is pasted goes where a line of its own would, as a typed letter does there: a
+ * selection's place in the note is not lost to the text above it, and the lists beside it stay two.
+ */
+describe("pasting over whole blocks", () => {
+  const BLOCKS: [string, string, string, string][] = [
+    ["a heading", "<h2>New</h2>", "<h2>New|</h2>", "<li>New|</li>"],
+    ["a heading and a paragraph", "<h2>New</h2><p>more</p>", "<h2>New</h2>\n<p>more|</p>", "<li>New</li>\n<li>more|</li>"],
+    ["a paragraph", "<p>New</p>", "<p>New|</p>", "<li>New|</li>"],
+    ["a list", "<ol><li>New</li></ol>", "<ol>\n<li>New|</li>\n</ol>", "<li>New|</li>"],
+  ];
+  const LISTS = ["<ul>\n<li>a</li>\n</ul>\n", "\n<ul>\n<li>c</li>\n</ul>"] as const;
+  // what is before the selection, what is selected, and what is after it
+  const PLACES: [string, string, string][] = [
+    [LISTS[0], "|<p>b</p>|", LISTS[1]],
+    [LISTS[0], "|<h1>b</h1>\n<hr>|", LISTS[1]],
+    [LISTS[0], "<ul>\n|<li>b</li>|\n</ul>", LISTS[1]],
+    ["<p>a</p>\n", "|<hr>|", "\n<p>c</p>"],
+    ["<p>a</p>\n", "|<ul>\n<li>b</li>\n</ul>|", "\n<p>c</p>"],
+    ["<hr>\n", "|<h2>b</h2>|", "\n<hr>"],
+  ];
+  for (const [name, html, gives, item] of BLOCKS) {
+    it(`puts ${name} where they stood`, () => {
+      for (const [before, over, after] of PLACES) expect(pasted(before + over + after, { html }), over).toBe(before + gives + after);
+      expect(pasted("<ul>\n<li>a</li>\n|<li>b</li>|\n<li>c</li>\n</ul>", { html })).toBe(`<ul>\n<li>a</li>\n${item}\n<li>c</li>\n</ul>`);
+    });
+  }
+
+  it("puts lines of text there too", () => {
+    for (const [before, over, after] of PLACES) expect(pasted(before + over + after, { text: "x\n\ny" }), over).toBe(`${before}<p>x</p>\n<p>y|</p>${after}`);
+  });
+
+  it("keeps lists apart where the selection runs from one's text into the next", () => {
+    const between = ["<ul>\n<li>a|</li>\n</ul>\n<ul>\n<li>b|</li>\n</ul>", LISTS[1]] as const;
+    expect(pasted(between.join(""), { html: "<h2>New</h2>" })).toBe("<ul>\n<li>aNew|</li>\n</ul>" + LISTS[1]);
   });
 });
 
