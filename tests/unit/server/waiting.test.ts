@@ -248,7 +248,7 @@ test('on the server as it is started, --scribe-store serves the tray and Keep wr
   const client = clientAt(await launch(t, ['--repo', h.repo, '--state', h.state, '--scribe-store', dir, '--idle-seconds', '3600', '--sync-seconds', '0']));
   assert.deepEqual((await client.call('GET', '/v1/waiting')).json.items.map((i: { id: string }) => i.id), ids);
   const reply = await client.call('POST', `/v1/waiting/${ids[0]}/keep`, { body: '{"title":"Gate","text":"Words."}', headers: { 'Idempotency-Key': 'k1' } });
-  assert.deepEqual([reply.status, reply.json], [200, { path: 'inbox/Gate.html' }]);
+  assert.deepEqual([reply.status, reply.json], [200, { path: 'inbox/Gate.html', yours: true }]);
   assert.match((await client.get('inbox/Gate.html')).body.toString(), /<p>Words\.<\/p>/);
   assert.equal((await client.changes(0)).json.seq, 1, 'the page went through the tree');
 });

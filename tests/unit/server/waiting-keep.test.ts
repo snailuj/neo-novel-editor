@@ -87,7 +87,7 @@ test('Keep makes a page of the quick note\'s head and shape, dated as the item a
   const { dir, ids } = await scribeStore(h, [one, { name: 'ink.jpg', modified: at(6, 9), text: 'Ink.\n' }]);
   const { client } = await tray(t, h, dir);
   const reply = await keep(client, ids[0], ' Gate &  <quay> ', '\r\nFirst <line> & more\r\nsecond line\n \n\n\nThird\n\n');
-  assert.deepEqual([reply.status, reply.json], [200, { path: 'inbox/Gate & quay.html' }]);
+  assert.deepEqual([reply.status, reply.json], [200, { path: 'inbox/Gate & quay.html', yours: true }]);
   assert.equal(read(h, 'inbox/Gate & quay.html'), [
     '<!doctype html>', '<meta charset="utf-8">', '<title>Gate &amp; &lt;quay&gt;</title>', '<meta name="created" content="2026-06-03">',
     `<meta name="provenance.origin" content="scribe:${ids[0].slice(0, 12)}">`, '<meta name="provenance.converter" content="whisper.cpp">',
@@ -148,12 +148,18 @@ test('Keep sent again gives the same page, at once or later, with other words, a
   const replies = await Promise.all([1, 2, 3, 4].map((n) => keep(first.client, ids[0], `Press ${n}`, `Words ${n}.`, `press-${n}`)));
   const [made] = pages(h);
   assert.deepEqual([pages(h).length, replies.map((r) => [r.status, r.json.path])], [1, replies.map(() => [200, `inbox/${made}`])]);
+  // only the one whose words are in the page is told that they are
+  assert.deepEqual(replies.map((r) => r.json.yours), [1, 2, 3, 4].map((n) => made === `Press ${n}.html`));
+  const [n] = /\d/.exec(made)!;
+  assert.deepEqual((await keep(first.client, ids[0], ` Press  ${n}`, `Words ${n}.\n\n`, 'press-8')).json.yours, true, 'spaces the page does not hold are no difference');
+  for (const [title, text] of [['Press', `Words ${n}.`], [`Press ${n}`, 'Words.'], [`Press ${n}`, '']]) assert.equal((await keep(first.client, ids[0], title, text)).json.yours, false);
   unlinkSync(path.join(h.repo, 'library', 'inbox', made));
   assert.equal((await keep(first.client, ids[0], 'Other', 'Other words.', 'press-9')).json.path, `inbox/${made}`);
   assert.deepEqual(pages(h), []);
   await first.stop();
   const second = await tray(t, h, dir);
-  assert.equal((await keep(second.client, ids[0], 'Other', 'Other words.')).json.path, `inbox/${made}`);
+  assert.deepEqual((await keep(second.client, ids[0], 'Other', 'Other words.')).json, { path: `inbox/${made}`, yours: false });
+  assert.deepEqual((await keep(second.client, ids[0], `Press ${n}`, `Words ${n}.`)).json, { path: `inbox/${made}`, yours: true }, 'the page has gone, and it was made from these words');
   assert.deepEqual(pages(h), []);
 });
 
@@ -175,7 +181,7 @@ test('a Keep cut off between the page and its mark gives one page when sent agai
       then(path.join(h.repo, 'library', 'inbox/Once.html'));
       const second = await tray(t, h, dir);
       const reply = await keep(second.client, ids[0], again, words, 'press-2');
-      assert.deepEqual([reply.status, reply.json, pages(h)], [200, { path: 'inbox/Once.html' }, [...left]]);
+      assert.deepEqual([reply.status, reply.json, pages(h)], [200, { path: 'inbox/Once.html', yours: again === title }, [...left]]);
       assert.equal((await list(second.client)).items[0].keptAs, 'inbox/Once.html');
     }
   }
@@ -300,6 +306,7 @@ test('setting aside after a cut off Keep finds the page that is there, and keeps
   await first.stop();
   const second = await tray(t, h, dir);
   assert.equal((await post(second.client, ids[0], 'set-aside')).json.code, 'already_kept');
+  assert.deepEqual([(await keep(second.client, ids[0], 'Once', 'Words.')).json.yours, (await keep(second.client, ids[0], 'Once', 'Others.')).json.yours], [true, false]);
   assert.equal((await list(second.client)).items[0].state, 'kept');
 
   const other = tempHoard(t);
@@ -349,6 +356,6 @@ test('Keep is refused where the folder list leaves inbox out, with nothing writt
   await without.stop();
   const listed = await tray(t, h, dir, { tree: { folders: listFolders(['lore', 'inbox']) } });
   const kept = await keep(listed.client, ids[0], 'Once', 'Second words.');
-  assert.deepEqual([kept.status, kept.json], [200, { path: 'inbox/Once.html' }]);
+  assert.deepEqual([kept.status, kept.json], [200, { path: 'inbox/Once.html', yours: true }]);
   assert.match(readFileSync(path.join(h.repo, 'inbox', 'Once.html'), 'utf8'), /Second words\./);
 });

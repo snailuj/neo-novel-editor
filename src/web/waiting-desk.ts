@@ -2,7 +2,7 @@
 // an item's title or text stays on the device until a note has it: a Keep that does not go
 // through, a reload and a lost connection all leave it there.
 import { newId, type Store } from './capture-store.ts';
-import { mayHaveDone, notDone, suggestTitle, type Ask } from './waiting-text.ts';
+import { keptAs, notDone, suggestTitle, type Ask } from './waiting-text.ts';
 
 export interface Item {
   id: string;
@@ -27,8 +27,8 @@ export interface Words { title: string; text: string; changed: boolean }
 /** What came of the last thing asked of an item. `blank`: there was nothing to keep. */
 export interface Said { ok: boolean; text: string; blank?: true }
 
-/** `title` null: the one suggested from the text. `sent`: words of a Keep that the server may have. */
-interface Draft { title: string | null; text: string; sent?: { title: string; text: string } }
+/** `title` null: the one suggested from the text. `apart`: the server has said that the item's note was not made from these words. */
+interface Draft { title: string | null; text: string; apart?: true }
 
 export interface Desk {
   listing(): Listing;
@@ -94,7 +94,7 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
 
   const draftOf = (id: string) => held.get(id) ?? store.get<Draft>(DRAFT + id);
   const find = (id: string) => items?.find((item) => item.id === id);
-  const isChanged = (id: string, draft: Draft) => draft.title !== null || draft.text !== (find(id)?.text ?? draft.text);
+  const isChanged = (id: string, draft: Draft) => draft.apart === true || draft.title !== null || draft.text !== (find(id)?.text ?? draft.text);
 
   function forget(id: string): void {
     store.remove(DRAFT + id);
@@ -103,7 +103,7 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
 
   /** Stores the draft, or drops it where it says nothing the server's text does not. */
   function save(id: string, draft: Draft): void {
-    if (draft.sent === undefined && draft.title === null && draft.text === find(id)?.text) { forget(id); return; }
+    if (!draft.apart && draft.title === null && draft.text === find(id)?.text) { forget(id); return; }
     if (store.set(DRAFT + id, draft)) held.delete(id); else held.set(id, draft);
   }
 
@@ -171,32 +171,21 @@ export function createDesk({ url, fetch: ask, store, log, changed = () => {}, ti
 
   async function sendKeep(id: string): Promise<Said> {
     const { title, text } = words(id);
-    const draft = draftOf(id) ?? { title: null, text };
-    const earlier = draft.sent;
     const sent = { title, text };
-    // noted before it is asked, so that a reload in the middle knows the server may have it
-    save(id, { ...draft, sent: earlier ?? sent });
     const { status, code, json } = await call('POST', `/${id}/keep`, { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newId() }, body: JSON.stringify(sent) });
-    if (status === 200 && typeof json.path === 'string') {
-      // the server finishes a Keep it has begun with that Keep's own words
-      const other = earlier !== undefined && (earlier.title !== title || earlier.text !== text);
-      if (other) save(id, { title, text, sent: earlier }); else forget(id);
+    if (status === 200 && typeof json.path === 'string' && typeof json.yours === 'boolean') {
+      if (json.yours) forget(id); else save(id, { ...sent, apart: true });
       now(id, { state: 'kept', keptAs: json.path, reason: null });
-      const kept = `Kept in your inbox as "${json.path.replace(/^inbox\/|\.html$/g, '')}".`;
-      return { ok: true, text: other ? `${kept} An earlier try may have got there first, so check that the note has your last changes.` : kept };
+      return { ok: json.yours, text: keptAs(json.path, json.yours) };
     }
     log(`not kept: ${status} ${code}`);
-    if (!earlier && !mayHaveDone(status, code)) {
-      const { sent: _, ...rest } = draftOf(id)!;
-      save(id, rest);
-    }
     if (code === 'not_found' || code === 'not_ready') await refresh();
     return { ok: false, text: notDone('keep', status, code) };
   }
 
   async function sendAside(id: string, aside: boolean): Promise<Said> {
     const { status, code, json } = await call('POST', `/${id}/${aside ? 'set-aside' : 'put-back'}`);
-    if (status === 200) {
+    if (status === 200 && typeof json.state === 'string') {
       now(id, { state: json.state as Item['state'] });
       return { ok: true, text: aside ? 'Set aside.' : 'Put back.' };
     }

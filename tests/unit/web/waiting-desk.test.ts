@@ -41,8 +41,8 @@ const HEARD = 'Ask about the mooring fees.\n\nRing Perran.\n\n---\n\nRecording: 
 const memo = { name: 'memo.m4a', text: HEARD };
 const second = { name: 'second.m4a', text: 'Buy a gate hinge.\n' };
 
-/** `down`: nothing reaches the server; `lost`: it acts and the answer never arrives; a number: it answers only that, with `code`. */
-type Line = 'up' | 'down' | 'lost' | { status: number; code: string };
+/** `down`: nothing reaches the server; `lost`: it acts and the answer never arrives; `cut`: it acts and only the start of its answer arrives; a number: it answers only that, with `code`. */
+type Line = 'up' | 'down' | 'lost' | 'cut' | { status: number; code: string };
 
 async function world(t: Cleanup, dropped: readonly Dropped[] = [memo, second], tray = true) {
   const h = tempHoard(t);
@@ -68,11 +68,13 @@ async function world(t: Cleanup, dropped: readonly Dropped[] = [memo, second], t
     // held after the server has acted, so the answer is older than what follows it
     if (asked === 'GET /v1/waiting') await net.hold;
     if (line === 'lost') throw new TypeError('Failed to fetch');
+    if (line === 'cut') return new Response('{"pa', { status: res.status });
     return new Response(body, { status: res.status, headers: res.headers });
   };
   const desks: Desk[] = [];
-  const open = () => {
-    const desk = createDesk({ url, fetch: flaky, store: createStore(storage, () => {}), log: () => {} });
+  /** Two desks on one storage are two tabs; on two, two devices. */
+  const open = (at = storage) => {
+    const desk = createDesk({ url, fetch: flaky, store: createStore(at, () => {}), log: () => {} });
     desks.push(desk);
     return desk;
   };
@@ -205,8 +207,8 @@ test('a Keep the server definitely refused leaves no doubt about the next one', 
   assert.match(page('Second words.html'), /Second words\./);
 });
 
-test('a Keep answered after an unanswered one with other words says to check the note, and holds the last words', async (t) => {
-  const { ids: [id], open, net } = await world(t);
+test('a Keep that never arrived is no doubt about the next one: the note has the words it was sent', async (t) => {
+  const { ids: [id], open, net, page } = await world(t);
   const desk = open();
   await desk.refresh();
   desk.type(id!, { text: 'First words.' });
@@ -214,8 +216,61 @@ test('a Keep answered after an unanswered one with other words says to check the
   await desk.keep(id!);
   desk.type(id!, { text: 'Second words.' });
   await desk.keep(id!);
-  assert.deepEqual(desk.said(id!), { ok: true, text: 'Kept in your inbox as "Second words". An earlier try may have got there first, so check that the note has your last changes.' });
-  assert.deepEqual(desk.leftover(id!), { title: 'Second words', text: 'Second words.' });
+  assert.deepEqual(desk.said(id!), { ok: true, text: 'Kept in your inbox as "Second words".' });
+  assert.equal(desk.leftover(id!), null);
+  assert.match(page('Second words.html'), /Second words\./);
+});
+
+const NOT_YOURS = (name: string) => `This was already kept as "${name}", made from another version. Your words here are not in that note. They are safe on this device, so copy anything you need.`;
+
+test('words the note was not made from are held and shown, changed or not, and the page says they are not in it', async (t) => {
+  const { ids: [id, other], open, pages, page, storage } = await world(t);
+  const phone = open();
+  const laptop = open(new PhoneStorage());
+  await phone.refresh();
+  await laptop.refresh();
+  laptop.type(id!, { title: 'Mooring', text: 'An hour of mending.' });
+  await phone.keep(id!);
+  await laptop.keep(id!);
+  assert.deepEqual(laptop.said(id!), { ok: false, text: NOT_YOURS('Ask about the mooring fees') });
+  assert.deepEqual([laptop.find(id!)!.state, laptop.leftover(id!)], ['kept', { title: 'Mooring', text: 'An hour of mending.' }]);
+  assert.deepEqual([phone.leftover(id!), pages(), page(pages()[0]!).includes('mending')], [null, ['Ask about the mooring fees.html'], false]);
+
+  // the words as they came are not in a note made from others
+  laptop.type(other!, { text: 'Buy a brass hinge.' });
+  await laptop.keep(other!);
+  await phone.keep(other!);
+  assert.deepEqual(phone.said(other!), { ok: false, text: NOT_YOURS('Buy a brass hinge') });
+  assert.deepEqual(phone.leftover(other!), { title: 'Buy a gate hinge', text: 'Buy a gate hinge.' });
+  const reloaded = open(storage);
+  await reloaded.refresh();
+  assert.deepEqual(reloaded.leftover(other!), { title: 'Buy a gate hinge', text: 'Buy a gate hinge.' }, 'a reload does not lose them');
+});
+
+test('an answer that cannot be read may have been a Keep, and the next press says whose words the note has', async (t) => {
+  for (const [then, leftover] of [[null, null], ['Later fix.', { title: 'First words', text: 'Later fix.' }]] as const) {
+    const { ids: [id], open, net, pages } = await world(t);
+    const desk = open();
+    await desk.refresh();
+    desk.type(id!, { title: 'First words', text: 'First words.' });
+    net.next = ['cut'];
+    await desk.keep(id!);
+    assert.deepEqual(desk.said(id!), { ok: false, text: 'The answer from the server could not be read, so it may not be kept yet. Your words are safe on this device. Press Keep again: it will not make a second note.' });
+    assert.deepEqual([desk.words(id!).text, pages()], ['First words.', ['First words.html']]);
+    if (then) desk.type(id!, { text: then });
+    await desk.keep(id!);
+    assert.equal(desk.said(id!)!.ok, then === null);
+    assert.deepEqual([desk.leftover(id!), pages()], [leftover, ['First words.html']]);
+  }
+});
+
+test('a setting aside whose answer cannot be read leaves the item where it was', async (t) => {
+  const { ids: [id], open, net } = await world(t);
+  const desk = open();
+  await desk.refresh();
+  net.next = ['cut'];
+  await desk.setAside(id!, true);
+  assert.deepEqual([desk.said(id!), desk.find(id!)!.state], [{ ok: false, text: 'The answer from the server could not be read, so it may not be set aside. Try again in a moment.' }, 'waiting']);
 });
 
 test('words changed on this device are held when another device keeps the item, and dropped unchanged ones are not shown', async (t) => {

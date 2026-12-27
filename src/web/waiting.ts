@@ -26,6 +26,7 @@
 //   failed       no fields         no button               --              works                   --
 //   kept         no fields         no button: kept is final                no button               --
 //     and words changed here that the note may not have: shown, to copy
+//     and a Keep that found a note made from another version: says so, and shows these to copy
 //   gone         no fields         no button               --              no button               --
 //
 //   Back goes to the list and drops nothing. A reload comes back to the same item and the same
@@ -34,7 +35,7 @@
 //   not undone here: the note is changed or deleted in Neohoard, and the original stays.
 import { createStore } from './capture-store.ts';
 import { createDesk, type Item } from './waiting-desk.ts';
-import { dayWords, factsOf, lengthWords, listProblem, marksCount, marksIn, remarksShown, suggestTitle } from './waiting-text.ts';
+import { dayWords, factsOf, lengthWords, listProblem, marksCount, marksIn, noteName, remarksShown, suggestTitle } from './waiting-text.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const box = $<HTMLTextAreaElement>('text');
@@ -92,7 +93,6 @@ function draw<T>(parent: Element, rows: readonly T[], key: (row: T) => string, m
 // ---- the list
 
 const GROUPS: Item['state'][] = ['waiting', 'working', 'failed', 'set-aside', 'kept'];
-const noteName = (path: string) => path.replace(/^inbox\/|\.html$/g, '');
 
 function rowElement(): HTMLElement {
   const li = document.createElement('li');

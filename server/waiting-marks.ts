@@ -7,14 +7,18 @@ import { makeSyncDir, writeFileDurable, type WriteDurable } from './durable.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
 
-/** A Keep that has begun: the page it is writing, and the name and number it has come to. */
-export interface Attempt { name: string; n: number; html: string }
+/**
+ * A Keep that has begun: the page it is writing, the name and number it has come to, and the `wordsKey` of what it was sent.
+ * A mark made before that was saved has none, and then no words are taken for its own.
+ */
+export interface Attempt { name: string; n: number; html: string; words?: string }
 
 export interface Mark {
   aside: boolean;
   /** Saved before the page is written, so that a Keep cut off is finished with the very same page. */
   keeping: Attempt | null;
-  kept: { path: string; at: number } | null;
+  /** `words` is the `wordsKey` of what the page was made from. */
+  kept: { path: string; at: number; words?: string } | null;
 }
 
 const UNMARKED: Mark = { aside: false, keeping: null, kept: null };

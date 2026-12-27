@@ -1,5 +1,6 @@
 // What the tray reads out of scribe's text.txt, and the page Keep makes of it, which has
 // the head and shape of the phone's quick note.
+import { createHash } from 'node:crypto';
 import { DEFAULT_SCHEME, schemeFrom, type Scheme } from '../src/librarian/scheme.ts';
 import { shortId } from '../src/scribe/store.ts';
 import { escapeText, fileName, linesOf, page, stamped } from '../src/web/capture-page.ts';
@@ -41,6 +42,12 @@ function paragraphsOf(text: string): string[] {
   return paragraphs.filter((lines) => lines.length > 0).map((lines) => `<p>${lines.join('<br>')}</p>`);
 }
 
+const oneLine = (title: string) => title.replace(/\s+/g, ' ').trim();
+
+/** Tells the words of one Keep from another's. Spaces that the page does not hold make no difference. */
+export const wordsKey = (title: string, text: string): string =>
+  createHash('sha256').update(JSON.stringify([oneLine(title), ...paragraphsOf(text)])).digest('hex');
+
 /** The page for `item`, dated as the item is. Its last line names the item, so no two items make the same bytes. */
 export function pageFor({ id, kind, modified }: Recorded, title: string, text: string, known: readonly string[]): { name: string; html: string } {
   const made = new Date(modified);
@@ -49,6 +56,6 @@ export function pageFor({ id, kind, modified }: Recorded, title: string, text: s
     .filter(([key]) => known.includes(key))
     .map(([key, value]) => `<meta name="provenance.${key}" content="${value}">\n`)
     .join('');
-  const shell = page(title.replace(/\s+/g, ' ').trim() || name, paragraphsOf(text), made);
+  const shell = page(oneLine(title) || name, paragraphsOf(text), made);
   return { name, html: stamped(shell.replace('\n<body>\n', `\n${metas}<body>\n`), id) };
 }

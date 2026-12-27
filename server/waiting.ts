@@ -11,7 +11,7 @@ import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import { openMarks, type Attempt, type Mark, type Marks } from './waiting-marks.ts';
 import { originalReply } from './waiting-original.ts';
-import { knownProvenance, pageFor, transcriptOf } from './waiting-page.ts';
+import { knownProvenance, pageFor, transcriptOf, wordsKey } from './waiting-page.ts';
 import { ID, readScribeStore, type Recorded, type ScribeStore } from './waiting-store.ts';
 
 export interface WaitingOptions {
@@ -101,8 +101,8 @@ async function list({ store, marks, now }: Tray): Promise<Reply> {
 /** Whether the page at `p` is the one kept from `id`, edited or not. */
 const holds = async (library: TrayLibrary, p: string, id: string) => (await library.read(p))?.includes(`<!-- capture ${id} -->`) ?? false;
 
-async function markKept({ marks, log, now }: Tray, id: string, p: string): Promise<Mark> {
-  const mark: Mark = { aside: false, keeping: null, kept: { path: p, at: now() } };
+async function markKept({ marks, log, now }: Tray, id: string, p: string, { words }: Attempt): Promise<Mark> {
+  const mark: Mark = { aside: false, keeping: null, kept: { path: p, at: now(), words } };
   await marks.set(id, mark);
   log('info', 'waiting.kept', { id: shortId(id) });
   return mark;
@@ -125,33 +125,37 @@ async function finish(tray: Tray, id: string, mark: Mark, begun: Attempt, librar
       }
       if (!await holds(library, at, id)) continue;
     }
-    await markKept(tray, id, at);
+    await markKept(tray, id, at, begun);
     return at;
   }
   throw new ApiError('no_free_name', 409, `no free name for the page after ${LAST} tries`);
 }
 
-/** The page's path. A Keep once begun is finished with its own words, so one item makes one page. */
-async function keep(tray: Tray, item: Recorded, title: string, text: string, library: TrayLibrary): Promise<string> {
+/** What a Keep answers: the page, and whether it was made from the words in this very request. */
+interface Kept { path: string; yours: boolean }
+
+/** A Keep once begun is finished with its own words, so one item makes one page, whichever device asks and whatever it sends. */
+async function keep(tray: Tray, item: Recorded, title: string, text: string, library: TrayLibrary): Promise<Kept> {
+  const words = wordsKey(title, text);
   const mark = await tray.marks.get(item.id);
-  if (mark.kept) return mark.kept.path;
+  if (mark.kept) return { path: mark.kept.path, yours: mark.kept.words === words };
   let attempt = mark.keeping;
   if (!attempt) {
     if (item.text === null) throw new ApiError('not_ready', 409, 'this item has no text yet');
-    attempt = { ...pageFor(item, title, text, await knownProvenance(library.read, tray.log)), n: 1 };
+    attempt = { ...pageFor(item, title, text, await knownProvenance(library.read, tray.log)), n: 1, words };
   }
   // asked before anything is marked or written: the tree's own refusal comes after it has made the folder
   if (!library.lists(numbered(attempt.name, attempt.n))) {
     throw new ApiError('not_served', 403, 'a kept note goes in inbox, which this server does not serve: add inbox to --folders (NEO_SERVER_FOLDERS) and start it again');
   }
-  return finish(tray, item.id, mark, attempt, library);
+  return { path: await finish(tray, item.id, mark, attempt, library), yours: attempt.words === words };
 }
 
 async function setAside(tray: Tray, item: Recorded, aside: boolean, library: TrayLibrary): Promise<Reply> {
   let mark = await tray.marks.get(item.id);
   // a Keep that was cut off after its page was written has kept the item
   if (mark.keeping && await holds(library, numbered(mark.keeping.name, mark.keeping.n), item.id)) {
-    mark = await markKept(tray, item.id, numbered(mark.keeping.name, mark.keeping.n));
+    mark = await markKept(tray, item.id, numbered(mark.keeping.name, mark.keeping.n), mark.keeping);
   }
   if (mark.kept) throw new ApiError('already_kept', 409, 'this item is a note already');
   const next = { ...mark, aside };
@@ -175,14 +179,17 @@ async function itemOf({ store }: Tray, id: string): Promise<Recorded> {
 
 type Change = (item: Recorded) => Promise<Reply>;
 
-/** What a POST asks to be done with an item, its body read and checked. */
+/**
+ * What a POST asks to be done with an item, its body read and checked.
+ * keep { title, text } answers { path, yours }; set-aside and put-back answer { state }.
+ */
 async function changeOf(tray: Tray, action: string, { key, json, library }: Asked): Promise<Change> {
   if (action !== 'keep') return (item) => setAside(tray, item, action === 'set-aside', library);
   if (key === undefined || !KEY_PATTERN.test(key)) {
     throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
   }
   const { title, text } = wordsIn(await json());
-  return async (item) => ({ status: 200, json: { path: await keep(tray, item, title, text, library) } });
+  return async (item) => ({ status: 200, json: await keep(tray, item, title, text, library) });
 }
 
 export async function openWaiting({ store, state, log, now = Date.now, writeFile }: WaitingOptions): Promise<Waiting> {

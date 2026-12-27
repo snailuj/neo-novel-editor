@@ -296,6 +296,30 @@ test('words survive a reload and a lost connection, and a Keep that did not go t
   expect(errors).toEqual([]);
 });
 
+test('words mended on one device while another kept the item are held, shown and said not to be in the note', async () => {
+  const server = await tray();
+  const phone = await device(server.url);
+  const pc = await device(server.url, PC);
+  await pc.row('Idea for the harbour story').click();
+  await pc.title.fill('The ledger, mended');
+  await pc.text.fill('An hour of mending.');
+  await phone.row('Idea for the harbour story').tap();
+  await phone.keep.tap();
+  await expect(phone.said).toHaveText('Kept in your inbox as "Idea for the harbour story".');
+  await expect(phone.page.locator('#left')).toBeHidden();
+  await pc.keep.click();
+  await expect(pc.wrong).toHaveText('This was already kept as "Idea for the harbour story", made from another version. Your words here are not in that note. They are safe on this device, so copy anything you need.');
+  const left = pc.page.getByRole('region', { name: 'Your words on this device' });
+  await expect(left).toContainText('The ledger, mended');
+  await expect(left).toContainText('An hour of mending.');
+  await expect(pc.page.getByRole('link', { name: 'Open the note' })).toBeFocused();
+  await floor(pc.page, 'another version', 'pc-another-version');
+  await pc.page.reload();
+  await expect(left).toContainText('An hour of mending.');
+  expect(server.notes()).toEqual(['Idea for the harbour story.html']);
+  expect([...phone.errors, ...pc.errors]).toEqual([]);
+});
+
 test('nothing to keep is asked for and not sent, and a double tap on Keep makes one note', async () => {
   const server = await tray();
   const { page, row, title, text, keep, said, wrong, errors } = await device(server.url);

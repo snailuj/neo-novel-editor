@@ -62,18 +62,31 @@ const REASONS: Record<string, [why: string, next: string]> = {
 /** What to do about a setting aside or putting back that was refused, where trying again is no help. */
 const ASIDE_NEXT: Record<string, string> = { not_found: 'Go back to the list.', already_kept: REASONS.already_kept![1] };
 
-/** Whether the server may have done it all the same: no answer, or a fault part of the way. */
-export const mayHaveDone = (status: number, code: string) => status === 0 || (status >= 500 && !(code in REASONS));
+/** Why it is not known whether the server did it, or null where it is known that it did not: no answer, one that did not arrive whole, or a fault part of the way. */
+function unsure(status: number, code: string): string | null {
+  if (status === 0) return 'No answer from the server';
+  if (status < 300) return 'The answer from the server could not be read';
+  return status >= 500 && !(code in REASONS) ? `The server had a fault (${code})` : null;
+}
+
+export const noteName = (path: string) => path.replace(/^inbox\/|\.html$/g, '');
+
+/** What a Keep came to. `yours`: the note was made from the words this device sent. */
+export function keptAs(path: string, yours: boolean): string {
+  const name = noteName(path);
+  if (yours) return `Kept in your inbox as "${name}".`;
+  return `This was already kept as "${name}", made from another version. Your words here are not in that note. They are safe on this device, so copy anything you need.`;
+}
 
 /** What did not happen and why. `status` 0: no answer came. */
 export function notDone(what: Ask, status: number, code: string): string {
   const [past, no] = UNDONE[what];
   const keeping = what === 'keep';
-  if (mayHaveDone(status, code)) {
-    const why = status === 0 ? 'No answer from the server' : `The server had a fault (${code})`;
-    const again = status === 0 ? 'Press Keep again' : 'Press Keep again in a moment';
+  const unknown = unsure(status, code);
+  if (unknown !== null) {
+    const again = status < 300 ? 'Press Keep again' : 'Press Keep again in a moment';
     const next = keeping ? `${SAFE} ${again}: it will not make a second note.` : status === 0 ? 'Try again when it answers.' : 'Try again in a moment.';
-    return `${why}, so it may not be ${past}. ${next}`;
+    return `${unknown}, so it may not be ${past}. ${next}`;
   }
   const [why, next] = REASONS[`${status} ${code}`] ?? REASONS[code] ?? [`the server would not take it (${code}).`, 'Press Keep again, or copy your words into a quick note.'];
   return [`${no}: ${why}`, ...(keeping ? [SAFE, next] : [ASIDE_NEXT[code] ?? 'Try again in a moment.'])].join(' ');
