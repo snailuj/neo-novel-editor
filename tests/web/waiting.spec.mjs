@@ -21,6 +21,18 @@ const WHERE = { locale: 'en-GB', timezoneId: 'Pacific/Auckland' };
 let temp; let browser; let built; let memo; let handwriting;
 let run; // the server and folders of the test in hand
 
+/** A quiet tone as a WAV, made here because the machines that check a pull request have no ffmpeg. */
+function tone(seconds, rate = 8000) {
+  const samples = Buffer.alloc(seconds * rate * 2);
+  for (let i = 0; i < seconds * rate; i += 1) samples.writeInt16LE(Math.round(6000 * Math.sin((2 * Math.PI * 220 * i) / rate)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + samples.length, 4); head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36); head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
+
 /** As whisper gives it: a stretch of sound and its words; the long wait before the fourth makes a paragraph. */
 const said = (words) => words.split('|').map((text, i) => { const from = i * 7500 + (i < 3 ? 0 : 4000); return { from, to: from + 3500 + 3000 * (i < 3), text }; });
 const HEARD = said('Idea for the harbour story.|Morwenna finds the ledger in the boathouse, not the attic.|It is wrapped in her father\u2019s oilskin.|Ask Perran what a mooring cost back then.');
@@ -31,7 +43,7 @@ const at = (day, hour, minute) => Date.UTC(2026, 11, day, hour, minute);
 /** What has been dropped, newest first. */
 function dropped() {
   return [
-    { name: 'Voice 2026-12-24 22.07.m4a', bytes: memo, modified: at(24, 9, 7), work: { duration: 31_000 }, heard: HEARD },
+    { name: 'Voice 2026-12-24 22.07.wav', bytes: memo, modified: at(24, 9, 7), work: { duration: 31_000 }, heard: HEARD },
     { name: 'IMG_4471.jpg', bytes: handwriting, modified: at(23, 4, 30), read: [SHED] },
     { name: 'walk-home.m4a', bytes: Buffer.from('still being heard'), modified: at(22, 6, 15) },
     { name: 'scan of the programme.heic', bytes: Buffer.from('not a picture'), modified: at(21, 1, 0), work: { state: 'failed', reason: 'This photo could not be opened.' } },
@@ -103,9 +115,7 @@ test.beforeAll(async () => {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-tray-'));
   built = path.join(temp, 'www');
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', built], { stdio: 'pipe' });
-  const sound = path.join(temp, 'memo.m4a');
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=31', '-af', 'volume=0.2', '-c:a', 'aac', sound]);
-  memo = fs.readFileSync(sound);
+  memo = tone(31);
   browser = await chromium.launch();
   handwriting = await drawPage();
 });
