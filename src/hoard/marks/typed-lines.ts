@@ -1,4 +1,4 @@
-// The suggestions typed in a note, drawn on the lines the wiki pane shows: words asked for,
+// The suggestions typed in a note, drawn on the lines the page column shows: words asked for,
 // words that would go, highlighted words and comments, with the signs and attributes that
 // hold them hidden. Only the pane's own lines are wrapped, and no text is added or taken
 // out, so a line's textContent, which comments are placed by, is what it was; the note's
