@@ -12,7 +12,8 @@ import vm from 'node:vm';
 // - every item that does something is one command, once, in its own words, and can be run just when
 //   the item can;
 // - running it by its id does what a click on the item does;
-// - its id does not change with the language, with where the writer is, or between versions.
+// - its id does not change with the language, with where the writer is, or between versions;
+// - it shows the key the writer gave it, and leaves that key to the window, which answers it (src/palette).
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = readFileSync(path.join(root, 'main.js'), 'utf8');
@@ -24,7 +25,7 @@ const PLACES = {
   script: { book: true, on: true, element: 'action' },
 };
 
-interface Item { label?: string; role?: string; type?: string; id?: string; enabled?: boolean; visible?: boolean; accelerator?: string; click?(...args: unknown[]): void; submenu?: Item[] }
+interface Item { label?: string; role?: string; type?: string; id?: string; enabled?: boolean; visible?: boolean; accelerator?: string; registerAccelerator?: boolean; click?(...args: unknown[]): void; submenu?: Item[] }
 interface Listed { id: string; words: string; key: string | null; enabled: boolean; place: string; role?: string }
 
 /** main.js on a platform with every feature on. `done` hears what is sent to the window and what is asked of Electron. */
@@ -60,6 +61,7 @@ function main(platform: string) {
   on.get('features:state')!(null, FEATURES);
   return {
     at(state: object) { on.get('script:state')!(null, { book: false, notes: false, on: false, ...state }); vm.runInContext('buildMenu()', context); },
+    keys(own: object) { on.get('menu:keys')!(null, own); },
     language(dict: Record<string, string> | null) { vm.runInContext('NeoI18n', context).setLocale(dict ? 'fr' : 'en', dict ?? {}, {}); vm.runInContext('buildMenu()', context); },
     template: () => template,
     list(): Listed[] { const e: { returnValue?: string } = {}; on.get('menu:commands')!(e); return JSON.parse(JSON.stringify(e.returnValue)); },
@@ -122,6 +124,27 @@ for (const platform of PLATFORMS) {
     for (const [role, what] of Object.entries(does)) {
       await neo.run(roles[role]!);
       assert.deepEqual(neo.heard(), [what], role);
+    }
+  });
+}
+
+for (const platform of PLATFORMS) {
+  test(`${platform}: each item shows the writer's key, or none where it was taken off, and Electron answers neither`, () => {
+    const neo = main(platform);
+    // hidden ones too: a key of theirs is answered whether they show or not
+    const every = (items: Item[]): Item[] => Array.from(items).flatMap((item) => (item.submenu ? every(item.submenu) : item.type === 'separator' ? [] : [item]));
+    const seen = () => Object.fromEntries(every(neo.template()).map(({ id, accelerator, registerAccelerator }) => [id, [accelerator, registerAccelerator]]));
+    for (const [place, state] of Object.entries(PLACES)) {
+      neo.at(state);
+      const [first, listed] = [seen(), neo.list()];
+      const ids = Object.keys(first);
+      assert.ok(ids.length > 60 && Object.values(first).some(([key]) => key) && Object.values(first).some(([key]) => !key), place);
+      neo.keys(Object.fromEntries([...ids.map((id, i) => [id, i % 3 ? `CmdOrCtrl+Alt+F${i}` : null]), ['File/Gone', 'Alt+G']]));
+      assert.deepEqual(seen(), Object.fromEntries(ids.map((id, i) => [id, [i % 3 ? `CmdOrCtrl+Alt+F${i}` : '', false]])), place);
+      assert.deepEqual(neo.list(), listed, 'the palette still hears which key is NEO\'s');
+      neo.keys({});
+      assert.deepEqual(seen(), first);
+      assert.deepEqual(neo.list(), listed);
     }
   });
 }

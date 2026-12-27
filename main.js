@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const { Buffer } = require('buffer');
 const plugins = require('./plugins-main.js');
-const { named, commandsOf } = require('./menu-commands.js');
+const { named, withKeys, commandsOf } = require('./menu-commands.js');
 const store = require('./src/store/index.ts');
 
 // settings.json and secrets.json live in the app's own data folder, not in a library, so
@@ -2061,6 +2061,13 @@ ipcMain.handle('menu:run', (e, id) => {
   answers = [];
   try { command.run(BrowserWindow.fromWebContents(e.sender)); return answers; } finally { answers = null; }
 });
+// The writer's own keys, which the window reads from library.json (src/palette/own-keys.ts)
+let ownKeys = {};
+ipcMain.on('menu:keys', (_e, keys) => {
+  if (JSON.stringify(keys) === JSON.stringify(ownKeys)) return;
+  ownKeys = { ...keys };
+  try { buildMenu(); } catch (err) { logError('menu', err); }
+});
 function sendToWindow(msg) {
   if (answers) { answers.push(msg); return; }
   const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
@@ -2619,7 +2626,7 @@ function menuTemplate(t) {
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = named(menuTemplate(t), menuTemplate((words) => words), BOOK_ITEMS);
-  const shown = featureTemplate(greyBookItems(template), featuresState);
+  const shown = withKeys(featureTemplate(greyBookItems(template), featuresState), ownKeys);
   const menu = Menu.buildFromTemplate(shown);
   menuCommands = commandsOf(shown, menu, { app, Menu });
   editMenuState.edit = null; // the old menu bar is going: forget its Edit menu first
