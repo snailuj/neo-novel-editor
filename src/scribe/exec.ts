@@ -1,0 +1,82 @@
+// Runs one program without a shell, with a time limit and a way to stop it. The child has
+// always exited by the time the promise settles.
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import type { Command } from './config.ts';
+
+/** How much of a failed program's stderr is kept for the log. */
+export const TAIL = 500;
+/** ffmpeg reports every silence on stderr, so a long recording says a lot. */
+const KEPT = 8 * 1024 * 1024;
+/** What Windows gives a process that Ctrl+C ended. */
+const CTRL_C_EXIT = 0xC000013A;
+
+export interface RunOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+  /** Whisper prints the words on stdout, which nothing here has a use for. */
+  discardStdout?: boolean;
+}
+export interface Outcome { stdout: string; stderr: string }
+export type RunProgram = (command: Command, args: readonly string[], options: RunOptions) => Promise<Outcome>;
+
+/** `missing`: it could not be started. `stopped`: shutdown, which is nobody's fault. */
+export type ProgramFault = 'missing' | 'failed' | 'timeout' | 'stopped';
+
+export class ProgramError extends Error {
+  readonly fault: ProgramFault;
+  readonly program: string;
+  readonly code: number | null;
+  readonly tail: string;
+  constructor(fault: ProgramFault, program: string, detail: string, code: number | null = null, tail = '') {
+    super(`${program} ${detail}${tail ? `: ${tail}` : ''}`);
+    this.name = 'ProgramError';
+    this.fault = fault;
+    this.program = program;
+    this.code = code;
+    this.tail = tail;
+  }
+}
+
+interface Ending { startError: Error | null; killed: 'timeout' | 'stopped' | null; code: number | null; signal: string | null; stderr: string }
+
+function errorFor(name: string, end: Ending): ProgramError | null {
+  if (end.startError) return new ProgramError('missing', name, `could not be started (${(end.startError as NodeJS.ErrnoException).code})`);
+  if (end.killed === 'stopped' || end.signal === 'SIGINT' || end.signal === 'SIGTERM' || end.code === CTRL_C_EXIT) return new ProgramError('stopped', name, 'was stopped');
+  if (end.killed === 'timeout') return new ProgramError('timeout', name, 'took longer than its time limit');
+  if (end.code === 0) return null;
+  return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL));
+}
+
+export const runProgram: RunProgram = (command, args, { timeoutMs, signal, discardStdout }) => new Promise((resolve, reject) => {
+  const name = path.basename(command.program);
+  if (signal?.aborted) {
+    reject(new ProgramError('stopped', name, 'was not started'));
+    return;
+  }
+  const child = spawn(command.program, [...command.lead, ...args], { stdio: ['ignore', discardStdout ? 'ignore' : 'pipe', 'pipe'], windowsHide: true });
+  const said = { stdout: '', stderr: '' };
+  for (const stream of ['stdout', 'stderr'] as const) {
+    child[stream]?.setEncoding('utf8').on('data', (text: string) => { said[stream] = (said[stream] + text).slice(-KEPT); });
+  }
+  let startError: Error | null = null;
+  let killed: Ending['killed'] = null;
+  const kill = (why: 'timeout' | 'stopped') => {
+    killed ??= why;
+    child.kill('SIGKILL');
+    // a grandchild holding the pipes open would otherwise keep 'close' from coming
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  const timer = setTimeout(() => kill('timeout'), timeoutMs);
+  const onStop = () => kill('stopped');
+  signal?.addEventListener('abort', onStop, { once: true });
+  child.on('error', (e) => { if (child.pid === undefined) startError = e; });
+  child.on('close', (code, ended) => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onStop);
+    const error = errorFor(name, { startError, killed, code, signal: ended, stderr: said.stderr });
+    if (error) reject(error);
+    else resolve(said);
+  });
+});
