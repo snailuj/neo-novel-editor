@@ -126,6 +126,28 @@ function notOneLetter(typed: Typed, pos: number, key: string): string[] {
 }
 
 describe('a note with suggestions typed in it', () => {
+  it('loses as much to a word key with bold in the way as without, and gets it back in one undo', () => {
+    const cases: [string, string, string, string][] = [
+      ['Backspace', `<b>x{${BY}++cd++}</b> ^ef`, `<b>x</b>ef`, 'xef'],
+      ['Backspace', `<b>x cd{${BY}++gh++}</b> ^ef`, '', 'x cdef'],
+      ['Delete', `ab^ <b>{${BY}++cd++} x</b>`, '', 'abcd x'],
+      ['Backspace', `x{${BY}++cd++} ^ef`, 'xef', 'xef'],
+    ];
+    for (const [key, marked, source, seen] of cases) {
+      const doc = note(`<p>${marked.replace('^', '')}</p>`);
+      const { editor, told } = open(doc);
+      select(editor, note(`<p>${marked}</p>`).indexOf('^'));
+      press(editor, key, { ctrlKey: true });
+      const line = /<p>(.*)<\/p>/.exec(editor.getDoc())![1]!;
+      expect(told, marked).toEqual([]);
+      if (source) expect(line, marked).toBe(source);
+      expect(seenIn(line), marked).toBe(seen);
+      expect(strays(editor.getDoc()), marked).toEqual([]);
+      press(editor, 'z', { ctrlKey: true });
+      expect(editor.getDoc(), marked).toBe(doc);
+    }
+  });
+
   it('starts with none of its signs astray, and shows words and no signs', () => {
     expect(strays(NOTE)).toEqual([]);
     expect(stuck(NOTE)).toEqual([]);

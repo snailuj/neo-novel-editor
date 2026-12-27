@@ -300,10 +300,10 @@ function guardedDelete(tr: Transaction, model: Model, shown: Shown, raw: readonl
   const { from, to } = tr.startState.selection.main;
   const touched = (all: Span) => shown.marks.some((m) => meets(m, all));
   if (from < to) return touched({ from, to }) ? withEmptied(model, deletedAround(model, shown, { from, to })) : null;
-  const [only, more] = raw;
-  // a line joined to the one before it moves its suggestions as they are
-  if (!only || more || only.insert || !touched(only)) return null;
-  return withEmptied(model, pastSigns(model, shown, only, tr.isUserEvent('delete.forward')) ?? deletedAround(model, shown, only));
+  const all = { from: raw[0]!.from, to: raw.at(-1)!.to };
+  // a line joined to the one before it moves its suggestions as they are; the tags a delete leaves standing in one are no line's
+  if (raw.some((c) => c.insert) || !touched(all) || !model.runs.some((run) => within(run, all))) return null;
+  return withEmptied(model, pastSigns(model, shown, all, tr.isUserEvent('delete.forward')) ?? deletedAround(model, shown, all));
 }
 
 /** Whether a suggestion cannot be accepted, or cannot be declined. */
