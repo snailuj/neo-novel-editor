@@ -2,8 +2,10 @@
 // NEO's other settings there are, so a key set on another device works here once those do: at the
 // next start, or when the writer comes back to NEO with the shelf showing. The menu is told, which
 // shows them; the window answers them (window.ts).
+import { t } from '../hoard/say.ts';
+import { withKeys } from './commands.ts';
 import { chosen, keyed, type Keyed, type OwnKeys } from './keys.ts';
-import { MAC, ownSources, type Source, type Spot } from './sources.ts';
+import { MAC, ownSources, placeWords, type Source, type Spot } from './sources.ts';
 
 /** NEO's own (app/core.js): the library in memory, once it is read, and its way to the disk. */
 declare let library: { ownKeys?: OwnKeys } | null;
@@ -25,9 +27,11 @@ export const anyOwn = () => Object.keys(ownKeys()).length > 0;
 export const commandsAt = (spot: Spot): Keyed[] =>
   keyed(sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? firsts.get(command.id) ?? null })), ownKeys(), MAC);
 
+const NOWHERE: Spot = { element: null, typing: false, chosen: false };
+
 /** The menu hears which keys to show, and which to let go. */
 export function tellMenu() {
-  const all = anyOwn() ? commandsAt({ element: null, typing: false, chosen: false }) : [];
+  const all = anyOwn() ? commandsAt(NOWHERE) : [];
   const known = new Set(all.map(({ id }) => id));
   app.neo?.menuKeys?.(Object.fromEntries([
     ...chosen(ownKeys(), MAC).filter(([id]) => !known.has(id)), // one the menu hides just now
@@ -66,4 +70,22 @@ export async function setKeys(changes: Changes): Promise<Changes> {
     throw err;
   }
   return before;
+}
+
+interface Section { title: string; rows: [keys: string | string[], does: string, more?: string][] }
+// the window writes ⌘⌥⇧V where a Mac's menu has ⌥⇧⌘V
+const letters = (keys: string) => Array.from(keys).sort().join('');
+/** The parts of the shortcuts window with the writer's keys in place of NEO's. Those it has no row for come last, in a part of their own. */
+export function inShortcuts(sections: Section[]): Section[] {
+  const changed = anyOwn() ? commandsAt(NOWHERE).filter((c) => c.key !== c.first) : [];
+  const shown = new Set<Keyed>();
+  const now = (keys: string) => {
+    const command = changed.find((c) => c.place !== 'note' && c.first && letters(withKeys(c.first, MAC)) === letters(keys)); // the window tells of a book's keys
+    if (!command) return keys;
+    shown.add(command);
+    return command.key ? withKeys(command.key, MAC) : [];
+  };
+  const rows = sections.map((section): Section => ({ ...section, rows: section.rows.map(([keys, ...rest]) => [[keys].flat().flatMap(now), ...rest]) }));
+  const rest = changed.flatMap((c): Section['rows'] => (c.key && !shown.has(c) ? [[withKeys(c.key, MAC), c.words, placeWords(c)]] : []));
+  return rest.length ? [...rows, { title: t('Your own keys'), rows: rest }] : rows;
 }

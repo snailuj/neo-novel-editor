@@ -28,9 +28,9 @@ import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
 import { make } from './make.ts';
-import { addSource, anyOwn, commandsAt, setKeys, tellMenu } from './own-keys.ts';
+import { addSource, anyOwn, commandsAt, inShortcuts, setKeys, tellMenu } from './own-keys.ts';
 import { recorder, type Hint, type Recorder, type Told } from './recorder.ts';
-import { MAC, type Source, type Spot } from './sources.ts';
+import { MAC, placeWords, type Source, type Spot } from './sources.ts';
 
 const app = window as unknown as {
   neo?: { logError?(text: string): void };
@@ -157,12 +157,6 @@ function carryOut(command: Command) {
 }
 
 // ---- the dialog -----------------------------------------------------------------------------
-function placeWords({ place }: Command): string {
-  if (place === 'book') return t('In a book');
-  if (place === 'books') return t('In Books');
-  return place === 'note' ? t('In a note') : '';
-}
-
 /** Its key, which is also the way to another; plain, where it keeps the one it has. */
 function drawKey({ words, key, own, ...command }: Keyed): HTMLElement {
   const cell = make('span', 'palette-key-cell', '', { role: 'gridcell' });
@@ -621,9 +615,11 @@ export interface NeoPalette {
   add(source: Source, keysById?: Record<string, string>): void;
   /** NEO's page has read the library anew (app/shelf.js, app/saving.js). */
   readKeys(): void;
+  /** What the shortcuts window shows (app/menu.js), with the writer's keys in it. */
+  inShortcuts: typeof inShortcuts;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellMenu };
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellMenu, inShortcuts };
 window.NeoPalette = Object.freeze(palette);

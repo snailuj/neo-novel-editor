@@ -14,6 +14,12 @@ export interface Spot {
 }
 export type Source = (spot: Spot) => Command[];
 
+export function placeWords({ place }: Pick<Command, 'place'>): string {
+  if (place === 'book') return t('In a book');
+  if (place === 'books') return t('In Books');
+  return place === 'note' ? t('In a note') : '';
+}
+
 interface MenuCommand { id: string; words: string; key: string | null; place: Exclude<Place, 'note'>; enabled: boolean; role?: string }
 interface PluginCommand { plugin: string; id: string; title: string }
 interface App {

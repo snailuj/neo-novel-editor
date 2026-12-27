@@ -358,3 +358,35 @@ test('in a window that is shown, where the menu hears keys as well: an own key d
     await fixture.close();
   }
 });
+
+test('the shortcuts window shows the writer\'s key in the row of its command, and in a part of their own those of the rest', async () => {
+  const { page, fixture } = await launch('book', { library: { vimKeys: true } });
+  try {
+    const read = async () => {
+      await page.evaluate(() => { showHelp(); });
+      const sections = await page.locator('#keyboard-shortcuts .shortcuts-section').evaluateAll((all) => Object.fromEntries(all.map((el) => [el.querySelector('h3').textContent,
+        Object.fromEntries([...el.querySelectorAll('.shortcut-row')].map((row) => [row.querySelector('dt').firstChild.textContent, row.querySelector('dd').textContent + (row.querySelector('small') ? '' : '.')]))])));
+      await page.keyboard.press('Escape');
+      return sections;
+    };
+    const before = await read();
+    expect(before['Your own keys']).toBe(undefined);
+    expect(Object.keys(before)).toContain('Vim keys');
+    await give(page, {
+      'key/underline': 'Alt+U', 'key/strikethrough': null, 'key/next-chapter': 'F9', 'View/Full Screen': 'CmdOrCtrl+Alt+F', 'key/bold': 'Alt+B', 'key/italic': null,
+      'note/strike': 'Alt+X', 'Help/About NEO': 'CmdOrCtrl+S', 'plugin:gone.away': 'Alt+G',
+    });
+    const after = await read();
+    expect(after).toEqual({
+      ...before,
+      Formatting: { ...before.Formatting, Underline: 'Alt+U.', Strikethrough: before.Formatting.Strikethrough.replace('Ctrl+Shift+S', 'No key') },
+      'View & window': { ...before['View & window'], 'Go to the next chapter': 'F9orCtrl+Page Down.', 'Toggle full screen': before['View & window']['Toggle full screen'].replace('Ctrl+Shift+F', 'Ctrl+Alt+F') },
+      // taken by another
+      'App & files': { ...before['App & files'], 'Take a snapshot of the book': 'No key' },
+      'Your own keys': { Bold: 'Alt+B', Strikethrough: 'Alt+X', 'About NEO': 'Ctrl+S.' },
+    });
+    expect(after['Your own keys']).toEqual({ Bold: 'Alt+B', Strikethrough: 'Alt+X', 'About NEO': 'Ctrl+S.' });
+  } finally {
+    await fixture.close();
+  }
+});
