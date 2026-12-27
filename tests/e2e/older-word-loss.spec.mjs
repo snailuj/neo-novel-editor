@@ -43,7 +43,7 @@ for (const c of [
 ]) {
   test(`a merge ${c.name} before book.json answers`, withBook(async ({ fixture, page, bookId }) => {
     const other = await otherBook(page);
-    await holdReplies(fixture, 'book:writeMeta', true);
+    await holdReplies(fixture, 'book:writeMeta', true, 'ch-two');
     await merge(page);
     await expect.poll(() => held(fixture), 'the merge waits on book.json').toBe(1);
     expect(await readChapterWords(fixture, bookId, 'ch-two'), 'not deleted yet').toBe(WORDS_TWO);
