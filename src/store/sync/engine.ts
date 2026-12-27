@@ -118,8 +118,8 @@ export interface Ahead { path: string; upTo: number; version: string }
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 
-/** Why the last cycle stopped: nobody answered, something answered with an error, or the server holds its library for a repair. */
-export interface SyncError { kind: 'network' | 'http' | 'paused'; status: number | null; message: string }
+/** Why the last cycle stopped: nobody answered, something answered with an error, the server holds its library for a repair, or a folder here cannot be looked into (`SyncStatus.waitsFor`). */
+export interface SyncError { kind: 'network' | 'http' | 'paused' | 'unreadable'; status: number | null; message: string }
 
 export interface SyncStatus {
   pending: number; clashes: number; online: boolean | null; lastSync: string | null;
@@ -533,7 +533,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const why = `${at || 'the library'} could not be looked into: ${(err as Error).message}`;
     if (waitsFor !== at) log('sync', `${why}. Nothing is sent or fetched until it can be`);
     waitsFor = at;
-    throw new SyncOffline(why, { whole: true, cause: err });
+    throw new SyncOffline(why, { whole: true, code: 'unreadable', cause: err });
   }
   /** Every library file under `folder` by its path here, listed by the server or not. `missed` hears of a folder that could not be looked into. */
   function filesUnder(folder: string, missed: Missed = () => undefined): string[] {
@@ -1759,6 +1759,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let timer: NodeJS.Timeout | null = null;
   let nudgeTimer: NodeJS.Timeout | null = null;
 
+  function kindOf({ status, code }: SyncOffline): SyncError['kind'] {
+    if (status === undefined) return code === 'unreadable' ? code : 'network';
+    return status === 503 && code === 'rebase_in_progress' ? 'paused' : 'http';
+  }
   async function guarded(fn: (r: Remote) => Promise<void>): Promise<void> {
     const r = remote;
     if (!r) return;
@@ -1780,8 +1784,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       // being offline is a state, not an error: status() reports it, and sync.log says when
       if (online !== false) trace('sync', `server not reachable, keeping edits in the journal: ${err.message}`);
       online = false;
-      const kind = err.status === undefined ? 'network' : err.status === 503 && err.code === 'rebase_in_progress' ? 'paused' : 'http';
-      lastError = { kind, status: err.status ?? null, message: err.message };
+      lastError = { kind: kindOf(err), status: err.status ?? null, message: err.message };
     } finally {
       resync = null; // a read that failed is not still running
       inFlight -= 1;

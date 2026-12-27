@@ -460,3 +460,59 @@ test('keptCopy reads the kept words and refuses a path outside the copy', async 
   fs.rmSync(path.join(a.root, item.keptPath!));
   assert.equal(await view.keptCopy(item.id), null);
 });
+
+// Rule: what is only on this computer is one item, which is new again when the list changes, and is sent as that item lists it.
+test('what stays here is an item with its counts and first names, and uploads as it was shown', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  for (const p of ['lore/Theirs.html', 'book-b/book.json']) assert.ok((await client.put(p, p.endsWith('.json') ? '{"id":"book-b"}' : 'theirs', { 'If-None-Match': '*' })).status < 300);
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  let heard = 0;
+  view.subscribe(() => { heard += 1; });
+  assert.deepEqual(view.snapshot().items, []);
+  for (const p of ['book-a/book.json', 'book-a/chapters/c1.html', 'book-b/notes.html', 'lore/M1.html', 'lore/M2.html', 'lore/M3.html', 'lore/Theirs.html', '.neo/marks/lore/Theirs.html.json', '.neo/x.json', 'stray.txt']) await a.write(p, p.endsWith('.json') ? '{}' : p === 'lore/Theirs.html' ? 'theirs' : p);
+  await a.sync.tick();
+  const [item, ...others] = view.snapshot().items;
+  assert.deepEqual([others, item.kind, item.path, item.at, item.seen, view.snapshot().unseen], [[], 'staying', '', '', false, 1]);
+  assert.deepEqual(item.staying, {
+    books: 1, notes: 3, files: 2, bookParts: 1, noteParts: 1,
+    named: [{ path: 'book-a', part: false }, { path: 'book-b', part: true }, { path: 'lore/M1.html', part: false }, { path: 'lore/M2.html', part: false }, { path: 'lore/M3.html', part: false }], more: 2,
+  });
+  view.markSeen([item.id]);
+  assert.deepEqual([view.snapshot().unseen, view.snapshot().items[0].seen], [0, true]);
+  // another list is another item, unseen, and the old one no longer sends anything
+  await a.remove('lore/M3.html');
+  const next = view.snapshot().items[0];
+  assert.deepEqual([next.id === item.id, next.seen, next.staying?.notes], [false, false, 2]);
+  assert.equal(await view.upload(item.id), false);
+  await a.sync.tick();
+  assert.equal((await client.get('lore/M1.html')).status, 404);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  heard = 0;
+  assert.equal(await view.upload(next.id), true);
+  assert.deepEqual(view.snapshot().items, []);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.ok(heard > 0, 'subscribers hear it');
+  await a.sync.tick();
+  for (const p of ['lore/M1.html', 'book-a/chapters/c1.html', 'book-b/notes.html', '.neo/marks/lore/Theirs.html.json', 'stray.txt']) assert.equal((await client.get(p)).status, 200, p);
+  assert.equal(await view.upload(next.id), false, 'a second press sends nothing');
+});
+
+test('a folder that cannot be read is why sync stopped, until the server is the reason', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  await client.put('lore/Theirs.html', 'theirs', { 'If-None-Match': '*' });
+  const a = device(t, client.url);
+  const { view } = viewOf(t, a);
+  fs.mkdirSync(path.join(a.root, 'writing'));
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof fs.readdirSync>) => { if (String(args[0]).endsWith('writing')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); return list(...args); });
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().online, view.snapshot().lastError?.kind, view.snapshot().waitsFor], [false, 'unreadable', 'writing']);
+  a.sync.setRemote(unreachable());
+  await a.sync.tick();
+  assert.equal(view.snapshot().lastError?.kind, 'network');
+  t.mock.restoreAll();
+  a.sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await a.sync.tick();
+  assert.deepEqual([view.snapshot().online, view.snapshot().lastError, view.snapshot().waitsFor], [true, null, null]);
+});

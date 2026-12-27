@@ -17,6 +17,7 @@ const syncUi = {
   pop: null,
   opener: null, // the mark the popover opened from
   trying: false,
+  uploading: false,
   faceTimer: 0,
   drawn: '', // the popover's last drawn model, so a snapshot that changes nothing redraws nothing
   earlierOpen: false,
@@ -160,7 +161,7 @@ function syncPopModel() {
   const now = Date.now();
   const face = syncFaceOf(s, now);
   const groups = syncRowGroups(s);
-  const ctx = { now, nameOf: syncNameOf, canOpen: (p) => !!syncChapterOf(p), missing: syncUi.missing };
+  const ctx = { now, nameOf: syncNameOf, canOpen: (p) => !!syncChapterOf(p), missing: syncUi.missing, uploading: syncUi.uploading };
   const row = (item) => ({ id: item.id, seen: item.seen, ...syncRowView(item, ctx) });
   return {
     face,
@@ -177,9 +178,14 @@ function syncRowEl(r) {
   const li = syncEl('li', { className: 'syp-item' + (r.seen ? ' seen' : '') });
   li.appendChild(syncEl('div', { className: 'syp-item-title' }, r.title));
   if (r.sentence) li.appendChild(syncEl('p', {}, r.sentence));
+  if (r.lines.length) {
+    const ul = syncEl('ul', { className: 'syp-list' });
+    for (const line of r.lines) ul.appendChild(syncEl('li', {}, line));
+    li.appendChild(ul);
+  }
   const foot = syncEl('div', { className: 'syp-item-foot' });
   foot.appendChild(syncEl('span', {}, r.when));
-  const act = r.action && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': r.action.kind, 'data-id': r.id, 'data-key': 'act:' + r.id, 'aria-label': r.action.aria }, r.action.label);
+  const act = r.action && syncEl('button', { type: 'button', className: 'syp-link', 'data-act': r.action.kind, 'data-id': r.id, 'data-key': 'act:' + r.id, 'aria-label': r.action.aria, 'aria-disabled': r.action.busy ? 'true' : null }, r.action.label);
   if (r.seen) {
     const pair = syncEl('span', { className: 'syp-pair' });
     if (act) pair.appendChild(act);
@@ -353,6 +359,26 @@ async function syncTry() {
   if (syncOpen()) syncPopDraw();
 }
 
+// What is only on this computer, as the row lists it: a list that changed meanwhile sends nothing
+async function syncUploadStaying(id) {
+  if (syncUi.uploading) return; // single flight, as in syncTry
+  syncUi.uploading = true;
+  syncUi.alert.textContent = '';
+  syncUi.status.textContent = t('Uploading…');
+  syncPopDraw();
+  let sent = null;
+  try { sent = await window.neo.syncUpload(id); } catch (err) { console.error('sync upload', err); }
+  let after = syncUi.state;
+  try { after = await window.neo.syncStatus(); } catch { /* the last snapshot will do */ }
+  syncUi.uploading = false;
+  const result = syncUploadResult(sent, after);
+  if (syncOpen()) {
+    syncUi.status.textContent = result.role === 'status' ? result.text : '';
+    syncUi.alert.textContent = result.role === 'alert' ? result.text : '';
+  }
+  syncMarkTake(after);
+}
+
 async function syncRowAction(kind, id, button) {
   const item = (syncUi.state.items || []).find((i) => i.id === id);
   if (!item) return;
@@ -365,6 +391,7 @@ async function syncRowAction(kind, id, button) {
     if (chId) { switchTab('manuscript'); goToChapterTop(chId); }
     return;
   }
+  if (kind === 'upload') { syncUploadStaying(id); return; }
   if (kind === 'copy') {
     const text = [name, item.detail, item.at].filter(Boolean).join('\n');
     try { await navigator.clipboard.writeText(text); } catch (err) { console.error('sync copy', err); }

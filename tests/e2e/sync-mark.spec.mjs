@@ -144,3 +144,62 @@ test('a kept-aside row raises the badge, opens read-only, is marked seen, and Ma
     await fixture.close();
   }
 });
+
+test('what is only on this computer is a row that uploads once however often it is pressed', async () => {
+  // the first connect is played by its result: the names of what stays, as the engine keeps them
+  const first = await launchProfile();
+  const bookId = await seedBook(first.page, '<p>Words only here.</p>');
+  await first.close({ remove: false });
+  const library = path.join(first.profile, 'documents', 'NEO Library');
+  await mkdir(path.join(library, 'lore'), { recursive: true });
+  const notes = ['Anvil', 'Bellows', 'Crucible', 'Dross', 'Ember', 'Flux'];
+  for (const n of notes) await writeFile(path.join(library, 'lore', `${n}.html`), `<p>${n}</p>`);
+  const stays = [`${bookId}/`, ...notes.map((n) => `lore/${n}.html`)];
+  await writeFile(path.join(library, '.neo-sync', 'state.json'), JSON.stringify({ format: 1, epoch: null, seq: 0, files: {}, joined: true, stays }));
+
+  const fixture = await launchProfile(first.profile);
+  try {
+    const { app, page } = fixture;
+    await page.evaluate((id) => openBook(id), bookId);
+    const mark = page.locator('#sync-mark');
+    await expect(mark.locator('.sm-badge')).toHaveAttribute('data-n', '1', { timeout: 20_000 });
+    await mark.focus();
+    await page.keyboard.press('Enter');
+    const row = page.locator('#sync-pop .syp-item');
+    await expect(row.locator('.syp-item-title')).toHaveText('Only on this computer');
+    await expect(row.locator('p')).toHaveText(/^Not on the server: 1 book and 6 notes\. /);
+    await expect(row.locator('li')).toHaveCount(6);
+    await expect(row.locator('li').last()).toHaveText('and 2 more');
+    expect(await axe(page)).toEqual([]);
+
+    // held up on its way, so the second press meets the first
+    await app.evaluate(({ ipcMain }) => {
+      const send = ipcMain._invokeHandlers.get('sync:upload');
+      globalThis.uploads = 0;
+      ipcMain.removeHandler('sync:upload');
+      ipcMain.handle('sync:upload', async (...args) => {
+        globalThis.uploads += 1;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        return send(...args);
+      });
+    });
+    const upload = row.locator('button[data-act="upload"]');
+    await expect(upload).toHaveText('Upload them');
+    await upload.focus();
+    await page.keyboard.press('Enter');
+    await expect(upload).toHaveAttribute('aria-disabled', 'true');
+    await expect(upload).toHaveText('Uploading…');
+    await expect(page.locator('#sync-pop [role="status"]')).toHaveText('Uploading…');
+    await upload.dblclick({ force: true }); // aria-disabled: Playwright would wait for it
+    await expect(row).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator('#sync-pop [role="status"]')).toHaveText('NEO sends them when it can reach the server.');
+    expect(await app.evaluate(() => globalThis.uploads)).toBe(1);
+    // the row took the focused button with it: the focus stays in the panel
+    expect(await active(page)).toMatchObject({ inPop: true });
+    await expect(mark.locator('.sm-badge')).toBeHidden();
+    await expect(page.locator('#sync-pop .syp-sec').first()).toContainText('Chapter 1');
+    expect(await axe(page)).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});

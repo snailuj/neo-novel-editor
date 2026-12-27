@@ -17,7 +17,7 @@ const context = vm.createContext({ NeoI18n, t: NeoI18n.t, tk: (s) => s, Intl, Da
 vm.runInContext(fs.readFileSync(path.join(root, 'app', 'sync-face.js'), 'utf8'), context);
 vm.runInContext(`this.api = { SYNC_WAIT_MS, SYNC_ROW_KINDS, syncFaceOf, syncFaceDueIn, syncUnseenCount, syncMarkAwake,
   syncMarkName, syncHeader, syncWaitingLines, syncRowGroups, syncRowView, syncPathName, syncWhen, syncServerName,
-  syncNewItems, syncAnnouncement, syncOpenChapterToast, syncTryResult };`, context);
+  syncNewItems, syncAnnouncement, syncOpenChapterToast, syncTryResult, syncUploadResult };`, context);
 const api = context.api;
 
 // a local clock time, so the test reads the same in every time zone
@@ -180,6 +180,15 @@ test('the accessible name starts with the visible word and adds files waiting an
 
 // ---- the popover
 
+// Rule: a folder NEO can't read is named wherever the writer is told that sync has stopped, and a later error of the server wins.
+test('Offline names the folder that cannot be read, also after Try now', () => {
+  const s = snap({ online: false, waitsFor: 'writing/old', lastError: { kind: 'unreadable', status: null, message: '' } });
+  assert.equal(api.syncHeader('offline', s).detail, 'NEO can’t read writing/old on this computer, so it has stopped syncing. Your edits are saved here. Give NEO access to that folder, or move it out of the library, then choose Try now.');
+  assert.match(api.syncHeader('offline', { ...s, waitsFor: '' }).detail, /^NEO can’t read your library folder on this computer/);
+  assert.match(api.syncHeader('offline', { ...s, lastError: { kind: 'network', status: null, message: '' } }).detail, /^NEO can’t reach /);
+  assert.deepEqual({ ...api.syncTryResult({ ok: false }, s, { ...s, nextAttemptAt: null }) }, { role: 'alert', text: 'NEO still can’t read writing/old.' });
+});
+
 test('the header per face: title, the line under it, the times and the one button', () => {
   const local = api.syncHeader('local', snap({ server: null }));
   assert.equal(local.title, 'Local only');
@@ -315,4 +324,33 @@ test('Try now\'s result: status with the files sent, or an alert naming when NEO
   const http = api.syncTryResult({ ok: false, reason: 'http' }, before, { ...before, nextAttemptAt: at, lastError: { kind: 'http', status: 503, message: '' } });
   assert.equal(http.text, 'The server still answers with an error (503). NEO tries again at 14:34.');
   assert.equal(api.syncTryResult({ ok: false, reason: 'x' }, before, { ...before, nextAttemptAt: null }).text, 'Still can’t reach library.local:8417.');
+});
+
+// ---- what is only on this computer
+const counts = (over = {}) => ({ books: 0, notes: 0, files: 0, bookParts: 0, noteParts: 0, named: [], more: 0, ...over });
+const staying = (over) => item({ id: 's1', kind: 'staying', path: '', at: '', keptPath: null, staying: counts(over) });
+const titles = { chapterName: () => null, bookTitle: (id) => (id === 'book-a' ? 'Gull Rock' : null) };
+
+test('Only on this computer says how much there is, names the first few, and offers to upload them', () => {
+  const ctx = { now: NOW, nameOf: (p) => api.syncPathName(p, titles), canOpen: () => true, missing: new Set() };
+  const view = api.syncRowView(staying({ books: 1, notes: 12, noteParts: 2, named: [{ path: 'book-a', part: false }, { path: 'lore/Harbour.html', part: false }, { path: 'lore/Tide.html', part: true }], more: 12 }), ctx);
+  assert.equal(view.title, 'Only on this computer');
+  assert.equal(view.sentence, 'Not on the server: 1 book, 12 notes and the comments on 2 notes. The server already had files when this computer first connected, so NEO did not upload these.');
+  assert.deepEqual([...view.lines], ['Gull Rock', 'Harbour', 'Comments on Tide', 'and 12 more']);
+  assert.equal(view.when, '');
+  assert.deepEqual([view.action.kind, view.action.label, view.action.busy], ['upload', 'Upload them', false]);
+  const busy = api.syncRowView(staying({ books: 1 }), { ...ctx, uploading: true }).action;
+  assert.deepEqual([busy.label, busy.busy], ['Uploading…', true]);
+  assert.match(api.syncRowView(staying({ noteParts: 1 }), ctx).sentence, /^Not on the server: the comments on 1 note\. /);
+  assert.match(api.syncRowView(staying({ bookParts: 1, files: 1 }), ctx).sentence, /^Not on the server: 1 other file and parts of 1 book\. /);
+  assert.deepEqual([...api.syncRowView(staying({ bookParts: 1, named: [{ path: 'book-a', part: true }] }), ctx).lines], ['Parts of Gull Rock']);
+  assert.equal(api.syncAnnouncement([staying({ books: 1 })], ctx.nameOf), 'Sync: some of your library is only on this computer.');
+});
+
+test('an upload that was asked for says when it goes; one that was not says that nothing was sent', () => {
+  assert.deepEqual({ ...api.syncUploadResult(true, snap()) }, { role: 'status', text: 'NEO is sending them to the server. You can keep writing.' });
+  assert.deepEqual({ ...api.syncUploadResult(true, snap({ online: false })) }, { role: 'status', text: 'NEO sends them when it can reach the server.' });
+  assert.match(api.syncUploadResult(false, snap()).text, /nothing was uploaded/);
+  assert.match(api.syncUploadResult(null, snap()).text, /still on this computer/);
+  for (const sent of [false, null]) assert.equal(api.syncUploadResult(sent, snap()).role, 'alert');
 });

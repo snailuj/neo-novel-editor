@@ -18,9 +18,7 @@ contextBridge.exposeInMainWorld('neo', {
   syncUnseen: (id) => ipcRenderer.invoke('sync:unseen', id),
   syncTryNow: () => ipcRenderer.invoke('sync:try-now'),
   syncKeptCopy: (id) => ipcRenderer.invoke('sync:kept-copy', id),
-  // what is only on this computer since it first connected, and sending it after all
-  syncStaying: () => ipcRenderer.invoke('sync:staying'),
-  syncUpload: (paths) => ipcRenderer.invoke('sync:upload', paths),
+  syncUpload: (id) => ipcRenderer.invoke('sync:upload', id),
   syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 

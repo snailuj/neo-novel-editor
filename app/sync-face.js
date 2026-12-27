@@ -86,8 +86,11 @@ function syncWhen(at, now) {
 const SYNC_OFFLINE_LINES = {
   network: tk('NEO can’t reach {server}. Your edits are saved on this computer and go to the server when it can.'),
   http: tk('The server at {server} answered with an error ({status}). Your edits are saved on this computer and go to the server when it can.'),
-  paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.')
+  paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.'),
+  unreadable: tk('NEO can’t read {folder} on this computer, so it has stopped syncing. Your edits are saved here. Give NEO access to that folder, or move it out of the library, then choose Try now.')
 };
+// the folder that holds sync up; '' is the library itself
+const syncFolderName = (s) => s.waitsFor || t('your library folder');
 
 const syncLastTime = (s, key) => (s.lastSync ? t(key, { time: syncClock(s.lastSync) }) : '');
 function syncOfflineTimes(s) {
@@ -111,7 +114,7 @@ const SYNC_HEADERS = {
   waiting: (s) => ({ detail: t('Sending to the server. A large file can take a minute.'), times: syncLastTime(s, tk('Last in sync {time}')) }),
   offline: (s, server) => {
     const err = s.lastError || { kind: 'network', status: null };
-    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: 'try' };
+    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || ''), folder: syncFolderName(s) }), times: syncOfflineTimes(s), action: 'try' };
   },
   catchup: (s) => ({ detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) })
 };
@@ -156,8 +159,26 @@ const SYNC_REFUSED_LINES = {
   path_conflict: tk('The server does not take a file with this name or in this place. It stays on this computer only. Rename or move it and it will send.')
 };
 
+// "1 book, 12 notes and the comments on 2 notes", from the view's counts
+function syncStayingList(c) {
+  const parts = [
+    [c.books, tk('{n} books')], [c.notes, tk('{n} notes')], [c.files, tk('{n} other files')],
+    [c.bookParts, tk('parts of {n} books')], [c.noteParts, tk('the comments on {n} notes')]
+  ].filter(([n]) => n).map(([n, key]) => t(key, { n }));
+  return new Intl.ListFormat(NeoI18n.getLocale(), { type: 'conjunction' }).format(parts);
+}
+function syncStayingLines(c, nameOf) {
+  const lines = c.named.map(({ path: p, part }) => {
+    const name = nameOf(p);
+    if (!part) return name;
+    return /\//.test(p) ? t('Comments on {name}', { name }) : t('Parts of {name}', { name });
+  });
+  if (c.more) lines.push(t('and {n} more', { n: c.more }));
+  return lines;
+}
+
 // One entry per kind of row under "Needs a look". A new kind is one more
-// entry: its sentence, and its action (show, open, copy or none).
+// entry: its sentence, and its action (show, open, copy, upload or none).
 const SYNC_ROW_KINDS = {
   stale: {
     sentence: () => t('Changed on another device too. The server’s version is in place; yours is kept aside.'),
@@ -184,17 +205,36 @@ const SYNC_ROW_KINDS = {
     sentence: (item) => t('The server has not reached its backup since {time}. Your words are safe on the server. The fix is on the server.', { time: syncClock(item.at) }),
     when: (item, now) => t('For {n} hours', { n: Math.max(1, Math.floor((now - Date.parse(item.at)) / 3600000)) }),
     action: () => 'copy'
+  },
+  staying: {
+    title: () => t('Only on this computer'),
+    sentence: (item) => t('Not on the server: {list}. The server already had files when this computer first connected, so NEO did not upload these.', { list: syncStayingList(item.staying) }),
+    lines: (item, ctx) => syncStayingLines(item.staying, ctx.nameOf),
+    when: () => '',
+    action: () => 'upload'
   }
 };
 
-// One row as drawn: { title, sentence, when, action: { kind, label, aria } | null }.
-// ctx: { now, nameOf(path), canOpen(path), missing: ids whose kept copy is gone }
+// Per action, its button: the words on it, and its name where those say too little on their own
+const SYNC_ROW_ACTIONS = {
+  show: (name) => ({ label: t('Show your version'), aria: t('Show your version of {name}', { name }) }),
+  open: (name, item) => {
+    const label = syncIsChapter(item.path) ? t('Open chapter') : t('Open page');
+    return { label, aria: label + ': ' + name };
+  },
+  copy: (name) => ({ label: t('Copy details'), aria: t('Copy {name} details', { name }) }),
+  upload: (name, item, ctx) => ({ label: ctx.uploading ? t('Uploading…') : t('Upload them'), aria: null, busy: !!ctx.uploading })
+};
+
+// One row as drawn: { title, sentence, lines, when, action: { kind, label, aria, busy } | null }.
+// ctx: { now, nameOf(path), canOpen(path), missing: ids whose kept copy is gone, uploading: whether an upload is being asked for }
 function syncRowView(item, ctx) {
   const kind = SYNC_ROW_KINDS[item.kind];
   const title = kind && kind.title ? kind.title() : ctx.nameOf(item.path);
   const view = {
     title,
     sentence: kind ? kind.sentence(item) : '',
+    lines: kind && kind.lines ? kind.lines(item, ctx) : [],
     when: kind && kind.when ? kind.when(item, ctx.now) : syncWhen(item.at, ctx.now),
     action: null
   };
@@ -204,11 +244,7 @@ function syncRowView(item, ctx) {
     act = null;
   }
   if (act === 'open' && !ctx.canOpen(item.path)) act = null;
-  if (act === 'show') view.action = { kind: act, label: t('Show your version'), aria: t('Show your version of {name}', { name: title }) };
-  else if (act === 'open') {
-    const label = syncIsChapter(item.path) ? t('Open chapter') : t('Open page');
-    view.action = { kind: act, label, aria: label + ': ' + title };
-  } else if (act === 'copy') view.action = { kind: act, label: t('Copy details'), aria: t('Copy {name} details', { name: title }) };
+  if (act) view.action = { kind: act, busy: false, ...SYNC_ROW_ACTIONS[act](title, item, ctx) };
   return view;
 }
 
@@ -216,6 +252,7 @@ function syncRowView(item, ctx) {
 // bookTitle(bookId) }, each null when the window does not know.
 function syncPathName(p, ctx) {
   const file = String(p).split('/').pop();
+  if (file === p && ctx.bookTitle(p)) return ctx.bookTitle(p);
   let m = /^([^/]+)\/chapters\/([^/]+)\.html$/.exec(p);
   if (m) return ctx.chapterName(m[1], m[2]) || file;
   m = /^([^/]+)\/book\.json$/.exec(p);
@@ -244,6 +281,7 @@ function syncNewItems(prev, next) {
 function syncAnnouncement(items, nameOf) {
   if (items.length > 1) return t('Sync: {n} things need a look.', { n: items.length });
   const item = items[0];
+  if (item.kind === 'staying') return t('Sync: some of your library is only on this computer.');
   const name = item.kind === 'backup' ? t('Server backup') : nameOf(item.path);
   const kept = item.kind === 'stale' && item.keptPath;
   return kept ? t('Sync: {name} needs a look. Your version is kept aside.', { name }) : t('Sync: {name} needs a look.', { name });
@@ -268,7 +306,16 @@ function syncTryResult(out, before, after) {
     ? t('The server still answers with an error ({status}).', { status: String(err.status || '') })
     : err.kind === 'paused'
       ? t('The server’s library is still paused.')
+      : err.kind === 'unreadable'
+        ? t('NEO still can’t read {folder}.', { folder: syncFolderName(after) })
       : t('Still can’t reach {server}.', { server: syncServerName(after.server || before.server || '') });
   if (after.nextAttemptAt) text += ' ' + t('NEO tries again at {time}.', { time: syncClock(after.nextAttemptAt) });
   return { role: 'alert', text };
+}
+
+// Upload them's result line. sent: true, false for a list that changed meanwhile, null for a failure
+function syncUploadResult(sent, after) {
+  if (sent) return { role: 'status', text: after.online ? t('NEO is sending them to the server. You can keep writing.') : t('NEO sends them when it can reach the server.') };
+  if (sent === false) return { role: 'alert', text: t('The list has changed, so nothing was uploaded. Look at it again, then choose Upload them.') };
+  return { role: 'alert', text: t('NEO could not start the upload. Your files are still on this computer. Choose Upload them to try again.') };
 }
