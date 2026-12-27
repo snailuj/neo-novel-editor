@@ -286,7 +286,7 @@ describe("several words and formats changed at once from outside round a link", 
     const met: Record<string, number> = {};
     const count = (name: string) => { met[name] = (met[name] ?? 0) + 1; };
     const said: string[] = [];
-    for (let round = 0; round < 600; round++) {
+    for (let round = 0; round < 640; round++) {
       const rng = random(round);
       const { editor } = write(PROSE);
       const ran: string[] = [];
