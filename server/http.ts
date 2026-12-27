@@ -11,10 +11,13 @@ import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
+import type { Waiting } from './waiting.ts';
 import type { Web } from './web.ts';
 
 export interface HttpOptions {
   log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
+  /** The waiting tray; absent without a scribe store. */
+  waiting?: Waiting;
   /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
   gate?: Pick<Gate, 'saved'>;
   /** Runs each save of a device, so it knows when an edit the device told of is on the page. */
@@ -190,8 +193,9 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
 const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.startsWith('/v1/waiting/');
 
-async function waitingRoute(): Promise<Reply> {
-  throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
+async function waitingRoute({ waiting }: HttpOptions, rest: string, method: string): Promise<Reply> {
+  if (!waiting) throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
+  return waiting.handle(rest, { method });
 }
 
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
@@ -216,7 +220,7 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
   if (pathname === '/v1/log') return pageLog(log, req, method);
-  if (isWaiting(pathname)) return waitingRoute();
+  if (isWaiting(pathname)) return waitingRoute(options, pathname.slice('/v1/waiting'.length), method);
   return route(tree, options, req, limit);
 }
 
