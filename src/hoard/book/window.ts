@@ -4,11 +4,13 @@
 // book's files in draft.ts, and what keeps a page or a book back in safely.ts.
 //
 // ---- State machine (ui-state-design) ------------------------------------------------------
-// One window at a time. Closed -> Opening (the page's own save, then the page read) -> Choosing, or
-// Stopped (words not saved, a page that does not read right: the reason and Close). Choosing ->
-// Making -> Closed with the book open. From Making back to Choosing, with the reason and every
-// pick kept: the page changed meanwhile (the list is drawn again), words would be lost, the book
-// did not save. From Making to Made: the book is there, but not on a shelf or not open, so all
+// One window at a time. Closed -> Saving (the page's own save) -> Reading (the window holds the
+// keyboard, unseen, so nothing more is typed in the page; Esc closes it) -> Choosing, or Stopped
+// (words not saved, a page that has gone or does not read right: the reason and Close). In Saving
+// and Reading a writer who has gone to another page gets no window. Choosing -> Making -> Closed
+// with the book open. From Making back to Choosing, with the reason and every pick kept: words of
+// the page's are not saved, it has gone, it changed meanwhile (the list is drawn again), words
+// would be lost, the book did not save. From Making to Made: the book is there, but not on a shelf or not open, so all
 // that is offered is to open it, and a second one cannot be made.
 // Repeats: the command does nothing while the window is up or on its way; a part pressed twice
 // from on is on again; a level chosen again changes nothing, and another sets its own ticks;
@@ -42,7 +44,7 @@ interface Pane {
 interface Options {
   pane: Pane;
   /** The words being typed in the page, saved, and whether any are still not. */
-  typed: { flush(): Promise<void>; unsaved(): boolean };
+  typed: { flush(): Promise<void>; unsaved(id: string): boolean };
   /** A few words on NEO's status line. */
   say(text: string): void;
   /** The books already made from a page, the newest first; none where that cannot be told. */
@@ -71,6 +73,12 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
   // null once the page has been moved or deleted
   const fileOf = (id: string) => neo.invoke('pages.read', { id }) as Promise<PageFile | null>;
   const gone = () => t('This page has been moved or deleted, so NEO can’t make a book from it.');
+  // what was typed in the page put in its file: whether all of it is there
+  const allSaved = async (id: string) => {
+    await o.typed.flush().catch((err: unknown) => { log(`${id}: what was typed did not save: ${why(err)}`); });
+    return !o.typed.unsaved(id);
+  };
+  const notSaved = () => t('This page has words that aren’t saved yet, so it can’t become a book. Save them first.');
   // checked against the browser's own reading, so what the list shows is what is on the page
   const readRight = async (id: string): Promise<Page> => {
     const file = await fileOf(id);
@@ -111,6 +119,7 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
     dialog.box.replaceChildren(dialog.heading, said, foot);
     dialog.hold(false);
     dialog.guard(false);
+    dialog.box.hidden = false;
     said.append(...words.filter(Boolean).map((text) => el('p', '', text)));
     (act ?? closing).focus({ preventScroll: true });
   }
@@ -309,6 +318,8 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
       const hub = hubOf(page.html, pages);
       const chosen = { page, level: outline.level, picked: view.picked };
       const draft = draftBook(page, chosen.level, chosen.picked, { madeFrom: id, title: title.value.trim(), ...(hub !== undefined && { hub }) });
+      // read only now, so a word typed since the window came up is in the file, or stops the book
+      if (!await allSaved(id)) return notSaved();
       const file = await fileOf(id);
       if (!file) return gone();
       let saved: Saved<Awaited<ReturnType<typeof neo.addBook>>>;
@@ -361,6 +372,7 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
 
     drawLevels();
     drawRows();
+    box.hidden = false;
     title.focus({ preventScroll: true });
     return {
       alreadyMade([book]) {
@@ -387,17 +399,23 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
     up = true;
     const books = o.madeFrom(id);
     let dialog: Dialog | undefined;
+    // the writer has gone to another page, and a window for the one they left would be a surprise
+    const left = () => o.pane.currentPage() !== id;
     try {
-      await sayingWhenSlow(o.typed.flush().catch((err: unknown) => { log(`${id}: what was typed did not save: ${why(err)}`); }), () => { o.say(t('Still saving this page…')); });
-      // the writer has gone to another page, and a window for the one they left would be a surprise
-      if (o.pane.currentPage() !== id) {
+      const saved = await sayingWhenSlow(allSaved(id), () => { o.say(t('Still saving this page…')); });
+      if (left()) {
         up = false;
         return;
       }
-      if (o.typed.unsaved()) throw new Stopped(t('This page has words that aren’t saved yet, so it can’t become a book. Save them first.'));
+      if (!saved) throw new Stopped(notSaved());
+      // closed from here on, all that follows is done out of sight and comes to nothing
+      dialog = opened(opener);
       const page = await sayingWhenSlow(readRight(id), () => { o.say(t('Still reading this page…')); });
       const soon = await Promise.race([books, new Promise<null>((resolve) => { setTimeout(resolve, MADE_MS, null); })]);
-      dialog = opened(opener);
+      if (left()) {
+        dialog.close();
+        return;
+      }
       const chosen = choose(dialog, id, page);
       chosen.alreadyMade(soon ?? []);
       if (!soon) books.then(chosen.alreadyMade).catch((err: unknown) => { log(why(err)); });

@@ -32,13 +32,17 @@ export interface Dialog {
   guard(on: boolean): void;
 }
 
-/** `opener` had the keyboard; `otherwise` takes it when that has gone. `closed` is told once. */
+/**
+ * It holds the keyboard from now on, and Esc closes it, but `box` is hidden until the caller has
+ * something to show in it. `opener` had the keyboard; `otherwise` takes it when that has gone. `closed` is told once.
+ */
 export function openDialog(o: { title: string; opener: HTMLElement | null; otherwise: () => HTMLElement; closed: () => void }): Dialog {
   const backdrop = el('div', 'modal-backdrop hoard-book');
   backdrop.dataset['alone'] = '';
   // a press on the words of the dialog leaves the keyboard here, where Esc and Tab are heard
   backdrop.tabIndex = -1;
   const box = el('div', 'modal');
+  box.hidden = true;
   const heading = el('h2', '', o.title);
   heading.id = newId();
   box.setAttribute('role', 'dialog');
@@ -77,6 +81,7 @@ export function openDialog(o: { title: string; opener: HTMLElement | null; other
     }
   });
   document.body.append(backdrop);
+  backdrop.focus({ preventScroll: true });
   return {
     box, heading, close,
     hold(on) {

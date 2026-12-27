@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
 import { columnSettled } from '../support/library-pages.mjs';
-import { ADA, EDITOR, PAGE, VAULT, answers, editAt, holding, launchVault, note, onDisk, openNote, placeButton, release, showing } from '../support/notes-vault.mjs';
+import { ADA, EDITOR, PAGE, VAULT, answers, editAt, holding, launchVault, note, onDisk, openNote, placeButton, release, row, showing } from '../support/notes-vault.mjs';
 
 // The window that turns a page into a book (src/hoard/book/window.ts), with a real pointer and real
 // keys. Rules: the book holds the words of the ticked chapters and no others, the page's file never
@@ -438,7 +438,111 @@ test('words typed a moment ago are in the book, and words that did not save stop
   }, { changed: true });
 });
 
+const UNSAVED = 'This page has words that aren’t saved yet, so it can’t become a book. Save them first.';
+const CHANGED = 'This page changed while you were choosing. Look at the list again.';
 const GONE_PAGE = 'This page has been moved or deleted, so NEO can’t make a book from it.';
+/** The window as it takes the keyboard, seen or not. */
+const taken = (page) => page.locator('.hoard-book');
+/** Words typed in the page's editor behind the window, which no key of the writer's reaches. */
+const typeBehind = async (page, text) => {
+  await page.locator(EDITOR).focus();
+  await page.keyboard.type(text);
+};
+/** The first call held is made, and the others wait on. */
+const releaseFirst = (app) => app.evaluate(() => { globalThis.__held.shift()(); });
+
+test('from when the page is read for it the window holds the keyboard, so nothing typed reaches the page, and Esc still ends it', async () => {
+  await onRoad(async ({ app, page }) => {
+    await editAt(page, 'said ten');
+    const text = await page.locator(EDITOR).textContent();
+    const reading = async () => {
+      await answers(app, { 'pages.read': 'hold' });
+      await command(app);
+      await expect.poll(() => holding(app)).toBe(1);
+      await answers(app, {});
+    };
+    await reading();
+    await page.keyboard.type(' Or eleven.');
+    await expect(dialog(page)).toHaveCount(0);
+    await release(app);
+    await expect(dialog(page).getByLabel('Book title')).toBeFocused();
+    await expect(page.locator(EDITOR)).toHaveText(text);
+    await page.keyboard.press('Escape');
+    await expect(page.locator(EDITOR)).toBeFocused();
+
+    await reading();
+    await page.keyboard.press('Escape');
+    await expect(taken(page)).toHaveCount(0);
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await release(app);
+    await page.waitForTimeout(400);
+    await expect(taken(page)).toHaveCount(0);
+    // and it can be asked for again
+    await command(app);
+    await expect(dialog(page)).toBeVisible();
+  });
+});
+
+test('words that reach the page after the window is up are in the book or stop it, with every choice kept', async () => {
+  await onRoad(async ({ app, page, library }) => {
+    await editAt(page, 'said ten');
+    await openWindow(page, { level: '3' });
+    await dialog(page).getByLabel('Book title').fill('Salt');
+    await box(page, /^Two letters home/).click();
+    const kept = async () => {
+      await expect(dialog(page).getByLabel('Book title')).toHaveValue('Salt');
+      await expect(box(page, /^Two letters home/)).not.toBeChecked();
+      expect(madeBooks(library)).toEqual([]);
+    };
+    await answers(app, { 'pages.edit': 'fail' });
+    await typeBehind(page, ' Or eleven.');
+    await makeButton(page).click();
+    await expect(alert(page)).toHaveText(UNSAVED);
+    await kept();
+    await answers(app, {});
+    // saved now, so the page is no longer the one the list was drawn from
+    await makeButton(page).click();
+    await expect(alert(page)).toHaveText(CHANGED);
+    await kept();
+    expect(onDisk(library, ROAD)).toContain('said ten. Or eleven.');
+    await makeButton(page).click();
+    await expect.poll(() => showing(page)).toBe('book');
+    expect(madeBooks(library).map((book) => book.chapters.join('\n').includes('said ten. Or eleven.'))).toEqual([true]);
+  }, { changed: true });
+});
+
+test('with another page shown in its place, only words of the page the window is about hold its book back', async () => {
+  const other = 'writing/First pages.html';
+  await onRoad(async ({ app, page, library }) => {
+    const swap = async (id, title) => {
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
+      await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText(title);
+    };
+    await editAt(page, 'said ten');
+    await openWindow(page);
+    await answers(app, { 'pages.edit': 'fail' });
+    await typeBehind(page, ' Or eleven.');
+    await swap(other, 'First pages');
+    await makeButton(page).click();
+    await expect(alert(page)).toHaveText(UNSAVED);
+    expect(madeBooks(library)).toEqual([]);
+    await page.keyboard.press('Escape');
+
+    // the road's words saved, and the other page's not
+    await answers(app, {});
+    await openNote(page, 'The Salt Road');
+    await expect.poll(() => onDisk(library, ROAD)).toContain('Or eleven.');
+    await openWindow(page);
+    await swap(other, 'First pages');
+    await page.locator(PAGE).getByRole('button', { name: 'Edit this note' }).evaluate((node) => { node.click(); });
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await answers(app, { 'pages.edit': 'fail' });
+    await page.keyboard.type('Low');
+    expect(await page.evaluate((id) => window.hoard.paneMarks.unsaved(id), other)).toBe(true);
+    await makeButton(page).click();
+    await expect.poll(() => madeBooks(library).map((book) => book.madeFrom)).toEqual([ROAD]);
+  }, { changed: true });
+});
 
 test('a page moved or deleted, before the window is asked for or while it is up, is said to be, and nothing is made', async () => {
   await onRoad(async ({ page, library }) => {
@@ -463,6 +567,51 @@ test('a page moved or deleted, before the window is asked for or while it is up,
     expect(madeBooks(library).map((book) => book.title)).toEqual(['Salt']);
   });
 });
+
+// where the writer has gone to the other page: the held calls, in the order they are asked for
+const LEFT = {
+  'while its words are saved, though they did not save': async (app, page, shown) => {
+    await answers(app, { 'pages.read': 'hold' });
+    await row(page, 'First pages').click();
+    await expect.poll(() => holding(app)).toBe(1);
+    await typeBehind(page, ' Or eleven.');
+    await answers(app, { 'pages.edit': 'fail late' });
+    await command(app);
+    await expect.poll(() => holding(app)).toBe(2);
+    await releaseFirst(app);
+    await shown();
+  },
+  'while it is read': async (app, page, shown) => {
+    await typeBehind(page, ' Or eleven.');
+    await answers(app, { 'pages.edit': 'hold' });
+    await command(app);
+    await expect.poll(() => holding(app)).toBe(1);
+    await row(page, 'First pages').click();
+    await answers(app, { 'pages.read': 'hold' });
+    await releaseFirst(app);
+    await expect.poll(() => holding(app)).toBe(2);
+    // the page gone to is read first
+    await app.evaluate(() => { globalThis.__held.pop()(); });
+    await shown();
+  },
+};
+for (const [when, go] of Object.entries(LEFT)) {
+  test(`a writer who goes to another page ${when} gets no window for the one they left`, async () => {
+    await onRoad(async ({ app, page }) => {
+      await editAt(page, 'said ten');
+      const up = () => page.evaluate(() => window.hoard.book.state().up);
+      await go(app, page, () => expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('First pages'));
+      expect(await up()).toBe(true);
+      await release(app);
+      await expect.poll(up).toBe(false);
+      await expect(taken(page)).toHaveCount(0);
+      // where nobody has gone away, the same command brings one
+      await answers(app, {});
+      await command(app);
+      await expect(dialog(page).getByLabel('Book title')).toHaveValue('First pages');
+    }, { changed: true });
+  });
+}
 
 test('a book that lost a word on its way from the page is never made, and the window says why', async () => {
   await onRoad(async ({ page, library }) => {
