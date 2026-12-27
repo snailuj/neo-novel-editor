@@ -70,8 +70,10 @@ const EVENTS = {
   save: (s, now) => ({ ...s, pendingPaths: [...s.pendingPaths, 'b/chapters/new.html'], oldestPendingAt: s.oldestPendingAt || iso(now) }),
   cycleOk: (s) => ({ ...s, online: true, resync: null, pendingPaths: [], oldestPendingAt: null, lastError: null }),
   cycleFails: (s) => ({ ...s, online: false, resync: null, lastError: { kind: 'network', status: null, message: 'no network' } }),
-  connect: (s) => ({ ...s, server: 'http://library.local:8417', online: null, resync: null }),
-  disconnect: (s) => ({ ...s, server: null, online: null, resync: null }),
+  // a full disk or a folder that cannot be read: `online` is left as it was
+  localFails: (s) => ({ ...s, resync: null, lastError: { kind: 'local', status: null, message: 'ENOSPC: no space left on device' } }),
+  connect: (s) => ({ ...s, server: 'http://library.local:8417', online: null, resync: null, lastError: null }),
+  disconnect: (s) => ({ ...s, server: null, online: null, resync: null, lastError: null }),
   resyncStarts: (s) => (s.server ? { ...s, online: true, resync: { running: true, checked: 0, total: null } } : s),
   tenSeconds: (s) => s,
 };
@@ -82,18 +84,21 @@ const FACE_STATES = {
   waiting: snap({ pendingPaths: ['b/chapters/a.html'], oldestPendingAt: iso(NOW - 12 * SEC) }),
   offline: snap({ online: false, lastError: { kind: 'network', status: null, message: '' } }),
   catchup: snap({ resync: { running: true, checked: 40, total: null } }),
+  stuck: snap({ lastError: { kind: 'local', status: null, message: 'ENOSPC: no space left on device' } }),
 };
 // face \ event -> the face after it (the design's table A, every cell)
 const TABLE_A = {
-  local: { save: 'local', cycleOk: 'local', cycleFails: 'local', connect: 'checking', disconnect: 'local', resyncStarts: 'local', tenSeconds: 'local' },
-  checking: { save: 'checking', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'checking' },
-  insync: { save: 'insync', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'waiting' },
-  waiting: { save: 'waiting', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'waiting' },
-  offline: { save: 'offline', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'offline' },
-  catchup: { save: 'catchup', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'catchup' },
+  local: { save: 'local', cycleOk: 'local', cycleFails: 'local', connect: 'checking', disconnect: 'local', resyncStarts: 'local', tenSeconds: 'local', localFails: 'local' },
+  checking: { save: 'checking', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'checking', localFails: 'stuck' },
+  insync: { save: 'insync', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'waiting', localFails: 'stuck' },
+  waiting: { save: 'waiting', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'waiting', localFails: 'stuck' },
+  offline: { save: 'offline', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'offline', localFails: 'stuck' },
+  catchup: { save: 'catchup', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'catchup', tenSeconds: 'catchup', localFails: 'stuck' },
+  // the server may be well; a cycle stopped on this computer's own disk. It outranks Offline and Catching up
+  stuck: { save: 'stuck', cycleOk: 'insync', cycleFails: 'offline', connect: 'checking', disconnect: 'local', resyncStarts: 'stuck', tenSeconds: 'stuck', localFails: 'stuck' },
 };
 // local only has no server: nothing runs, so a cycle event never reaches it
-const NOOP_FROM_LOCAL = new Set(['cycleOk', 'cycleFails', 'resyncStarts']);
+const NOOP_FROM_LOCAL = new Set(['cycleOk', 'cycleFails', 'localFails', 'resyncStarts']);
 
 for (const [from, row] of Object.entries(TABLE_A)) {
   for (const [event, to] of Object.entries(row)) {
@@ -159,8 +164,9 @@ test('table B: the backup recovering moves its row out of the count', () => {
   assert.equal(api.syncUnseenCount(snap({ items: [] })), 0, 'the view drops the row once the server reaches its backup');
 });
 
-test('Resting-Bar-Contrast: the mark stays at full strength while Offline, items or not', () => {
+test('Resting-Bar-Contrast: the mark stays at full strength while Offline or Not syncing, items or not', () => {
   assert.equal(api.syncMarkAwake('offline', 0), true);
+  assert.equal(api.syncMarkAwake('stuck', 0), true);
   for (const face of ['local', 'checking', 'insync', 'waiting', 'catchup']) assert.equal(api.syncMarkAwake(face, 0), false, face);
 });
 
@@ -169,13 +175,14 @@ test('Resting-Bar-Contrast: the mark stays at full strength while Offline, items
 test('the accessible name starts with the visible word and adds files waiting and rows to look at', () => {
   const names = {
     local: 'Sync: local only.', checking: 'Sync: checking.', insync: 'Sync: in sync.',
-    waiting: 'Sync: edits waiting.', offline: 'Sync: offline.', catchup: 'Sync: catching up.',
+    waiting: 'Sync: edits waiting.', offline: 'Sync: offline.', catchup: 'Sync: catching up.', stuck: 'Sync: not syncing.',
   };
   for (const [face, name] of Object.entries(names)) assert.equal(api.syncMarkName(face, snap(), 0), name);
   const waiting = snap({ pendingPaths: ['a.html', 'b.html', 'c.html'] });
   assert.equal(api.syncMarkName('offline', waiting, 1), 'Sync: offline. 3 files waiting on this computer. 1 needs a look.');
   assert.equal(api.syncMarkName('local', snap({ pendingPaths: ['a.html'] }), 2), 'Sync: local only. 1 file waiting on this computer. 2 need a look.');
   assert.equal(api.syncMarkName('insync', waiting, 0), 'Sync: in sync.', 'files waiting are named only where the face says they wait');
+  assert.equal(api.syncMarkName('stuck', waiting, 0), 'Sync: not syncing. 3 files waiting on this computer.');
 });
 
 // ---- the popover
@@ -198,6 +205,16 @@ test('the header per face: title, the line under it, the times and the one butto
   assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'http', status: 503, message: '' } }).detail, /^The server at library\.local:8417 answered with an error \(503\)\./);
   assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'paused', status: 503, message: '' } }).detail, /^The server has paused its library/);
   assert.equal(api.syncHeader('offline', { ...off, lastSync: null }).times, 'Next try 14:33', 'never in sync yet');
+});
+
+test('Not syncing names the error here, offers Try now, and speaks of space only for a full disk', () => {
+  const full = api.syncHeader('stuck', snap({ lastError: { kind: 'local', status: null, message: 'ENOSPC: no space left on device' } }));
+  assert.equal(full.title, 'Not syncing');
+  assert.equal(full.detail, 'NEO could not write on this computer (ENOSPC: no space left on device). Your edits are kept in memory and on disk where they fit. Free some space or fix the folder, then choose Try now.');
+  assert.equal(full.action, 'try');
+  const io = api.syncHeader('stuck', snap({ lastError: { kind: 'local', status: null, message: 'lore could not be read here: EIO' } }));
+  assert.equal(io.detail, 'NEO could not read or write its files on this computer (lore could not be read here: EIO). Your edits are kept where they could be saved. Fix the file or folder, then choose Try now.');
+  assert.equal(io.action, 'try');
 });
 
 test('Catching up shows its progress, with a bar only when the total is known', () => {
@@ -315,4 +332,6 @@ test('Try now\'s result: status with the files sent, or an alert naming when NEO
   const http = api.syncTryResult({ ok: false, reason: 'http' }, before, { ...before, nextAttemptAt: at, lastError: { kind: 'http', status: 503, message: '' } });
   assert.equal(http.text, 'The server still answers with an error (503). NEO tries again at 14:34.');
   assert.equal(api.syncTryResult({ ok: false, reason: 'x' }, before, { ...before, nextAttemptAt: null }).text, 'Still can’t reach library.local:8417.');
+  const local = api.syncTryResult({ ok: false, reason: 'x' }, before, { ...before, nextAttemptAt: at, lastError: { kind: 'local', status: null, message: 'ENOSPC: no space left on device' } });
+  assert.equal(local.text, 'NEO still cannot read or write its files on this computer (ENOSPC: no space left on device). NEO tries again at 14:34.');
 });

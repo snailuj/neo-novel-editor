@@ -23,15 +23,19 @@ const SYNC_FACES = {
   insync: { word: tk('In sync'), name: tk('Sync: in sync.') },
   waiting: { word: tk('Edits waiting'), name: tk('Sync: edits waiting.') },
   offline: { word: tk('Offline'), name: tk('Sync: offline.') },
-  catchup: { word: tk('Catching up'), name: tk('Sync: catching up.') }
+  catchup: { word: tk('Catching up'), name: tk('Sync: catching up.') },
+  stuck: { word: tk('Not syncing'), name: tk('Sync: not syncing.') }
 };
 
 const syncWaitedMs = (s, now) => (s.oldestPendingAt ? now - Date.parse(s.oldestPendingAt) : -Infinity);
 
 // Region A, first match wins. Catching up comes before Checking: the engine
 // can be reading the whole library before its first cycle has set `online`.
+// Not syncing (a cycle stopped on this computer's own disk) comes before
+// Offline: the server may be well, and the fix is here.
 function syncFaceOf(s, now) {
   if (!s.server) return 'local';
+  if (s.lastError && s.lastError.kind === 'local') return 'stuck';
   if (s.online === false) return 'offline';
   if (s.resync && s.resync.running) return 'catchup';
   if (s.online !== true) return 'checking';
@@ -52,12 +56,12 @@ function syncUnseenCount(s) {
 // The mark keeps full strength in the resting bar while something needs a
 // look (Mark-Stays-Awake-With-Items) and while Offline (Resting-Bar-Contrast).
 function syncMarkAwake(face, unseen) {
-  return unseen > 0 || face === 'offline';
+  return unseen > 0 || face === 'offline' || face === 'stuck';
 }
 
 function syncMarkName(face, s, unseen) {
   let name = t(SYNC_FACES[face].name);
-  if (face === 'local' || face === 'offline') {
+  if (face === 'local' || face === 'offline' || face === 'stuck') {
     const files = new Set(s.pendingPaths || []).size;
     if (files) name += ' ' + t('{n} files waiting on this computer.', { n: files });
     else if (s.opsQueued) name += ' ' + t('{n} librarian changes waiting on this computer.', { n: s.opsQueued });
@@ -89,6 +93,9 @@ const SYNC_OFFLINE_LINES = {
   paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.')
 };
 
+const SYNC_FULL_LINE = tk('NEO could not write on this computer ({message}). Your edits are kept in memory and on disk where they fit. Free some space or fix the folder, then choose Try now.');
+const SYNC_LOCAL_LINE = tk('NEO could not read or write its files on this computer ({message}). Your edits are kept where they could be saved. Fix the file or folder, then choose Try now.');
+
 const syncLastTime = (s, key) => (s.lastSync ? t(key, { time: syncClock(s.lastSync) }) : '');
 function syncOfflineTimes(s) {
   const last = s.lastSync && syncClock(s.lastSync);
@@ -112,6 +119,11 @@ const SYNC_HEADERS = {
   offline: (s, server) => {
     const err = s.lastError || { kind: 'network', status: null };
     return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: 'try' };
+  },
+  stuck: (s) => {
+    const message = (s.lastError && s.lastError.message) || '';
+    const full = /\bENOSPC\b/.test(message);
+    return { detail: t(full ? SYNC_FULL_LINE : SYNC_LOCAL_LINE, { message }), times: syncOfflineTimes(s), action: 'try' };
   },
   catchup: (s) => ({ detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) })
 };
@@ -264,7 +276,9 @@ function syncTryResult(out, before, after) {
     return { role: 'status', text: sent ? t('In sync. {n} files sent.', { n: sent }) : t('In sync.') };
   }
   const err = after.lastError || { kind: 'network', status: null };
-  let text = err.kind === 'http'
+  let text = err.kind === 'local'
+    ? t('NEO still cannot read or write its files on this computer ({message}).', { message: err.message || '' })
+    : err.kind === 'http'
     ? t('The server still answers with an error ({status}).', { status: String(err.status || '') })
     : err.kind === 'paused'
       ? t('The server’s library is still paused.')

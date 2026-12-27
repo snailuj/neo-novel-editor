@@ -1585,7 +1585,8 @@ body.light {
 .sync-mark[data-face="insync"] .sm-icon[data-icon="insync"],
 .sync-mark[data-face="waiting"] .sm-icon[data-icon="waiting"],
 .sync-mark[data-face="offline"] .sm-icon[data-icon="offline"],
-.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"] { display: inline; }
+.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"],
+.sync-mark[data-face="stuck"] .sm-icon[data-icon="stuck"] { display: inline; }
 /* digits on gold, so it reads as a count and not a tint */
 .sm-badge {
   display: inline-block; min-inline-size: 18px; block-size: 18px; padding-inline: 5px; border-radius: 9px;

@@ -109,8 +109,11 @@ export interface Ahead { path: string; upTo: number; version: string }
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 
-/** Why the last cycle stopped: nobody answered, something answered with an error, or the server holds its library for a repair. */
-export interface SyncError { kind: 'network' | 'http' | 'paused'; status: number | null; message: string }
+/**
+ * Why the last cycle stopped: nobody answered, something answered with an error, the server holds its
+ * library for a repair, or this computer could not read or write its own copy (a full disk, say).
+ */
+export interface SyncError { kind: 'network' | 'http' | 'paused' | 'local'; status: number | null; message: string }
 
 export interface SyncStatus {
   pending: number; clashes: number; online: boolean | null; lastSync: string | null;
@@ -1615,7 +1618,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       lastSync = new Date().toISOString();
       lastError = null;
     } catch (err) {
-      if (!(err instanceof SyncOffline)) throw err;
+      if (!(err instanceof SyncOffline)) { failedHere(err); throw err; }
       // being offline is a state, not an error: status() reports it, and sync.log says when
       if (online !== false) trace('sync', `server not reachable, keeping edits in the journal: ${err.message}`);
       online = false;
@@ -1626,6 +1629,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       inFlight -= 1;
       changed();
     }
+  }
+
+  /** A cycle that stopped on this computer's own disk: the server may be well, but nothing goes or comes until it can write. */
+  function failedHere(err: unknown): void {
+    lastError = { kind: 'local', status: null, message: err instanceof Error ? err.message : String(err) };
   }
 
   function run(fn: () => Promise<void>): Promise<void> {
@@ -1650,7 +1658,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   async function tickNow(): Promise<void> {
-    await sync.scan();
+    try { await sync.scan(); } catch (err) { if (remote) { failedHere(err); changed(); } throw err; }
     await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); await readHistory(r); });
   }
   const pushRun = () => sync.push();
