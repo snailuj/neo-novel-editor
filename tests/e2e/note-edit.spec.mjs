@@ -35,7 +35,7 @@ const EDITOR = '.hoard-note-editor .cm-content';
 const file = (library) => pageFile(library, NOTE);
 
 async function withNote(run, options = {}) {
-  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { ...options, extra: { ...extra, ...options.extra } });
+  const beside = await pageBeside(options.own ?? '<p data-block="b1">A page of NEO\'s own.</p>', { ...options, extra: { ...extra, ...options.extra } });
   const { fixture, page } = beside;
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
@@ -46,10 +46,10 @@ async function withNote(run, options = {}) {
   }
 }
 /** The writer goes on from the note, and comes back to it. */
-const leaveAndReturn = async (page) => {
+const leaveAndReturn = async (page, to = NOTE) => {
   await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
   await expect(page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
-  await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
+  await page.evaluate((id) => window.hoard.wiki.pane.open(id), to);
   await expect(page.locator(EDITOR)).toBeVisible();
 };
 /** The caret put after `words`, by a click there and then keys, as a writer would. */
@@ -274,7 +274,7 @@ async function withLine(line, run, options = {}) {
     const { page } = beside;
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
     await expect(page.locator(LINES)).toHaveCount(1);
-    await edit(page);
+    await page.locator(EDITOR).focus();
     await run(beside);
   }, { ...options, extra: { [QUAY]: quay(line) } });
 }
@@ -335,8 +335,8 @@ function offsetsOf([from, to]) {
   while (nodes.nextNode()) {
     const node = nodes.currentNode;
     if (node.nodeName === 'IMG' || node.nodeName === 'BR') all += 1;
-    // the title above the line is a block of its own, and its end counts as one more
-    else if (node.nodeType === Node.TEXT_NODE && !line.contains(node)) all += node.data.length + 1;
+    // a block above the line counts too, and its end as one more; the title there is not shown
+    else if (node.nodeType === Node.TEXT_NODE && !line.contains(node)) all += node.parentElement.checkVisibility() ? node.data.length + 1 : 0;
     else if (node.nodeType === Node.TEXT_NODE) {
       for (const char of node.data) {
         if (char !== '\u200b' && seen++ === from) start = all;
@@ -489,7 +489,6 @@ for (const [how, [above, below]] of Object.entries(ROUND)) {
     await withNote(async ({ page, library }) => {
       await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
       await expect(page.locator(LINES)).toHaveCount(3);
-      await edit(page);
       await page.locator(EDITOR).focus();
       await page.keyboard.press('Control+Home');
       await page.keyboard.press('ArrowDown');
@@ -652,8 +651,8 @@ for (const [where, line] of Object.entries(BESIDE)) {
         ];
         for (let round = 0; round < (stall ? 8 : 20); round++) {
           // After some Backspaces CodeMirror leaves the keyboard an older text than the note's, until it opens again.
-          await editing(page).click();
-          await edit(page);
+          await leaveAndReturn(page, QUAY);
+          await page.locator(EDITOR).focus();
           const at = 1 + pick([...phone.text].map((_, i) => i));
           const lineStart = phone.text.lastIndexOf('\n', at - 1) + 1;
           await phone.select(pick([at, Math.max(lineStart, at - 3)]), at);
@@ -782,7 +781,7 @@ test('a web or email link opens outside NEO, from the page and from the editor, 
     });
     const opened = () => fixture.app.evaluate(() => globalThis.opened);
     const WHY = 'This one goes to file:///etc/hosts';
-    await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
+    await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
     const chip = (name) => page.locator(`${PAGE} .hoard-wiki-chip-link`, { hasText: name });
     await chip('the tables').click();
     await expect.poll(opened).toEqual(['https://example.org/tides']);
@@ -792,14 +791,14 @@ test('a web or email link opens outside NEO, from the page and from the editor, 
     await chip('the file').click();
     await expect(page.locator('.hoard-wiki-status')).toContainText(WHY);
 
-    await edit(page);
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
     const link = (name) => page.locator('.hoard-note-editor .hne-link', { hasText: name });
     await link('the tables').click();
     await expect.poll(opened).toEqual(['https://example.org/tides', 'mailto:keeper@example.org', 'https://example.org/tides']);
     await link('the file').click();
     await expect(page.locator('.hoard-status:not(.hoard-wiki-status)', { hasText: WHY })).toBeVisible();
     expect(await opened()).toHaveLength(3);
-  }, { extra: { [QUAY]: quay(`See ${web}, ${mail} and ${disk}.`) } });
+  }, { own: `<p data-block="b1">See ${web}, ${mail} and ${disk}.</p>`, extra: { [QUAY]: quay(`See ${web}, ${mail} and ${disk}.`) } });
 });
 
 // Rule: a key over a selection replaces what the editor has selected, though the browser can
