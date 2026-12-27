@@ -24,11 +24,11 @@ test("Whisper's blank mark is not put in the text", () => {
 
 test('the text ends with what it is, and with where nothing was heard', () => {
   const segments = [
-    said(25_000, 26_000, 'The tide went out.'), said(26_000, 27_000, 'Again.'), said(27_000, 28_000, 'Again.'),
-    said(28_000, 29_000, 'Again.'), said(29_000, 30_000, 'Again.'),
+    said(25_000, 26_000, 'The tide went out.'), said(26_000, 27_000, 'Once again.'), said(27_000, 28_000, 'Once again.'),
+    said(28_000, 29_000, 'Once again.'), said(29_000, 30_000, 'Once again.'),
   ];
   assert.equal(compose({ name: 'memo.m4a', length: 3_725_400, modified: new Date(2026, 4, 3, 12).getTime(), segments }), [
-    'The tide went out. Again. Again. Again. Again.',
+    'The tide went out. Once again. Once again. Once again. Once again.',
     '',
     '---',
     '',

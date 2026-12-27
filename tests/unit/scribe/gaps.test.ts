@@ -75,3 +75,21 @@ test('runs that share a segment are one place to check, and runs apart are two',
   const two = [at(0, 9, 'red green red green red green red green'), at(9, 18, 'blue jay blue jay blue jay blue jay')];
   assert.deepEqual(spans(stuckRuns(two)), [[0, 9], [9, 18]]);
 });
+
+test('a short run is ordinary speech unless it holds 8 words or lasts 10 s', () => {
+  assert.deepEqual(stuckRuns([at(2, 4, 'No, no, no, no.')]), []);
+  assert.deepEqual(stuckRuns([at(2, 4, times(7, 'no'))]), []);
+  assert.deepEqual(spans(stuckRuns([at(2, 4, times(8, 'no'))])), [[2, 4]]);
+  assert.deepEqual(spans(stuckRuns([at(2, 4, times(4, 'you know'))])), [[2, 4]]);
+  assert.deepEqual(stuckRuns([at(2, 11.999, 'no no no no')]), []);
+  assert.deepEqual(spans(stuckRuns([at(2, 12, 'no no no no')])), [[2, 12]]);
+});
+
+test('how long a run lasts is its own share of its segments, not the whole of them', () => {
+  // 40 s of speech: 4 words of 16 are 10 s of it, and 4 words of 17 are less
+  assert.deepEqual(spans(stuckRuns([at(0, 40, 'a b c d e f no no no no g h i j k l')])), [[0, 40]]);
+  assert.deepEqual(stuckRuns([at(0, 40, 'a b c d e f no no no no g h i j k l m')]), []);
+  // across two segments: 2 s of the first and 10 s of the second, then 1 s and 8 s
+  assert.deepEqual(spans(stuckRuns([at(0, 4, 'a b no no'), at(4, 24, 'no no c d')])), [[0, 24]]);
+  assert.deepEqual(stuckRuns([at(0, 2, 'a b no no'), at(2, 18, 'no no c d')]), []);
+});
