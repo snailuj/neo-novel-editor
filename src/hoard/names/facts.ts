@@ -9,6 +9,7 @@
 // in what the reader sees, and nothing here goes back over a block for each link in it.
 import { attr, decode, markup, noteHref, pathFrom, propertyTags, type Markup } from '../../librarian/html-note.ts';
 import { maskCodeSpans, pageName } from '../../librarian/links.ts';
+import { plainName } from '../../note-editor/names.ts';
 import { titleOf } from '../pages/identity.ts';
 import type { ReadLink, ReadNote } from './types.ts';
 
@@ -21,6 +22,8 @@ interface Span extends Address { kind: 'href' | 'typed'; shown: string }
 
 /** The words of one block, white space collapsed as a browser shows it. Every place in it counts UTF-16 units of `text`. */
 interface Run {
+  /** In a heading. */
+  heading: boolean;
   text: string;
   /** `text` with what no [[link]] may be read from blanked. */
   open: string;
@@ -42,7 +45,7 @@ interface Within {
   anchor: { from: number; name: string | null; path: string | null } | null;
 }
 
-const newRun = (): Run => ({ text: '', open: '', raw: '', place: [], blank: true, hrefs: [] });
+const newRun = (heading = false): Run => ({ heading, text: '', open: '', raw: '', place: [], blank: true, hrefs: [] });
 
 /** The white space a browser collapses; a non-breaking or an ideographic space is a letter to it. */
 const collapses = (code: number) => code === 32 || (code >= 9 && code <= 13 && code !== 11);
@@ -98,7 +101,7 @@ function inline(w: Within, id: string, m: Markup): void {
 function nextBlock(w: Within, m: Markup): Run {
   closeAnchor(w);
   const done = w.run;
-  w.run = newRun();
+  w.run = newRun(!m.closes && /^h[1-6]$/.test(m.tag));
   w.code = 0;
   if (m.tag === 'pre') w.pre = Math.max(0, w.pre + (m.closes ? -1 : 1));
   w.fenced = m.tag === 'p' && !m.closes && /(?:^|\s)wiki-code(?:\s|$)/.test(attr(m.attrs, 'class') ?? '');
@@ -179,8 +182,10 @@ function typedSpans(run: Run): Span[] {
   return spans;
 }
 
-/** The block as a reader sees it, each typed link as the words it shows, and each link's place in that. */
-function asShown(run: Run): { text: string; spans: Span[] } {
+/** A block as a reader sees it, each typed link as the words it shows, and each link's place in that. */
+interface Shown { text: string; spans: Span[] }
+
+function asShown(run: Run): Shown {
   let text = '';
   let done = 0;
   const spans: Span[] = [];
@@ -218,11 +223,30 @@ function around(text: string, spans: readonly Span[]): { sentence: string; at: [
   });
 }
 
-function blockLinks(run: Run): { links: ReadLink[]; words: number } {
-  const { text, spans } = asShown(run);
-  const words = (text.match(/\S+/g) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
+function linksOf({ text, spans }: Shown): ReadLink[] {
   const places = around(text, spans);
-  return { links: spans.map(({ kind, name, path, shown }, i) => ({ kind, name, path, shown, ...places[i]! })), words };
+  return spans.map(({ kind, name, path, shown }, i) => ({ kind, name, path, shown, ...places[i]! }));
+}
+
+const wordsIn = (text: string): number => (text.match(/\S+/g) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
+
+/** A name's letters and numbers alone: the file that a title is kept in cannot hold its every sign. */
+const spelled = (name: string): string => (name.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+
+function namesNote(id: string, aliases: readonly string[], text: string): boolean {
+  const title = titleOf(id);
+  return [title, plainName(title), ...aliases].some((name) => spelled(name) === spelled(text));
+}
+
+/** The blocks of a note as they are shown, each with how many words it adds to the note: none, for the heading that says its title. */
+function* blocks(id: string, html: string, aliases: readonly string[]): Generator<Shown & { words: number }> {
+  let headed = false;
+  for (const run of runs(id, html)) {
+    const shown = asShown(run);
+    const isTitle = run.heading && !headed && namesNote(id, aliases, shown.text);
+    headed ||= run.heading;
+    yield { ...shown, words: isTitle ? 0 : wordsIn(shown.text) };
+  }
 }
 
 const topic = (name: string, path: string | null, shown: string): ReadLink => ({ kind: 'topic', name, path, shown, sentence: null, at: null });
@@ -251,10 +275,9 @@ export function readNote(id: string, html: string): ReadNote {
   const { aliases, topics } = headOf(id, html);
   const links = [...topics];
   let words = 0;
-  for (const run of runs(id, html)) {
-    const found = blockLinks(run);
-    links.push(...found.links);
-    words += found.words;
+  for (const block of blocks(id, html, aliases)) {
+    links.push(...linksOf(block));
+    words += block.words;
   }
   return { title: titleOf(id), folder: id.slice(0, id.lastIndexOf('/')), aliases, words, links };
 }

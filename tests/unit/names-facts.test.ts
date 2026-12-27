@@ -8,7 +8,9 @@
 // - One-Link-Grammar: a [[link]] is read as the librarian's WIKILINK reads it;
 // - A-Long-Note-Never-Stalls: no note of 300 KB holds the main side up;
 // - Old-Names-From-The-Head: old names and topics come from the note's head;
-// - Body-Words-Counted: the word count is of the words the body shows.
+// - Body-Words-Counted: the word count is of the words the body shows;
+// - Title-Words-Do-Not-Count: the first heading is left out of the count when it says a name
+//   the note goes by, and any other heading is counted.
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -54,12 +56,38 @@ test('the title, folder, old names and body words come with the links, and a not
   assert.equal(note.title, 'Low Water');
   assert.equal(note.folder, 'wiki/Harbour');
   assert.deepEqual(note.aliases, ['Slack tide', 'Neap & Ebb']);
-  // heading 2, first paragraph 12, second 7, third 10, pre 3, embed 1
-  assert.equal(note.words, 35);
+  // the heading's 2 are the title's; first paragraph 12, second 7, third 10, pre 3, embed 1
+  assert.equal(note.words, 33);
 
   const bare = readNote('wiki/Rope.html', '<!doctype html>\n<title>Rope</title>\n<body>\n<p>Coiled twice.</p>\n');
   assert.deepEqual({ title: bare.title, folder: bare.folder, aliases: bare.aliases, words: bare.words, links: bare.links },
     { title: 'Rope', folder: 'wiki', aliases: [], words: 2, links: [] });
+});
+
+test('a first heading that says a name of the note is not counted, and any other heading is', () => {
+  const words = (id: string, body: string, head = '') => readNote(id, `<!doctype html>\n<title>x</title>\n${head}<body>\n${body}\n</body>\n`).words;
+  const rest = '<p>Three more words.</p>';
+  const old = '<meta name="aliases" content="Slack tide">\n';
+  const titles: [string, string, string, string?][] = [
+    ['the title', 'lore/Low Water.html', '<h1>Low Water</h1>'],
+    ['with tags, a reference and other spaces', 'lore/Neap & Ebb.html', '<h1 id="t">\n Neap  <em>&amp;</em> Ebb</h1>'],
+    ['in other capitals', 'lore/Low water.html', '<h1>LOW WATER</h1>'],
+    ['with the signs a file name cannot hold', 'lore/Who holds the lamp.html', '<h1>Who holds the lamp?</h1>'],
+    ['without the world in brackets that ends the title', 'lore/Low Water (Tidewake).html', '<h1>Low Water</h1>'],
+    ['an old name', 'lore/Low Water.html', '<h1>Slack tide</h1>', old],
+    ['a smaller heading, after a line', 'lore/Low Water.html', '<p></p><h2>Low Water</h2>'],
+    ['a link', 'lore/Low Water.html', '<h1>[[Moon|Low Water]]</h1>'],
+  ];
+  for (const [what, id, heading, head] of titles) assert.equal(words(id, heading + rest, head), 3, what);
+  const counted: [string, string, number][] = [
+    ['one that says more', '<h1>Low Water at the quay</h1>', 5],
+    ['the title said again', '<h1>Low Water</h1><h2>Low Water</h2>', 2],
+    ['one after another heading', '<h1>Watches</h1><h2>Low Water</h2>', 3],
+    ['the title in a paragraph', '<p>Low Water</p>', 2],
+  ];
+  for (const [what, body, more] of counted) assert.equal(words('lore/Low Water.html', body + rest), 3 + more, what);
+  // the links in a title are links still
+  assert.deepEqual(readNote('lore/Low Water.html', '<h1>[[Moon|Low Water]]</h1>').links.map((l) => l.name), ['Moon']);
 });
 
 test('a page of bare paragraphs is read as a note is, and its fenced paragraphs hold no link', () => {
