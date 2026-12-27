@@ -185,3 +185,59 @@ describe("copying", () => {
     expect(editor.getDoc()).toBe("<p>a<strong>b</strong>e</p>");
   });
 });
+
+// Rule: a table selected with the text around it is copied with it, and put back in a note it is a table.
+describe("copying a table", () => {
+  const TABLE = '<table>\n<thead>\n<tr><th>Stone</th><th>From</th></tr>\n</thead>\n<tr><td><strong>flint</strong> &amp; chalk</td><td rowspan="2">inland</td></tr>\n<tr><td><a href="keeper.html">keeper\'s</a></td></tr>\n</table>';
+  const TEXT = "Stone\tFrom\nflint & chalk\tinland\nkeeper's";
+
+  it("takes it where it stands among the text, as HTML and as rows of text", () => {
+    const editor = open(`<h2>On|e</h2>\n${TABLE}\n<ul>\n<li>two</li>\n</ul>\n<p>thr|ee</p>`);
+    expect(copy(editor)).toEqual({
+      "text/html": `<h2>e</h2>\n${TABLE}\n<ul><li>two</li></ul><p>thr</p>`,
+      "text/plain": `e\n${TEXT}\ntwo\nthr`,
+    });
+  });
+
+  for (const [where, body, want] of [
+    ["first", `${TABLE}\n<p>after</p>`, `${TABLE}\n<p>after|</p>`],
+    ["last", `<p>before</p>\n${TABLE}`, `<p>before</p>\n${TABLE}\n<p>|</p>`],
+    ["alone", TABLE, `${TABLE}\n<p>|</p>`],
+    ["in the midst", `<p>before</p>\n${TABLE}\n<p>after</p>`, `<p>before</p>\n${TABLE}\n<p>after|</p>`],
+  ] as const) {
+    it(`gives it back when all of a note is cut and pasted, with it ${where}`, () => {
+      const editor = open(`|${body}|`);
+      const got = copy(editor, "cut");
+      expect(editor.getDoc()).toBe("<p></p>");
+      paste(editor, { html: got["text/html"]!, text: got["text/plain"]! });
+      expect(withCursor(editor.getDoc(), editor.view.state.selection.main.head)).toBe(want);
+    });
+  }
+
+  it("puts it between the halves of a paragraph, and in a list item whole", () => {
+    const small = "<table>\n<tr><td>a</td></tr>\n</table>";
+    expect(pasted("<p>on|e</p>", { html: small })).toBe(`<p>on</p>\n${small}\n<p>|e</p>`);
+    expect(pasted("<ul>\n<li>one|</li>\n</ul>", { html: small })).toContain(`<li>one${small}`);
+  });
+
+  it("brings no script, address or style with it, and each cell's own lines", () => {
+    expect(pasted("<p>y</p>\n<p>|</p>\n<p>z</p>", { html: '<table onclick="x()"><colgroup><col></colgroup><tbody><tr><td style="color:red" onclick="x()"><p>a</p><p><a href="javascript:x()">b</a></p><script>x()</script></td></tr></tbody></table>' }))
+      .toBe("<p>y</p>\n<table>\n<tr><td>a<br>b</td></tr>\n</table>\n<p>|z</p>");
+  });
+});
+
+// Rule: whatever a note shows whole goes with the text it is selected among, so a cut loses none of it.
+describe("copying what is shown whole", () => {
+  for (const [what, html, words] of [
+    ["a rule", "<hr>", ""],
+    ["a div", '<div class="note">set <em>apart</em></div>', "set apart"],
+    ["details", "<details><summary>More</summary><p>held back</p></details>", "More held back"],
+  ] as const) {
+    it(`takes ${what} where it stands, as HTML and as its words`, () => {
+      const editor = open(`<p>a|b</p>\n${html}\n<p>c|d</p>`);
+      const got = copy(editor, "cut");
+      expect(got["text/html"]).toBe(`<p>b</p>\n${html}\n<p>c</p>`);
+      expect(got["text/plain"]!.split(/\s+/)).toEqual(["b", ...words.split(" ").filter(Boolean), "c"]);
+    });
+  }
+});

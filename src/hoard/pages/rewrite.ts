@@ -5,55 +5,21 @@
 // fenced code (wiki/convert.ts), so they are left alone. A target that markup splits
 // (`[[<b>Old</b>]]`) cannot be replaced without unbalancing the tags, so it is counted and
 // left. Pure: the caller says which targets resolve to the renamed page.
-import { ENTITIES, escapeHtml, isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
+import { escapeHtml, isHtmlNote, noteBlocks, unitsOf, type Units } from '../../librarian/html-note.ts';
 import { maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
 
-const ENTITY = /^&(#x[0-9a-f]+|#\d+|[a-z]+);/i;
 const PARAGRAPH = /<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi;
 const CODE_CLASS = /\bclass\s*=\s*(?:"[^"]*\bwiki-code\b[^"]*"|'[^']*\bwiki-code\b[^']*')/i;
 
 /** Given a link's target, the title it should now carry, or null to leave the link. */
 export type Retarget = (target: string) => string | null;
 
-/** The text of a paragraph's inner HTML, and for each UTF-16 unit of it where it sits in the HTML. */
-export function textUnits(inner: string): { text: string; start: number[]; end: number[] } {
-  let text = '';
-  const start: number[] = [];
-  const end: number[] = [];
-  for (let i = 0; i < inner.length;) {
-    if (inner[i] === '<') {
-      const close = inner.indexOf('>', i);
-      if (close >= 0) { i = close + 1; continue; }
-    }
-    let decoded = inner[i]!;
-    let width = 1;
-    if (inner[i] === '&') {
-      const m = ENTITY.exec(inner.slice(i, i + 12));
-      const name = m?.[1];
-      if (m && name) {
-        let value: string | undefined;
-        if (name[0] === '#') {
-          const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-          if (Number.isFinite(code) && code <= 0x10ffff) value = String.fromCodePoint(code);
-        } else {
-          value = ENTITIES[name.toLowerCase()];
-        }
-        if (value !== undefined) { decoded = value; width = m[0].length; }
-      }
-    }
-    for (let u = 0; u < decoded.length; u++) { start.push(i); end.push(i + width); }
-    text += decoded;
-    i += width;
-  }
-  return { text, start, end };
-}
-
 interface Found {
   pIdx: number;
   /** Where the paragraph's inner HTML begins in the file. */
   innerAt: number;
   inner: string;
-  units: ReturnType<typeof textUnits>;
+  units: Units;
   /** The link in the paragraph's text. */
   off: number;
   len: number;
@@ -76,7 +42,7 @@ function* found(html: string, retarget: Retarget): Generator<Found> {
     pIdx++;
     if (code) continue;
     if (!inner.includes('[[')) continue;
-    const units = textUnits(inner);
+    const units = unitsOf(inner);
     for (const m of maskCodeSpans(units.text).matchAll(pattern)) {
       const range = m.indices?.groups?.['target'];
       if (!range) continue;

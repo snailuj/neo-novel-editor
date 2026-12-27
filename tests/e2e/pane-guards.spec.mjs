@@ -185,30 +185,22 @@ test('a copy on the Notes screen, with no book open, carries no guard', async ()
   }
 });
 
-test('a copy in an HTML note, read or edited, changes nothing the pane shows', async () => {
-  for (const edited of [false, true]) {
-    await withPage(html('zz'), async ({ page, clip, open }) => {
-      await open('wiki/Note.html');
-      if (edited) {
-        await page.getByRole('button', { name: 'Edit this note' }).click();
-        await page.locator('.hoard-note-editor .cm-content').click();
-        await page.keyboard.press('Control+a');
-      } else {
-        await expect(page.locator(LINES).filter({ hasText: 'the light' })).toBeVisible();
-        await page.evaluate((body) => getSelection().selectAllChildren(document.querySelector(body)), PAGE);
-      }
-      await page.evaluate((body) => {
-        window.__changes = [];
-        new MutationObserver((all) => window.__changes.push(...all.map((m) => m.type)))
-          .observe(document.querySelector(body), { childList: true, subtree: true, attributes: true });
-      }, PAGE);
-      await page.keyboard.press('Control+c');
-      await expect.poll(async () => (await clip()).text).toContain('the light');
-      await page.waitForTimeout(100);
-      expect(await page.evaluate(() => window.__changes)).toEqual([]);
-      expect(await page.locator('.hoard-wiki-guard').count()).toBe(0);
-    });
-  }
+test('a copy in an HTML note changes nothing the pane shows', async () => {
+  await withPage(html('zz'), async ({ page, clip, open }) => {
+    await open('wiki/Note.html');
+    await page.locator('.hoard-note-editor .cm-content').click();
+    await page.keyboard.press('Control+a');
+    await page.evaluate((body) => {
+      window.__changes = [];
+      new MutationObserver((all) => window.__changes.push(...all.map((m) => m.type)))
+        .observe(document.querySelector(body), { childList: true, subtree: true, attributes: true });
+    }, PAGE);
+    await page.keyboard.press('Control+c');
+    await expect.poll(async () => (await clip()).text).toContain('the light');
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => window.__changes)).toEqual([]);
+    expect(await page.locator('.hoard-wiki-guard').count()).toBe(0);
+  });
 });
 
 test('a page is drawn with a guard only at a line\'s edge, first of a session, after a note and after a page alike', async () => {

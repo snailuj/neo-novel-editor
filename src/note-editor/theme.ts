@@ -74,7 +74,7 @@ const table = {
   // the ring keeps to the button's words, clear of what is said under them
   ".hne-table-strip:focus-visible, .hne-table-strip button:focus-visible::after": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "4px" },
   ".hne-table-strip button::after": { content: "''", position: "absolute", inset: "calc(50% - 0.9em) 0" },
-  ".hne-table-strip .hne-block-edit": { inset: "auto", textDecoration: "underline", textUnderlineOffset: "3px" },
+  ".hne-table-strip .hne-block-edit": { textDecoration: "underline", textUnderlineOffset: "3px" },
   ".hne-table-strip [hidden]": { display: "none" },
   // cut short at the end of its room until the dots are pressed, and in no press's way
   ".hne-table-say": { position: "absolute", top: "calc(22px + 0.9em)", insetInline: "6px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "var(--hne-table-said)", overflow: "hidden", pointerEvents: "none" },
@@ -134,7 +134,8 @@ export const theme = EditorView.baseTheme({
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--hne-font, system-ui, sans-serif)", lineHeight: "1.6" },
   "&.hne-source .cm-scroller": { fontFamily: mono },
-  ".cm-content": { caretColor: text },
+  // a line that cannot wrap, in a box that scrolls sideways, makes the rest of the note no wider
+  ".cm-content": { caretColor: text, minInlineSize: "0" },
   ".cm-cursor": { borderLeftColor: text },
   // to CodeMirror a cell is a box in the note's text, where the browser's selection shows over the one it draws
   "&.hne-cell .cm-content:focus .cm-line::selection, &.hne-cell .cm-content:focus .cm-line ::selection": { backgroundColor: "transparent !important" },
@@ -179,7 +180,7 @@ export const theme = EditorView.baseTheme({
   ".hne-sup": looks.sup,
   ".hne-small": looks.small,
   ".hne-link": { color: accent, textDecoration: "underline", cursor: "pointer" },
-  ".hne-link-missing": { opacity: "0.6", textDecorationStyle: "dashed" },
+  ".hne-link-missing": { color: muted, textDecorationStyle: "dashed" },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
   ".hne-hr": { padding: "1px 0" },
   ".hne-img": { maxWidth: "100%", verticalAlign: "bottom" },
@@ -187,10 +188,9 @@ export const theme = EditorView.baseTheme({
   ".hne-block": { position: "relative", border: `1px solid ${border}`, borderRadius: "4px", margin: "0 6px", padding: "0.5em", overflow: "auto" },
   ".hne-block table": { borderCollapse: "collapse" },
   ".hne-block td, .hne-block th": { border: `1px solid ${border}`, padding: "0.2em 0.6em" },
+  // a row of its own, so that it lies over none of the words
+  ".hne-block > .hne-block-edit": { display: "block", marginInlineStart: "auto", marginBlockEnd: "0.25em" },
   ".hne-block-edit": {
-    position: "absolute",
-    top: "0.25em",
-    right: "0.25em",
     font: "inherit",
     fontSize: "0.75em",
     color: muted,

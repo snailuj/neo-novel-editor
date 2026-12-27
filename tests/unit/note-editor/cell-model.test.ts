@@ -57,9 +57,18 @@ describe("edits in a cell", () => {
     expect(run("|", (m, p) => splitBlock(m, p))).toBe("<br>|");
   });
 
+  it("take a pasted table's words as lines, wherever in what is pasted the table stands", () => {
+    const small = "<table><caption>two</caption><tbody><tr><td>three</td><th><b>four</b></th></tr></tbody></table>";
+    const lines = "one<br>two<br>three<br><strong>four</strong>";
+    for (const html of [`<table><tr><td>one</td><td>${small}</td></tr></table>`, `<table><tr><td>one${small}</td></tr></table>`, `<table><tr><td>one</td><td><table><tr><td>${small}</td></tr></table></td></tr></table>`,
+      `<ul><li>one${small}</li></ul>`, `<blockquote><p>one</p>${small}</blockquote>`, `<div>one<div>${small}</div></div>`]) {
+      expect([html, run("a |b", (m, p) => insertBlocks(m, p, p, sanitise(html, true)))]).toEqual([html, `a ${lines}|b`]);
+    }
+  });
+
   it("take pasted blocks as lines", () => {
     const html = "<h2>Bell</h2><p>three <b>strokes</b></p><ul><li>one</li><li>two</li></ul><table><tr><td>x</td><td>y</td></tr></table>";
-    expect(run("a|b", (m, p) => insertBlocks(m, p, p, sanitise(html)))).toBe("aBell<br>three <strong>strokes</strong><br>one<br>two<br>x<br>y|b");
+    expect(run("a|b", (m, p) => insertBlocks(m, p, p, sanitise(html, true)))).toBe("aBell<br>three <strong>strokes</strong><br>one<br>two<br>x<br>y|b");
     expect(run('<a href="k.html">a|b</a>', (m, p) => insertBlocks(m, p, p, sanitise('<p>see <a href="keeper.html">keeper</a></p><p>now</p>')))).toBe('<a href="k.html">asee keeper<br>now|b</a>');
     expect(run("|ab|", (m, a, b) => insertPlain(m, a, b, "one\n\ntwo\nthree"))).toBe("one<br>two<br>three|");
   });

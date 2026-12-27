@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
+import { NOTE_LINES as LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
 
 // Presses on the text of an HTML note (src/note-editor/press.ts), with a real pointer. A
 // press can shut what is open as HTML above it, and move the text
@@ -42,8 +42,7 @@ async function withNote(doc, run) {
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
     await expect(page.locator(LINES).first()).toHaveText('Above.');
-    await page.getByRole('button', { name: 'Edit this note' }).click();
-    await expect(page.locator(`${EDITOR} .cm-content`).first()).toBeFocused();
+    await page.locator(`${EDITOR} .cm-content`).first().focus();
     await paneSettled(page);
     await run({ page, file: () => pageFile(library, NOTE) });
   } finally {

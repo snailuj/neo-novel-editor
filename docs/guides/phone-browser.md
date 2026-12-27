@@ -2,7 +2,7 @@
 
 A small server on your computer serves two pages to your phone's browser:
 
-- Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens to read. **Edit this note** lets you write in it, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
+- Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens ready to type in, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
 - Quick note, for jotting a note or a tick list into the inbox, at `/capture`.
 
 Your library stays on the computer. [Tailscale](https://tailscale.com) gives the server an https address that only your own private network (your tailnet) can reach. The https address is what lets the phone open Quick note with no connection.

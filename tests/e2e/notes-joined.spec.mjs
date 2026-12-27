@@ -261,14 +261,13 @@ test('a button reached with Tab and then clicked is not pressed again by Space',
 test('a button that goes with the page it was on hands the keyboard to the page\'s side', async () => {
   await onNotes(async ({ app, page }) => {
     await openNote(page, 'Ada Vell', 'Wiki');
-    await openNote(page, 'The old wall', 'Lore');
-    const edit = page.locator(PAGE).getByRole('button', { name: 'Edit this note' });
-    await edit.focus();
+    await openNote(page, 'Ebb', 'Lore');
+    await typedCards(page).first().getByRole('button', { name: /^Accept/ }).focus();
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(title(page)).toHaveText('Ada Vell');
     await expect.poll(() => keyboardIn(page)).toBe(true);
     await page.keyboard.press('Alt+ArrowRight');
-    await expect(title(page)).toHaveText('The old wall');
+    await expect(title(page)).toHaveText('Ebb');
     // the same for Try again, pressed from the keyboard and gone once it is answered
     await answers(app, { 'marks.list': 'fail' });
     await openNote(page, 'Tide tables', 'Coast');

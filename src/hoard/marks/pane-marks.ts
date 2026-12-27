@@ -13,8 +13,10 @@
 // Suggestions typed in an ordinary HTML note itself are another thing: they are the note's
 // text, and have cards of their own above these (typed-cards.ts).
 //
-// The lines are the pane's own, so the marks are drawn with CSS highlights of the
-// plugin's own (hoard-pane-*), not the host's, which mark the open book only. Nothing
+// The lines are the pane's own, or an ordinary HTML note's in its editor (wiki/note-edit.ts),
+// so the marks are drawn with CSS highlights of the plugin's own (hoard-pane-*), not the
+// host's, which mark the open book only. In a note, coming to marked words shows their card,
+// and a card's quote goes back to its words. Nothing
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import { isHtmlNote } from '../../librarian/html-note.ts';
@@ -22,20 +24,24 @@ import type { Settled } from '../../librarian/typed-marks.ts';
 import { paragraphHtml } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
-import { why as reason } from '../say.ts';
+import { t, why as reason } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
-import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
+import { startNoteEdit, type NoteSaved, type NoteView } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import type { NotesParts } from '../wiki/notes-parts.ts';
 import { lift } from '../wiki/page-undo.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import type { Listed } from '../wiki/tree.ts';
 import type { Place } from '../wiki/places.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
 import { anchorAt, anchorPoint, locate } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
+import { noteTexts, readText, spanOf } from './note-places.ts';
+import type { Chosen } from './note-words.ts';
+import { startPinned } from './pinned.ts';
 import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { unsentReplies, unsentWords, type Asking } from './unsent.ts';
@@ -50,6 +56,9 @@ interface Pane {
   body: HTMLDivElement;
   shown(): ShownPage | null;
   open(id: string): Promise<void>;
+  go(target: string, missing: () => void): Promise<void>;
+  library(): readonly Listed[];
+  noteView(view: NoteView): void;
   reload(): Promise<void>;
   took(html: string): void;
   onShown(fn: (page: ShownPage | null) => void): void;
@@ -154,12 +163,24 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   pane.root.append(section);
 
   const lines = () => [...pane.body.querySelectorAll<HTMLElement>(':scope > p')];
-  const paragraphs = () => lines().map((line) => line.textContent ?? '');
-  // A note is not typed in on these lines, and they leave out its line breaks, so its file is read.
-  const lettersNow = () => pageLetters(page && isHtmlNote(page.html) ? paragraphHtml(page.html) : lines().map((line) => line.innerHTML));
+  const isNote = () => !!page && isHtmlNote(page.html);
+  /** An ordinary HTML note's text as the writer has it now. */
+  const noteNow = () => notes.text() ?? page!.html;
+  /** The same as its file is to have it, which is what a card is about and a change is made to. */
+  const noteSettled = () => notes.settled() ?? page!.html;
+  const paragraphs = (note = noteSettled) => (isNote() ? noteTexts(note(), readText) : lines().map((line) => line.textContent ?? ''));
+  const lettersNow = (note = noteSettled) => pageLetters(isNote() ? paragraphHtml(note()) : lines().map((line) => line.innerHTML));
 
   // ---- drawing ---------------------------------------------------------------------
   const paint = () => {
+    if (isNote()) {
+      const html = noteNow();
+      notes.place(NAMES.flatMap((name) => (drawn?.places[name] ?? []).flatMap((p) => {
+        const span = spanOf(html, p, readText);
+        return span && span.from < span.to ? [{ ...span, name, id: drawn!.whose.get(p)! }] : [];
+      })));
+      return;
+    }
     const all = lines();
     for (const name of NAMES) {
       const key = `hoard-pane-${name}`;
@@ -180,7 +201,13 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     root.classList.toggle('stale', stale);
     root.classList.toggle('resolved', closed);
     root.classList.toggle('waiting', isSuggestion(mark.kind) && !closed);
-    root.append(el('div', 's-ch hoard-quote', `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : mark.state === 'flagged' ? ' · flagged' : ''}`));
+    const quoted = `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : mark.state === 'flagged' ? ' · flagged' : ''}`;
+    if (isNote() && !stale) {
+      const quote = button('s-ch hoard-quote', quoted);
+      quote.title = t('Go to these words');
+      quote.addEventListener('click', () => { notes.showWords({ mark: mark.id }); });
+      root.append(quote);
+    } else root.append(el('div', 's-ch hoard-quote', quoted));
     root.append(el('p', 'hoard-note', flow.cardNote(mark, page!.id)));
     const thread = el('div', 'hoard-thread');
     for (const entry of mark.thread) {
@@ -230,6 +257,36 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (caret && to instanceof HTMLTextAreaElement) to.setSelectionRange(...caret);
   };
 
+  let shownCards = '';
+  // the words of the note the writer is at, if they have a card
+  let chosen: Chosen | null = null;
+  const scroller = () => pane.root.closest<HTMLElement>('.hoard-col-scroll');
+  // both may stand over the text at once, what was said on top of the card
+  const pinned = startPinned(scroller, () => {
+    // its height, and the room under it (style.css)
+    const card = pinned.over();
+    section.style.setProperty('--hoard-foot', card ? `${card.offsetHeight + 12}px` : '0px');
+    notes.clear();
+  });
+  const said = startPinned(scroller, () => { notes.clear(); });
+  const chosenCard = () => (!chosen ? null : 'mark' in chosen ? cardOf(chosen.mark) : typed.card(chosen.typed));
+  /** The card of the words the writer is at, marked and in sight. */
+  function showChosen() {
+    const at = chosenCard();
+    for (const root of section.querySelectorAll('.hoard-mark.active')) {
+      root.classList.remove('active');
+      root.removeAttribute('aria-current');
+    }
+    at?.classList.add('active');
+    at?.setAttribute('aria-current', 'true');
+    pinned.set(at);
+  }
+  /** Said to a writer who may be far up a long note. */
+  function say(line: HTMLElement, text: string) {
+    line.textContent = text;
+    said.set(text ? line : null);
+  }
+
   // A redraw rebuilds the cards, so it waits while the writer is typing in one, but for what
   // they asked for there, and for another page.
   const render = (asked = false) => {
@@ -238,6 +295,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     head.hidden = !page;
     if (!page) {
       list.replaceChildren();
+      shownCards = '';
       empty.hidden = true;
       return;
     }
@@ -246,13 +304,18 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (!asked && heard === page.id && list.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'TEXTAREA') return;
     const d = drawn;
     const ordered = d ? orderForList(marks, d) : marks;
-    keepingKeys(() => list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false))));
+    const cards = ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false));
+    const now = cards.map((c) => c.outerHTML).join('');
+    // the same cards stay, so that a save made as the writer presses one does not take it away
+    if (asked || now !== shownCards) keepingKeys(() => list.replaceChildren(...cards));
+    shownCards = now;
+    showChosen();
     showSending();
     empty.hidden = ordered.length > 0 || heard !== page.id || unreadable;
   };
 
   const redraw = (asked = false) => {
-    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: lettersNow }) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs: () => paragraphs(noteNow), letters: () => lettersNow(noteNow) }) : null;
     paint();
     render(asked);
   };
@@ -335,7 +398,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   /** Said of something about `from` that did not go through: with `here` on that page, by its name on another. */
   function failed(from: ShownPage, what: string, why: string, here: string) {
     failure = page?.id === from.id ? `${what}: ${why}. ${here}` : `${what} on “${from.title}”: ${why}. Open that page to try again.`;
-    alert.textContent = failure;
+    say(alert, failure);
   }
   // what failed last, as it was said, which is no longer so once it is sent again and goes through
   let failure = '';
@@ -369,7 +432,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     for (const root of list.querySelectorAll<HTMLElement>('.hoard-mark')) {
       const id = root.dataset.mark!;
       const on = isSending(id);
-      for (const b of root.querySelectorAll('button')) mark(b, on, on && b.dataset.action === 'Reply' && replies.get(id).trim() ? SENDING : b.dataset.action!);
+      for (const b of root.querySelectorAll<HTMLElement>('button[data-action]')) mark(b, on, on && b.dataset.action === 'Reply' && replies.get(id).trim() ? SENDING : b.dataset.action!);
     }
   }
 
@@ -377,6 +440,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   // stays there and nothing else is done.
   async function press(id: string, run?: (from: ShownPage) => Promise<void>) {
     if (!page) return;
+    const over = pinned.over()?.dataset.mark === id;
     const done = await once(page, async (from) => {
       let sent = false;
       try {
@@ -390,7 +454,11 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     }, id);
     if (!done) return;
     redraw(true);
-    if (list.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
+    const at = document.activeElement;
+    if (!at || !list.contains(at)) return;
+    // done with, the card is back in the list, and the writer in the text they chose it from
+    if (over && !pinned.over()) notes.focus();
+    else at.scrollIntoView({ block: 'nearest' });
   }
 
   // ---- changing the page -----------------------------------------------------------
@@ -415,13 +483,18 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   const edit = (id: string, before: string, after: string, as: 'librarian' | 'author') => neo.invoke('pages.edit', { page: id, before, after, as }) as Promise<Written>;
 
-  // The page written with one change, as whose it is; resolves with why not, or null.
-  const write = (id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author') => rewrite(id, (html) => editPage(html, at, expected, text), as);
+  const UNSAVED = 'what you typed in this note is not saved yet, and it goes first';
+
+  // The page written with one change, as whose it is; resolves with why not, or null. `at` is asked
+  // for once what was typed is saved, for that may have moved it.
+  const write = (id: string, at: () => Spot | null, expected: string, text: string, as: 'librarian' | 'author') => rewrite(id, (html) => {
+    const spot = at();
+    return spot && editPage(html, spot, expected, text);
+  }, as);
   async function rewrite(id: string, change: (html: string) => string | null, as: 'librarian' | 'author'): Promise<string | null> {
     // what is being typed in a note goes first, so the change is made to the note as it stands
-    const was = page?.html;
     await notes.flush();
-    if (page?.html !== was) return `${REFUSED.words} as you typed; try it again`;
+    if (notes.unsaved(id)) return UNSAVED;
     const why = cannotWrite();
     if (why) return why;
     const shown = page!;
@@ -480,8 +553,6 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   // What the writer typed in an ordinary HTML note, saved whole while the file is as it was
   // read; one changed elsewhere meanwhile takes both changes, or is handed back to choose.
   async function saveNote(id: string, before: string, after: string): Promise<NoteSaved> {
-    const why = cannotWrite();
-    if (why) return { why };
     let from = before;
     let to = after;
     let written = await edit(id, from, to, 'author');
@@ -504,22 +575,26 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (page?.id === id && page.html !== to) {
       page.html = to;
       inLines = to;
-      // its comments and suggestions are placed by the lines as they now read
       pane.took(to);
-      redraw();
+      typed.draw();
     }
     if (from !== to) o.saved?.({ page: id, before: from, after: to });
   }
 
   // A suggestion typed in an ordinary HTML note settled or put back, as the writer's.
-  async function changeTyped(id: string, shown: string, change: (html: string) => Settled): Promise<TypedChange> {
-    const why = cannotWrite();
+  async function changeTyped(id: string, change: (html: string) => Settled): Promise<TypedChange> {
+    // what was typed a moment before goes first, so the change is made to the note as it stands
+    await notes.flush();
+    const why = cannotWrite() ?? (page!.id === id ? null : 'another page is shown') ?? (notes.unsaved(id) ? UNSAVED : null);
     if (why) return { why, moved: false };
     const done = await changeNote<Written>({
       read: async () => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null,
       write: (before, after) => edit(id, before, after, 'author'),
-    }, shown, change);
-    if ('to' in done) wrote(id, done.from, done.to);
+    }, page!.html, change);
+    if ('to' in done) {
+      wrote(id, done.from, done.to);
+      if (page?.id === id) notes.took(done.to);
+    }
     if (!('unwritten' in done)) return done;
     const { moved, unwritten } = done;
     if (!unwritten || unwritten.ok) return { moved, why: REFUSED.missing! };
@@ -528,8 +603,13 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   const typed = startTypedCards(neo, pane, {
     page: () => page,
-    editing: () => notes.editing(),
     change: changeTyped,
+    showWords: (typed) => { notes.showWords({ typed }); },
+    isOver: (root) => !!root && pinned.over() === root,
+    goOn: (line) => {
+      notes.focus();
+      pinned.set(line);
+    },
     changed: () => o.typedChanged?.(),
   });
   section.prepend(typed.element);
@@ -540,7 +620,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     paragraphs: (id) => (page?.id === id ? paragraphs() : null),
     marksOf: (id) => (page?.id === id ? marks : []),
     isLibrarians: (id) => librarians.has(id),
-    applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
+    applyAsLibrarian: (id, at, expected, text) => write(id, () => at, expected, text, 'librarian'),
     stands: (id, mark) => {
       if (page?.id !== id) return null;
       if (isSwap(mark)) return aim(lettersNow(), mark)?.how ?? null;
@@ -551,8 +631,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     addsAt: 'at the end of the page',
     applyAsWriter: async (id, mark) => {
       if (isSwap(mark)) return rewrite(id, (html) => swapIn(html, mark), 'author');
-      const at = locate(paragraphs(), mark.anchor);
-      return at ? write(id, at, mark.anchor.exact, mark.proposed ?? '', 'author') : REFUSED.words!;
+      return write(id, () => locate(paragraphs(), mark.anchor), mark.anchor.exact, mark.proposed ?? '', 'author');
     },
     add: async (id, mark) => (isSwap(mark) ? rewrite(id, (html) => swapIn(html, mark, true), 'author') : REFUSED.words!),
     fresh: load,
@@ -573,7 +652,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     : null));
   // What is half written about the page shown, back in its box
   const pickUp = () => {
-    const waiting = page && !notes.editing() ? unsent.pickUp(page.id) : null;
+    const waiting = page ? unsent.pickUp(page.id) : null;
     if (!waiting) return;
     composing = { kind: waiting.kind, anchor: waiting.anchor };
     const mine = waiting.kind === 'comment';
@@ -601,7 +680,11 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   };
 
   // The selection in the page, as one paragraph's span, or why there is none.
-  function selected(): { pIdx: number; off: number; len: number } | string {
+  function selected(): Spot | string {
+    const inNote = isNote() ? notes.selected() : null;
+    if (inNote === 'several') return 'Select words within one paragraph of the page.';
+    if (inNote === 'none') return 'Select some words in the page above first.';
+    if (inNote) return inNote;
     const sel = getSelection();
     const all = lines();
     const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -649,19 +732,16 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   function commentOnSelection() {
     if (!page) return;
     if (composing) { (composing.kind === 'comment' ? composerText : changeText).focus(); return; }
-    const sel = getSelection();
-    const all = lines();
-    const start = sel && sel.rangeCount ? pointIn(all, sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset) : null;
-    const end = sel && sel.rangeCount ? pointIn(all, sel.getRangeAt(0).endContainer, sel.getRangeAt(0).endOffset) : null;
-    if (!start || !end || sel?.isCollapsed) {
+    const span = selected();
+    if (typeof span === 'string' && span.includes('one paragraph')) {
+      alert.textContent = `A comment lies inside one paragraph. ${span}`;
+      return;
+    }
+    if (typeof span === 'string' || !span.len) {
       alert.textContent = 'Select some words in the page above, then choose Comment on selection.';
       return;
     }
-    if (start.pIdx !== end.pIdx) {
-      alert.textContent = 'A comment lies inside one paragraph. Select words within one paragraph of the page.';
-      return;
-    }
-    const { commit: _c, ...anchor } = anchorAt(paragraphs(), { pIdx: start.pIdx, off: start.off, len: end.off - start.off });
+    const { commit: _c, ...anchor } = anchorAt(paragraphs(), span);
     composing = { kind: 'comment', anchor };
     composerQuote.textContent = `On “${clip(anchor.exact)}”`;
     composer.hidden = false;
@@ -739,7 +819,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       alert.textContent = `Whose page this is could not be read: ${message(err)}. It is treated as yours; open it again to read it again.`;
     }
     ownerKnown = true;
-    suggestButton.hidden = notes.editing() || !librarians.has(forPage.id);
+    suggestButton.hidden = !librarians.has(forPage.id);
     editing.refresh();
     notes.refresh();
     render();
@@ -776,15 +856,21 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
     save: saveNote,
-    changed: (on) => {
-      addButton.hidden = on;
-      suggestButton.hidden = on || !page || !librarians.has(page.id);
-      typed.draw();
-      if (on) stopComposing();
-      else pickUp();
+    changed: () => { if (isNote()) redraw(); },
+    chose: (at) => {
+      chosen = at;
+      showChosen();
     },
-    tell: (text) => { status.textContent = text; },
-    warn, unwarn,
+    toCard: () => {
+      const at = pinned.over() ?? chosenCard();
+      const to = at?.matches('.hoard-mark') ? at : at?.querySelector('button');
+      to?.focus();
+      return !!to;
+    },
+    covered: () => (said.over() ?? pinned.over())?.getBoundingClientRect().top ?? null,
+    tell: (text) => { say(status, text); },
+    warn: (text) => { say(alert, text); },
+    unwarn: (text) => { if (alert.textContent === text) say(alert, ''); },
   });
 
   // The tree renamed or moved a page: the one shown keeps its marks and typing under its new id.

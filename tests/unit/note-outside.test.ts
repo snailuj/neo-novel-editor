@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { until } from './note-editor/kit.ts';
+import type { TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { merge } from '../../src/hoard/wiki/note-merge.ts';
 import { startNoteEdit, type NoteEditOptions } from '../../src/hoard/wiki/note-edit.ts';
@@ -35,13 +36,12 @@ async function open(html: string) {
       return { html: now };
     },
     changed: () => {}, tell: () => {}, warn: (text) => { warned.push(text); }, unwarn: () => {},
+    chose: () => {}, toCard: () => false, covered: () => null,
   };
   const neo = { invoke: async (name: string) => (name === 'pages.names' ? { revision: 1, rows: [] } : []), on: () => {} };
-  const held = { body: pane, root: pane, held: async () => {}, open: async () => {}, wide: () => {}, reload: async () => {}, beforeLeave: () => {} };
+  const held = { body: pane, root: pane, held: async () => {}, go: async () => {}, library: () => [], noteView: () => {}, beforeLeave: () => {} };
   const at = startNoteEdit(neo as unknown as Args[0], held as unknown as Args[1], options);
   at.shown();
-  document.querySelector<HTMLButtonElement>('.hoard-note-edit-button')!.click();
-  await until(() => assert.ok(at.editing()));
   const view = EditorView.findFromDOM(document.querySelector<HTMLElement>('.hoard-note-editor .cm-editor')!)!;
   const type = (after: string, text: string) => {
     const from = view.state.sliceDoc().indexOf(after) + after.length;
@@ -53,7 +53,11 @@ async function open(html: string) {
 /** The editor's next change from outside fails, as a fault in anything that follows the text would have it. */
 function failNext(view: EditorView) {
   const dispatch = view.dispatch.bind(view);
-  view.dispatch = () => { view.dispatch = dispatch; throw new RangeError('made to fail'); };
+  view.dispatch = (...specs: unknown[]) => {
+    if (!specs.some((spec) => (spec as TransactionSpec).changes)) return (dispatch as (...of: unknown[]) => void)(...specs);
+    view.dispatch = dispatch;
+    throw new RangeError('made to fail');
+  };
 }
 
 for (const how of ['the page is read again', 'a save brings it back'] as const) {
