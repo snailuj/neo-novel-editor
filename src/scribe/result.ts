@@ -1,7 +1,8 @@
 // The text a person reads, and the writing of it beside the recording without ever
 // overwriting a file.
-import { lstat, open, readFile, type FileHandle } from 'node:fs/promises';
+import { lstat, open, readFile, unlink, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
+import { whileLocked } from '../../server/durable.ts';
 import type { Damage, Span } from './audio.ts';
 import { quietStretches, stuckRuns } from './gaps.ts';
 import type { Segment } from './whisper.ts';
@@ -166,7 +167,7 @@ async function finish(file: string, bytes: Buffer, made: string | null): Promise
 }
 
 /** What a file beside a recording is called after. */
-export interface Title { name: string; mark: '' | '.failed'; id: string }
+export interface Title { name: string; mark: '' | '.failed' | '.waiting'; id: string }
 
 /** The most bytes a file name may have on Linux. Windows counts letters, which are never more. */
 const LONGEST = 255;
@@ -216,4 +217,20 @@ export async function writeBeside(dir: string, title: Title, content: string, so
     if (!await exists(path.join(dir, file)) && await make(file)) return;
   }
   throw new Error('no free name for the file after 1000 tries');
+}
+
+/**
+ * The one removal of anything outside the store: a file scribe wrote, and only while every
+ * byte of it is still what was written. False means it has been changed and stays.
+ */
+export async function removeOwn(file: string, body: string): Promise<boolean> {
+  try {
+    if (!(await lstat(file)).isFile() || !(await readFile(file)).equals(Buffer.from(body))) return false;
+    // a scanner on Windows can hold a file that was just read
+    await whileLocked(() => unlink(file));
+  } catch (e) {
+    // the person has removed it already
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  return true;
 }

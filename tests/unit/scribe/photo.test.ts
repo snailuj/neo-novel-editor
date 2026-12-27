@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { Config } from '../../../src/scribe/config.ts';
 import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/exec.ts';
 import { photoReader } from '../../../src/scribe/photo.ts';
@@ -45,7 +47,8 @@ const fakeRun: RunProgram = async (command, args, options) => {
   return { stdout: '', stderr: '' };
 };
 
-function start(run: RunProgram = fakeRun) {
+/** `onSleep` may put things in the drop folder, or look at it, between two looks. */
+function start(onSleep: (sleeps: number) => unknown = () => {}, limit = 40, run: RunProgram = fakeRun) {
   const stop = new AbortController();
   let sleeps = 0;
   const done = watch(config, {
@@ -53,14 +56,16 @@ function start(run: RunProgram = fakeRun) {
     sleep: async (ms) => {
       clock += ms;
       sleeps += 1;
-      if (sleeps > 40) stop.abort();
+      // a loop that never ends must fail the test rather than hang it
+      if (sleeps > limit) stop.abort();
+      await onSleep(sleeps);
     },
     log: log.log,
     readers: [audioReader, photoReader],
     run,
     signal: stop.signal,
   });
-  return { done, stop };
+  return { done, stop, sleeps: () => sleeps };
 }
 const runOnce = () => start().done;
 
@@ -329,4 +334,159 @@ test('a photo that has lost its record and its name is called a photo', async ()
   await script(steps, [layout(0, whole), { answer: 'words' }]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await listing(), [`photo ${sha('a photo').slice(0, 12)}.jpg.txt`]);
+});
+
+const LIMIT = { error: 'rate_limit', status: 429, message: 'API Error: Request rejected (429)' };
+const MINUTE = 60_000;
+const events = (msg: string) => log.lines.map((line) => JSON.parse(line)).filter((line) => line.msg === msg);
+
+/** Looks every five minutes, and notes at what minute after the first call each call was made. */
+function timed(onMinute: (minute: number) => unknown, limit: number) {
+  config = { ...config, once: false, everySeconds: 300 };
+  const at: number[] = [];
+  let first: number | null = null;
+  const run = start(async () => {
+    if (first !== null) await onMinute((clock - first) / MINUTE);
+  }, limit, async (command, args, options) => {
+    if (args.includes('--system-prompt')) {
+      first ??= clock;
+      at.push((clock - first) / MINUTE);
+    }
+    return fakeRun(command, args, options);
+  });
+  return { ...run, at };
+}
+
+test('claude out of reach is waited for, five minutes and doubling to six hours, and uses up no try', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT]);
+  const run = timed((minute) => { if (minute === 1400) run.stop.abort(); }, 400);
+  await run.done;
+  assert.deepEqual(run.at, [0, 5, 15, 35, 75, 155, 315, 635, 995, 1355]);
+  const item = await record('a photo');
+  assert.deepEqual([item.state, item.tries, item.photo], ['waiting', 0, null]);
+  assert.deepEqual(await listing(), ['page.jpg'], 'no note within the day');
+  assert.deepEqual(events('claude.waiting').map(({ reason }) => reason), ['Claude\'s usage limit has been reached, or the account has no credit left.']);
+  assert.equal(events('claude.back').length, 0);
+  assert.equal(events('item.try-failed').length, 0);
+});
+
+test('when claude answers again the waiting is over, and the next wait starts from five minutes', async () => {
+  await put('page.jpg', 'a spread');
+  await script(steps, [LIMIT, LIMIT, LIMIT, SPREAD, LIMIT, LIMIT, { answer: 'one' }, { answer: 'two' }]);
+  const run = timed((minute) => { if (minute === 60) run.stop.abort(); }, 40);
+  await run.done;
+  assert.deepEqual(run.at, [0, 5, 15, 35, 35, 40, 50, 50]);
+  assert.equal(words(await read('page.jpg.txt')), 'one\n\ntwo');
+  assert.equal((await record('a spread')).tries, 0);
+  assert.equal(events('claude.waiting').length, 2, 'once at the start of each wait');
+  assert.equal(events('claude.back').length, 2, 'and once at the end');
+});
+
+test('recordings go on while photos wait', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT]);
+  const run = timed(async (minute) => {
+    if (minute === 20) await put('memo.m4a', 'a recording');
+    if (minute === 40) run.stop.abort();
+  }, 40);
+  await run.done;
+  assert.deepEqual(await listing(), ['memo.m4a', 'memo.m4a.txt', 'page.jpg']);
+});
+
+const waitingNote = (name: string) => `Scribe is still waiting to read "${name}". Claude's usage limit has been reached, or the account has no credit left. It has waited for a day and goes on trying. Scribe removes this note when the text is there, unless the note has been changed.\n`;
+
+test('after a day of waiting a note beside each photo says why, and goes once the text is there', async () => {
+  await put('a.jpg', 'first photo');
+  await put('b.jpg', 'second photo');
+  await script(steps, [LIMIT]);
+  const seen: Record<number, string[]> = {};
+  const run = timed(async (minute) => {
+    if (minute === 1435 || minute === 1445) seen[minute] = await listing();
+    if (minute === 1450) {
+      assert.equal(await read('a.jpg.waiting.txt'), waitingNote('a.jpg'));
+      assert.equal(await read('b.jpg.waiting.txt'), waitingNote('b.jpg'), 'also for one that was never tried');
+    }
+    if (minute === 1500) run.stop.abort();
+  }, 400);
+  await run.done;
+  assert.deepEqual(seen, { 1435: ['a.jpg', 'b.jpg'], 1445: ['a.jpg', 'a.jpg.waiting.txt', 'b.jpg', 'b.jpg.waiting.txt'] });
+  assert.equal(events('waiting-note.written').length, 2);
+  // a restart asks at once, and the texts take the notes' place
+  await writeFile(path.join(dirs.drop, 'b.jpg.waiting.txt'), `${waitingNote('b.jpg')}I signed in again.\n`);
+  await script(steps, [layout(0, whole), { answer: 'one' }, layout(0, whole), { answer: 'two' }]);
+  await rm(`${steps}.calls`);
+  config = { ...config, once: true };
+  let atFirstSleep = 0;
+  const second = start(async (sleeps) => {
+    if (sleeps === 1) atFirstSleep = (await askedOf(steps)).length;
+  });
+  assert.equal(await second.done, 0);
+  assert.equal(atFirstSleep, 4, 'both were asked about before there was any waiting');
+  assert.deepEqual(await listing(), ['a.jpg', 'a.jpg.txt', 'b.jpg', 'b.jpg.txt', 'b.jpg.waiting.txt'], 'a changed note is the person\'s');
+});
+
+test('the day counts from when the photo began to wait, over restarts, and a note deleted stays deleted', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT]);
+  const first = timed((minute) => { if (minute === 1200) first.stop.abort(); }, 400);
+  await first.done;
+  assert.deepEqual(await listing(), ['page.jpg']);
+  clock += 4 * 60 * MINUTE;
+  const second = timed((minute) => { if (minute === 10) second.stop.abort(); }, 40);
+  await second.done;
+  assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.waiting.txt']);
+  await rm(path.join(dirs.drop, 'page.jpg.waiting.txt'));
+  const third = timed((minute) => { if (minute === 30) third.stop.abort(); }, 40);
+  await third.done;
+  assert.deepEqual(await listing(), ['page.jpg']);
+});
+
+test('a note that cannot be removed is tried again, and the text is not written twice', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT]);
+  const first = timed((minute) => { if (minute === 1445) first.stop.abort(); }, 400);
+  await first.done;
+  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await rm(`${steps}.calls`);
+  config = { ...config, once: true, everySeconds: 60 };
+  const real = fs.promises.unlink;
+  let held = true;
+  mock.method(fs.promises, 'unlink', async (file: string) => {
+    if (held && file.endsWith('.waiting.txt')) throw Object.assign(new Error('held'), { code: 'EACCES', syscall: 'unlink' });
+    return real(file);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await runOnce(), 1, 'it gives up while the note is held');
+    assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt', 'page.jpg.waiting.txt']);
+    assert.equal(events('waiting-note.not-removed').length, 1, 'said once');
+    held = false;
+    assert.equal(await runOnce(), 0);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt']);
+  assert.equal((await askedOf(steps)).length, 2);
+});
+
+test('a photo that alone is turned away does not hold the others back', async () => {
+  await put('a.jpg', 'first photo');
+  await put('b.jpg', 'second photo');
+  // the first call is the first photo's, and so is the last
+  await script(steps, [{ error: 'server_error', status: 500 }, layout(0, whole), { answer: 'two' }, { error: 'server_error', status: 500 }]);
+  const run = timed((minute) => { if (minute === 25) run.stop.abort(); }, 40);
+  await run.done;
+  assert.deepEqual(await listing(), ['a.jpg', 'b.jpg', 'b.jpg.txt']);
+  assert.deepEqual(run.at, [0, 5, 5, 5, 10, 20]);
+});
+
+test('--once goes on waiting for a photo, and ends when it is done', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [LIMIT, LIMIT, layout(0, whole), { answer: 'words' }]);
+  const run = start();
+  assert.equal(await run.done, 0);
+  assert.equal(run.sleeps(), 1 + 5 + 10, 'one look to settle, then five minutes of waiting and then ten');
+  assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt']);
 });

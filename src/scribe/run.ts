@@ -2,17 +2,21 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
+import { Unavailable } from './claude.ts';
 import type { Config } from './config.ts';
 import { ProgramError, runProgram, type RunProgram } from './exec.ts';
 import { Failure, logText, plainReason } from './failure.ts';
+import { Hold } from './hold.ts';
 import { createIntake, type Look, type Present } from './intake.ts';
 import { takeLock } from './lock.ts';
 import { PHOTO_SUFFIXES } from './photo.ts';
 import type { Context, Reader } from './reader.ts';
-import { exists, writeBeside } from './result.ts';
+import { exists, removeOwn, writeBeside } from './result.ts';
 import { hashFile, openStore, shortId, type Item, type Store } from './store.ts';
 
 const TRIES = 3;
+/** A photo that has waited this long for claude gets a note saying why. */
+const NOTE_AFTER = 24 * 60 * 60_000;
 /** With --once, how many looks in a row may find nothing to do but what cannot be done now. */
 const PATIENCE = 5;
 
@@ -39,6 +43,8 @@ interface Scribe extends Deps {
   awaited: Map<string, readonly string[]>;
   /** The suffixes of the readers the settings leave unused: what they would read stays as it is. */
   idle: ReadonlySet<string>;
+  /** The wait for claude, when it cannot be reached. */
+  hold: Hold;
 }
 
 /** A program that cannot be started: no recording is to blame, and none can be done. */
@@ -70,7 +76,7 @@ function isHeld({ awaited, log }: Scribe, item: Item, { ripening, names }: Look)
  * Has a file written beside the recording. Failing is not the recording's fault, so it is
  * logged once for each reason and tried at every look until it succeeds. False means still owed.
  */
-async function putBeside({ config, log, drive, owed }: Scribe, item: Item, what: 'text' | 'note', write: () => Promise<void>): Promise<boolean> {
+async function putBeside({ config, log, drive, owed }: Scribe, item: Item, what: 'text' | 'note' | 'waiting-note', write: () => Promise<void>): Promise<boolean> {
   const id = shortId(item.sha256);
   const key = `${what} ${id}`;
   try {
@@ -97,6 +103,28 @@ async function writeNote(scribe: Scribe, item: Item, name: string): Promise<void
   }));
 }
 
+/** Says why a photo is still waiting, once, when it has waited a day. */
+async function writeWaitNote(scribe: Scribe, item: Item, name: string): Promise<void> {
+  const { config, store, hold } = scribe;
+  if (item.waitNote?.written) return;
+  // a note half made is finished with the words it was begun with
+  const body = item.waitNote?.body ?? `Scribe is still waiting to read "${name}". ${hold.plain} It has waited for a day and goes on trying. Scribe removes this note when the text is there, unless the note has been changed.\n`;
+  await putBeside(scribe, item, 'waiting-note', () => writeBeside(config.drop, { name, mark: '.waiting', id: shortId(item.sha256) }, body, item.waitNote, async (note) => {
+    item.waitNote = { ...note, body };
+    await store.save(item);
+  }));
+}
+
+/** A photo that claude cannot be asked about just now. Nothing is counted against it. */
+async function keepWaiting(scribe: Scribe, item: Item, name: string): Promise<void> {
+  const { store, now } = scribe;
+  if (item.waiting === null) {
+    item.waiting = now();
+    await store.save(item);
+  }
+  if (now() - item.waiting >= NOTE_AFTER) await writeWaitNote(scribe, item, name);
+}
+
 /** Has a reader make the text and keeps it in the store. A failure is counted against the item. False means no text yet. */
 async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> {
   const { config, store, readers, run, log, signal, now } = scribe;
@@ -106,7 +134,7 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
   try {
     const reader = readers.find((r) => r.suffixes.includes(item.ext));
     if (!reader) throw new Failure('This kind of file is not one scribe can read.', `no reader for ${item.ext}`);
-    const context: Context = { config, run, log, signal, save: () => store.save(item), answered: () => {} };
+    const context: Context = { config, run, log, signal, save: () => store.save(item), answered: () => scribe.hold.answered() };
     await store.saveText(item.sha256, await reader.read({ item, name, original: store.original(item), work: store.work(item.sha256) }, context));
   } catch (e) {
     if (signal.aborted || (e instanceof ProgramError && e.fault === 'stopped')) {
@@ -114,7 +142,13 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
       return false;
     }
     if (isSetupFault(e)) throw e;
+    if (e instanceof Unavailable) {
+      scribe.hold.failed(e, item.sha256);
+      await keepWaiting(scribe, item, name);
+      return false;
+    }
     item.tries += 1;
+    item.waiting = null;
     item.reason = plainReason(e);
     if (item.tries >= TRIES) item.state = 'failed';
     await store.save(item);
@@ -126,17 +160,40 @@ async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> 
   return true;
 }
 
+/**
+ * Takes away the note that said a photo was waiting, now that its text is there. False
+ * means it could not be taken away, which is logged once for each reason.
+ */
+async function dropWaitNote({ config, log, owed }: Scribe, { sha256, waitNote }: Item): Promise<boolean> {
+  if (!waitNote) return true;
+  const id = shortId(sha256);
+  const key = `waiting-note ${id}`;
+  try {
+    const removed = await removeOwn(path.join(config.drop, waitNote.file), waitNote.body);
+    log('info', removed ? 'waiting-note.removed' : 'waiting-note.kept', { id });
+  } catch (e) {
+    const error = logText(e);
+    if (owed.get(key) !== error) log('warn', 'waiting-note.not-removed', { id, error });
+    owed.set(key, error);
+    return false;
+  }
+  owed.delete(key);
+  return true;
+}
+
 /** False while the text is still owed. */
 async function deliver(scribe: Scribe, item: Item, name: string): Promise<boolean> {
   const { config, store, log } = scribe;
-  const written = await putBeside(scribe, item, 'text', async () => {
+  const written = item.text?.written || await putBeside(scribe, item, 'text', async () => {
     await writeBeside(config.drop, { name, mark: '', id: shortId(item.sha256) }, await store.readText(item.sha256), item.text, async (output) => {
       item.text = output;
       await store.save(item);
     });
   });
   if (!written) return false;
-  item.state = 'done';
+  // the item stays waiting until its note has gone
+  if (!await dropWaitNote(scribe, item)) return false;
+  Object.assign(item, { state: 'done', waiting: null });
   await store.save(item);
   log('info', 'item.done', { id: shortId(item.sha256) });
   return true;
@@ -166,7 +223,7 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
     if (item?.state !== 'failed' || !item.note?.written) return;
     // it must be missing from the listing too: when the whole folder goes away, so does the note
     if (names?.has(item.note.file) || await exists(path.join(config.drop, item.note.file))) return;
-    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null });
+    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null });
     await store.save(item);
     log('info', 'item.retry', { id: shortId(sha256) });
   });
@@ -174,11 +231,15 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
 
 interface Pass { worked: boolean; stuck: number }
 
+/** Whether this item's next step is a question for claude, and it is too soon to ask one. */
+const heldBack = ({ readers, hold }: Scribe, { ext }: Item) => hold.held && readers.some((r) => r.asksClaude && r.suffixes.includes(ext));
+
 /** Every waiting item, and every note still owed. `stuck` counts those that scribe could not deal with. */
 async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<Pass> {
   let worked = false;
-  const { store } = scribe;
+  const { store, hold } = scribe;
   const { items, unread } = await store.list();
+  items.sort((a, b) => Number(a.sha256 === hold.blamed) - Number(b.sha256 === hold.blamed));
   const troubled = await eachApart(scribe, items, async (item) => {
     const owed = item.state === 'waiting' || (item.state === 'failed' && !item.note?.written);
     if (!owed || isHeld(scribe, item, look)) return true;
@@ -187,6 +248,10 @@ async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<P
       let ready = await store.hasText(item.sha256);
       if (!ready && scribe.idle.has(item.ext)) return true;
       touched.add(item.sha256);
+      if (!ready && heldBack(scribe, item)) {
+        await keepWaiting(scribe, item, name);
+        return true;
+      }
       if (!ready) {
         ready = await read(scribe, item, name);
         worked = true;
@@ -257,7 +322,8 @@ export async function watch(config: Config, deps: Deps): Promise<number> {
     const drive = (await stat(config.drop)).dev;
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
     const idle = new Set(deps.readers.filter((r) => !usable(r, config)).flatMap((r) => r.suffixes));
-    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map(), idle };
+    const hold = new Hold(deps.log, deps.now);
+    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map(), idle, hold };
     const { touched, gaveUp } = await loop(scribe);
     const failed = (await store.list()).items.filter((item) => item.state === 'failed' && touched.has(item.sha256)).length;
     deps.log('info', 'stopped', { failed, gaveUp, interrupted: deps.signal.aborted });
