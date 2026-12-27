@@ -62,8 +62,8 @@ export interface RemoteOptions {
   fetch?: typeof fetch;
 }
 
-/** What a gateway says of the connection, the sign-in or the rate: the library server answers none of these. */
-const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
+/** What is said of the connection, the sign-in, the rate or the name the server was called by (421), and never of the op itself. */
+const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 421, 425, 429]);
 /** `fetch` failed before there was a connection. */
 const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 

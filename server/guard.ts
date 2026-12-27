@@ -1,28 +1,35 @@
 // Who may ask anything of this server, decided from the request line and headers alone. It
 // has no sign-in: what stands between the library and a web page open on another device of
 // the network is this.
-//   Host: a name of this server's own, so a public name re-pointed here (DNS rebinding) is
-//     turned away before anything is read.
+//   Host: an address, localhost or a name of this server's own, so any other name re-pointed
+//     here (DNS rebinding) is turned away before anything is read.
 //   Origin, Sec-Fetch-*: the browser's word on which page asked, so another site's page can
 //     change nothing. Browsers send Sec-Fetch-* over https and to localhost only.
 import type { IncomingHttpHeaders } from 'node:http';
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
-export interface GuardOptions { bindHost?: string; allowHosts?: readonly string[] }
+export interface GuardOptions {
+  /** The computer's host name, as its system gives it; only the first label counts. */
+  hostName?: string;
+  bindHost?: string;
+  allowHosts?: readonly string[];
+}
 
 /** `[v6]` or a name, then perhaps a port. */
 const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d{1,5})?$/;
 const ORIGIN = /^(https?):\/\/[^/?#@\s\\]+$/i;
 
 /**
- * An address cannot be re-pointed, and neither can a name no public DNS can hand out: one
- * with no dot, or one in a tailnet. Any other name has to be given to the server.
+ * An address cannot be re-pointed. A name can: whoever runs a network's DNS can hand out a
+ * name with no dot, or one in ts.net, for a page of their own and then point it here. So a
+ * name counts only when it is this computer's or was given to the server. It is compared
+ * whole, so with a trailing dot it is another name.
  */
-function ownName(name: string, { bindHost, allowHosts = [] }: GuardOptions): boolean {
+function ownName(name: string, { hostName = '', bindHost, allowHosts = [] }: GuardOptions): boolean {
   if (name.startsWith('[')) return isIPv6(name.slice(1, -1));
-  if (isIPv4(name) || name === 'localhost' || !name.includes('.') || name.endsWith('.ts.net')) return true;
-  return name === bindHost?.toLowerCase() || allowHosts.includes(name);
+  if (isIPv4(name) || name === 'localhost') return true;
+  return name === hostName.split('.')[0].toLowerCase() || name === bindHost?.toLowerCase() || allowHosts.includes(name);
 }
 
 /** Same host and port. The scheme may differ from ours, behind a proxy that does the https. */
