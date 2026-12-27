@@ -55,7 +55,7 @@ export const theme = EditorView.baseTheme({
   ".hne-sup": { verticalAlign: "super", fontSize: "0.8em" },
   ".hne-small": { fontSize: "0.85em" },
   ".hne-link": { color: accent, textDecoration: "underline", cursor: "pointer" },
-  ".hne-link-missing": { opacity: "0.6", textDecorationStyle: "dashed" },
+  ".hne-link-missing": { color: muted, textDecorationStyle: "dashed" },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
   ".hne-hr": { padding: "1px 0" },
   ".hne-img": { maxWidth: "100%", verticalAlign: "bottom" },
