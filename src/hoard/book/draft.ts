@@ -57,7 +57,7 @@ function inline(runs: readonly Run[], notes: ReadonlyMap<string, string> = new M
 /** The note's first line without its number, where a sign says it is one: <sup>1</sup>, 1. 1) or [1]. A bare number is a word. */
 function unnumbered(line: Run[], numbers: ReadonlySet<string>): Run[] {
   const text = plain(line);
-  const after = line.findIndex((r) => !r.tags.includes('sup'));
+  const after = line.findIndex((r) => r.raised === undefined || r.raised !== line[0]!.raised);
   const raised = plain(after === -1 ? line : line.slice(0, after));
   for (const n of numbers) {
     if ([n, `${n}.`, `${n})`, `[${n}]`].includes(raised.trim())) return without(line, new Set(raised.split('').keys()));

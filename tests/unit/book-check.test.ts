@@ -51,7 +51,7 @@ test('a faithful book passes, at every level and with any rows left out', () => 
 });
 
 test('the check and the book read a note, its number and its way back alike', () => {
-  const notes = ['1 rope a day', '1. rope', '1) rope', '[1] rope', '<sup>1</sup>rope', '<sup>1.</sup> rope', '<sup>1 rope</sup>', '<sup>12</sup> rope', '<sup><a href="#r">1</a></sup>rope', '<a href="#r">1</a>. rope',
+  const notes = ['1 rope a day', '1. rope', '1) rope', '[1] rope', '<sup>1</sup>rope', '<sup>1.</sup> rope', '<sup>1 rope</sup>', '<sup>1 <b>rope</b></sup>', '<sup>1</sup><sup>st</sup> rope', '<sup><a href="#r">1</a></sup><sup>st</sup>', '<sup>12</sup> rope', '<sup><a href="#r">1</a></sup>rope', '<a href="#r">1</a>. rope',
     'rope<a href="#r">\u21a9</a>tar', 'rope <a href="#r">back</a>', 'rope<a href="#r"> </a>tar', 'rope <a href="#r"><b>\u21a9</b>\ufe0e</a>', '<a href="#r">\u21a9</a> 1. rope', '\u00a0', '\u00a0<b>rope</b>', '<a href="#r">***</a>', '<a href="#r"></a>'];
   for (const inner of notes) {
     for (const ref of ['<sup id="r"><a href="#n">1</a></sup>', '<sup id="r"><a title="a>b" href="#n">1</a></sup>']) {
@@ -59,6 +59,18 @@ test('the check and the book read a note, its number and its way back alike', ()
       assert.equal(missingWords(page, null, ['lead-0'], make(page, null)), null, inner);
     }
   }
+});
+
+test('a note that opens with a rule still loses its number', () => {
+  const page = readPage(note('<p>a<sup><a href="#n">1</a></sup></p><div id="n"><hr><p>1. noted</p></div>'), 'x');
+  assert.equal(missingWords(page, null, ['lead-0'], make(page, null)), null);
+});
+
+test('a number that leads into a callout stays a number, in the book and to the check', () => {
+  const page = readPage(note('<p>a<sup><a href="#n">1</a></sup></p><blockquote data-callout="n"><p id="n">1. noted</p><p>more</p></blockquote>'), 'x');
+  const draft = make(page, null);
+  assert.match(draft.chapters['ch-1']!, /^<p>a<sup>1<\/sup>/);
+  assert.equal(missingWords(page, null, ['lead-0'], draft), null);
 });
 
 test('an element no book can hold leaves the chapters round it comparable', () => {

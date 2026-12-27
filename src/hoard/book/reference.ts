@@ -1,0 +1,97 @@
+// Whether our reading of a page is a browser's. The converter and its check walk the page
+// with one tokenizer, so words it loses are lost to both unseen. The window has a real
+// parser: a page the two read differently is not made into a book. Pure, and it changes
+// nothing it is given.
+import { unlinked } from './check.ts';
+import { noteIds, type Page } from './page.ts';
+import { plain, type Run, type Unit } from './source.ts';
+
+/** What is used of a DOM Node. */
+export interface BrowserNode {
+  readonly nodeType: number;
+  readonly nodeName: string;
+  readonly nodeValue: string | null;
+  readonly childNodes: ArrayLike<BrowserNode>;
+  readonly id?: string;
+}
+
+/** The first word the two readings differ at, and each from there. */
+export interface Misreading { at: number; shown: string; read: string }
+
+/** Each parts the words before it from those after, as our reading has it. */
+const PARTING = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'CAPTION', 'CENTER', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET',
+  'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HGROUP', 'HR', 'LEGEND', 'LI', 'MAIN', 'MENU', 'NAV', 'OL', 'P',
+  'PRE', 'SEARCH', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
+// Our reading takes none of their words, and refuses the chapter that holds one. A body's own
+// <title> (upper case; a drawing's is lower) is not here: a browser that finds one there read
+// the page's head otherwise than we did.
+const UNREAD = new Set(['script', 'style', 'template', 'noscript', 'title']);
+
+interface Shown { lines: string[]; unread: string[] }
+
+const isUnread = (node: BrowserNode) => node.nodeName !== 'TITLE' && UNREAD.has(node.nodeName.toLowerCase());
+
+/** The browser's lines, a bracket in code held as one no link has. */
+function gather(node: BrowserNode, code: boolean, out: Shown): Shown {
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === 3) {
+      const text = child.nodeValue ?? '';
+      out.lines[out.lines.length - 1] += code ? text.replaceAll('[', '\uE004').replaceAll(']', '\uE005') : text;
+    }
+    if (child.nodeType !== 1) continue;
+    if (isUnread(child)) {
+      out.unread.push(child.nodeName.toLowerCase());
+      continue;
+    }
+    const parts = PARTING.has(child.nodeName);
+    if (parts) out.lines.push('');
+    gather(child, code || child.nodeName === 'CODE' || child.nodeName === 'PRE', out);
+    if (parts) out.lines.push('');
+  }
+  return out;
+}
+
+const read = (node: BrowserNode) => gather(node, false, { lines: [''], unread: [] });
+
+/** The words of some lines. One of no-break spaces alone is none. */
+const split = (lines: readonly string[]) => lines.flatMap((line) => line.split(/[ \t\n\r\f]+/)).filter((word) => /[^\u00a0]/.test(word));
+const shownWords = (lines: readonly string[]) => split(lines.map((line) => unlinked(line).replaceAll('\uE004', '[').replaceAll('\uE005', ']')));
+
+/** A unit's words as the page has them: a checkbox is none. */
+function unitLines(unit: Unit): string[] {
+  const text = (runs: readonly Run[]) => plain(runs.filter((run) => !run.box));
+  if (unit.t === 'callout') return unit.lines.map(text);
+  return 'runs' in unit ? [text(unit.runs)] : [];
+}
+const readWords = (units: readonly Unit[]) => split(units.flatMap(unitLines));
+
+function unreadIn(units: readonly Unit[]): string[] {
+  const bad = units.flatMap((u) => (u.t === 'bad' ? [u.bad] : u.t === 'heading' ? u.bad : []));
+  return bad.filter(({ why, what }) => why === 'unknown' && UNREAD.has(what)).map(({ what }) => what);
+}
+
+/** The outermost elements with this id. */
+function withId(node: BrowserNode, id: string): BrowserNode[] {
+  return Array.from(node.childNodes).flatMap((child) => (child.id === id ? [child] : withId(child, id)));
+}
+
+function differ(shown: readonly string[], ours: readonly string[]): Misreading | null {
+  const at = shown.findIndex((word, i) => word !== ours[i]);
+  if (at === -1 && shown.length === ours.length) return null;
+  const from = at === -1 ? shown.length : at;
+  return { at: from, shown: shown.slice(from, from + 5).join(' '), read: ours.slice(from, from + 5).join(' ') };
+}
+
+/** null when a browser shows the words we read, in our order; else where the two first differ. `body` is the page's, parsed. */
+export function misread(page: Page, body: BrowserNode): Misreading | null {
+  const units = [...(page.own ? [page.own] : []), ...page.units].sort((a, b) => a.at - b.at);
+  const shown = read(body);
+  const found = differ(shownWords(shown.lines), readWords(units)) ?? differ(shown.unread, unreadIn(units));
+  if (found) return found;
+  // the words a footnote would take with it
+  for (const id of noteIds(page)) {
+    const apart = differ(shownWords(withId(body, id).flatMap((el) => read(el).lines)), readWords(page.units.filter((u) => u.ids.includes(id))));
+    if (apart) return apart;
+  }
+  return null;
+}

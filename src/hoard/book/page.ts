@@ -20,6 +20,7 @@ export interface Page {
   title: string;
   /** The page's own heading, which stays on the page; null for none. */
   ownHeading: string | null;
+  own: Heading | null;
   levels: { level: number; count: number }[];
   /** The level to split on; null when the whole page is one chapter. */
   guess: number | null;
@@ -126,7 +127,7 @@ export function readPage(html: string, fallbackTitle: string): Page {
   const units = source.filter((u) => u !== own);
   const levels = levelsOf(units);
   return {
-    html, title: titleOf(html) || fallbackTitle, ownHeading: own && plain(own.runs),
+    html, title: titleOf(html) || fallbackTitle, own, ownHeading: own && plain(own.runs),
     levels, guess: guessLevel(units, levels), wordGoal: wordGoal(html), units,
   };
 }

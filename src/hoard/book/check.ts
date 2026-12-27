@@ -65,7 +65,8 @@ const fold = (text: string) => text.replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $
 const read = (html: string) => decode(html.replace(/&(?=([a-z][a-z0-9]*);)/gi, (amp, name: string) => (Object.hasOwn(ENTITIES, name.toLowerCase()) ? amp : '\uE009')));
 const unmarked = (text: string) => text.replaceAll('\uE009', '&');
 
-function unlinked(text: string): string {
+/** A line's words with each typed [[link]] as the words it shows. */
+export function unlinked(text: string): string {
   return text.replace(/[ \t\n\r\f]+/g, ' ').replace(WIKILINK, (...found) => {
     const { embed, display = '' } = found.at(-1) as Record<string, string | undefined>;
     const whole = found[0] as string;
@@ -94,8 +95,10 @@ function endLine(reading: Reading): void {
   const level = reading.heading;
   reading.heading = 0;
   if (/^[ \u00a0]*$/.test(words(text))) return;
-  const ids = reading.stack.map((o) => o.id).filter(Boolean);
-  const flag = reading.stack.some((o) => o.callout);
+  // a callout goes in a flag whole, so a number leads to all of it or to none
+  const callout = reading.stack.findIndex((o) => o.callout);
+  const flag = callout !== -1;
+  const ids = reading.stack.slice(0, flag ? callout + 1 : undefined).map((o) => o.id).filter(Boolean);
   const item: Item = { kind: level ? 'head' : 'line', level, text, ids, flag, marker: '', raised };
   if (!level && !flag) {
     item.marker = takeMarker(reading);
@@ -256,7 +259,7 @@ const arrowless = (text: string) => `${text}\uE007`.replace(HELD_BACK, (link, sh
 /** A note's words: its block's, less its number where a sign says it is one, and the arrow back. */
 function noteWords(items: readonly Item[], id: string): string {
   const numbers = items.flatMap((i) => [...i.text.matchAll(HELD_REF)]).filter((m) => m[2] === id).map((m) => m[1]!.replace(/^\[|\]$/g, ''));
-  const own = items.filter((i) => i.ids.includes(id));
+  const own = items.filter((i) => i.text && i.ids.includes(id));
   const lines = own.map((i) => fold(words(arrowless(i.text))));
   const first = lines[0] ?? '';
   // the number stands in a <sup>, or as one itself

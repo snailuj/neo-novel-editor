@@ -13,10 +13,14 @@ export interface Run {
   /** An entity this reader does not know: written back as it stands, so a browser still reads it. */
   raw?: true;
   code?: true;
+  /** A checkbox drawn as a character. */
+  box?: true;
   /** Which <a href> the words are in, counted from 1. */
   link?: number;
   /** The id a link within the page leads to. */
   back?: string;
+  /** Which <sup> the words are in, counted from 1. */
+  raised?: number;
   /** The id a footnote's number leads to; `text` is the number. */
   ref?: string;
 }
@@ -53,6 +57,7 @@ interface Walk {
   callout: Callout | null;
   link: { n: number; href: string } | null;
   links: number;
+  sups: number;
   code: number;
   /** Past the head. */
   body: boolean;
@@ -94,7 +99,8 @@ function put(w: Walk, run: Omit<Run, 'tags'> & { tags?: string[] }, at: number):
   if (!w.runs.length) w.lineAt = at;
   const tags = run.tags ?? [...new Set(w.formats.map((name) => FORMATS[name]!))];
   const link = w.link?.href ? { link: w.link.n, ...(w.link.href.startsWith('#') && { back: w.link.href.slice(1) }) } : {};
-  w.runs.push({ ...link, ...(w.code || inPre(w) ? { code: true as const } : {}), ...run, tags });
+  const raised = tags.includes('sup') ? { raised: w.sups } : {};
+  w.runs.push({ ...link, ...raised, ...(w.code || inPre(w) ? { code: true as const } : {}), ...run, tags });
 }
 
 function putWords(w: Walk, words: string, at: number): void {
@@ -280,7 +286,7 @@ function checkbox(w: Walk, m: Markup): void {
   const box = /(?:^|\s)checked(?=[\s=/]|$)/i.test(m.attrs.replace(/"[^"]*"|'[^']*'/g, '""')) ? '\u2611' : '\u2610';
   const item = w.stack.findLast((o) => o.tag === 'li');
   if (item && !item.marked && !w.callout && !w.heading && blank(plain(w.runs))) item.box = box;
-  else put(w, { text: box }, m.at);
+  else put(w, { text: box, box: true }, m.at);
 }
 
 /** <sup><a href="#id">1</a></sup>, read whole; false when this <sup> is something else. */
@@ -290,6 +296,7 @@ function footnoteNumber(w: Walk, m: Markup): boolean {
   const href = found && attr(found[1]!, 'href');
   const number = found ? decode(found[2]!) : '';
   if (!href?.startsWith('#') || !NUMBER.test(number)) return false;
+  if (!w.formats.includes('sup')) w.sups++;
   const tags = [...new Set([...w.formats.map((name) => FORMATS[name]!), 'sup'])];
   put(w, { text: number, tags, ref: href.slice(1) }, m.at);
   w.from = m.at + found![0].length;
@@ -309,6 +316,7 @@ function open(w: Walk, m: Markup): void {
   if (m.tag === 'br') return lineBreak(w);
   if (m.tag === 'input') return checkbox(w, m);
   if (m.tag === 'sup' && footnoteNumber(w, m)) return;
+  if (m.tag === 'sup' && !w.formats.includes('sup')) w.sups++;
   if (m.tag in FORMATS) w.formats.push(m.tag);
   if (m.tag === 'a') w.link = { n: ++w.links, href: attr(m.attrs, 'href') ?? '' };
   if (m.tag === 'code') w.code++;
@@ -342,7 +350,7 @@ function addMarks(w: Walk): void {
 export function readSource(html: string): Unit[] {
   const w: Walk = {
     html, units: [], stack: [], formats: [], runs: [], lineAt: 0, heading: null, callout: null,
-    link: null, links: 0, code: 0, body: false, from: 0,
+    link: null, links: 0, sups: 0, code: 0, body: false, from: 0,
   };
   for (const m of markup(html)) {
     // inside a footnote's number, already read
