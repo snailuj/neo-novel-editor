@@ -242,7 +242,9 @@ for (const restart of [false, true]) {
     await d.sync.push();
     same(s.puts[2], s.puts[1]);
     assert.equal(d.read('c.html'), 'theirsmine');
-    settled(d);
+    // this server glues the two texts into one word, so the words sent are not on the page it made
+    assert.deepEqual(d.sync.clashes().map((c) => c.kind), ['merged']);
+    assert.deepEqual([d.sync.pending(), d.sends()], [[], []]);
   });
 }
 

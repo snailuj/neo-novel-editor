@@ -8,45 +8,13 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { listFolders } from '../../../server/folders.ts';
 import { PULL_MARKER } from '../../../server/history.ts';
 import { GitError } from '../../../server/history/runner.ts';
-import { git, longAgo, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
-import { refused, type Hoard } from './hoard.ts';
-import { LIST, UNSERVED, write } from './vault.ts';
-
-type Clone = Hoard & { remote: string; other: string };
-type Lib = Awaited<ReturnType<typeof openWithHistory>>;
-type Mode = 'a list' | 'a library folder';
-
-const LINES = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n';
-const SECRET = 'SECRET-WORDS';
-const by = (who: string) => LINES.replace('two', `two ${who}`);
-const seedAll = (top: string) => { git(top, 'add', '-A'); git(top, 'commit', '-q', '-m', 'by hand'); };
-const text = (h: Clone, rel: string) => readFileSync(path.join(h.repo, rel), 'utf8');
-const head = (repo: string, ref = 'HEAD') => git(repo, 'rev-parse', ref).trim();
-/** Every file below a folder of the clone, or none where it is not there. */
-const below = (h: Clone, rel: string) => (existsSync(path.join(h.repo, rel)) ? (readdirSync(path.join(h.repo, rel), { recursive: true }) as string[]).map((p) => p.split(path.sep).join('/')).sort() : []);
-const files = (h: Clone, rel: string) => below(h, rel).filter((p) => /[^/]\.\w+$/.test(p));
-const logged = (l: Lib, msg: string) => l.lines.filter((x) => x.msg.startsWith(msg)).map((x) => JSON.stringify(x)).join('\n');
-
-/** A clone with `seed` pulled from its remote, and how a page below it is spelt from the clone's top. */
-function clone(t: TestContext, mode: Mode, seed: Record<string, string> = {}): { h: Clone; at: string; open(): Promise<Lib> } {
-  const h = syncHoard(t);
-  const list = mode === 'a list';
-  const at = list ? '' : 'library/';
-  pushFrom(h.other, { ...UNSERVED, ...Object.fromEntries(Object.entries({ 'lore/a.html': LINES, ...seed }).map(([p, words]) => [`${at}${p}`, words])) }, 'a vault');
-  git(h.repo, 'pull', '-q', 'origin', 'main');
-  if (list) h.library = '';
-  return { h, at, open: () => openWithHistory(t, h, { syncSeconds: 300, ...(list ? { folders: listFolders(LIST) } : {}) }) };
-}
-
-/** Both sides change `file`, the server's by a commit made by hand. */
-function clash(h: Clone, file: string): void {
-  write(h.repo, file, by('server'));
-  git(h.repo, 'commit', '-q', '-m', 'by hand', '--', file);
-  pushFrom(h.other, { [file]: by(SECRET) });
-}
+import { NOTICE } from '../../../server/waiting-copies.ts';
+import { git, longAgo, pushFrom } from './history-support.ts';
+import { refused } from './hoard.ts';
+import { by, clash, clone, files, head, LINES, logged, below, SECRET, seedAll, text, type Clone, type Lib } from './clone.ts';
+import { write } from './vault.ts';
 
 for (const mode of ['a list', 'a library folder'] as const) {
   test(`with ${mode}, a clash in a served page is settled, its other version is in Conflicts/ and every device hears of both`, async (t) => {
@@ -122,7 +90,7 @@ for (const [what, file] of [
     assert.ok(copy.startsWith(file));
     assert.deepEqual([text(h, 'lore/b.html'), git(h.remote, 'show', 'main:lore/a.html')], [by('laptop'), by('phone')], 'listed pages arrived and went out');
     assert.equal(git(h.remote, 'show', `main:${ASIDE}/${copy}`), by(SECRET), 'the other version is on GitHub too');
-    assert.deepEqual([files(h, 'Conflicts'), git(h.repo, 'status', '--porcelain')], [[], '']);
+    assert.deepEqual([files(h, 'Conflicts'), git(h.repo, 'status', '--porcelain')], [[path.basename(NOTICE)], '']);
     await assertKeptFromDevices(l, seq, [file, `${ASIDE}/${copy}`]);
     const said = logged(l, 'sync.clash_settled');
     assert.ok(said.includes(file) && said.includes(copy), said);
@@ -138,7 +106,7 @@ test('with a library folder, a clash outside it is settled the same way', async 
   const status = await l.sync.runOnce();
   assert.equal(status.state, 'ok', status.message);
   const [copy] = files(h, ASIDE);
-  assert.deepEqual([text(h, 'README.md'), text(h, `${ASIDE}/${copy}`), files(h, 'library/Conflicts').length], [by('server'), by(SECRET), 1], 'the page beside it has its copy in Conflicts/');
+  assert.deepEqual([text(h, 'README.md'), text(h, `${ASIDE}/${copy}`), files(h, 'library/Conflicts').filter((p) => p !== path.basename(NOTICE)).length], [by('server'), by(SECRET), 1], 'the page beside it has its copy in Conflicts/');
   assert.ok(!JSON.stringify([l.tree.changes(seq, 500), l.sync.status()]).includes('README'));
 });
 
@@ -274,19 +242,30 @@ test('a page typed into on a device, and moved out of the served folders with th
 });
 
 // A pull may take away a link that git keeps, so the merge itself must not put a folder in its place.
-for (const folder of [ASIDE, 'Conflicts']) {
-  test(`a copy that would go into ${folder}/ stops the pull while git keeps a link there, and the link stays`, { skip: process.platform === 'win32' }, async (t) => {
+const save = (l: Lib, rel: string, words: string) => l.tree.put(rel, Buffer.from(words), { ifMatch: l.tree.version(rel)!, device: 'phone' });
+const COPIES: [kind: string, folder: string, both: (h: Clone, l: Lib) => unknown][] = [
+  ['of an unserved file', ASIDE, (h) => clash(h, '_meta/tool.py')],
+  ['of a page moved out', 'Conflicts', async (h, l) => { await save(l, 'lore/a.html', by('phone')); movedAway(h, by(SECRET)); }],
+  ['of a page renamed on both sides', 'Conflicts', async (h, l) => {
+    await l.tree.move('lore/a.html', 'lore/here.html', l.tree.version('lore/a.html')!, 'phone');
+    await save(l, 'lore/here.html', by('phone'));
+    pushFrom(h.other, { 'lore/a.html': null, 'lore/there.html': by('laptop') });
+  }],
+  ['of a page renamed here and moved out there', 'Conflicts', async (h, l) => {
+    await l.tree.move('lore/a.html', 'lore/here.html', l.tree.version('lore/a.html')!, 'phone');
+    await save(l, 'lore/here.html', by('phone'));
+    movedAway(h, by(SECRET));
+  }],
+];
+for (const [kind, folder, both] of COPIES) {
+  test(`a copy ${kind} that would go into ${folder}/ stops the pull while git keeps a link there, and the link stays`, { skip: process.platform === 'win32' }, async (t) => {
     const { h, open } = clone(t, 'a list');
     mkdirSync(path.join(h.root, 'elsewhere'));
     symlinkSync(path.join(h.root, 'elsewhere'), path.join(h.repo, folder));
     seedAll(h.repo);
     const l = await open();
     assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
-    if (folder === ASIDE) clash(h, '_meta/tool.py');
-    else {
-      await l.tree.put('lore/a.html', Buffer.from(by('phone')), { ifMatch: l.tree.version('lore/a.html')!, device: 'phone' });
-      movedAway(h, by(SECRET));
-    }
+    await both(h, l);
     const status = await l.sync.runOnce();
     assert.match(status.message, /a link is in the way/);
     assert.match(git(h.repo, 'ls-tree', 'HEAD', folder), /^120000 /);
@@ -486,16 +465,83 @@ test('files a program holds open after their delete are told to a device by name
   assert.match(logged(l, 'sync.failed'), /_meta\/tool\.py/);
 });
 
-test('an untracked file in the way of a pull is named in the log and not to a device', async (t) => {
+test('files nobody added to git that are in the way of a pull stop it with a reason that counts them, and stay as they are', async (t) => {
   const { h, open } = clone(t, 'a list');
   const l = await open();
   write(h.repo, '_meta/new.py', 'mine');
-  pushFrom(h.other, { '_meta/new.py': 'theirs' });
+  write(h.repo, '_tasks/new.md', 'mine');
+  pushFrom(h.other, { '_meta/new.py': 'theirs', '_tasks/new.md': 'theirs' });
   const status = await l.sync.runOnce();
   assert.equal(status.state, 'error');
-  assert.doesNotMatch(status.message, /new\.py/);
-  assert.match(logged(l, 'sync.failed'), /_meta\/new\.py/);
-  assert.equal(text(h, '_meta/new.py'), 'mine');
+  assert.match(status.message, /^files that git does not track are where the pull would put its own, so nothing is pulled until each is moved, deleted or committed by hand: 2 files the server does not serve, named in its log$/);
+  assert.match(logged(l, 'sync.failed'), /_meta\/new\.py, _tasks\/new\.md/);
+  assert.deepEqual([text(h, '_meta/new.py'), text(h, '_tasks/new.md')], ['mine', 'mine']);
+  rmSync(path.join(h.repo, '_meta/new.py'));
+  rmSync(path.join(h.repo, '_tasks/new.md'));
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the twin: with nothing in the way');
+});
+
+test('a file in the way is told the same where git speaks another language', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const l = await open();
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => run(cwd, args, options).catch((err: unknown) => {
+    if (!(err instanceof GitError) || options?.env?.LC_ALL === 'C') throw err;
+    throw new GitError(err.kind, err.args, { exitCode: err.exitCode, stdout: err.stdout, stderr: err.stderr.replace(/^error: .*files.*:$/m, 'Fehler: Dateien im Weg:') });
+  });
+  write(h.repo, '_meta/new.py', 'mine');
+  pushFrom(h.other, { '_meta/new.py': 'theirs' });
+  assert.match((await l.sync.runOnce()).message, /^files that git does not track .*: 1 file the server does not serve, named in its log$/);
+});
+
+test('changes that nobody committed to files off the list are named in the log once, and again when there are others; a listed page never is', async (t) => {
+  const { h, open } = clone(t, 'a list', { '.gitignore': '*.log\n', '_tasks/t.md': 'tracked' });
+  write(h.repo, '_meta/tool.py', 'by hand');
+  write(h.repo, '_tasks/loose.md', 'by hand');
+  write(h.repo, '_tasks/run.log', 'ignored');
+  write(h.repo, 'new-tool/a/b.py', 'by hand');
+  write(h.repo, 'lore/new.html', 'by hand');
+  const l = await open();
+  const told = () => l.lines.filter((x) => x.msg.startsWith('sync.left_alone')).map((x) => [x.level, x.files, x.count]);
+  await l.sync.runOnce();
+  const first = ['warn', ['_meta/tool.py', '_tasks/loose.md', 'new-tool/'], 3];
+  assert.deepEqual(told(), [first]);
+  await l.sync.runOnce();
+  assert.deepEqual(told(), [first], 'not again while they are the same');
+  write(h.repo, '.claude/x', 'by hand');
+  await l.sync.runOnce();
+  assert.deepEqual(told(), [first, ['warn', ['.claude/x', '_meta/tool.py'], 2]]);
+  assert.doesNotMatch(JSON.stringify(l.sync.status()), /tool|loose|claude/);
+});
+
+test('a clone with no such change gets no such line', async (t) => {
+  const { open } = clone(t, 'a list');
+  const l = await open();
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(logged(l, 'sync.left_alone'), '');
+});
+
+test('a git repository inside the clone, off the list, that each side points elsewhere is left to a person: nothing moves, and a device hears only that there is one', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const point = (at: string, to: string) => {
+    git(at, 'update-index', '--add', '--cacheinfo', `160000,${to.repeat(40)},_meta/sub`);
+    git(at, 'commit', '-q', '-m', 'by hand');
+  };
+  point(h.other, '1');
+  git(h.other, 'push', '-q', 'origin', 'main');
+  git(h.repo, 'pull', '-q', 'origin', 'main');
+  const l = await open();
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  point(h.repo, '2');
+  point(h.other, '3');
+  git(h.other, 'push', '-q', 'origin', 'main');
+  const [from, pushed] = [head(h.repo), head(h.remote, 'main')];
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'conflict');
+  assert.match(status.message, /both changed 1 file the server does not serve/);
+  assert.doesNotMatch(status.message, /sub/);
+  assert.match(logged(l, 'sync.conflict'), /_meta\/sub.*_meta\/sub is not an ordinary file/);
+  assert.deepEqual([head(h.repo), head(h.remote, 'main'), files(h, ASIDE)], [from, pushed, []]);
 });
 
 test('a marker the server cannot read is told to a device without where it lies, and with that in the log', async (t) => {
@@ -507,4 +553,25 @@ test('a marker the server cannot read is told to a device without where it lies,
   assert.match(status.message, /could not be undone \(.*its log names the file\); library reads and writes are refused/);
   assert.doesNotMatch(status.message, new RegExp(path.basename(h.root)));
   assert.match(logged(l, 'sync.stuck'), new RegExp(PULL_MARKER));
+});
+
+test('a clash that git tells of in a way the server does not know is left to a person: nothing moves', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const l = await open();
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  const run = l.history.git.run.bind(l.history.git);
+  let told = 0;
+  l.history.git.run = (cwd, args, options) => run(cwd, args, options).catch((err: unknown) => {
+    if (!(err instanceof GitError) || !args.includes('merge-tree')) throw err;
+    told += 1;
+    throw new GitError(err.kind, err.args, { exitCode: err.exitCode, stderr: err.stderr, stdout: `${err.stdout}a record of a later git\0` });
+  });
+  clash(h, '_meta/tool.py');
+  const from = head(h.repo);
+  const status = await l.sync.runOnce();
+  assert.deepEqual([status.state, told, head(h.repo), files(h, ASIDE)], ['conflict', 1, from, []], status.message);
+  assert.doesNotMatch(status.message, /tool/);
+  l.history.git.run = run;
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the twin: without that record');
+  assert.equal(files(h, ASIDE).length, 1);
 });
