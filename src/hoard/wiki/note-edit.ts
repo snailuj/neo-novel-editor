@@ -626,7 +626,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (!waiting) return null;
     const { base, typed, sent, unmade } = waiting;
     // the file is the one that was asked for, or stands against the words
-    if (unmade && typed !== html) return html === sent || html === base ? { typed, base: html, ask: false } : { typed, base: base || typed, ask: false, unmade };
+    if (unmade && typed !== html) return html === sent || html === base ? { typed, base: html, ask: false } : { typed, base, ask: false, unmade };
     if (sent === undefined) {
       if (typed === html) kept.drop(id);
       return typed === html ? null : { typed, base, ask: false };
@@ -899,10 +899,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   });
 
   // ---- opening and closing ------------------------------------------------------------
+  /** `base` is what its file last held; '' for one that is to be made again, whatever it holds. */
   function start(page: ShownPage, typed = page.html, base = page.html) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
-      doc: base, host, mode, label: `Text of ${page.title}`,
+      doc: base || typed, host, mode, label: `Text of ${page.title}`,
       extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);
@@ -918,7 +919,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       editor = make('source');
       o.warn(t('This note could not be shown as it reads: {why}. Its HTML is shown instead, and you can change it here.', { why: err instanceof Error ? err.message : String(err) }));
     }
-    if (typed !== base) editor.update(typed);
+    if (base && typed !== base) editor.update(typed);
     const n = page.unmade ? WRITTEN : wordsIn(page.id, base);
     session = { id: page.id, title: page.title, editor, base, conflict: null, unmade: page.unmade, words: n < WRITTEN ? n : null };
     words.started(editor.view);
@@ -960,12 +961,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** A note with no file shown, with the caret where the writer goes on: its words are asked for again, unless its file has gone. */
   function openUnmade(page: ShownPage) {
     const draft = kept.get(page.id);
-    start(page, draft?.typed, draft?.base || draft?.typed);
+    start(page, draft?.typed, draft?.base);
     const at = session!;
-    if (draft) {
-      at.base = draft.base;
-      at.sent = draft.sent;
-    }
+    at.sent = draft?.sent;
     const doc = at.editor.getDoc();
     const caret = page.unmade!.name || draft ? doc.lastIndexOf('</p>') : doc.indexOf('</h1>');
     if (caret >= 0) at.editor.view.dispatch({ selection: { anchor: caret } });
@@ -1101,12 +1099,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const chord = (e.metaKey || (e.ctrlKey && !MAC)) && !/^(?:Arrow|Home|End|Page)/.test(e.key);
     if (e.key !== 'Escape' && !chord) return;
     const done = runScopeHandlers(session.editor.view, e, 'editor');
-    // with nothing of the note's to undo, the key takes back nothing of the book's
-    if (!done && !asksUndo(e)) return;
+    if (!done) return;
     e.preventDefault();
     e.stopPropagation();
     // its own history, which sends no beforeinput
-    if (done && asksUndo(e)) showChange(session.editor.view.contentDOM);
+    if (asksUndo(e)) showChange(session.editor.view.contentDOM);
   }, true);
 
   /** The same note shown again: it takes in what its file now holds, if it has one. */

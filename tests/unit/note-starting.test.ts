@@ -172,6 +172,18 @@ it('one made somewhere else meanwhile opens in place of the empty one, and says 
   expect(library.asked).toEqual([]);
 });
 
+it('Undo with nothing to take back in it goes no further than the note', async () => {
+  await begin();
+  let past = 0;
+  document.body.addEventListener('keydown', () => { past++; });
+  const undo = () => neo.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+  undo();
+  neo.type('Fog');
+  undo();
+  undo();
+  expect([neo.lines[1], neo.line, past]).toEqual(['', EMPTY, 0]);
+});
+
 // ---- being made ------------------------------------------------------------------------
 
 it('the file is made 0.8 s after the first letter, with all typed by then, and what follows is saved like any note\'s', async () => {
@@ -342,6 +354,62 @@ it('the same after the window closed on it: the file is known for its own', asyn
   expect([neo.lines, linesOf(file()!), neo.line, neo.offers]).toEqual([['Night Ferry', 'Fog bank'], ['Night Ferry', 'Fog bank'], 'In inbox, only started: 2 of 40 words.', []]);
 });
 
+it('a link opens an empty note from the list last read when there is no answer, and one whose note is there opens nothing new', async () => {
+  library.files.set('lore/Lamp.html', note('Lamp', '<p>Lit.</p>'));
+  await neo.pane.reload();
+  await turns();
+  library.way = 'away';
+  await begin();
+  expect([neo.shown, neo.line]).toEqual([FERRY, EMPTY]);
+  await neo.pane.follow('Lamp').then(() => { throw new Error('it opened'); }, () => {});
+  expect(neo.shown).toBe(FERRY);
+});
+
+it('a name that another note among the same took since is given up for the next, and the words go in that one', async () => {
+  await notMade();
+  // the disk takes one name for both, and this one is not the file asked for
+  library.files.set('inbox/night ferry.html', note('night ferry', '<p>Theirs.</p>'));
+  library.way = 'through';
+  await neo.press('Try again');
+  await after(16_000);
+  expect(neo.shown).toBe('inbox/Night Ferry 2.html');
+  expect([linesOf(library.files.get('inbox/Night Ferry 2.html')!), linesOf(library.files.get('inbox/night ferry.html')!)]).toEqual([['Night Ferry', 'Fog'], ['night ferry', 'Theirs.']]);
+  expect([kept(), neo.offers]).toEqual([[], []]);
+});
+
+it('words kept for any note that is gone by the time they are looked for are offered', async () => {
+  await neo.pane.open('sources/Tollen.html');
+  await turns();
+  neo.typeAtEnd(' Loud.');
+  neo = await again(neo, false);
+  expect(neo.offers).toEqual([]);
+  library.files.delete('sources/Tollen.html');
+  neo = await again(neo, true);
+  expect(neo.offers).toEqual(['Tollen was deleted or moved somewhere else. What you typed is kept.']);
+  await neo.press('Open it');
+  expect(neo.lines).toEqual(['Tollen', 'A fair. Loud.']);
+});
+
+it('words typed since an answer was lost are kept until they are in the file, and go in it as the window closes', async () => {
+  for (const close of [false, true]) {
+    await begin();
+    library.way = 'lost';
+    neo.type('Fog');
+    await after(800);
+    neo.type(' bank');
+    library.way = 'through';
+    if (!close) {
+      await neo.press('Try again');
+      expect([linesOf(file()!)[1], neo.lines[1], kept()]).toEqual(['Fog', 'Fog bank', [FERRY]]);
+      await after(800);
+    } else neo = await again(neo, true);
+    expect([linesOf(file()!)[1], kept()]).toEqual(['Fog bank', []]);
+    if (neo.shown !== HOME) await back();
+    library.files.delete(FERRY);
+    neo = await again(neo, true);
+  }
+});
+
 // ---- made elsewhere --------------------------------------------------------------------
 
 const theirs = note('Night Ferry', '<p>Theirs.</p>');
@@ -411,6 +479,17 @@ it('one deleted while it is open says so and is not saved, until the writer has 
   await neo.press('Make it again');
   expect([linesOf(file()!), neo.line, neo.menuGrey, kept()]).toEqual([['Night Ferry', 'Fog bank came'], 'In inbox, only started: 3 of 40 words.', false, []]);
   expect(neo.comments).toMatch(/^No comments on this page/);
+});
+
+it('one the writer has made again, which is made somewhere else first, keeps the writer\'s words beside that file', async () => {
+  await gone();
+  library.way = 'away';
+  await neo.press('Make it again');
+  library.way = 'through';
+  library.files.set(FERRY, theirs);
+  await back();
+  await begin();
+  expect([neo.line, neo.lines[1], file()]).toEqual([TWIN, 'Fog bank', theirs]);
 });
 
 it('one deleted and left has its words when it is opened again, by its link or by its offer', async () => {
