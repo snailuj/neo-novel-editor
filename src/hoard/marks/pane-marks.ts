@@ -60,6 +60,7 @@ interface Pane {
   shown(): ShownPage | null;
   open(id: string): Promise<void>;
   go(target: string, missing: () => void): Promise<void>;
+  moves(): number;
   start(ask: { title?: string; folder?: string }): Promise<void>;
   named(from: string, to: string): void;
   filed(id: string, html: string, unmade?: Unmade): void;

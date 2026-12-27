@@ -57,7 +57,8 @@ import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { linkedName, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
-import { t } from '../say.ts';
+import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -84,8 +85,10 @@ export interface NoteView {
   find(spot: Spot): boolean;
   /** A note that has no file as it stands here, in the editor or kept; null where there is none. `noFile`: its file was looked for. */
   unmade(id: string, noFile: boolean): ShownPage | null;
-  /** The notes with no file, by the name each was asked for as. */
+  /** The notes with words kept here or no file, by the name each was asked for as, or by each it had. */
   starts(): { id: string; name: string; typed: boolean }[];
+  /** Whether a note goes by this name besides its title. */
+  isOtherName(name: string): boolean;
   focus(): void;
 }
 
@@ -93,6 +96,8 @@ interface Pane {
   body: HTMLDivElement;
   /** A link followed: a stored page by its address, or a page by its title. */
   go(target: string, missing: () => void): Promise<void>;
+  /** How many pages the writer has gone to. */
+  moves(): number;
   /** A note begun (pane.ts). */
   start(ask: { title?: string; folder?: string }): Promise<void>;
   named(from: string, to: string): void;
@@ -551,21 +556,70 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   // ---- links --------------------------------------------------------------------------
-  /** A link that finds no note begins one where it can: by any name, and at an address only the note it names. */
-  function startFrom(link: DeadLink) {
-    if ('name' in link) {
-      const title = pageName(link.name.replace(/\/+$/, '')).trim();
-      if (namesFile(title)) o.tell(t('That link names a file, not a note.'));
-      else if (title) pane.go(link.name, () => { pane.start({ title }); });
-      else o.tell(noNote());
-      return;
+  /** The link clicked last, and whether the writer was told that it waits. A later click or Esc takes its place. */
+  let clicked = 0;
+  let toldToWait = false;
+  function letGo() {
+    clicked++;
+    if (toldToWait) o.tell('');
+    toldToWait = false;
+  }
+  window.addEventListener('mousedown', (e) => { if (e.detail < 2) letGo(); }, true);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') letGo(); }, true);
+
+  /** The notes' names read for a link clicked: until they are, one that finds no note may be another name of one. False when nothing is to come of it. */
+  async function namesFor(): Promise<boolean> {
+    letGo();
+    const [mine, moves, at] = [clicked, pane.moves(), session];
+    const wanted = () => mine === clicked && moves === pane.moves() && session === at;
+    try {
+      await sayingWhenSlow(readNames(), () => {
+        if (!wanted()) return;
+        toldToWait = true;
+        o.tell(t('The names of your notes are taking a while to read. The link opens once they are.'));
+      });
+    } catch (err) {
+      console.warn('hoard: page column: the notes\' names did not read for a link', err);
+      // offline, those read before will do
+      if (revision === undefined) {
+        if (wanted()) o.tell(t('That link was not opened: the names of your notes could not be read: {why}. Try it again.', { why: why(err) }));
+        return false;
+      }
     }
-    const { id } = link;
-    const title = titleOf(id);
+    if (!wanted()) return false;
+    letGo();
+    return true;
+  }
+
+  const openNote = (id: string) => { pane.go(id, () => { o.tell(noNote()); }); };
+  const shared = () => t('Two notes or more go by that name, so the link cannot tell which one to open.');
+
+  /** A link that finds no note begins one where it can: by any name, and at an address only the note it names. */
+  async function startFrom(link: DeadLink) {
+    const title = 'id' in link ? titleOf(link.id) : pageName(link.name.replace(/\/+$/, '')).trim();
+    if ('name' in link && namesFile(title)) o.tell(t('That link names a file, not a note.'));
+    else if (!title) o.tell(noNote());
+    else if (!await namesFor()) return;
+    else if ('id' in link) startAt(link.id, title);
+    else startBy(link.name, title);
+  }
+
+  function startBy(name: string, title: string) {
+    const other = aliasIndex(names).get(key(name));
+    const id = resolverOf(pages).get(name) ?? other?.id;
+    if (id) openNote(id);
+    else if (other === null) o.tell(shared());
+    else pane.go(name, () => { pane.start({ title }); });
+  }
+
+  function startAt(id: string, title: string) {
     const folder = id.slice(0, id.lastIndexOf('/'));
     const twin = resolverOf(pages).get(title);
+    const other = aliasIndex(names).get(key(title));
     const fits = VAULT_TREES.has(folder.split('/')[0] as Tree) && id.endsWith('.html') && [...folder.split('/'), title].every((step) => linkedName(step) === step);
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
+    else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
+    else if (other === null) o.tell(shared());
     else if (fits) pane.go(id, () => { pane.start({ title, folder }); });
     else o.tell(noNote());
   }
@@ -579,10 +633,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       pages: () => pages,
       names: () => names,
       recent: () => recent,
-      open: (id) => { pane.go(id, () => { o.tell(noNote()); }); },
+      open: openNote,
       missing: startFrom,
       outside: (href) => { openOutside(neo, href, o.tell); },
     }),
+    namesKnown: () => revision !== undefined,
     readNotes,
     tell: o.tell,
   };
@@ -729,13 +784,24 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     drawState();
   }
 
-  /** What the file of a note begun is to be called, decided as it is asked for; false while a note begun with no name is having its heading typed. */
-  function settleName(at: Session, now: boolean): boolean {
-    const taken = (title: string) => [...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].some((id) => key(titleOf(id)) === key(title));
+  const isOtherName = (name: string, but?: string) => names.some(({ id, aliases }) => id !== but && aliases.some((alias) => key(alias) === key(name)));
+
+  /** Whether another note has taken its name since: its title, among the same notes, where no file is then ever made by it; or as another name, unless its file was made and the answer lost. */
+  function isBeaten(at: Session, fresh: boolean): boolean {
+    const others = pages.filter((p) => p.id !== at.id);
+    if (at.failed && others.some((p) => p.tree === at.id.split('/')[0] && key(p.title) === key(at.title))) return true;
+    return (fresh || at.sent === undefined) && others.length === pages.length && isOtherName(at.title, at.id);
+  }
+
+  /**
+   * What the file of a note begun is to be called, decided as it is asked for; false while a note begun with no name
+   * is having its heading typed. `fresh`: the names have just been read.
+   */
+  function settleName(at: Session, now: boolean, fresh = false): boolean {
+    const taken = (title: string) => isOtherName(title, at.id)
+      || [...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].some((id) => key(titleOf(id)) === key(title));
     const { name } = at.unmade!;
-    // another note among the same may have taken its name since, and no file is then ever made by it
-    const beaten = at.failed && pages.some((p) => p.id !== at.id && p.tree === at.id.split('/')[0] && key(p.title) === key(at.title));
-    if (!beaten && (name || at.sent !== undefined)) return true;
+    if (!isBeaten(at, fresh) && (name || at.sent !== undefined)) return true;
     const settled = at.editor.getSettled();
     if (!name && !now && box.contains(document.activeElement) && at.editor.view.state.selection.main.head <= at.editor.getDoc().search(/<\/h1\s*>/i)) return false;
     const to = name ? { title: startOf({ title: name }, taken).title, html: settled } : namedBy(settled, taken);
@@ -750,8 +816,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** Its file asked for, with all that is in it. */
   async function make(at: Session, now: boolean) {
     clearTimeout(retry);
+    // its name may have been taken since the click; a window that closes has no time to ask
+    keep(at);
+    const fresh = !leaving && await readNames().then(() => true, () => false);
+    if (session !== at || !isBegun(at) || at.conflict !== null) return;
     if (!hasWords(at)) { asBegun(at); return; }
-    if (!settleName(at, now)) { keep(at); later(); return; }
+    if (!settleName(at, now, fresh)) { keep(at); later(); return; }
     // the same words until it is known what came of them, so that a file that has just these is known for this note
     at.sent ??= at.editor.getSettled();
     keep(at);
@@ -1051,6 +1121,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
         return (unmade ? [unmade.name] : [titleOf(id), ...readNote(id, base).aliases]).map((name) => ({ id, name, typed: true }));
       }),
     ],
+    isOtherName: (name) => isOtherName(name),
     focus: () => { session?.editor.focus(); },
   });
   const chosen = (useMine: boolean) => () => {

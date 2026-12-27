@@ -5,6 +5,10 @@
 // - Same-Link-Same-Note: the link leads to the one note through all of its states;
 // - Every-Word-Has-A-Place: words typed are in the note's file, or kept and offered, and never in
 //   any other file or over anyone else's words;
+// - No-Start-Before-Names-Are-Read: a name that finds no note by title may be another name of one, so
+//   its link waits for the names, and starts nothing without them;
+// - A-New-Name-Takes-No-Alias: a new note's file never has a name another note goes by;
+// - A-Deleted-Note-Stays-Deleted: words kept for a note whose file has gone make no file by themselves;
 // - Said-When-It-Changes: each state is on the line above the text, and heard once as it is come to.
 import { afterEach, beforeEach } from 'node:test';
 import { expect, it, mock } from './note-editor/kit.ts';
@@ -112,6 +116,125 @@ it('an address with no note there, or a name that is a file\'s, starts nothing a
   await begin('[[Tollen]]');
   expect(neo.shown).toBe('sources/Tollen.html');
   expect(library.asked).toEqual([]);
+});
+
+// ---- other names -----------------------------------------------------------------------
+
+const MOON = 'lore/Moon goddess.html';
+const alsoCalled = (html: string, ...names: string[]) => html.replace('<body>', () => `${names.map((name) => `<meta name="aliases" content="${name}">\n`).join('')}<body>`);
+const SLOW = 'The names of your notes are taking a while to read. The link opens once they are.';
+const linkLooks = () => [...document.querySelectorAll('.hoard-note-editor .hne-link')].map((el) => `${el.textContent}${el.classList.contains('hne-link-missing') ? ' (none yet)' : ''}`);
+/** NEO opened again at a note with these links, and with one that goes by the name Selene. */
+async function reopenWith(body: string, before = () => {}) {
+  await neo.close(true);
+  library.files.set(HOME, note('Quay', body));
+  library.files.set(MOON, alsoCalled(note('Moon goddess', '<p>The moon.</p>'), 'Selene'));
+  before();
+  neo = new NeoWindow(library);
+  await neo.start();
+  await neo.pane.open(HOME);
+  await turns();
+}
+const madeFiles = () => library.asked.filter(({ channel }) => channel === 'pages.create').map(({ id }) => id);
+
+it('a link clicked before the names are read waits for them, says so when it is long, and then opens its note', async () => {
+  let release = async () => {};
+  await reopenWith('<p>[[Selene]] [[Night Ferry]]</p>', () => { release = library.hold('pages.names'); });
+  expect(linkLooks()).toEqual(['Selene', 'Night Ferry']);
+  await begin('[[Selene]]');
+  await after(2900);
+  expect([neo.shown, neo.status]).toEqual([HOME, '']);
+  await after(200);
+  expect([neo.shown, neo.status]).toEqual([HOME, SLOW]);
+  await release();
+  expect([neo.shown, neo.status, madeFiles()]).toEqual([MOON, '', []]);
+  await back();
+  expect(linkLooks()).toEqual(['Selene', 'Night Ferry (none yet)']);
+});
+
+it('a link clicked before the names are read begins a note once no note is known to go by its name', async () => {
+  let release = async () => {};
+  await reopenWith('<p>[[Selene]] [[Night Ferry]]</p>', () => { release = library.hold('pages.names'); });
+  await begin();
+  expect(neo.shown).toBe(HOME);
+  await release();
+  expect([neo.shown, neo.line]).toEqual([FERRY, EMPTY]);
+});
+
+it('while a link waits for the names, what the writer does next takes its place', async () => {
+  const next: [string, () => unknown, string | null][] = [
+    ['Esc', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), HOME],
+    ['a click', () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 })), HOME],
+    ['another link', () => neo.follow('[[Night Ferry]]'), FERRY],
+    ['a page opened', () => neo.pane.open('sources/Tollen.html'), 'sources/Tollen.html'],
+    // the second press of a double click is no new one
+    ['nothing', () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2 })), MOON],
+  ];
+  for (const [what, does, ends] of next) {
+    let release = async () => {};
+    await reopenWith('<p>[[Selene]] [[Night Ferry]]</p>', () => { release = library.hold('pages.names'); });
+    await begin('[[Selene]]');
+    await after(3100);
+    expect([what, neo.status]).toEqual([what, SLOW]);
+    await does();
+    await turns();
+    await release();
+    expect([what, neo.shown, neo.status, madeFiles()]).toEqual([what, ends, '', []]);
+  }
+});
+
+it('a link whose names cannot be read starts nothing and says why, and names read before will do', async () => {
+  await reopenWith('<p>[[Selene]] [[Night Ferry]]</p>', () => { library.broken.add('pages.names'); });
+  expect(linkLooks()).toEqual(['Selene', 'Night Ferry']);
+  for (const link of ['[[Selene]]', '[[Night Ferry]]']) {
+    await begin(link);
+    expect([neo.shown, neo.status]).toEqual([HOME, 'That link was not opened: the names of your notes could not be read: the server does not answer. Try it again.']);
+  }
+  library.broken.clear();
+  await begin('[[Selene]]');
+  expect(neo.shown).toBe(MOON);
+  await back();
+  library.broken.add('pages.names');
+  await begin();
+  expect([neo.shown, neo.line]).toEqual([FERRY, EMPTY]);
+});
+
+it('an address or a cleaned name that is another name of a note takes it from none', async () => {
+  await reopenWith('<p><a href="../lore/Selene.html">the moon</a> [[Selene?]] [[Selene]]</p>');
+  await begin('<a href="../lore/Selene.html">');
+  expect([neo.shown, neo.status]).toEqual([HOME, 'There is no note at that link. Moon goddess, in lore, goes by that name.']);
+  await begin('[[Selene?]]');
+  expect(neo.shown).toBe('inbox/Selene 2.html');
+  neo.type('Fog');
+  await after(800);
+  await back();
+  await begin('[[Selene]]');
+  expect([neo.shown, madeFiles()]).toEqual([MOON, ['inbox/Selene 2.html']]);
+});
+
+it('a name that two notes go by starts nothing and says so', async () => {
+  await reopenWith('<p>[[Lamp?]] <a href="../lore/Lamp.html">the lamp</a></p>', () => {
+    for (const id of ['lore/Beacon.html', 'inbox/Lantern.html']) library.files.set(id, alsoCalled(note(id, '<p>Light.</p>'), 'Lamp?', 'Lamp'));
+  });
+  for (const link of ['[[Lamp?]]', '[[Lamp?]]', '<a href="../lore/Lamp.html">']) {
+    await begin(link);
+    expect([neo.shown, neo.status]).toEqual([HOME, 'Two notes or more go by that name, so the link cannot tell which one to open.']);
+  }
+});
+
+it('a name that a note has come to go by since the click is not taken at the first save, nor when it is tried again', async () => {
+  for (const tried of [false, true]) {
+    await reopenWith('<p>[[Night Ferry]]</p>', () => { library.files.delete('inbox/Night Ferry 2.html'); });
+    await begin();
+    if (tried) library.way = 'away';
+    neo.type('Fog');
+    if (tried) await after(800);
+    library.way = 'through';
+    library.files.set(MOON, alsoCalled(note('Moon goddess', '<p>The moon.</p>'), 'Night Ferry'));
+    await after(tried ? 15_000 : 800);
+    expect([tried, neo.shown, others().map(([id]) => id).filter((id) => id.startsWith('inbox/'))]).toEqual([tried, 'inbox/Night Ferry 2.html', ['inbox/Night Ferry 2.html']]);
+    expect(linesOf(library.files.get('inbox/Night Ferry 2.html')!)).toEqual(['Night Ferry', 'Fog']);
+  }
 });
 
 // ---- not started -----------------------------------------------------------------------
@@ -663,4 +786,45 @@ it('one begun by a name a note has opens that note', async () => {
   await neo.pane.start({ title: 'tollen' });
   await turns();
   expect(neo.shown).toBe('sources/Tollen.html');
+});
+
+it('words kept for a note whose file has gone since are shown with it as gone, by any of its names, and make no file', async () => {
+  for (const [link, id] of [['[[Night Ferry]]', FERRY], ['[[Who holds the lamp?]]', 'inbox/Who holds the lamp.html']] as const) {
+    await neo.pane.open(HOME);
+    await turns();
+    await begin(link);
+    neo.type('Fog');
+    await after(800);
+    library.way = 'away';
+    neo.typeAtEnd(' on the water');
+    await after(800);
+    await neo.close(false);
+    library.way = 'through';
+    library.files.delete(id);
+    const asked = library.asked.length;
+    neo = new NeoWindow(library);
+    await neo.start();
+    await neo.pane.open(HOME);
+    await turns();
+    await begin(link);
+    await after(20_000);
+    expect([neo.shown, neo.line, neo.lines[1], library.asked.length]).toEqual([id, GONE, 'Fog on the water', asked]);
+    await neo.press('Make it again');
+    await after(800);
+    expect(linesOf(library.files.get(id)!)[1]).toBe('Fog on the water');
+  }
+});
+
+it('all taken out while the file is asked for, and it is not made: not started, with nothing to try again', async () => {
+  await begin();
+  const answer = library.hold('pages.create');
+  neo.type('Fog');
+  await after(800);
+  expect(neo.line).toBe(MAKING);
+  neo.clear();
+  library.broken.add('pages.create');
+  await answer();
+  expect([neo.line, neo.alert, neo.button('Try again'), kept()]).toEqual([EMPTY, '', undefined, []]);
+  await after(20_000);
+  expect([neo.line, neo.alert, others().length]).toEqual([EMPTY, '', 1]);
 });
