@@ -116,6 +116,10 @@ export function rewording(was: string, is: string): Reword {
   };
 }
 
+/** `reword`, but for words among those `quotes` have: a comment is found by its quote, which no rename rewrites. */
+export const sparing = (reword: Reword, quotes: readonly string[]): Reword => (words) => (
+  quotes.some((quote) => quote.includes(words) || words.includes(quote)) ? null : reword(words));
+
 /** One file's links to a renamed page changed: a note's words and addresses for it, then the [[links]] `retarget` answers for. */
 export function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null; reword: Reword | null }): Rewritten {
   const note = isHtmlNote(html);

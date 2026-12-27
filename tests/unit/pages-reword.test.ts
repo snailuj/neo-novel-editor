@@ -308,6 +308,26 @@ for (const [was, now, folder] of [[GUILD, OLD, ''], [OLD, GUILD, ''], [OLD, GUIL
   });
 }
 
+// Every-Comment-Keeps-Its-Words: a comment finds its place by its quote, which no rename rewrites.
+test('a link among the words a comment quotes keeps its words, and the others in the note do not', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  fill(put);
+  const body = (to: string, name: string) => `<p>Past the <a href="${to}.html">Harbour</a> light.</p>\n<p><a href="${to}.html">${name}</a></p>`;
+  const quoting = (exact: string, state = 'open') => JSON.stringify({ version: 1, marks: [{ id: 'm', state, anchor: { exact } }] });
+  put('lore/Cove.html', note('Cove', body('Harbour', 'Harbour').replace('light', 'light, by day')));
+  put('lore/Bay.html', note('Bay', body('Harbour', 'Old Harbour')));
+  put('.neo/marks/lore/Bay.html.json', quoting('the Harbour light'));
+  put('.neo/marks/lore/Cove.html.json', quoting('the Harbour light', 'resolved'));
+  put('.neo/marks/lore/Harbour.html.json', quoting('I am Harbour'));
+  put('.neo/book-fox-1/chapters/c1.json', quoting('Harbour'));
+  await rename(store);
+  assert.equal(get('lore/Bay.html'), note('Bay', body('Quay', 'Old Harbour')), 'quoted');
+  assert.equal(get('lore/Quay.html'), note('Quay', '<p>I am <a href="Quay.html">Harbour</a>.</p>'), 'quoted in the note renamed');
+  assert.equal(get('lore/Cove.html'), note('Cove', body('Quay', 'Quay').replace('>Harbour<', '>Quay<').replace('light', 'light, by day')), 'quoted by none that is open');
+  assert.match(get('book-fox-1/chapters/c1.html'), /\[\[Quay\|Harbour\]\] at/, 'quoted in a chapter');
+  assert.equal(get('wiki/Kelp.html'), '<p>[[Quay|Quay]]</p>');
+});
+
 test('the open book\'s chapters are handed back with the same words as a closed book\'s', async (t) => {
   const closed = pagesLibrary(t);
   fill(closed.put);
