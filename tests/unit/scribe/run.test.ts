@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import type { Config } from '../../../src/scribe/config.ts';
+import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/exec.ts';
+import { Locked } from '../../../src/scribe/lock.ts';
+import { audioReader } from '../../../src/scribe/reader.ts';
+import { watch } from '../../../src/scribe/run.ts';
+import { callsOf, FAKE_WHISPER, folder, logged, script, sha } from './support.ts';
+
+// A synthetic recording is a line of text that says what the media tools should find in
+// it: "len=<seconds> silence=<from>-<to> ...". ffmpeg and ffprobe are faked here.
+const FFMPEG = { program: 'fake-ffmpeg', lead: [] };
+const FFPROBE = { program: 'fake-ffprobe', lead: [] };
+
+let dirs: Awaited<ReturnType<typeof folder>>;
+let log: ReturnType<typeof logged>;
+let config: Config;
+let media: { tool: string; args: readonly string[] }[];
+let clock: number;
+
+beforeEach(async () => {
+  dirs = await folder();
+  log = logged();
+  media = [];
+  clock = Date.UTC(2026, 4, 3, 1);
+  config = {
+    drop: dirs.drop, store: dirs.store, model: dirs.model, whisper: FAKE_WHISPER, ffmpeg: FFMPEG, ffprobe: FFPROBE,
+    hint: null, language: 'en', threads: null, vadModel: null, everySeconds: 60, once: true,
+  };
+});
+afterEach(() => dirs.remove());
+
+const failed = (program: string) => new ProgramError('failed', program, 'exited with code 1', 1, 'could not do it');
+
+const fakeRun: RunProgram = async (command, args, options) => {
+  if (command !== FFMPEG && command !== FFPROBE) return runProgram(command, args, options);
+  media.push({ tool: command.program, args });
+  if (command === FFPROBE) {
+    const text = await readFile(args.at(-1)!, 'utf8');
+    if (text.startsWith('damaged')) throw failed('ffprobe');
+    return { stdout: `${/len=([\d.]+)/.exec(text)?.[1] ?? 'N/A'}\n`, stderr: '' };
+  }
+  const input = args[args.indexOf('-i') + 1];
+  if (args.includes('null')) {
+    const text = await readFile(input, 'utf8');
+    const said = [...text.matchAll(/silence=(\d+)-(\d+)/g)].map(([, a, b]) => `silence_start: ${a}\nsilence_end: ${b} | silence_duration: 2\n`);
+    return { stdout: '', stderr: said.join('') };
+  }
+  await writeFile(args.at(-1)!, `from ${args[args.indexOf('-ss') + 1]} for ${args[args.indexOf('-t') + 1]}`);
+  return { stdout: '', stderr: '' };
+};
+
+interface Hooks { onSleep?: (sleeps: number) => unknown; onLog?: (msg: string) => void; run?: RunProgram }
+function start(hooks: Hooks = {}, over: Partial<Config> = {}) {
+  const stop = new AbortController();
+  let sleeps = 0;
+  const done = watch({ ...config, ...over }, {
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      sleeps += 1;
+      // a loop that never ends must fail the test rather than hang it
+      if (sleeps > 40) stop.abort();
+      await hooks.onSleep?.(sleeps);
+    },
+    log: (level, msg, data) => { log.log(level, msg, data); hooks.onLog?.(msg); },
+    readers: [audioReader],
+    run: hooks.run ?? fakeRun,
+    signal: stop.signal,
+  });
+  return { done, stop, sleeps: () => sleeps };
+}
+const runOnce = (hooks: Hooks = {}) => start(hooks).done;
+
+const put = (name: string, content: string) => writeFile(path.join(dirs.drop, name), content);
+const read = (name: string) => readFile(path.join(dirs.drop, name), 'utf8');
+const listing = async () => (await readdir(dirs.drop)).sort();
+const itemDir = (content: string) => path.join(dirs.store, 'items', sha(content));
+const record = async (content: string) => JSON.parse(await readFile(path.join(itemDir(content), 'record.json'), 'utf8'));
+const pieces = async () => (await callsOf(dirs.model)).map((call) => call.wav);
+const words = (text: string) => text.split('\n---\n')[0].trim();
+
+const THREE = 'len=1500 silence=609-611';
+const THREE_PIECES = ['from 0.000 for 610.000', 'from 610.000 for 600.000', 'from 1210.000 for 290.000'];
+
+test('a recording dropped in gets its text beside it, and the drop is left as it was', async () => {
+  await put('memo.m4a', 'len=42');
+  const before = await stat(path.join(dirs.drop, 'memo.m4a'));
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['memo.m4a', 'memo.m4a.txt']);
+  assert.equal(await read('memo.m4a'), 'len=42');
+  assert.equal((await stat(path.join(dirs.drop, 'memo.m4a'))).mtimeMs, before.mtimeMs);
+  const text = await read('memo.m4a.txt');
+  assert.match(text, /^words of call 1\n\n---\n\nRecording: memo\.m4a\nLength: 0:42\n/);
+  assert.equal(await readFile(path.join(itemDir('len=42'), 'text.txt'), 'utf8'), text);
+  assert.equal((await record('len=42')).state, 'done');
+  assert.deepEqual(await readdir(path.join(itemDir('len=42'), 'work')), []);
+  assert.deepEqual(await readdir(path.join(dirs.store, 'work')), [], 'the lock is let go');
+});
+
+test('a long recording is done in pieces, timed from its start', async () => {
+  await put('long.wav', THREE);
+  await script(dirs.model, [{ segments: [[0, 1000, 'one']] }, { segments: [[50_000, 51_000, 'two']] }, { segments: [[280_000, 999_999_999, 'three']] }]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await pieces(), THREE_PIECES);
+  const item = await record(THREE);
+  assert.deepEqual(item.plan, [{ from: 0, to: 610_000 }, { from: 610_000, to: 1_210_000 }, { from: 1_210_000, to: 1_500_000 }]);
+  assert.deepEqual(item.finished, [[{ from: 0, to: 1000, text: 'one' }], [{ from: 660_000, to: 661_000, text: 'two' }], [{ from: 1_490_000, to: 1_500_000, text: 'three' }]]);
+  const text = await read('long.wav.txt');
+  assert.equal(words(text), 'one\n\ntwo\n\nthree');
+  assert.match(text, /- 0:01 to 11:00\n- 11:01 to 24:50\n$/);
+});
+
+test('the same contents are transcribed once, whatever they are called and however often', async () => {
+  await put('one.wav', 'len=10');
+  await put('copy of one.wav', 'len=10');
+  await runOnce();
+  await rename(path.join(dirs.drop, 'one.wav'), path.join(dirs.drop, 'renamed.wav'));
+  await put('again.mp3', 'len=10');
+  await runOnce();
+  assert.equal((await callsOf(dirs.model)).length, 1);
+  assert.deepEqual((await listing()).filter((n) => n.endsWith('.txt')), ['copy of one.wav.txt']);
+  assert.deepEqual((await record('len=10')).names.sort(), ['again.mp3', 'copy of one.wav', 'one.wav', 'renamed.wav']);
+});
+
+test('two different recordings under one name are both done, and neither text is lost', async () => {
+  await put('memo.wav', 'len=10');
+  await runOnce();
+  await put('memo.wav', 'len=20');
+  await runOnce();
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav (2).txt', 'memo.wav.txt']);
+  assert.equal(words(await read('memo.wav.txt')), 'words of call 1');
+  assert.equal(words(await read('memo.wav (2).txt')), 'words of call 2');
+});
+
+test('the work reads the kept copy, so it goes on when the dropped file is gone', async () => {
+  await put('long.wav', THREE);
+  const code = await runOnce({ run: async (command, args, options) => {
+    await rm(path.join(dirs.drop, 'long.wav'), { force: true });
+    return fakeRun(command, args, options);
+  } });
+  assert.equal(code, 0);
+  const kept = path.join(itemDir(THREE), 'original.wav');
+  assert.deepEqual([...new Set(media.map((m) => (m.tool === 'fake-ffprobe' ? m.args.at(-1) : m.args[m.args.indexOf('-i') + 1])))], [kept]);
+  assert.deepEqual(await listing(), ['long.wav.txt']);
+});
+
+test('after a stop, work resumes at the first unfinished piece on the plan already saved', async () => {
+  await put('long.wav', THREE);
+  await script(dirs.model, [{}, { hang: true }, {}]);
+  const first = start();
+  while ((await callsOf(dirs.model)).length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+  const child = (await callsOf(dirs.model))[1].pid;
+  first.stop.abort();
+  assert.equal(await first.done, 0);
+  assert.throws(() => process.kill(child, 0), 'whisper-cli has exited');
+  const stopped = await record(THREE);
+  assert.deepEqual([stopped.state, stopped.tries, stopped.finished.length], ['waiting', 0, 1]);
+  assert.deepEqual(await listing(), ['long.wav']);
+
+  media = [];
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await pieces(), [THREE_PIECES[0], THREE_PIECES[1], THREE_PIECES[1], THREE_PIECES[2]]);
+  assert.equal(media.some((m) => m.args.includes('null') || m.tool === 'fake-ffprobe'), false, 'the length and the plan are not worked out again');
+  assert.equal(words(await read('long.wav.txt')), 'words of call 1\n\nwords of call 3\n\nwords of call 4');
+});
+
+test('the plan is saved before the first piece runs', async () => {
+  await put('long.wav', THREE);
+  let seen: unknown = null;
+  await runOnce({ run: async (command, args, options) => {
+    if (command === FAKE_WHISPER) seen ??= (await record(THREE)).plan;
+    return fakeRun(command, args, options);
+  } });
+  assert.equal((seen as unknown[] | null)?.length, 3);
+});
+
+test('a restart neither writes the text twice nor brings a deleted one back', async () => {
+  await put('memo.wav', 'len=10');
+  await runOnce();
+  await runOnce();
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+  await rm(path.join(dirs.drop, 'memo.wav.txt'));
+  await runOnce();
+  assert.deepEqual(await listing(), ['memo.wav']);
+  assert.equal((await callsOf(dirs.model)).length, 1);
+});
+
+test('a stop between writing the text and recording it does not write it twice', async () => {
+  await put('memo.wav', 'len=10');
+  await runOnce();
+  const file = path.join(itemDir('len=10'), 'record.json');
+  const item = await record('len=10');
+  await writeFile(file, JSON.stringify({ ...item, state: 'waiting', text: { file: 'memo.wav.txt', written: false } }));
+  await runOnce();
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+  assert.equal((await record('len=10')).state, 'done');
+  assert.equal((await callsOf(dirs.model)).length, 1);
+});
+
+test('after three failures a note says what went wrong, and other recordings carry on', async () => {
+  await put('a.wav', 'damaged');
+  await put('b.wav', 'len=10');
+  const run = start();
+  assert.equal(await run.done, 1);
+  assert.deepEqual(await listing(), ['a.wav', 'a.wav.failed.txt', 'b.wav', 'b.wav.txt']);
+  assert.equal(await read('a.wav.failed.txt'), 'Scribe could not make a text of "a.wav". No length could be read from it, so it may be damaged or not a recording. It tried 3 times and has stopped. To try again, delete this note.\n');
+  assert.deepEqual([(await record('damaged')).state, (await record('damaged')).tries], ['failed', 3]);
+  assert.equal(media.filter((m) => m.tool === 'fake-ffprobe' && m.args.at(-1)!.startsWith(itemDir('damaged'))).length, 3);
+  media = [];
+  assert.equal(await runOnce(), 1, 'it is still failed');
+  assert.deepEqual(media, [], 'and not tried again');
+});
+
+test('deleting the note starts afresh from the last finished piece', async () => {
+  await put('long.wav', THREE);
+  await script(dirs.model, [{}, { exit: 1, stderr: 'no' }, { exit: 1, stderr: 'no' }, { noJson: true }, {}]);
+  assert.equal(await runOnce(), 1);
+  assert.deepEqual(await pieces(), [THREE_PIECES[0], THREE_PIECES[1], THREE_PIECES[1], THREE_PIECES[1]]);
+  assert.match(await read('long.wav.failed.txt'), /Whisper finished but wrote no result/);
+  await rm(path.join(dirs.drop, 'long.wav.failed.txt'));
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual((await pieces()).slice(4), [THREE_PIECES[1], THREE_PIECES[2]]);
+  assert.deepEqual(await listing(), ['long.wav', 'long.wav.txt']);
+});
+
+test('two failures and then a success leave no note', async () => {
+  await put('memo.wav', 'len=10');
+  await script(dirs.model, [{ exit: 1 }, { exit: 1 }, {}]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+});
+
+test('a program that is not there stops the run and counts against no recording', async () => {
+  await put('memo.wav', 'len=10');
+  const whisper = { program: path.join(dirs.root, 'no-whisper'), lead: [] };
+  await assert.rejects(start({}, { whisper }).done, (e: unknown) => e instanceof ProgramError && e.fault === 'missing');
+  assert.equal((await record('len=10')).tries, 0);
+  assert.deepEqual(await listing(), ['memo.wav']);
+  assert.deepEqual(await readdir(path.join(dirs.store, 'work')), [], 'the lock is let go');
+});
+
+test('without --once it goes on looking, and takes what is dropped later', async () => {
+  const run = start({ onSleep: async (sleeps) => {
+    if (sleeps === 3) await put('late.wav', 'len=10');
+    if (sleeps === 8) run.stop.abort();
+  } }, { once: false });
+  assert.equal(await run.done, 0);
+  assert.deepEqual(await listing(), ['late.wav', 'late.wav.txt']);
+});
+
+test('--once also waits for a file dropped while another was being done', async () => {
+  await put('first.wav', 'len=10');
+  let dropped = false;
+  await runOnce({ run: async (command, args, options) => {
+    if (command === FAKE_WHISPER && !dropped) {
+      dropped = true;
+      await put('second.wav', 'len=20');
+    }
+    return fakeRun(command, args, options);
+  } });
+  assert.deepEqual(await listing(), ['first.wav', 'first.wav.txt', 'second.wav', 'second.wav.txt']);
+});
+
+test('--once with nothing to do ends at once', async () => {
+  const run = start();
+  assert.equal(await run.done, 0);
+  assert.equal(run.sleeps(), 0);
+});
+
+test('a second scribe on one store is refused while the first is running', async () => {
+  await put('memo.wav', 'len=10');
+  const first = start({}, { once: false });
+  const held = path.join(dirs.store, 'work', 'lock');
+  while (!(await readdir(path.dirname(held)).catch(() => [])).includes('lock')) await new Promise((resolve) => setTimeout(resolve, 5));
+  // the two runs share a process here, so the lock is given to another that is running
+  await writeFile(held, String(process.ppid));
+  await assert.rejects(runOnce(), (e: unknown) => e instanceof Locked);
+  first.stop.abort();
+  await first.done;
+});
+
+test('the log holds no words, and only the end of what whisper-cli said on stderr', async () => {
+  await put('memo.wav', 'len=10');
+  await put('other.wav', 'len=20');
+  await script(dirs.model, [
+    { exit: 1, stderr: `${'H'.repeat(400)}${'T'.repeat(500)}`, stdout: 'Kessendry on stdout\n' },
+    { rawJson: '{"transcription": [{"text": "Kessendry cut off' },
+    { segments: [[0, 9000, 'Kessendry in a segment']], stdout: 'Kessendry again\n' },
+  ]);
+  await runOnce();
+  const all = log.lines.join('');
+  assert.match(all, /T{500}/);
+  assert.doesNotMatch(all, /H|Kessendry/);
+  assert.equal((await listing()).filter((n) => n.endsWith('.txt')).length, 2);
+});
+
+test('nothing outside a work folder is deleted', async () => {
+  const tree = async (dir: string): Promise<string[]> => {
+    const all = await readdir(dir, { recursive: true, withFileTypes: true });
+    return all.filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).filter((file) => path.basename(path.dirname(file)) !== 'work');
+  };
+  await put('long.wav', THREE);
+  await put('bad.wav', 'damaged');
+  await put('other.pdf', 'not a recording');
+  await runOnce();
+  const before = await tree(dirs.root);
+  await rm(path.join(dirs.drop, 'bad.wav.failed.txt'));
+  await put('memo.wav', 'len=10');
+  await runOnce();
+  const after = new Set(await tree(dirs.root));
+  assert.deepEqual(before.filter((file) => !after.has(file) && !file.endsWith('failed.txt')), []);
+});

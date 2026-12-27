@@ -68,7 +68,8 @@ export function compose({ name, length, modified, segments }: Transcript): strin
 export interface Output { file: string; written: boolean }
 export type Remember = (output: Output) => Promise<void>;
 
-async function taken(file: string): Promise<boolean> {
+/** True also for a link that leads nowhere. */
+export async function exists(file: string): Promise<boolean> {
   try {
     await lstat(file);
     return true;
@@ -125,7 +126,7 @@ export async function writeBeside(dir: string, stem: string, content: string, so
   }
   for (let n = 1; n <= 1000; n += 1) {
     const file = n === 1 ? `${stem}.txt` : `${stem} (${n}).txt`;
-    if (await taken(path.join(dir, file))) continue;
+    if (await exists(path.join(dir, file))) continue;
     await remember({ file, written: false });
     if (await put(path.join(dir, file), 'wx', bytes)) {
       await remember({ file, written: true });

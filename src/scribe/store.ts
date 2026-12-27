@@ -2,12 +2,12 @@
 // the kept copy, the finished text and a work folder. Nothing outside a work folder is
 // ever deleted here.
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from '../../server/durable.ts';
 import type { Log } from '../../server/log.ts';
 import type { Span } from './audio.ts';
-import type { Output } from './result.ts';
+import { exists, type Output } from './result.ts';
 import type { Segment } from './whisper.ts';
 
 export interface Item {
@@ -70,11 +70,6 @@ async function copyOut(from: string, to: string): Promise<void> {
     await source.close();
   }
 }
-
-const exists = (file: string) => lstat(file).then(() => true, (e: NodeJS.ErrnoException) => {
-  if (e.code === 'ENOENT') return false;
-  throw e;
-});
 
 const STATES = ['waiting', 'done', 'failed'];
 const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null || test(value);
