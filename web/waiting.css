@@ -17,8 +17,9 @@ header nav a, #open-note, #file { display: inline-flex; align-items: center; min
 .plain:disabled { background: none; color: var(--muted); cursor: default; }
 
 /* ---- the list */
-#tray-about { padding-block: 0.75rem; color: var(--muted); }
-#tray-about:empty, #unreadable:empty { padding: 0; }
+#tray-about, #tray-wrong { padding-block: 0.75rem; color: var(--muted); }
+#tray-wrong { color: var(--wrong); }
+#tray-about:empty, #tray-wrong:empty, #unreadable:empty { padding: 0; }
 #tray section { margin-block-end: 1.5rem; }
 #tray h2 { margin: 0; }
 .rows li { border-block-end: 1px solid var(--rule); }

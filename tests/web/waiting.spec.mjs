@@ -142,6 +142,8 @@ const parts = (page) => ({
   said: page.locator('#said'),
   wrong: page.locator('#wrong'),
   about: page.locator('#tray-about'),
+  /** Why there is no new list: an alert, so that a screen reader is told. */
+  trouble: page.locator('#tray').getByRole('alert'),
 });
 
 /** What a slip in the code leaves in the words, seen or not, and in names only a screen reader reads. */
@@ -191,6 +193,8 @@ for (const [name, options] of [['phone', PHONE], ['pc', PC]]) {
     await expect(heading).toHaveText(/^Recording, 24 December( 2026)?, 22:07$/);
     const audio = page.locator('audio');
     await expect(audio).toBeVisible();
+    // its transcript is the box of words
+    await expect(audio).toHaveAttribute('aria-details', 'text');
     await expect.poll(() => audio.evaluate((a) => Math.round(a.duration))).toBe(31);
     await audio.evaluate((a) => a.play());
     await expect.poll(() => audio.evaluate((a) => a.currentTime)).toBeGreaterThan(0);
@@ -203,7 +207,7 @@ for (const [name, options] of [['phone', PHONE], ['pc', PC]]) {
     await floor(page, 'recording', `${name}-recording`);
     await title.fill('The boathouse ledger');
     await text.fill((await text.inputValue()).replace('oilskin', 'oilskin coat'));
-    await expect(page.locator('#text-about')).toHaveText('Your changes are kept on this device until you press Keep.');
+    await expect(page.locator('#text-about')).toHaveText('Your changes stay on this device until you press Keep.');
     await keep.click();
     await expect(said).toHaveText('Kept in your inbox as "The boathouse ledger".');
     await expect(note).toHaveText('This one is a note now, in your inbox: "The boathouse ledger".');
@@ -341,7 +345,7 @@ test('set aside and put back, and what has no text yet says so', async () => {
   await floor(page, 'working', 'phone-working');
   await back.tap();
   await row('scan of the programme.heic').tap();
-  await expect(note).toHaveText('No text could be made from this one. This photo could not be opened.');
+  await expect(note).toHaveText('No text could be made from this one. This photo could not be opened. To try again, delete the .failed.txt note beside the file in your folder.');
   await expect(text).toBeHidden();
   await floor(page, 'failed', 'phone-failed');
   expect(errors).toEqual([]);
@@ -352,7 +356,7 @@ test('a file this browser cannot play or show has a link to open it', async () =
   const { page, row, back, text } = await device(server.url);
   for (const [words, why, link] of [['Ring the chandler', 'This browser cannot play this recording.', 'Open the recording file'], ['scan of the programme.heic', 'This browser cannot show this photo.', 'Open the photo file']]) {
     await row(words).tap();
-    await expect(page.locator('#cannot-about')).toHaveText(why);
+    await expect(page.locator('#one').getByRole('alert')).toContainText(why);
     await expect(page.locator('audio')).toBeHidden();
     await expect(page.locator('#photo')).toBeHidden();
     const open = page.getByRole('link', { name: link });
@@ -371,7 +375,7 @@ test('a file this browser cannot play or show has a link to open it', async () =
 test('not set up, empty, not reached and unreadable are each said in plain words', async () => {
   const off = await tray(null);
   const one = await device(off.url);
-  await expect(one.about).toHaveText('This page is not turned on yet. To turn it on, start the Neohoard server with --scribe-store and the folder scribe works in. The phone guide says how.');
+  await expect(one.trouble).toHaveText('This page is not turned on yet. To turn it on, start the Neohoard server with --scribe-store and the folder scribe works in. The phone guide says how.');
   await expect(one.page.getByRole('button', { name: 'Try again' })).toBeVisible();
   await floor(one.page, 'off', 'phone-off');
   off.child.kill('SIGKILL');
@@ -380,18 +384,32 @@ test('not set up, empty, not reached and unreadable are each said in plain words
   const two = await device(server.url);
   await expect(two.about).toHaveText('Nothing here yet. Drop a recording or a photo into your folder and its text shows up here.');
   await floor(two.page, 'empty', 'phone-empty');
+  await expect(two.trouble).toHaveText('');
   const three = await browser.newContext({ ...PHONE, ...WHERE });
   const page = await three.newPage();
   await page.route('**/v1/waiting', (route) => route.abort());
   await page.goto(server.url);
-  await expect(parts(page).about).toHaveText('The server did not answer, so nothing can be shown yet. This page keeps trying.');
+  await expect(parts(page).trouble).toHaveText('The server did not answer, so nothing can be shown yet. This page keeps trying.');
+  await expect(parts(page).about).toHaveText('');
   await floor(page, 'not-reached', 'phone-not-reached');
   await page.unroute('**/v1/waiting');
-  await page.getByRole('button', { name: 'Try again' }).tap();
+  // held, so that the button is seen while it is asking: a second press must do nothing
+  let release;
+  await page.route('**/v1/waiting', async (route) => { await new Promise((resolve) => { release = resolve; }); await route.continue(); });
+  const again = page.locator('#again');
+  await again.tap();
+  await expect(again).toBeDisabled();
+  await expect(again).toHaveText('Trying\u2026');
+  await expect.poll(() => typeof release).toBe('function');
+  release();
   await expect(parts(page).about).toHaveText(/^Nothing here yet\./);
+  await expect(parts(page).trouble).toHaveText('');
+  await expect(again).toBeHidden();
+  await expect(again).toBeEnabled();
+  await page.unroute('**/v1/waiting');
   fs.rmSync(server.scribe, { recursive: true });
   await page.reload();
-  await expect(parts(page).about).toHaveText('The server cannot get at the folder with your texts just now. Check that its computer is awake and the folder is connected. This page keeps trying.');
+  await expect(parts(page).trouble).toHaveText('The server cannot get at the folder with your texts just now. Check that its computer is awake and the folder is connected. This page keeps trying.');
   await floor(page, 'store-gone', 'phone-store-gone');
 });
 

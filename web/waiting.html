@@ -22,6 +22,7 @@
     </header>
 
     <main id="tray">
+      <p id="tray-wrong" role="alert"></p>
       <p id="tray-about">Looking for what is waiting&hellip;</p>
       <button id="again" type="button" class="plain" hidden>Try again</button>
       <section id="in-waiting" aria-label="Ready to read" hidden><ul class="rows" role="list"></ul></section>
@@ -34,7 +35,7 @@
 
     <main id="one" hidden>
       <div id="media">
-        <audio id="audio" controls preload="metadata" aria-label="The recording" aria-describedby="text-about" hidden></audio>
+        <audio id="audio" controls preload="metadata" aria-label="The recording" aria-details="text" hidden></audio>
         <div id="photo" hidden>
           <div id="pane" tabindex="0" role="region" aria-label="The photo. Scroll to move round it."><img id="image" alt="" /></div>
           <div id="zoom" role="group" aria-label="Size of the photo">
@@ -43,7 +44,7 @@
             <button id="bigger" type="button" class="plain">Zoom in</button>
           </div>
         </div>
-        <p id="cannot" hidden><span id="cannot-about"></span> <a id="file" target="_blank" rel="noopener"></a></p>
+        <p id="cannot" role="alert" hidden><span id="cannot-about"></span> <a id="file" target="_blank" rel="noopener"></a></p>
       </div>
 
       <div id="side">

@@ -43,24 +43,31 @@ test('a day is said as people say it, with the year only when it is not this one
   assert.equal(dayWords(new Date(2025, 0, 3, 8, 0).toISOString(), now), '3 January 2025, 08:00');
 });
 
-test('each refusal says what did not happen, why, and that the words are safe', () => {
+test('each refusal says what did not happen, why, and what to do next, and that the words are safe', () => {
   const safe = 'Your words are safe on this device.';
   const keep = (status: number, code: string) => notDone('keep', status, code);
   assert.equal(keep(0, ''), `No answer from the server, so it may not be kept yet. ${safe} Press Keep again: it will not make a second note.`);
   assert.equal(keep(500, 'internal'), `The server had a fault (internal), so it may not be kept yet. ${safe} Press Keep again in a moment: it will not make a second note.`);
-  assert.equal(keep(503, 'store_unreachable'), `Not kept: the server cannot get at the folder with your texts just now. ${safe}`);
-  assert.equal(keep(503, 'busy'), `Not kept: the server is busy with your notes (busy). ${safe} Press Keep again in a moment.`);
-  assert.equal(keep(403, 'not_served'), `Not kept: the server is not set up to save into your inbox. Add inbox to its --folders list. ${safe}`);
-  assert.equal(keep(404, 'not_served'), `Not kept: this page is not turned on at the server. ${safe}`);
-  assert.equal(keep(409, 'not_ready'), `Not kept: this one has no text yet. ${safe}`);
-  assert.equal(keep(404, 'not_found'), `Not kept: the server no longer has this one. ${safe}`);
-  assert.equal(keep(409, 'no_free_name'), `Not kept: there are too many notes with this title. Change the title and press Keep again. ${safe}`);
-  assert.equal(keep(413, 'too_large'), `Not kept: the text is too long for the server to take. ${safe}`);
-  assert.equal(keep(421, 'foreign_host'), `Not kept: the server would not take it (foreign_host). ${safe}`);
+  const refusals: [number, string, string, string][] = [
+    [503, 'store_unreachable', 'the server cannot get at the folder with your texts just now.', 'Check that its computer is awake, then press Keep again.'],
+    [503, 'busy', 'the server is busy with your notes (busy).', 'Press Keep again in a moment.'],
+    [503, 'rebase_in_progress', 'the server is busy with your notes (rebase_in_progress).', 'Press Keep again in a moment.'],
+    [403, 'not_served', 'the server is not set up to keep notes in your inbox.', 'Add inbox to its --folders list, start it again and press Keep.'],
+    [404, 'not_served', 'this page is not turned on at the server.', 'Start it with --scribe-store, then press Keep again.'],
+    [409, 'not_ready', 'this one has no text yet.', 'Wait for its text, then press Keep.'],
+    [404, 'not_found', 'the server no longer has this one.', 'Copy anything you need, then go back to the list.'],
+    [409, 'already_kept', 'it is already a note.', 'Open the note to change it.'],
+    [422, 'unreadable', 'the server cannot read its record of this one.', 'To save your words, copy them into a quick note.'],
+    [409, 'no_free_name', 'there are too many notes with this title.', 'Change the title and press Keep again.'],
+    [413, 'too_large', 'the text is too long for the server to take.', 'Cut some of it, then press Keep again.'],
+    [421, 'foreign_host', 'the server would not take it (foreign_host).', 'Press Keep again, or copy your words into a quick note.'],
+  ];
+  assert.deepEqual(refusals.map(([status, code]) => keep(status, code)), refusals.map(([, , why, next]) => `Not kept: ${why} ${safe} ${next}`));
   assert.equal(notDone('aside', 0, ''), 'No answer from the server, so it may not be set aside. Try again when it answers.');
   assert.equal(notDone('back', 0, ''), 'No answer from the server, so it may not be put back. Try again when it answers.');
-  assert.equal(notDone('aside', 409, 'already_kept'), 'Not set aside: it is already a note.');
-  assert.equal(notDone('back', 422, 'unreadable'), 'Not put back: the server cannot read its record of this one.');
+  assert.equal(notDone('aside', 409, 'already_kept'), 'Not set aside: it is already a note. Open the note to change it.');
+  assert.equal(notDone('aside', 404, 'not_found'), 'Not set aside: the server no longer has this one. Go back to the list.');
+  assert.equal(notDone('back', 422, 'unreadable'), 'Not put back: the server cannot read its record of this one. Try again in a moment.');
 });
 
 test('of what scribe writes under a text, what the page does not already say is shown', () => {

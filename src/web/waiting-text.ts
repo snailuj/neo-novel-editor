@@ -45,20 +45,22 @@ export type Ask = 'keep' | 'aside' | 'back';
 const UNDONE: Record<Ask, [past: string, no: string]> = { keep: ['kept yet', 'Not kept'], aside: ['set aside', 'Not set aside'], back: ['put back', 'Not put back'] };
 const SAFE = 'Your words are safe on this device.';
 
-/** Why the server said no. Each is the end of a sentence that starts "Not kept:" and the like. */
-const REASONS: Record<string, string> = {
-  store_unreachable: 'the server cannot get at the folder with your texts just now.',
-  busy: 'the server is busy with your notes (busy).',
-  rebase_in_progress: 'the server is busy with your notes (rebase_in_progress).',
-  '403 not_served': 'the server is not set up to save into your inbox. Add inbox to its --folders list.',
-  '404 not_served': 'this page is not turned on at the server.',
-  not_ready: 'this one has no text yet.',
-  not_found: 'the server no longer has this one.',
-  already_kept: 'it is already a note.',
-  unreadable: 'the server cannot read its record of this one.',
-  no_free_name: 'there are too many notes with this title. Change the title and press Keep again.',
-  too_large: 'the text is too long for the server to take.',
+/** Why the server said no, the end of a sentence that starts "Not kept:", and what to do about a Keep. */
+const REASONS: Record<string, [why: string, next: string]> = {
+  store_unreachable: ['the server cannot get at the folder with your texts just now.', 'Check that its computer is awake, then press Keep again.'],
+  busy: ['the server is busy with your notes (busy).', 'Press Keep again in a moment.'],
+  rebase_in_progress: ['the server is busy with your notes (rebase_in_progress).', 'Press Keep again in a moment.'],
+  '403 not_served': ['the server is not set up to keep notes in your inbox.', 'Add inbox to its --folders list, start it again and press Keep.'],
+  '404 not_served': ['this page is not turned on at the server.', 'Start it with --scribe-store, then press Keep again.'],
+  not_ready: ['this one has no text yet.', 'Wait for its text, then press Keep.'],
+  not_found: ['the server no longer has this one.', 'Copy anything you need, then go back to the list.'],
+  already_kept: ['it is already a note.', 'Open the note to change it.'],
+  unreadable: ['the server cannot read its record of this one.', 'To save your words, copy them into a quick note.'],
+  no_free_name: ['there are too many notes with this title.', 'Change the title and press Keep again.'],
+  too_large: ['the text is too long for the server to take.', 'Cut some of it, then press Keep again.'],
 };
+/** What to do about a setting aside or putting back that was refused, where trying again is no help. */
+const ASIDE_NEXT: Record<string, string> = { not_found: 'Go back to the list.', already_kept: REASONS.already_kept![1] };
 
 /** Whether the server may have done it all the same: no answer, or a fault part of the way. */
 export const mayHaveDone = (status: number, code: string) => status === 0 || (status >= 500 && !(code in REASONS));
@@ -73,9 +75,8 @@ export function notDone(what: Ask, status: number, code: string): string {
     const next = keeping ? `${SAFE} ${again}: it will not make a second note.` : status === 0 ? 'Try again when it answers.' : 'Try again in a moment.';
     return `${why}, so it may not be ${past}. ${next}`;
   }
-  const reason = REASONS[`${status} ${code}`] ?? REASONS[code] ?? `the server would not take it (${code}).`;
-  const busy = code === 'busy' || code === 'rebase_in_progress';
-  return [`${no}: ${reason}`, ...(keeping ? [SAFE, ...(busy ? ['Press Keep again in a moment.'] : [])] : [])].join(' ');
+  const [why, next] = REASONS[`${status} ${code}`] ?? REASONS[code] ?? [`the server would not take it (${code}).`, 'Press Keep again, or copy your words into a quick note.'];
+  return [`${no}: ${why}`, ...(keeping ? [SAFE, next] : [ASIDE_NEXT[code] ?? 'Try again in a moment.'])].join(' ');
 }
 
 /** The page shows the name, length and date itself, and counts the marks as they stand. */

@@ -13,6 +13,7 @@
 //   no answer yet   nothing can be shown yet               asks again      --               every 15 s
 //   old list        what was here when it last answered    asks again      opens it         every 15 s
 //   It also looks on showing the page, on coming back online and on coming back to the list.
+//   Try again is off, and says so, from a press until the answer.
 //
 // AN OPEN ITEM   type              Keep                    Keep again      Set aside / Put back    Next word
 //   waiting      held on device    Keeping, fields locked  off: nothing    the button turns about  selects it, wraps
@@ -131,8 +132,9 @@ function emptyText(items: readonly Item[]): string {
 
 function drawTray(): void {
   const { items, unreadable, problem } = desk.listing();
-  const about = problem ? listProblem(problem, items !== null) : items ? emptyText(items) : 'Looking for what is waiting\u2026';
-  write($('tray-about'), about);
+  const looking = items ? emptyText(items) : 'Looking for what is waiting\u2026';
+  write($('tray-wrong'), problem ? listProblem(problem, items !== null) : '');
+  write($('tray-about'), problem ? '' : looking);
   $('again').hidden = problem === null;
   for (const state of GROUPS) {
     const rows = items?.filter((item) => item.state === state) ?? [];
@@ -284,7 +286,7 @@ function drawForm(item: Item): void {
   drawMargin(text);
   drawCheck(item.id, text);
   write($('title-about'), titleAbout(title, suggestTitle(text)));
-  write($('text-about'), changed ? 'Your changes are kept on this device until you press Keep.' : '');
+  write($('text-about'), changed ? 'Your changes stay on this device until you press Keep.' : '');
   const blank = desk.said(item.id)?.blank === true;
   $('sheet').classList.toggle('wrong', blank);
   for (const [field, about] of [[titleBox, 'title-about'], [box, 'text-about']] as const) {
@@ -298,7 +300,7 @@ function drawForm(item: Item): void {
 function noteText(item: Item | undefined): string {
   if (!item) return desk.listing().items ? 'This one is no longer here. Go back to the list.' : 'Opening\u2026';
   if (item.state === 'working') return 'Still being worked on. Its text shows here when it is ready.';
-  if (item.state === 'failed') return `No text could be made from this one. ${item.reason ?? ''}`.trim();
+  if (item.state === 'failed') return ['No text could be made from this one.', item.reason, 'To try again, delete the .failed.txt note beside the file in your folder.'].filter(Boolean).join(' ');
   if (item.state === 'set-aside') return 'Set aside. Put it back to have it wait with the others.';
   return item.keptAs === null ? '' : `This one is a note now, in your inbox: "${noteName(item.keptAs)}".`;
 }
@@ -421,6 +423,19 @@ function goBack(): void {
 
 const look = () => { desk.refresh().catch(report); };
 
+/** A press on Try again: off until the answer, so that it is seen to be asking. */
+async function tryAgain(): Promise<void> {
+  const button = $<HTMLButtonElement>('again');
+  button.disabled = true;
+  write(button, 'Trying\u2026');
+  try {
+    await desk.refresh();
+  } finally {
+    button.disabled = false;
+    write(button, 'Try again');
+  }
+}
+
 /** A press on Keep or Set aside: the desk says what came of it. */
 function pressed(run: (id: string) => Promise<void>): void {
   const id = openId();
@@ -468,7 +483,7 @@ function listenMedia(): void {
 function listen(): void {
   listenWords();
   listenMedia();
-  $('again').addEventListener('click', look);
+  $('again').addEventListener('click', () => { tryAgain().catch(report); });
   $('back').addEventListener('click', goBack);
   $('tray').addEventListener('click', (e) => { if ((e.target as Element).closest('a')) opening = true; });
   scroll.addEventListener('pointerdown', touched);
