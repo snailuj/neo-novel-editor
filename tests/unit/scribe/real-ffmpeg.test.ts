@@ -11,7 +11,7 @@ import { runProgram } from '../../../src/scribe/exec.ts';
 import { photoReader } from '../../../src/scribe/photo.ts';
 import { audioReader } from '../../../src/scribe/reader.ts';
 import { watch } from '../../../src/scribe/run.ts';
-import { askedOf, callsOf, cornersOf, FAKE_WHISPER, fakeClaude, folder, hasFfmpeg, logged, quadrants, script, sha, turnedJpeg } from './support.ts';
+import { askedOf, callsOf, cornersOf, FAKE_WHISPER, fakeClaude, ffmpeg, folder, hasFfmpeg, logged, quadrants, script, sha, turnedJpeg } from './support.ts';
 
 const missing = !hasFfmpeg();
 
@@ -116,7 +116,7 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
     const steps = path.join(dirs.root, 'claude.json');
     // turned 90 more it is white, blue / green, red
     const pages = [{ left: 0, top: 0, right: 0.25, bottom: 0.25 }, { left: 0.75, top: 0.75, right: 1, bottom: 1 }, { left: 0.5, top: 0, right: 1, bottom: 0.5 }];
-    await script(steps, [{ answer: JSON.stringify({ turn: 90, pages }) }, { answer: JSON.stringify({ turn: 0, pages }) }, { answer: '<page>\none\n</page>' }, { answer: '<page>\ntwo\n</page>' }, { answer: '<page>\nthree\n</page>' }]);
+    await script(steps, [{ answer: '{"upright": "top right"}' }, { answer: JSON.stringify({ turn: 0, pages }) }, { answer: '<page>\none\n</page>' }, { answer: '<page>\ntwo\n</page>' }, { answer: '<page>\nthree\n</page>' }]);
 
     const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once'], logged().log), claude: fakeClaude(steps) };
     let clock = 0;
@@ -124,7 +124,12 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
 
     assert.equal(code, 0);
     const shown = (await askedOf(steps)).map(({ stdin }) => Buffer.from(JSON.parse(stdin).message.content[0].source.data, 'base64'));
-    assert.deepEqual(shown.map(cornersOf), ['200x400 BR/WG', '400x200 WB/GR', '108x54 WW/WW', '108x54 RR/RR', '208x104 WB/GR']);
+    const [sheet, ...rest] = shown;
+    // each turn in its own tile of 800, in the middle of it, and white between
+    const tile = (x: number, y: number, w: number, h: number) => cornersOf(ffmpeg(['-f', 'image2pipe', '-i', '-', '-vf', `crop=${w}:${h}:${x + (800 - w) / 2}:${y + (800 - h) / 2}`, '-frames:v', '1', '-f', 'mjpeg', '-q:v', '2', '-'], sheet));
+    assert.equal(cornersOf(sheet), '1620x1620 WW/WW');
+    assert.deepEqual([tile(0, 0, 200, 400), tile(820, 0, 400, 200), tile(0, 820, 200, 400), tile(820, 820, 400, 200)], ['200x400 BR/WG', '400x200 WB/GR', '200x400 GW/RB', '400x200 RG/BW']);
+    assert.deepEqual(rest.map(cornersOf), ['400x200 WB/GR', '108x54 WW/WW', '108x54 RR/RR', '208x104 WB/GR']);
     assert.deepEqual(shown.filter((picture) => picture.includes('Exif')), []);
     assert.match(await readFile(path.join(dirs.drop, 'page.jpg.txt'), 'utf8'), /^one\n\ntwo\n\nthree\n/);
     assert.deepEqual(await readFile(photo), taken);

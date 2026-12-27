@@ -24,6 +24,7 @@ let clock: number;
 beforeEach(async () => {
   dirs = await folder();
   log = logged();
+  scripted = false;
   steps = path.join(dirs.root, 'claude.json');
   clock = Date.UTC(2026, 4, 3, 1);
   config = {
@@ -34,7 +35,14 @@ beforeEach(async () => {
 });
 afterEach(() => dirs.remove());
 
+/** Whether claude is being asked which of four turns is upright. */
+const isSheet = (args: readonly string[], input?: string) => args.includes('--system-prompt') && !!input?.includes('is shown four times');
+const said = (answer: string) => `${JSON.stringify({ type: 'result', is_error: false, num_turns: 1, result: answer, stop_reason: 'end_turn' })}\n`;
+
+/** Photos are upright unless a test sets `scripted`: then its script answers for the turn too. */
+let scripted = false;
 const fakeRun: RunProgram = async (command, args, options) => {
+  if (!scripted && isSheet(args, options.input)) return { stdout: said('{"upright": "top left"}'), stderr: '' };
   if (command !== FFMPEG) return runProgram(command, args, options);
   const out = args.at(-1)!;
   if (out.endsWith('decoded.wav.part')) await stampedWav(out, 10);
@@ -43,7 +51,7 @@ const fakeRun: RunProgram = async (command, args, options) => {
     const crop = /crop=[^,]*/.exec(filters)?.[0];
     const turned = { 'transpose=clock': 'turned 90 ', 'hflip,vflip': 'turned 180 ', 'transpose=cclock': 'turned 270 ' };
     const turn = Object.entries(turned).find(([filter]) => filters.startsWith(`${filter},`))?.[1] ?? '';
-    const made = turn + (filters.includes('1000') ? 'small' : crop ?? 'upright');
+    const made = filters.includes('xstack') ? 'sheet' : turn + (filters.includes('1000') ? 'small' : crop ?? 'upright');
     await writeFile(out, `${await readFile(args[args.indexOf('-i') + 1], 'utf8')} > ${made}`);
   }
   return { stdout: '', stderr: '' };
@@ -78,12 +86,12 @@ const itemDir = (content: string) => path.join(dirs.store, 'items', sha(content)
 const record = async (content: string) => JSON.parse(await readFile(path.join(itemDir(content), 'record.json'), 'utf8'));
 const words = (text: string) => text.split('\n---\n')[0].trim();
 
-/** What claude was sent on each call: how the picture was made, and which of the two questions. */
+/** What claude was sent on each call: how the picture was made, and which of the three questions. */
 async function calls(): Promise<string[]> {
   return (await askedOf(steps)).map(({ stdin }) => {
     const [image, text] = JSON.parse(stdin).message.content;
     const picture = Buffer.from(image.source.data, 'base64').toString();
-    return `${text.text === READING ? 'read' : 'lay out'} ${picture}`;
+    return `${text.text === READING ? 'read' : text.text.includes('is shown four times') ? 'turn' : 'lay out'} ${picture}`;
   });
 }
 
@@ -177,52 +185,61 @@ test('a good layout is taken as it is, fenced or not, up to six pages', async ()
   assert.ok(!log.events().includes('photo.layout-unusable'));
 });
 
-// Rule: no page is read until claude has been shown the photo as it will be read, and has said that it is upright.
-test('a turned photo is looked at again, and the boxes are those of the picture that was upright', async () => {
-  const wrong = [box(0.5, 0, 1, 1), box(0, 0, 0.5, 1)];
-  const right = [box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8)];
-  const cases: [name: string, turns: number[], looks: string[], turn: number][] = [
-    ['right at once', [90, 0], ['small', 'turned 90 small'], 90],
-    ['upside down after the first turn', [270, 180, 0], ['small', 'turned 270 small', 'turned 90 small'], 90],
-    ['back to where it began', [90, 270, 0], ['small', 'turned 90 small', 'small'], 0],
-  ];
-  for (const [name, turns, looks, turn] of cases) {
-    await put(`${name}.jpg`, name);
+const upright = (corner: string) => ({ answer: JSON.stringify({ upright: corner }) });
+const UPRIGHT = upright('top left');
+const PAGES = [box(0, 0.1, 0.5, 0.9), box(0.5, 0.2, 1, 0.8)];
+
+// Rule: no page is read until the turn found on the sheet and the picture turned so are both called upright.
+test('a photo is turned as the sheet says, and its pages are found on the turned picture', async () => {
+  scripted = true;
+  for (const [corner, turn, by] of [['top left', 0, ''], ['top right', 90, 'turned 90 '], ['bottom left', 180, 'turned 180 '], ['bottom right', 270, 'turned 270 ']] as const) {
+    await put(`${turn}.jpg`, corner);
     await rm(`${steps}.calls`, { force: true });
-    await script(steps, [...turns.map((t) => layout(t, ...(t === 0 ? right : wrong))), written('words')]);
-    assert.equal(await runOnce(), 0, name);
-    const by = turn === 0 ? '' : `turned ${turn} `;
+    await script(steps, [upright(corner), layout(0, ...PAGES), written('words')]);
+    assert.equal(await runOnce(), 0, corner);
     assert.deepEqual(await calls(), [
-      ...looks.map((look) => `lay out ${name} > upright > ${look}`),
-      `read ${name} > upright > ${by}${FIRST_CUT}`, `read ${name} > upright > ${by}${SECOND_CUT}`,
-    ], name);
+      `turn ${corner} > upright > sheet`, `lay out ${corner} > upright > ${by}small`,
+      `read ${corner} > upright > ${by}${FIRST_CUT}`, `read ${corner} > upright > ${by}${SECOND_CUT}`,
+    ]);
   }
 });
 
-test('a photo that is never called upright is not read, and its note says to turn it', async () => {
-  await put('page.jpg', 'a spinner');
-  await script(steps, [layout(90, whole)]);
-  assert.equal(await runOnce(), 1);
-  assert.deepEqual(await calls(), ['small', 'turned 90 small', 'turned 180 small'].map((look) => `lay out a spinner > upright > ${look}`));
-  assert.match(await read('page.jpg.failed.txt'), /Claude could not tell which way up the photo is\. Turn it upright and send it again\./);
+test('where the two answers differ the turn is found afresh', async () => {
+  scripted = true;
+  for (const [name, first] of Object.entries({ wrong: upright('bottom right'), 'no corner': { answer: 'None of them.' }, 'two corners': { answer: 'top left or top right' } })) {
+    await put(`${name}.jpg`, name);
+    await rm(`${steps}.calls`, { force: true });
+    await script(steps, [first, layout(180, good), upright('top right'), layout(0, whole), written('words')]);
+    assert.equal(await runOnce(), 0, name);
+    assert.deepEqual((await calls()).map((call) => call.split(' > upright > ')[1]), ['sheet', name === 'wrong' ? 'turned 270 small' : 'small', 'sheet', 'turned 90 small', `turned 90 ${WHOLE}`], name);
+  }
 });
 
-test('a look that was answered is not paid for again after a stop', async () => {
+test('a photo whose turn stays in doubt is not read, and its note says to turn it', async () => {
+  scripted = true;
+  await put('page.jpg', 'a spinner');
+  await script(steps, [upright('top left'), layout(90, whole), upright('top left'), layout(90, whole), written('made up')]);
+  assert.equal(await runOnce(), 1);
+  assert.deepEqual((await calls()).map((call) => call.split(' a spinner')[0]), ['turn', 'lay out', 'turn', 'lay out']);
+  assert.match(await read('page.jpg.failed.txt'), /Claude could not tell which way up the photo is\. Turn it upright and send it again\./);
+  // another go begins with the turn, not with the one that was doubted
+  await rm(path.join(dirs.drop, 'page.jpg.failed.txt'));
+  await rm(`${steps}.calls`);
+  await script(steps, [upright('top right'), layout(0, whole), written('words')]);
+  assert.equal(await runOnce(), 0);
+  assert.equal(words(await read('page.jpg.txt')), 'words');
+});
+
+test('a turn that was found is not paid for again after a stop', async () => {
+  scripted = true;
   await put('page.jpg', 'a sideways one');
-  await script(steps, [layout(90, good), { error: 'rate_limit', status: 429 }]);
+  await script(steps, [upright('top right'), { error: 'rate_limit', status: 429 }]);
   await runOnce();
   assert.deepEqual([(await record('a sideways one')).photo.turn, (await record('a sideways one')).photo.looks], [90, 1]);
   await rm(`${steps}.calls`);
   await script(steps, [layout(0, whole), written('words')]);
   assert.equal(await runOnce(), 0);
   assert.deepEqual(await calls(), ['lay out a sideways one > upright > turned 90 small', `read a sideways one > upright > turned 90 ${WHOLE}`]);
-});
-
-test('a second look with no usable answer keeps the turn and reads the whole picture', async () => {
-  await put('page.jpg', 'a sideways one');
-  await script(steps, [layout(90, good), { answer: 'It looks fine.' }, written('words')]);
-  assert.equal(await runOnce(), 0);
-  assert.equal((await calls()).at(-1), `read a sideways one > upright > turned 90 ${WHOLE}`);
 });
 
 /** Reads one photo of one page with these answers for the page, and gives the exit code. */
@@ -445,7 +462,7 @@ function timed(onMinute: (minute: number) => unknown, limit: number) {
   const run = start(async () => {
     if (first !== null) await onMinute((clock - first) / MINUTE);
   }, limit, async (command, args, options) => {
-    if (args.includes('--system-prompt')) {
+    if (args.includes('--system-prompt') && (scripted || !isSheet(args, options.input))) {
       first ??= clock;
       at.push((clock - first) / MINUTE);
     }
@@ -455,6 +472,7 @@ function timed(onMinute: (minute: number) => unknown, limit: number) {
 }
 
 test('claude out of reach is waited for, five minutes and doubling to six hours, and uses up no try', async () => {
+  scripted = true;
   await put('page.jpg', 'a photo');
   await script(steps, [LIMIT]);
   const run = timed((minute) => { if (minute === 1400) run.stop.abort(); }, 400);
@@ -507,6 +525,7 @@ test('recordings go on while photos wait', async () => {
 const waitingNote = (name: string) => `Scribe is still waiting to read "${name}". Claude's usage limit has been reached, or the account has no credit left. It has waited for a day and goes on trying. Scribe removes this note when the text is there, unless the note has been changed.\n`;
 
 test('after a day of waiting a note beside each photo says why, and goes once the text is there', async () => {
+  scripted = true;
   await put('a.jpg', 'first photo');
   await put('b.jpg', 'second photo');
   await script(steps, [LIMIT]);
@@ -524,7 +543,7 @@ test('after a day of waiting a note beside each photo says why, and goes once th
   assert.equal(events('waiting-note.written').length, 2);
   // a restart asks at once, and the texts take the notes' place
   await writeFile(path.join(dirs.drop, 'b.jpg.waiting.txt'), `${waitingNote('b.jpg')}I signed in again.\n`);
-  await script(steps, [layout(0, whole), written('one'), layout(0, whole), written('two')]);
+  await script(steps, [UPRIGHT, layout(0, whole), written('one'), UPRIGHT, layout(0, whole), written('two')]);
   await rm(`${steps}.calls`);
   config = { ...config, once: true };
   let atFirstSleep = 0;
@@ -532,7 +551,7 @@ test('after a day of waiting a note beside each photo says why, and goes once th
     if (sleeps === 1) atFirstSleep = (await askedOf(steps)).length;
   });
   assert.equal(await second.done, 0);
-  assert.equal(atFirstSleep, 4, 'both were asked about before there was any waiting');
+  assert.equal(atFirstSleep, 6, 'both were asked about before there was any waiting');
   assert.deepEqual(await listing(), ['a.jpg', 'a.jpg.txt', 'b.jpg', 'b.jpg.txt', 'b.jpg.waiting.txt'], 'a changed note is the person\'s');
 });
 
@@ -628,6 +647,7 @@ async function restarted(times: number, run?: RunProgram, onStart: (stop: AbortC
 }
 
 test('whatever fails, over restarts too, claude is asked no more than five questions for one step', async () => {
+  scripted = true;
   let begun = false;
   let answered = false;
   const full: RunProgram = async (command, args, options) => {
@@ -650,7 +670,7 @@ test('whatever fails, over restarts too, claude is asked no more than five quest
     stop.abort();
     return running;
   };
-  const answer = [layout(0, whole)];
+  const answer = [UPRIGHT];
   // [what goes wrong, what claude does, how scribe is run, whether a photo's record can be saved, how many are asked]
   const ways: [string, object[], () => Promise<void>, () => boolean, number][] = [
     ['nothing can be saved once claude was asked', answer, () => restarted(1, full), () => begun, 1],
@@ -677,7 +697,7 @@ test('whatever fails, over restarts too, claude is asked no more than five quest
   }
   // the person asks for another go
   await rm(path.join(dirs.drop, '4.jpg.failed.txt'));
-  await script(steps, [...Array((await calls()).length).fill({}), layout(0, whole), written('words')]);
+  await script(steps, [...Array((await calls()).length).fill({}), UPRIGHT, layout(0, whole), written('words')]);
   await restarted(1);
   assert.equal(words(await read('4.jpg.txt')), 'words');
 });
@@ -706,11 +726,12 @@ test('a question that cannot be counted is not asked: photos wait, and no photo 
 });
 
 test('an answer that cannot be saved is held, and only the saving is tried again', async () => {
-  for (const [name, last] of [['layout.jpg', 1], ['page.jpg', 2]] as const) {
+  scripted = true;
+  for (const [name, last] of [['turn.jpg', 1], ['layout.jpg', 2], ['page.jpg', 3]] as const) {
     log = logged();
     await put(name, name);
     await rm(`${steps}.calls`, { force: true });
-    await script(steps, [layout(0, whole), written('words')]);
+    await script(steps, [UPRIGHT, layout(0, whole), written('words')]);
     let room = false;
     let asks = 0;
     const run: RunProgram = async (command, args, options) => {
@@ -730,7 +751,7 @@ test('an answer that cannot be saved is held, and only the saving is tried again
       }, 20, run);
       await looking.done;
     });
-    assert.equal((await calls()).length, 2, name);
+    assert.equal((await calls()).length, 3, name);
     assert.equal(words(await read(`${name}.txt`)), 'words');
     assert.deepEqual((await record(name)).names, [name, `again ${name}`]);
     assert.equal(events('item.try-failed').length, 0);
@@ -740,16 +761,17 @@ test('an answer that cannot be saved is held, and only the saving is tried again
 });
 
 test('a photo with nothing left to ask is finished while others wait for claude', async () => {
+  scripted = true;
   // both are taken at one look, and then done in the order of their contents' hashes
   const [first, second] = ['one photo', 'another photo'].sort((a, b) => sha(a).localeCompare(sha(b)));
   await put('first.jpg', first);
   await put('second.jpg', second);
-  await script(steps, [layout(0, whole), written('words')]);
+  await script(steps, [UPRIGHT, layout(0, whole), written('words')]);
   let asks = 0;
   let room = false;
   const seen: Record<number, string[]> = {};
   config = { ...config, once: false };
-  await refusing(() => asks === 2 && !room, async () => {
+  await refusing(() => asks === 3 && !room, async () => {
     const run = start(async (sleeps) => {
       if (sleeps === 4) room = true;
       if (sleeps === 4 || sleeps === 5) seen[sleeps] = await listing();

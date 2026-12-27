@@ -234,7 +234,9 @@ async function revive(scribe: Scribe, { present, names }: Look): Promise<number>
     if (item?.state !== 'failed' || !item.note?.written) return;
     // it must be missing from the listing too: when the whole folder goes away, so does the note
     if (names?.has(item.note.file) || await exists(path.join(config.drop, item.note.file))) return;
-    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null, asked: 0, photo: item.photo && { ...item.photo, unmarked: 0 } });
+    // a turn that was in doubt is found afresh
+    const photo = item.photo?.looks === undefined ? item.photo && { ...item.photo, unmarked: 0 } : null;
+    Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null, waiting: null, asked: 0, photo });
     await store.save(item);
     log('info', 'item.retry', { id: shortId(sha256) });
   });

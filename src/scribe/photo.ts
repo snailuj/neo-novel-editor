@@ -1,12 +1,12 @@
-// The reader of photos: claude finds how a picture is turned and where its pages are,
-// is shown it turned to check that, then copies out one page at a time. What it has
+// The reader of photos: claude finds how a picture is turned, and on the turned picture
+// where its pages are, then copies out one page at a time. What it has
 // answered is saved as it arrives, so no question is paid for twice.
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ask, Unavailable } from './claude.ts';
 import { ProgramError } from './exec.ts';
 import { Failure, LastFailure, logText, TRIES } from './failure.ts';
-import { cutPage, isLayout, shrink, upright, type Layout, type Turn } from './pictures.ts';
+import { cutPage, fourTurns, isLayout, SHEET, shrink, upright, type Layout, type Turn } from './pictures.ts';
 import type { Answered, Context, Kept, Reader } from './reader.ts';
 import { BLANK, composePhoto } from './result.ts';
 import { discard, shortId } from './store.ts';
@@ -16,13 +16,18 @@ export const PHOTO_SUFFIXES = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 /** A layout, and the text of each page read so far. */
 export interface Photo extends Layout {
   read: string[];
-  /** While claude has not yet been shown the picture turned like this: how many looks it has had. No page is read until this is gone. */
+  /**
+   * How many answers about the turn there have been while it is not settled. After an odd one the turn has
+   * been found and is to be checked; after an even one it is to be found again. No page is read until this is gone.
+   */
   looks?: number;
   /** Which of those pages were kept though claude did not mark them off, counted from 0. */
   doubtful?: number[];
   /** How many answers for the next page were not marked off. */
   unmarked?: number;
 }
+
+const SHEET_PROMPT = `The same photo of handwriting is shown four times, each turned differently. In exactly one of them the writing is upright, so that it reads from left to right with the tops of the letters up. Do not copy any of the writing out. Answer with JSON and nothing else: {"upright": "top left"}, naming top left, top right, bottom left or bottom right.`;
 
 const LAYOUT_PROMPT = `This is a photo of handwriting. Do not copy any of the writing out. Say how the photo must be turned, and where its pages are.
 Answer with JSON and nothing else, in this shape:
@@ -44,8 +49,8 @@ the writing
 - If you cannot copy the page out, answer exactly [cannot read] and nothing else.`;
 
 const WHOLE: Layout = { turn: 0, pages: [{ left: 0, top: 0, right: 1, bottom: 1 }] };
-/** One look finds the turn, one checks it, and one more is for a first answer that was wrong. */
-const MOST_LOOKS = 3;
+/** Twice found and twice checked. */
+const MOST_LOOKS = 4;
 
 /** The layout in an answer, or null when there is none to go by. */
 export function layoutIn(answer: string): Layout | null {
@@ -118,26 +123,52 @@ async function question({ item, work, context }: Job, picture: string, prompt: s
 /** The next step starts with nothing counted against it. */
 const answered = (photo: Photo): Answered => ({ photo, asked: 0, tries: 0, waiting: null });
 
+const CORNERS = ['top left', 'top right', 'bottom left', 'bottom right'];
+
+/** The turn a sheet's answer gives, or null when it names no one corner. */
+function turnIn(answer: string): Turn | null {
+  const named = CORNERS.flatMap((corner, i) => (answer.toLowerCase().includes(corner) ? [SHEET[i]] : []));
+  return named.length === 1 ? named[0] : null;
+}
+
 /**
- * One look at the picture, turned as the last look said. Claude can name a turn that leaves the writing
- * upside down, and then makes up much of the text, so only a picture it calls upright is settled.
+ * Finds the turn. Asked for it as a number, claude now and then gives a wrong one and then makes up much of
+ * the text. Shown all four turns side by side it was right each of 32 times.
  */
-async function look(job: Job, before: Photo | null): Promise<Photo> {
+async function findTurn(job: Job, looks: number): Promise<Photo> {
+  const { item, work, source, context: { config, run, log, bank } } = job;
+  const sheet = path.join(work, 'sheet.jpg');
+  const started = Date.now();
+  await fourTurns(config.ffmpeg, source, sheet, run);
+  const turn = turnIn(await question(job, sheet, SHEET_PROMPT));
+  if (turn === null) log('warn', 'photo.turn-unusable', { id: shortId(item.sha256) });
+  const photo: Photo = { ...WHOLE, turn: turn ?? 0, read: [], looks: looks + 1 };
+  await bank(answered(photo));
+  log('info', 'photo.turned', { id: shortId(item.sha256), turn: photo.turn, ms: Date.now() - started });
+  return photo;
+}
+
+/** Finds the pages on the turned picture, which must be called upright too, or the turn is found afresh. */
+async function layOut(job: Job, { turn, looks = 0 }: Photo): Promise<Photo> {
   const { item, work, source, context: { config, run, log, bank } } = job;
   const small = path.join(work, 'small.jpg');
   const started = Date.now();
-  const looks = (before?.looks ?? 0) + 1;
-  await shrink(config.ffmpeg, source, before?.turn ?? 0, small, run);
+  await shrink(config.ffmpeg, source, turn, small, run);
   const found = layoutIn(await question(job, small, LAYOUT_PROMPT));
   if (!found) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
   const { turn: more, pages } = found ?? WHOLE;
-  if (more !== 0 && looks >= MOST_LOOKS) throw new LastFailure('Claude could not tell which way up the photo is. Turn it upright and send it again.', looks);
-  const turn = ((before?.turn ?? 0) + more) % 360 as Turn;
-  const photo: Photo = { turn, pages, read: [], ...(more === 0 ? {} : { looks }) };
+  if (more !== 0) {
+    log('warn', 'photo.turn-doubted', { id: shortId(item.sha256), turn, more });
+    if (looks + 1 >= MOST_LOOKS) throw new LastFailure('Claude could not tell which way up the photo is. Turn it upright and send it again.', TRIES);
+  }
+  const photo: Photo = { turn, pages, read: [], ...(more === 0 ? {} : { looks: looks + 1 }) };
   await bank(answered(photo));
-  log('info', more === 0 ? 'photo.laid-out' : 'photo.turned', { id: shortId(item.sha256), look: looks, turn, pages: pages.length, ms: Date.now() - started });
+  if (more === 0) log('info', 'photo.laid-out', { id: shortId(item.sha256), turn, pages: pages.length, ms: Date.now() - started });
   return photo;
 }
+
+/** The next step towards pages that can be read. */
+const settle = (job: Job, photo: Photo | null) => (photo && photo.looks! % 2 === 1 ? layOut(job, photo) : findTurn(job, photo?.looks ?? 0));
 
 async function readPage(job: Job, photo: Photo): Promise<Photo> {
   const { turn, pages, read } = photo;
@@ -176,7 +207,7 @@ export const photoReader: Reader = {
       const job: Job = { ...kept, context: stoppable, source: path.join(work, 'upright.jpg') };
       await upright(stoppable.config.ffmpeg, original, item.ext, job.source, stoppable.run);
       let photo = item.photo;
-      while (!photo || photo.looks !== undefined) photo = await look(job, photo);
+      while (!photo || photo.looks !== undefined) photo = await settle(job, photo);
       while (photo.read.length < photo.pages.length) photo = await readPage(job, photo);
     }
     return composePhoto({ name, modified: item.modified, pages: item.photo!.read, doubtful: item.photo!.doubtful });

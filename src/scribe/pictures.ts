@@ -146,6 +146,21 @@ export async function shrink(ffmpeg: Command, source: string, turn: Turn, out: s
   await asStored(ffmpeg, source, out, run, [...turning(turn), fitted(SMALL)]);
 }
 
+const TILE = 800;
+const GAP = 20;
+/** The turns on a sheet, in reading order. */
+export const SHEET: Turn[] = [0, 90, 180, 270];
+
+/** The picture in all four turns, two by two on white. */
+export async function fourTurns(ffmpeg: Command, source: string, out: string, run: RunProgram): Promise<void> {
+  const tiles = SHEET.map((turn) => `[in${turn}]${[...turning(turn), fitted(TILE), `pad=${TILE}:${TILE}:(ow-iw)/2:(oh-ih)/2:white`].join(',')}[out${turn}]`);
+  const far = TILE + GAP;
+  await asStored(ffmpeg, source, out, run, [[
+    `split=4${SHEET.map((turn) => `[in${turn}]`).join('')}`, ...tiles,
+    `${SHEET.map((turn) => `[out${turn}]`).join('')}xstack=inputs=4:layout=0_0|${far}_0|0_${far}|${far}_${far}:fill=white`,
+  ].join(';')]);
+}
+
 /** One page of the upright picture: turned, then cut with a little spare. */
 export async function cutPage(ffmpeg: Command, source: string, turn: Turn, { left, top, right, bottom }: Box, out: string, run: RunProgram): Promise<void> {
   const [x, y] = [Math.max(0, left - SPARE), Math.max(0, top - SPARE)];
