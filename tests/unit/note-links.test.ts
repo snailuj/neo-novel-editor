@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import './note-editor/kit.ts';
-import { noteLinks } from '../../src/hoard/wiki/note-edit.ts';
+import { byTitle, noteLinks } from '../../src/hoard/wiki/note-edit.ts';
 import type { NameRow } from '../../src/hoard/names/types.ts';
 import type { Listed } from '../../src/hoard/wiki/tree.ts';
 
@@ -106,6 +106,13 @@ test('a note is only started when it is counted and has under 40 words, however 
     assert.equal(found.length, 4);
     assert.ok(!links.noteNamed('Tide Tables')?.started);
   }
+});
+
+test('until the words are counted no note is said to be only started, and each can be found by its title', () => {
+  const { links } = setUp(PAGES, byTitle(PAGES));
+  const found = [links.noteNamed('Keeper'), links.noteAt('People/Keeper.html'), ...links.suggestNotes('')];
+  assert.deepEqual(found.map((note) => note?.title), ['Keeper', 'Keeper', 'Keeper', 'Keeper', 'Tide Tables']);
+  for (const note of found) assert.ok(note && !('started' in note), note?.title);
 });
 
 test('a link written as an address still opens the page at that address, from the note', () => {

@@ -227,6 +227,9 @@ function aliasIndex(names: readonly NameRow[]): Map<string, { id: string; alias:
   return byKey;
 }
 
+/** The notes by their titles alone, for as long as their other names are not read nor their words counted. */
+export const byTitle = (pages: readonly Listed[]): NameRow[] => pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: null, mtime: 0 }));
+
 /** Where a note's links lead, an `<a>` by its address and a typed [[name]] by its note's title or other name, and the notes to offer for one. */
 export function noteLinks(o: {
   from(): string | null;
@@ -348,7 +351,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The notes there are, offered by title until their other names are read. */
   function know(list: readonly Listed[]) {
     pages = list;
-    if (revision === undefined) names = pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: null, mtime: 0 }));
+    if (revision === undefined) names = byTitle(pages);
   }
 
   const readPages = async () => {
