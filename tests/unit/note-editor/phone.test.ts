@@ -9,7 +9,7 @@ const userAgent = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (
 // CodeMirror and the editor look at the browser once, as they load
 Object.defineProperty(globalThis, "navigator", { value: { userAgent, vendor: "Google Inc.", platform: "Linux armv8l", maxTouchPoints: 5 }, configurable: true });
 const { runScopeHandlers } = await import('@codemirror/view');
-const { composeThrough, mount, select } = await import('./mount.ts');
+const { composeThrough, inCell, mount, pressOn, select, tableCell } = await import('./mount.ts');
 
 const A = '<a href="k.html">';
 const NOTE = `<p>by ${A}Quay</a>s and [[Tar]], <strong>[[Sea|old Pier]]</strong>${A}<em>Oak</em></a> on</p>`;
@@ -19,7 +19,7 @@ const PLACES = [...NOTE.matchAll(/(?<=^|>|\[\[|\]\]|\|)[^<>[\]|]+(?=<|\[\[|\]\]|
   Array.from({ length: words.length + 1 }, (_, i) => ({ at: index + i, left: words.length - i })));
 
 /** What CodeMirror says from the first text of a composition to its last. */
-const composing = (editor: HtmlEditor, value: boolean) => Object.defineProperty(editor.view, "compositionStarted", { value });
+const composing = (editor: Pick<HtmlEditor, "view">, value: boolean) => Object.defineProperty(editor.view, "compositionStarted", { value });
 
 describe("on a phone, text goes just where the keyboard puts it", () => {
   for (const [how, userEvent] of [["composed", "input.type.compose"], ["typed", "input.type"]] as const) {
@@ -39,6 +39,30 @@ describe("on a phone, text goes just where the keyboard puts it", () => {
       }
     });
   }
+
+  // the keyboard is told of the cell's own words, so that is where its text is addressed
+  it("in a table's cell, and the rest of the note keeps every byte", () => {
+    const words = `by ${A}Quay</a>s and [[Sea|old Pier]] on`;
+    const [before, after] = ["<p>Above.</p>\n<table>\n<tr><td>", "</td><td>x</td></tr>\n</table>\n<p>Below.</p>"];
+    for (const userEvent of ["input.type.compose", "input.type"]) {
+      for (const edge of ["Quay", "</a>", "s and", "old", "]]", " on"]) {
+        const editor = mount(before + words + after);
+        pressOn(tableCell(editor, 0, 0));
+        const cell = inCell(editor);
+        const at = words.indexOf(edge);
+        composing(cell, true);
+        select(cell, at);
+        expect(cell.view.state.selection.main.head).toBe(at);
+        for (const [i, letter] of [..."zed"].entries()) {
+          cell.view.dispatch({ changes: { from: at + i, insert: letter }, selection: { anchor: at + i + 1 }, userEvent });
+          expect(cell.view.state.selection.main.head).toBe(at + i + 1);
+          expect(editor.view.state.selection.main.head).toBe(before.length + at + i + 1);
+        }
+        expect(editor.getDoc()).toBe(`${before}${words.slice(0, at)}zed${words.slice(at)}${after}`);
+        expect(inCell(editor).view).toBe(cell.view);
+      }
+    }
+  });
 
   it("over a link's last letter and what follows, from inside the link or from its inner edge", () => {
     for (const letters of [0, 1]) {
