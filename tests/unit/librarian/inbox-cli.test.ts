@@ -127,7 +127,7 @@ test('file moves the note with its history, records it and stages, and never com
   assert.equal(v.state(), 'A  _meta/MANIFEST.jsonl\nR  inbox/dock.html -> "writing/quay/Harbour log.html"\n');
   const page = v.read('writing/quay/Harbour log.html');
   assert.equal(page.slice(page.indexOf('<body>')), v.note.slice(v.note.indexOf('<body>')).replace('../lore/', '../../lore/'));
-  assert.match(page, new RegExp(`<meta name="created" content="${new Date(Date.now() - 10 * DAY).toISOString().slice(0, 10)}">`));
+  assert.match(page, new RegExp(`<meta name="created" content="${v.git(['log', '-1', '--format=%as']).trim()}">`));
   assert.equal(v.read(said.src_copy), v.note);
   assert.equal(said.src_copy, `_meta/infra/derived/ambient/filed/${sha(v.note)}.html`);
   const record = JSON.parse(v.read('_meta/MANIFEST.jsonl')) as Record<string, string>;
