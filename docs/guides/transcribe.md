@@ -43,7 +43,7 @@ A recording is taken once it has stopped changing for 30 seconds, so expect a mi
 
 Scribe reads m4a, mp3, wav, ogg, opus, aac, flac, amr, 3gp, mp4, mov and webm files that sit directly in the folder. It leaves your recordings as they are.
 
-The text ends with the recording's name, length and date. The date is the day the file was last changed. If only part of the recording could be read, a line says that it is damaged and how much was read. Two lists may follow: stretches where nothing was heard, and places where one line came four or more times in a row, which is often Whisper repeating itself in error. Nobody has checked the text, so check anything that matters against the recording.
+The text ends with the recording's name, length and date. The date is the day the file was last changed. If only part of the recording could be read, a line says that it is damaged and how much was read. Two lists may follow: stretches where nothing was heard, and places where a word or a phrase of up to 40 words came four or more times in a row, which is often Whisper repeating itself in error. A short run, of fewer than 8 words and under 10 s, is left off that list. Nobody has checked the text, so check anything that matters against the recording.
 
 Scribe knows a recording by its contents. The same recording dropped twice, or renamed, is transcribed once. If you delete a text file, scribe does not write it again. A copy of each text stays in the store, under `items`.
 
