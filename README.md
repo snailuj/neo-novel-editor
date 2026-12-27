@@ -7,11 +7,24 @@ Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free 
 > [!WARNING]
 > **Neohoard is in alpha. Don't use it for real writing yet.** It has known faults that can lose words you have typed, and some of the fixes are still to come. Try it with a made-up book.
 
-![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
-
-*The notes screen being built now. This is a working mock, and it is not in the app yet. Everything under "Works today" is.*
+![A chapter on the left and a note called Ferry timetable open beside it. A cell of the note's table is being typed in, and buttons under the table add and remove rows and columns.](docs/readme/beside.png)
 
 ## Works today
+
+### Your notes, beside the book or on their own
+
+A note opens in a column beside your chapter, so you can check the ferry times without leaving the scene. Drag the edge to give either side more room.
+
+![The notes screen, with folders of notes on the left and the ferry timetable open on the right](docs/readme/notes.png)
+
+Choose **Notes** at the top of the shelf to work on them with no book open. Next time, Neohoard opens on the side you used last.
+
+### Notes format as you type
+
+A note opens to read. Choose **Edit this note**, and `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
+
+- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row. When you stop editing, the cells show as a plain list for now.
+- **Link to other notes.** `[[` offers their names. Click a link to open its note. A name with no note yet is paler. Web links open in your browser.
 
 ### It notices the names
 
@@ -25,19 +38,25 @@ Write "Gull Rock" in a chapter. If you have a page about Gull Rock, the libraria
 
 A change to something you wrote arrives as a suggestion with Accept and Decline. Until you accept it, your sentence stands. Comments you add are kept in files of their own, apart from your text.
 
-### Notes format as you type
-
-<img src="docs/readme/typing.png" width="408" alt="The note editor in the app today, with a heading, a list with a bold word, and a tick box">
-
-Open a page beside the book and choose Edit this note. `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, `**dusk**` turns bold, and `[[` offers your other pages to link to. Tables show, but you can't type in them yet.
-
 ### Keep writing without a connection
 
 On one computer you never need a connection, because your library is a folder on it. If you write on several, a server of your own can keep them in step. Each computer has a full copy, so when the server is out of reach you can still write chapters, and edit, rename and make notes. Your changes go up when it is back.
 
-There is a gap. If you change the same chapter or note on two computers while they are apart, only one version stays on the page. The other is set aside in a hidden folder, `.neo-sync`, inside your library folder, and **no message tells you**. The fix is being tested.
+![A chapter with one paragraph marked. A panel says that the chapter was changed on another device too, and that your paragraphs are in it as suggestions.](docs/readme/sync.png)
 
-The server comes with the source, but it has no setup guide yet.
+If you change one chapter on two computers while they are apart, changes to different paragraphs are joined. Where both changed the same paragraph, one version stays and the other becomes a suggestion for you to accept or reject.
+
+A small mark at the foot of the window says whether your words have reached the server. Click it to see what is waiting, and to read any version that couldn't be joined and was kept aside.
+
+### Your books and notes on your phone
+
+![Three phone screens: a cell of the ferry timetable being typed in, a search for the word tide with results from several notes, and Quick note with a thought typed in](docs/readme/phone-today.png)
+
+The same server opens your books and notes in your phone's browser. Read a note, follow its links and write in it. **Search** looks through every note and book, and you can accept or decline the librarian's suggestions. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox.
+
+Your books and notes need a connection to open. If it drops while you write, your words wait in the browser and go up when it is back.
+
+[The phone guide](docs/guides/phone-browser.md) sets up the server on Windows 11, step by step. The server has no password, so the guide keeps it inside your own private network. These pages have been tested in a browser set up like a phone, not yet on a real one.
 
 ### And the rest
 
@@ -45,6 +64,7 @@ The server comes with the source, but it has no setup guide yet.
 - **Search everything.** One box looks through every book and every page.
 - **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
 - **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
+- **Turn a page into a book.** A long page in your `writing` folder can be copied into a new book. You choose which headings start a chapter, and the page stays as it is.
 - **Chase a change through your notes.** Ripple lists the other pages a change may affect, and proposes edits for you to apply, reject or leave for later. This one needs an AI agent of your own to do the reading.
 - **Plain files.** Books and notes are web pages in a folder. Any browser can open them.
 
@@ -52,7 +72,11 @@ You also get [all of NEO](docs/neo-readme.md): the bookshelf, outline cards, Dar
 
 ## Coming next
 
-These pictures come from the mock too. The design is agreed and building has started.
+![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
+
+*The finished notes screen, as a working mock. In the app today a note opens to read first, and the quick ways to link and to find a note are still being built.*
+
+The pictures below come from the mock too.
 
 ![A chapter on the left and the book's hub on the right, with the book's stage, word goal and submission, and a table of its pieces with the draft status of each](docs/readme/book-hub.png)
 
@@ -60,28 +84,22 @@ These pictures come from the mock too. The design is agreed and building has sta
 
 ![A note with links to the harbour and the boy. A link to the drowned bell, which has no note, is paler and dashed, and the name is in a list called Not written yet. Below, a square bracket and the word bell open a list of notes to link to.](docs/readme/links.png)
 
-**Links as fast as you type.** `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler, and the name waits in a list until you write it. Links to web pages work the same way.
+**Links as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler, and the name waits in a list until you write it. Links to web pages work the same way.
 
-![Three phone screens: reading a note, finding one by a few letters, and typing in a table](docs/readme/phone.png)
-
-**Your library on your phone.** The same books and notes in a phone's browser, served from your own computer.
-
-- **Notes without a book.** Open, edit and file notes on a screen of their own.
 - **Two keys to anywhere.** Ctrl+O goes to any note or book, Ctrl+P runs any command, and you can set your own keys.
-- **Tables you can type in,** with properties, an outline and a list of what links here.
-- **One page changed on two computers.** Changes to different paragraphs are joined. If both changed the same paragraph, one version comes back as a suggestion to accept or decline.
+- **More beside each note:** its properties, an outline and a list of what links here.
 
 ## Added lately
 
-- 25 December 2026: Keep writing when your own server is out of reach.
-- 25 December 2026: Undo no longer loses words when a save is refused.
-- 23 December 2026: Accept or decline suggestions typed in a note.
-- 22 December 2026: Edit, make, rename and move ordinary web-page notes.
-- 19 November 2026: NEO 2.0, with its new Options window.
+- 27 December 2026: Turn a long page into a book with chapters.
+- 27 December 2026: A notes screen of its own, and notes in a column beside the book.
+- 27 December 2026: Type in tables, and add or remove rows and columns.
+- 27 December 2026: Your books, notes and search in a phone's browser, and Quick note.
+- 27 December 2026: Changes made on two computers are joined, and a mark shows what has reached your server.
 
 ## Try it
 
-If you already write in NEO, do this first: close it, and copy your library folder somewhere safe. It is `Documents/NEO Library` unless you moved it, and Neohoard opens the same one.
+If you already write in NEO, do this first: close it, and copy your library folder somewhere safe. It is `Documents/NEO Library` unless you moved it. Neohoard copies NEO's settings the first time it opens, then uses that same library. Don't have both open at once.
 
 There is no installer yet, so you run it from the source. You need [Node.js](https://nodejs.org) 22.18 or newer.
 
@@ -96,7 +114,7 @@ When Neohoard opens, it asks for the address of a library server. Choose **Not n
 
 Make a new book to play with, then look in the **Plugins** menu.
 
-There is no phone app yet either. The NEO Pocket file under Releases here is an old build of NEO's own phone app, not Neohoard.
+There is no phone app yet either, only the pages for a phone's browser. The NEO Pocket file under Releases here is an old build of NEO's own phone app, not Neohoard.
 
 ## Thanks and licence
 

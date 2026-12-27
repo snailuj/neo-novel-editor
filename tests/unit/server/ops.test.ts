@@ -139,7 +139,7 @@ test('the history channels answer without a dialog: status, checkpoint, blame an
 
 test('Ops-Report-Refusals: unknown channel, bad JSON, a payload the schema refuses, and a page refusal', async (t) => {
   const { client, op } = await started(t);
-  const unknown = await op('search.query', {});
+  const unknown = await op('wiki.import', {});
   assert.equal(unknown.status, 404);
   assert.equal(unknown.json.code, 'unknown_op');
   const bad = await client.call('POST', '/v1/ops/marks.list', { body: '{not json' });

@@ -57,7 +57,10 @@ export async function blamePage(git: Git, library: string, page: unknown, option
   return blameFile(git, library, page as string, options);
 }
 
+/** Empty for a file written since the last commit, which has no history to give. */
 async function blameFile(git: Git, library: string, file: string, options: BlameOptions): Promise<BlameLine[]> {
+  const { stdout: committed } = await git.run(library, ['ls-tree', '--name-only', 'HEAD', '--', file]);
+  if (!committed) return [];
   const { stdout } = await git.run(library, [
     // a name with a letter outside ASCII is given as it is, not in quotes
     '-c', 'core.quotePath=false',

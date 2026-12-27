@@ -89,6 +89,15 @@ test('a repeated id is addressed by its turn and a block with none by its place'
   assert.equal(patchBlocks(page, [keep('x'), keep('x#1'), touch('@2', 'three', '', '')], page.replace('1', 'one')), null);
 });
 
+test('a line made in the pane that an unanswered save has put in the file already is not put in again', () => {
+  const pane = [keep('h'), keep('a'), made('n', 'New.'), keep('b')];
+  const landed = patchBlocks(PAGE, pane)!;
+  assert.equal(patchBlocks(landed, pane, PAGE), landed);
+  // written on since: whose words are the later ones cannot be told, so the pane is refused
+  assert.equal(patchBlocks(landed, [keep('h'), keep('a'), made('n', 'New. More.'), keep('b')], PAGE), null);
+  assert.equal(patchBlocks(landed.replace('New.', 'Theirs.'), pane, PAGE), null);
+});
+
 test('text between blocks the pane cannot place refuses the patch', () => {
   assert.equal(patchBlocks('<p data-block="a">1</p>\n<p data-block="b">2</p>', [keep('a'), keep('b')]), null);
 });

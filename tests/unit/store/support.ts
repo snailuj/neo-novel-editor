@@ -19,7 +19,7 @@ export interface Harness {
   withBook(chapters?: Record<string, string>): Promise<BookMeta>;
 }
 
-export function harness(options: { dir?: string; t?: (s: string) => string } = {}): Harness {
+export function harness(options: { dir?: string; t?: (s: string) => string; platform?: string } = {}): Harness {
   const dir = options.dir ?? fs.mkdtempSync(path.join(tmpdir(), 'neo-store-'));
   const logs: string[] = [];
   const away = new Set<string>();
@@ -39,7 +39,7 @@ export function harness(options: { dir?: string; t?: (s: string) => string } = {
     },
   });
   const json = createJsonFiles({ log, icloud });
-  const store = createFsStore({ root: dir, log, t: options.t, icloud, json });
+  const store = createFsStore({ root: dir, log, t: options.t, platform: options.platform, icloud, json });
   if (!options.dir) after(() => fs.rmSync(dir, { recursive: true, force: true })); // a folder the test brought is the test's to remove
   const at = (...parts: string[]) => path.join(dir, ...parts);
   return {

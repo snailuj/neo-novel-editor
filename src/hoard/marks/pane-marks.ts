@@ -745,6 +745,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     render();
   }
 
+  const warn = (text: string) => { alert.textContent = text; };
+  const unwarn = (text: string) => { if (alert.textContent === text) warn(''); };
   const editing = startPaneEdit(neo, pane, {
     page: () => page,
     cannotWrite,
@@ -765,7 +767,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     },
     reload: () => pane.reload(),
     tell: (text) => { status.textContent = text; },
-    warn: (text) => { alert.textContent = text; },
+    warn, unwarn,
     status,
   });
 
@@ -782,7 +784,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       else pickUp();
     },
     tell: (text) => { status.textContent = text; },
-    warn: (text) => { alert.textContent = text; },
+    warn, unwarn,
   });
 
   // The tree renamed or moved a page: the one shown keeps its marks and typing under its new id.
@@ -839,6 +841,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     editPage,
     /** What was typed in the page, saved now. */
     flush: async () => { await editing.flush(); await notes.flush(); },
+    /** Whether a note has words that are still not in its file after a flush. */
+    unsaved: (id: string) => notes.unsaved(id),
     reload: load,
     /** A note opened with the focus on the first suggestion typed in it. */
     openSuggestions: typed.openAt,
