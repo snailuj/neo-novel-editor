@@ -46,7 +46,7 @@ On one computer you never need a connection, because your library is a folder on
 
 If you change one chapter on two computers while they are apart, changes to different paragraphs are joined. Where both changed the same paragraph, one version stays and the other becomes a suggestion for you to accept or reject.
 
-A small mark in the bottom corner says whether your words have reached the server. Click it to see what is waiting, and to read any version that couldn't be joined and was kept aside.
+A small mark at the foot of the window says whether your words have reached the server. Click it to see what is waiting, and to read any version that couldn't be joined and was kept aside.
 
 ### Your books on your phone
 
@@ -62,6 +62,7 @@ The same server opens your books in your phone's browser. **Quick note** is a pa
 - **Search everything.** One box looks through every book and every page.
 - **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
 - **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
+- **Turn a page into a book.** A long page in your `writing` folder can be copied into a new book. You choose which headings start a chapter, and the page stays as it is.
 - **Chase a change through your notes.** Ripple lists the other pages a change may affect, and proposes edits for you to apply, reject or leave for later. This one needs an AI agent of your own to do the reading.
 - **Plain files.** Books and notes are web pages in a folder. Any browser can open them.
 
@@ -92,11 +93,11 @@ The pictures below come from the mock too.
 
 ## Added lately
 
+- 27 December 2026: Turn a long page into a book with chapters.
 - 27 December 2026: A notes screen of its own, and notes in a column beside the book.
 - 27 December 2026: Type in tables, and add or remove rows and columns.
 - 27 December 2026: Your books and Quick note in a phone's browser.
 - 27 December 2026: Changes made on two computers are joined, and a mark shows what has reached your server.
-- 25 December 2026: Keep writing when your own server is out of reach.
 
 ## Try it
 
