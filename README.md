@@ -23,11 +23,7 @@ Choose **Notes** at the top of the shelf to work on them with no book open. Next
 
 ### Notes format as you type
 
-<<<<<<< HEAD
-A note opens ready to type in. `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
-=======
 A note opens ready to type in. `## ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
->>>>>>> origin/claude/project-thread-xp5kly-mac-keys
 
 - **Link as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler until you do. Click a link to open its note. Web links open in your browser.
 - **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row.
@@ -82,15 +78,7 @@ You also get [all of NEO](docs/neo-readme.md): the bookshelf, outline cards, Dar
 
 ## Coming next
 
-<<<<<<< HEAD
-![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
-
-*The finished notes screen, as a working mock. In the app today the quick ways to link and to find a note are still being built.*
-
-The pictures below come from the mock too.
-=======
 This picture comes from a working mock, not from the app.
->>>>>>> origin/claude/project-thread-xp5kly-mac-keys
 
 ![A chapter on the left and the book's hub on the right, with the book's stage, word goal and submission, and a table of its pieces with the draft status of each](docs/readme/book-hub.png)
 
