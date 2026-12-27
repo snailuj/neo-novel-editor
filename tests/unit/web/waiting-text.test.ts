@@ -1,0 +1,64 @@
+// What the tray makes of a text before anything is drawn: the title it suggests, the words
+// marked for checking, and how a length, a date and a refusal are said.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dayWords, lengthWords, marksCount, marksIn, notDone, suggestTitle } from '../../../src/web/waiting-text.ts';
+
+test('the suggested title is the first few words of the first sentence that has any', () => {
+  const cases: [string, string][] = [
+    ['Ask the harbour master about the winter mooring fees before Friday.', 'Ask the harbour master'],
+    ['Gate hinge. Buy two, and the long screws.', 'Gate hinge'],
+    ['\n\n  ---\n\n"The tide-clock," she said, and stopped\nmore', '"The tide-clock," she said, and stopped'],
+    ['Pears, quinces;', 'Pears, quinces'],
+    ['Note to self: the', 'Note to self'],
+    ['And the', 'And'],
+    ['Ring  Morwenna[?] about [illegible] the boat shed\u2026', 'Ring Morwenna about the boat shed'],
+    ['Supercalifragilisticexpialidocious supercalifragilisticexpialidocious again', 'Supercalifragilisticexpialidocious'],
+  ];
+  assert.deepEqual(cases.map(([text]) => suggestTitle(text)), cases.map(([, title]) => title));
+});
+
+test('a text with no words of the writer\'s suggests no title', () => {
+  for (const text of ['', '  \n\n', '\u2026 !', '[illegible] [?]', 'There is no writing in this photo.', 'There is no writing on page 1.\n\nThere is no writing on page 2.']) {
+    assert.equal(suggestTitle(text), '', JSON.stringify(text));
+  }
+  assert.equal(suggestTitle('There is no writing on page 1.\n\nMend the net.'), 'Mend the net');
+});
+
+test('each mark is found with the word it is about', () => {
+  const text = 'Meet Perran[?] at the slip [?] with [illegible] and[?] [ILLEGIBLE]. A [?] alone [x]';
+  assert.deepEqual(marksIn(text).map(({ from, to }) => text.slice(from, to)), ['Perran[?]', 'slip [?]', '[illegible]', 'and[?]', '[ILLEGIBLE]', 'A [?]']);
+  assert.deepEqual(marksIn('No marks here [1].'), []);
+  assert.equal(marksIn('[?] first')[0]!.from, 0);
+  assert.deepEqual([0, 1, 3].map(marksCount), ['Nothing left marked to check.', '1 word to check', '3 words to check']);
+});
+
+test('a length is said in the two largest parts that matter', () => {
+  assert.deepEqual([900, 48_400, 60_000, 250_000, 3_600_000, 3_905_000].map(lengthWords), ['1 sec', '48 sec', '1 min', '4 min 10 sec', '1 hr', '1 hr 5 min']);
+});
+
+test('a day is said as people say it, with the year only when it is not this one', () => {
+  const now = new Date(2026, 11, 27, 9, 0);
+  assert.equal(dayWords(new Date(2026, 11, 24, 22, 7).toISOString(), now), '24 December, 22:07');
+  assert.equal(dayWords(new Date(2025, 0, 3, 8, 0).toISOString(), now), '3 January 2025, 08:00');
+});
+
+test('each refusal says what did not happen, why, and that the words are safe', () => {
+  const safe = 'Your words are safe on this device.';
+  const keep = (status: number, code: string) => notDone('keep', status, code);
+  assert.equal(keep(0, ''), `No answer from the server, so it may not be kept yet. ${safe} Press Keep again: it will not make a second note.`);
+  assert.equal(keep(500, 'internal'), `The server had a fault (internal), so it may not be kept yet. ${safe} Press Keep again in a moment: it will not make a second note.`);
+  assert.equal(keep(503, 'store_unreachable'), `Not kept: the server cannot get at the folder with your texts just now. ${safe}`);
+  assert.equal(keep(503, 'busy'), `Not kept: the server is busy with your notes (busy). ${safe} Press Keep again in a moment.`);
+  assert.equal(keep(403, 'not_served'), `Not kept: the server is not set up to save into your inbox. Add inbox to its --folders list. ${safe}`);
+  assert.equal(keep(404, 'not_served'), `Not kept: this page is not turned on at the server. ${safe}`);
+  assert.equal(keep(409, 'not_ready'), `Not kept: this one has no text yet. ${safe}`);
+  assert.equal(keep(404, 'not_found'), `Not kept: the server no longer has this one. ${safe}`);
+  assert.equal(keep(409, 'no_free_name'), `Not kept: there are too many notes with this title. Change the title and press Keep again. ${safe}`);
+  assert.equal(keep(413, 'too_large'), `Not kept: the text is too long for the server to take. ${safe}`);
+  assert.equal(keep(421, 'foreign_host'), `Not kept: the server would not take it (foreign_host). ${safe}`);
+  assert.equal(notDone('aside', 0, ''), 'No answer from the server, so it may not be set aside. Try again when it answers.');
+  assert.equal(notDone('back', 0, ''), 'No answer from the server, so it may not be put back. Try again when it answers.');
+  assert.equal(notDone('aside', 409, 'already_kept'), 'Not set aside: it is already a note.');
+  assert.equal(notDone('back', 422, 'unreadable'), 'Not put back: the server cannot read its record of this one.');
+});

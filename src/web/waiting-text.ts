@@ -1,0 +1,79 @@
+// What the tray makes of a text, and how it says things. Nothing here draws or asks.
+import { linesOf, read } from './capture-page.ts';
+
+const FEW = 6;
+/** A title that stops on one of these looks cut off. */
+const HANGING = /^(a|about|an|and|are|at|be|but|by|for|from|in|is|my|of|on|or|our|that|the|this|to|was|with)$/i;
+/** What scribe writes into a photo's text, where the writer wrote nothing. */
+const NOT_THEIRS = /^There is no writing (in this photo|on page \d+)\.$/;
+const MARKS = /\[\?\]|\[illegible\]|\[no writing\]/gi;
+/** A mark, with the word before it for `[?]`, which says that word may be wrong. */
+const MARKED = /(?:[^\s[\]]+[ \t]?)?\[\?\]|\[illegible\]/gi;
+
+/** The first few words of the first sentence that has any, or '' where the text has none. */
+export function suggestTitle(text: string): string {
+  const line = linesOf(text).filter((l) => !NOT_THEIRS.test(l)).map((l) => l.replace(MARKS, '')).find((l) => /[\p{L}\p{N}]/u.test(l));
+  if (line === undefined) return '';
+  const words = line.trim().split(/(?<=[.!?\u2026])\s/)[0]!.split(/\s+/).slice(0, FEW);
+  while (words.length > 1 && HANGING.test(words.at(-1)!)) words.pop();
+  const few = words.join(' ').replace(/[\s,;:.!?\u2026\u2013\u2014-]+$/, '');
+  return read(few, false, new Date())?.title ?? '';
+}
+
+/** Where each word to check stands in the text. */
+export const marksIn = (text: string): { from: number; to: number }[] =>
+  [...text.matchAll(MARKED)].map((m) => ({ from: m.index, to: m.index + m[0].length }));
+
+export const marksCount = (n: number) => (n === 0 ? 'Nothing left marked to check.' : `${n} ${n === 1 ? 'word' : 'words'} to check`);
+
+export function lengthWords(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60];
+  const parts = hours ? [[hours, 'hr'], [minutes, 'min']] : [[minutes, 'min'], [seconds % 60, 'sec']];
+  return parts.filter(([n]) => n !== 0).map(([n, unit]) => `${n} ${unit}`).join(' ');
+}
+
+export function dayWords(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const year = at.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year }).format(at);
+  return `${day}, ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)}`;
+}
+
+/** What was asked: a Keep, a setting aside, or a putting back. */
+export type Ask = 'keep' | 'aside' | 'back';
+const UNDONE: Record<Ask, [past: string, no: string]> = { keep: ['kept yet', 'Not kept'], aside: ['set aside', 'Not set aside'], back: ['put back', 'Not put back'] };
+const SAFE = 'Your words are safe on this device.';
+
+/** Why the server said no. Each is the end of a sentence that starts "Not kept:" and the like. */
+const REASONS: Record<string, string> = {
+  store_unreachable: 'the server cannot get at the folder with your texts just now.',
+  busy: 'the server is busy with your notes (busy).',
+  rebase_in_progress: 'the server is busy with your notes (rebase_in_progress).',
+  '403 not_served': 'the server is not set up to save into your inbox. Add inbox to its --folders list.',
+  '404 not_served': 'this page is not turned on at the server.',
+  not_ready: 'this one has no text yet.',
+  not_found: 'the server no longer has this one.',
+  already_kept: 'it is already a note.',
+  unreadable: 'the server cannot read its record of this one.',
+  no_free_name: 'there are too many notes with this title. Change the title and press Keep again.',
+  too_large: 'the text is too long for the server to take.',
+};
+
+/** Whether the server may have done it all the same: no answer, or a fault part of the way. */
+export const mayHaveDone = (status: number, code: string) => status === 0 || (status >= 500 && !(code in REASONS));
+
+/** What did not happen and why. `status` 0: no answer came. */
+export function notDone(what: Ask, status: number, code: string): string {
+  const [past, no] = UNDONE[what];
+  const keeping = what === 'keep';
+  if (mayHaveDone(status, code)) {
+    const why = status === 0 ? 'No answer from the server' : `The server had a fault (${code})`;
+    const again = status === 0 ? 'Press Keep again' : 'Press Keep again in a moment';
+    const next = keeping ? `${SAFE} ${again}: it will not make a second note.` : status === 0 ? 'Try again when it answers.' : 'Try again in a moment.';
+    return `${why}, so it may not be ${past}. ${next}`;
+  }
+  const reason = REASONS[`${status} ${code}`] ?? REASONS[code] ?? `the server would not take it (${code}).`;
+  const busy = code === 'busy' || code === 'rebase_in_progress';
+  return [`${no}: ${reason}`, ...(keeping ? [SAFE, ...(busy ? ['Press Keep again in a moment.'] : [])] : [])].join(' ');
+}
