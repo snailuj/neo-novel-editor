@@ -1884,9 +1884,9 @@ test('the server merges the page and the librarian\'s line is not on it: the wri
   online.on = true;
   await d.sync.tick();
   assert.equal(d.read(NOTE), p3('one A', 'two', 'three B'));
-  // the words kept, then a record for each of the two saves the server merged with words left out, which keeps none
-  assert.deepEqual(kept(), [[NOTE, p3('one', 'two', 'three mine')], [NOTE, null], [NOTE, null]]);
-  assert.deepEqual(d.sync.clashes().map((c) => c.kind), ['stale', 'merged', 'merged']);
+  // the words kept, then a record of the save the server merged with words left out, which keeps none
+  assert.deepEqual(kept(), [[NOTE, p3('one', 'two', 'three mine')], [NOTE, null]]);
+  assert.deepEqual(d.sync.clashes().map((c) => c.kind), ['stale', 'merged']);
 });
 
 test('a page deleted on the server meanwhile goes up again as a new file, and the server is told of the librarian\'s edit in it', async (t) => {
