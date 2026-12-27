@@ -541,7 +541,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
     lockBreaks();
-    guardPieces(body);
+    // an input method finds the words it is composing by the nodes beside them
+    if (!(e as InputEvent).isComposing) guardPieces(body);
     // Enter beside words in a tag leaves an empty copy of it, which the words typed next
     // would take on with nothing to show it
     if (kind === 'insertParagraph') {
@@ -563,6 +564,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   });
+  body.addEventListener('compositionend', () => { guardPieces(body); });
   // wider once the writer types, not on the click that puts the caret in: a pane that
   // grew under a press would move a link from under the pointer before it lets go
   body.addEventListener('keydown', () => { if (editable()) pane.wide(true); });

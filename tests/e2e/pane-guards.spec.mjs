@@ -58,3 +58,53 @@ test('a page is drawn with a guard only at a line\'s edge, first of a session, a
     }
   });
 });
+
+// [what the input method shows in turn, how it ends, what is typed next, the words then]
+const COMPOSED = [
+  [['k', 'か', '漢'], 'taken', '', '漢'],
+  [['´', 'é'], 'taken', 'x', 'éx'],
+  [['é'], 'taken', 'x', 'éx'],
+  [['k', 'か'], 'given up', 'q', 'q'],
+];
+const SPOTS = [['zz P', 'End', 'zz P_'], ['P zz', 'Home', '_P zz'], ['zz P<br>yy', 'End', 'zz P_<br>yy'], ['yy<br>P zz', 'Home', 'yy<br>_P zz']];
+
+for (const [name, piece] of Object.entries(PIECES)) {
+  test(`words composed beside ${name} at a line's edge are written once, as chosen`, async () => {
+    const cases = SPOTS.flatMap(([inner, key, then]) => COMPOSED.map(([steps, end, next, got]) => ({ inner, key, steps, end, next, then: then.replace('_', got) })));
+    const extra = Object.fromEntries(cases.map(({ inner }, i) => [`wiki/S${i}.html`, html(inner.replace('P', piece))]));
+    await withPage(html('zz'), async ({ page, file, open }) => {
+      const cdp = await page.context().newCDPSession(page);
+      for (const [i, { key, steps, end, next }] of cases.entries()) {
+        await open(`wiki/S${i}.html`);
+        await selectIn(page, 'zz');
+        await page.keyboard.press(key);
+        for (const text of steps) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+        if (end === 'taken') await cdp.send('Input.insertText', { text: steps.at(-1) });
+        else await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+        if (next) await page.keyboard.type(next);
+      }
+      await open('wiki/Harbour.html');
+      await expect(page.locator(LINES)).toHaveText(['The harbour.']);
+      const wrong = cases.flatMap(({ inner, steps, end, then }, i) => {
+        const got = file(`wiki/S${i}.html`).replaceAll('&nbsp;', ' ');
+        return got === html(then.replace('P', piece)) ? [] : [`${inner}, ${steps} ${end}: ${got}`];
+      });
+      expect(wrong).toEqual([]);
+    }, { extra });
+  });
+}
+
+test('words composed over the last beside an image and given up leave the caret its place there', async () => {
+  const image = PIECES['an image'];
+  await withPage(html(`${image}zz`), async ({ page, file, open }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await selectIn(page, 'zz');
+    for (const text of ['k', 'か', '']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    expect(await words(page)).toEqual(['pre', '', 'post']);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('End');
+    await page.keyboard.type('q');
+    await open('wiki/Harbour.html');
+    expect(file()).toBe(html(`${image}q`));
+  });
+});
