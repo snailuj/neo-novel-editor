@@ -2,6 +2,10 @@
 // changes the note. The rule: whatever comes from outside, and wherever, no edit, undo or redo
 // throws, and none loses a word of the writer's or of the other hand's. The writer's words are
 // Greek, each letter from outside is a Cyrillic one of its own, and what is typed is Latin.
+//
+// Where the other hand changes several whole words and formats at once, nothing can say whose
+// word is to win. The rule there: undo and redo leave no word more often than the writer or the
+// other hand had it, and every tag closed.
 
 import { afterEach, describe, expect, it } from './kit.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
@@ -153,5 +157,172 @@ describe("changes from outside round links being typed", () => {
       document.body.replaceChildren();
     }
     metAll(met);
+  });
+});
+
+const FORMATS = ["strong", "em", "u"];
+/** No word here is a part of another, so each can be counted wherever it ends up. */
+const PROSE = `<p>calm ebb</p>\n<p>Mira greets <em>the olden</em> guild and <strong>went along</strong> with the ferry, <a href="Keeper.html" class="old">her aunt</a> stayed in the fog.</p>\n<table>\n<tr><td>bell</td><td>Low <strong>tide until</strong> dusk <a href="Keeper.html">or dawn</a> again</td></tr>\n</table>\n<p>late mist</p>`;
+const WORDS = [...new Set(PROSE.replace(/<[^>]*>/g, " ").match(/\w{3,}/g))];
+/** What is typed for a name, or becomes of it. A link typed without words of its own shows it. */
+const NAMES = ["Keeper", "Harbour Master", "nobody"];
+
+/** A note's tags, words and the characters between them. */
+const pieces = (source: string): string[] => source.match(/<[^>]*>|\w+|[^<\w]/g) ?? [];
+const isWord = (piece: string): boolean => /^\w/.test(piece);
+
+/** How often each word can be read, glued to another or not. */
+function counted(source: string): Map<string, number> {
+  const text = source.replace(/<[^>]*>/g, "");
+  return new Map([...WORDS, ...NAMES, ...(text.match(/([A-Z])1\1/g) ?? [])].map((word) => [word, text.split(word).length - 1]));
+}
+
+/** Whether every tag in some source is closed there. */
+function whole(source: string): boolean {
+  try {
+    strictParse(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What another hand does to one place of a note, which stands between `from` and `to` in its pieces. */
+const DEEDS: Record<string, (list: string[], from: number, to: number, fresh: () => string, rng: Random) => boolean> = {
+  "a word for another": (list, from, _to, fresh) => isWord(list[from]!) && !!list.splice(from, 1, fresh()),
+  "a word more": (list, from, _to, fresh) => isWord(list[from]!) && !!list.splice(from + 1, 0, " ", fresh()),
+  "a word gone": (list, from) => isWord(list[from]!) && !!list.splice(from, 1),
+  "a format on": (list, from, to, _fresh, rng) => {
+    const tag = rng.pick(FORMATS);
+    if (list.slice(from, to).some((p) => /<\/?(?:p|td|tr|table)>/.test(p)) || !list.slice(from, to).some(isWord) || !whole(list.slice(from, to).join(""))) return false;
+    list.splice(from, to - from, `<${tag}>`, ...list.slice(from, to), `</${tag}>`);
+    return true;
+  },
+  "a format off": (list, from) => {
+    const tag = /^<(strong|em|u)>$/.exec(list[from]!)?.[1];
+    if (!tag) return false;
+    const end = list.findIndex((p, i) => i > from && p === `</${tag}>` && whole(list.slice(from, i + 1).join("")));
+    list.splice(end, 1);
+    return !!list.splice(from, 1);
+  },
+};
+
+/** One to four changes from another hand at once, near a link or anywhere, but not in the brackets and name of one being typed. */
+function rewritten(editor: HtmlEditor, rng: Random, near: number, fresh: () => string, count: (name: string) => void): string {
+  const [doc, draft] = [editor.getDoc(), readDraft(editor.view.state)?.draft ?? null];
+  const nameTo = draft && (draft.bar === null ? draft.to : draft.bar + 1);
+  const hidden = draft ? doc.slice(draft.from, nameTo!) : "";
+  const list = draft ? [...pieces(doc.slice(0, draft.from)), hidden, ...pieces(doc.slice(nameTo!))] : pieces(doc);
+  const wanted = 1 + rng.int(4);
+  const centre = pieces(doc.slice(0, near)).length;
+  for (let done = 0, tries = 0; done < wanted && tries < 200; tries++) {
+    const from = rng.int(4) ? Math.min(list.length - 1, Math.max(0, centre - 12 + rng.int(24))) : rng.int(list.length);
+    const name = rng.pick(Object.keys(DEEDS));
+    if (list[from] === hidden && name !== "a format on") continue;
+    if (!DEEDS[name]!(list, from, Math.min(list.length, from + 1 + rng.int(9)), fresh, rng)) continue;
+    done++;
+    count(name);
+    if (done === wanted && wanted > 1) count("several at once");
+  }
+  return list.join("");
+}
+
+/** A link made, or begun: typed, round selected words, or one that is there opened again. `after` is told of each key. */
+function linked(editor: HtmlEditor, rng: Random, after: () => void): { kind: string; near: number } {
+  const kind = rng.pick(["words", "words", "typed", "link"]);
+  const { runs, elements } = editor.view.state.field(modelField);
+  const run = rng.pick(runs);
+  const own = places(editor).filter((at) => at >= run.from && at <= run.to);
+  if (kind === "link") select(editor, rng.pick(elements.filter((e) => e.tag === "a")).openTo + 1);
+  else {
+    const from = rng.pick(own);
+    select(editor, from, kind === "words" ? rng.pick(own.filter((at) => at >= from)) : from);
+  }
+  keys(editor, kind === "link" ? "<Mod-k>" : "[");
+  const near = editor.view.state.selection.main.head;
+  const typed = [rng.pick([["k", "e"], ["h", "a", "r"], ["nobody"]]), rng.pick([[], [], ["|"], ["|", "x"]]), rng.int(3) ? ["<Enter>"] : [], rng.int(3) ? [] : ["q"]].flat();
+  after();
+  for (const key of readDraft(editor.view.state) ? typed : []) {
+    keys(editor, key);
+    after();
+  }
+  return { kind, near };
+}
+
+/** Undoes or does again all there is, with a look after each. */
+function throughAll(editor: HtmlEditor, command: "undo" | "redo", look: () => void): void {
+  for (let i = 0; i < 50; i++) {
+    const { state } = editor.view;
+    editor.run(command);
+    if (state === editor.view.state) return;
+    look();
+  }
+  throw new Error(`${command} goes on for ever`);
+}
+
+describe("several words and formats changed at once from outside round a link", () => {
+  for (const [what, more] of [["a short paragraph", ""], ["a very long one", " The bell rang over the quay, once for each boat."]] as const) {
+    it(`leaves the words between two changed ones alone in ${what}, the link finished or not`, () => {
+      const rest = more && Array.from({ length: 300 }, (_, i) => more.replace("each", `each${i}`)).join("");
+      const now = `<p>He met the guild${rest} and stayed.</p>`;
+      for (const enter of ["", "<Enter>"]) {
+        const { editor } = write(`<p>She met the guild${rest} and went.</p>`);
+        select(editor, 11, 20);
+        keys(editor, `[keeper${enter}`);
+        const linked = editor.getDoc();
+        editor.update(linked.replace("She", "He").replace("went", "stayed"));
+        for (let i = 0; i < 9; i++) {
+          editor.run("undo");
+          expect(editor.getSettled()).toBe(now);
+        }
+        for (let i = 0; i < 9; i++) editor.run("redo");
+        expect(editor.getDoc()).toBe(linked.replace("She", "He").replace("went", "stayed"));
+        editor.destroy();
+      }
+    });
+  }
+
+  it("come through undo and redo with no word doubled and no tag left open", () => {
+    const met: Record<string, number> = {};
+    const count = (name: string) => { met[name] = (met[name] ?? 0) + 1; };
+    const said: string[] = [];
+    for (let round = 0; round < 600; round++) {
+      const rng = random(round);
+      const { editor } = write(PROSE);
+      const ran: string[] = [];
+      const most = counted(PROSE);
+      let made = 0;
+      const note = (source: string) => { for (const [word, times] of counted(source)) most.set(word, Math.max(times, most.get(word) ?? 0)); };
+      const check = () => {
+        const [settled, doc] = [editor.getSettled(), editor.getDoc()];
+        const at = `seed ${round}: ${ran.join("\n")}\n=> ${doc}`;
+        const doubled = [...counted(settled)].filter(([word, times]) => times > (most.get(word) ?? 0) && !(NAMES.includes(word) && readDraft(editor.view.state))).map(([word]) => word);
+        const open = [settled, doc].filter((text) => !whole(text));
+        if (doubled.length || open.length) said.push(`${doubled.length ? `too often: ${doubled.join(", ")}` : "a tag left open"}, ${at}`);
+      };
+      const { kind, near } = linked(editor, rng, () => { note(editor.getSettled()); });
+      count(readDraft(editor.view.state) ? `open, ${kind}` : `finished, ${kind}`);
+      ran.push(editor.getDoc());
+      for (let i = 0; i <= rng.int(2); i++) {
+        const next = rewritten(editor, rng, near, () => { const letter = String.fromCharCode(65 + made++); return `${letter}1${letter}`; }, count);
+        if (!whole(next)) throw new Error(`the other hand left a tag open, seed ${round}: ${next}`);
+        ran.push(`-> ${next}`);
+        editor.update(next);
+        expect(editor.getDoc()).toBe(next);
+        note(editor.getSettled());
+        // a link another hand has written in can no longer be one that is typed
+        if (!readDraft(editor.view.state)) note(next);
+        check();
+      }
+      for (const command of ["undo", "redo", "undo"] as const) {
+        throughAll(editor, command, () => { ran.push(`${command}: ${editor.getDoc()}`); check(); });
+      }
+      editor.destroy();
+      document.body.replaceChildren();
+    }
+    expect(said.length, `${said.length} faults\n${said.slice(0, 6).join("\n\n")}`).toBe(0);
+    for (const name of [...Object.keys(DEEDS), "several at once", ...["words", "typed", "link"].flatMap((kind) => [`open, ${kind}`, `finished, ${kind}`])]) {
+      expect(met[name] ?? 0, name).toBeGreaterThan(30);
+    }
   });
 });

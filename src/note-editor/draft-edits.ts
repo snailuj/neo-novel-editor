@@ -24,9 +24,9 @@ const ends = setDraft.of(null);
 const step = (userEvent: string): TransactionSpec => ({ userEvent, scrollIntoView: true, annotations: [trusted.of(true), isolateHistory.of("full")] });
 
 /** Puts some source where the draft is, and ends it. The caret goes `caret` characters into that, or selects from there on. */
-function replace({ draft }: Reading, insert: string, caret: number, head = caret, { lead, tail } = { lead: 0, tail: 0 }): TransactionSpec {
-  const from = draft.from - lead;
-  return { ...step("input.complete"), changes: { from, to: draft.to + tail, insert }, selection: { anchor: from + caret, head: from + head }, effects: ends };
+function replace({ draft }: Reading, insert: string, caret: number, head = caret, { lead, tail } = { lead: "", tail: "" }): TransactionSpec {
+  const from = draft.from - lead.length;
+  return { ...step("input.complete"), changes: { from, to: draft.to + tail.length, insert }, selection: { anchor: from + caret, head: from + head }, effects: ends };
 }
 
 // ---- finishing and leaving ---------------------------------------------------------------
@@ -251,7 +251,7 @@ function openOnWords(state: EditorState, range: Range): TransactionSpec | null {
   const cut = cutOut(model, range);
   if (!cut) return null;
   const { words, lead, tail } = cut;
-  const origin: Origin = { kind: "words", before: model.source.slice(cut.from, cut.to), words, lead: lead.length, tail: tail.length };
+  const origin: Origin = { kind: "words", before: model.source.slice(cut.from, cut.to), words, lead, tail };
   return draftOver(cut, escapeText(asName(textOf(words), " ")), words, { ...FRESH, origin }, lead, tail);
 }
 
@@ -344,7 +344,7 @@ function closing(state: EditorState, r: Reading, at: number): Typed | null {
 function anotherBracket(state: EditorState, { draft }: Reading): Typed {
   const { from, to, bar, marker, origin } = draft;
   const next: Draft = { ...draft, marker: 2, from: from + marker - 1, bar: bar === null ? null : bar + 1, to: to + 1 };
-  const at = marker === 2 && origin.kind === "words" ? from - origin.lead : from;
+  const at = marker === 2 && origin.kind === "words" ? from - origin.lead.length : from;
   const changes = { from: at, insert: "[" };
   if (origin.kind !== "typed" && !stands(state.update({ changes, filter: false }).state, next)) return NOTHING;
   return { changes, effects: setDraft.of(next), userEvent: "input.type", annotations: trusted.of(true) };

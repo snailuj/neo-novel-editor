@@ -10,6 +10,7 @@
 
 import { invertedEffects } from '@codemirror/commands';
 import { MapMode, StateEffect, StateField, Transaction, type ChangeDesc, type EditorState, type Extension } from '@codemirror/state';
+import { defects, unpaired } from './balance.ts';
 import { extent } from './chain.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost } from './host.ts';
 import { INLINE, type Range } from './model.ts';
@@ -28,8 +29,8 @@ export type Row =
 /** Where a draft came from, and so what it goes back to. */
 export type Origin =
   | { kind: "typed" }
-  /** Selected words. `lead` and `tail` are the lengths of the tags put round the draft to keep the formatting they cross balanced. */
-  | { kind: "words"; before: string; words: string; lead: number; tail: number }
+  /** Selected words. `lead` and `tail` are the tags put round the draft to keep the formatting they cross balanced. */
+  | { kind: "words"; before: string; words: string; lead: string; tail: string }
   /** A finished link: its open tag, where in that its address is written, the key of the row it leads to, and where in it the caret was. */
   | { kind: "link"; before: string; words: string; open: string; href: Range | null; key: string; caret: number };
 
@@ -97,8 +98,36 @@ interface Kept {
 }
 const giveBack = StateEffect.define<Kept | null>({ map: (kept, changes) => kept && { ...kept, from: changes.mapPos(Math.min(kept.from, changes.length), 1) } });
 
+/** Marks a step that leads to the characters of a draft that can be none now. */
+const toLost = StateEffect.define<null>();
+
+/** Whether an undo or redo put back a draft's characters where another hand has written across its ends, so that it can be none. Those of one typed at the caret are the writer's own, and stand as text. */
+export const lost = (tr: Transaction): boolean =>
+  tr.effects.some((e) => e.is(toLost) || (e.is(giveBack) && e.value && e.value.draft.origin.kind !== "typed" && !tr.state.field(draftField)));
+const atLost = StateField.define<boolean>({
+  create: () => false,
+  // what mends the tags after such a step (heldPaired) leads nowhere else
+  update: (was, tr) => (tr.docChanged && tr.annotation(Transaction.addToHistory) !== false ? lost(tr) : was),
+});
+
+/**
+ * The words selected for a link were cut out of the formats they crossed. Where another hand has
+ * changed those since, putting the words back can leave a tag with no partner: that tag goes.
+ */
+export function heldPaired(trs: readonly Transaction[]): readonly Transaction[] {
+  const last = trs.at(-1);
+  if (!last?.docChanged || !last.effects.some((e) => e.is(giveBack) || e.is(toLost))) return trs;
+  const { startState, state, changes } = last;
+  if (defects(state.sliceDoc()) <= defects(startState.sliceDoc())) return trs;
+  const { from, to } = extent(changes).after;
+  const [start, end] = [state.doc.lineAt(from).from, state.doc.lineAt(to).to];
+  const gone = unpaired(state.sliceDoc(start, end)).map((tag) => ({ from: start + tag.from, to: start + tag.to }));
+  return [...trs, state.update({ changes: gone, annotations: Transaction.addToHistory.of(false), filter: false })];
+}
+
 function toUndo({ docChanged, startState, state }: Transaction): StateEffect<unknown>[] {
   const draft = startState.field(draftField);
+  if (docChanged && startState.field(atLost)) return [toLost.of(null)];
   if (!docChanged || draft === state.field(draftField)) return [];
   return [giveBack.of(draft && { draft, text: startState.sliceDoc(draft.from, draft.to), from: draft.from })];
 }
@@ -126,19 +155,19 @@ function given({ draft, text, from: at }: Kept, was: Draft | null, tr: Transacti
 /** Where a draft came from, once another hand has changed the words in it: those are what it goes back to. */
 function reworded(origin: Origin, words: string): Origin {
   if (origin.kind === "typed") return origin;
-  if (origin.kind === "words") return { kind: "words", before: words, words, lead: 0, tail: 0 };
+  if (origin.kind === "words") return { kind: "words", before: words, words, lead: "", tail: "" };
   // a [[Name]] goes on leading to that name
   const open = origin.open === WIKI ? `${WIKI}${origin.words}|` : origin.open;
   const before = open + words + origin.before.slice(origin.open.length + origin.words.length);
   return { ...origin, open, before, words, caret: Math.min(origin.caret, before.length) };
 }
 
-/** A draft with no claim to the tags put round it, once another hand has written between them and it. */
+/** A draft with no claim to the tags put round it, once another hand has written between them and it, or changed them. */
 function untagged(state: EditorState, d: Draft): Draft {
   const { origin } = d;
   if (origin.kind !== "words") return d;
-  const round = [state.sliceDoc(Math.max(0, d.from - origin.lead), d.from), state.sliceDoc(d.to, d.to + origin.tail)];
-  return round.every((tags) => /^(?:<[^<>]*>)*$/.test(tags)) ? d : { ...d, origin: reworded(origin, origin.words) };
+  const stand = state.sliceDoc(Math.max(0, d.from - origin.lead.length), d.from) === origin.lead && state.sliceDoc(d.to, d.to + origin.tail.length) === origin.tail;
+  return stand ? d : { ...d, origin: reworded(origin, origin.words) };
 }
 
 const wordsIn = (state: EditorState, d: Draft): string | null => (d.bar === null ? null : state.sliceDoc(d.bar + 1, d.to));
@@ -270,6 +299,7 @@ export const describe = (row: Row): string =>
 
 export const drafts: Extension = [
   draftField,
+  atLost,
   // undo gives back the draft along with its characters
   invertedEffects.of(toUndo),
 ];

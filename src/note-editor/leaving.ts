@@ -2,11 +2,12 @@
 // the page are one event, and it is the note's own editor that answers it for its table cells
 // too: it is there when the cell's small editor has gone.
 
+import { redo, undo } from '@codemirror/commands';
 import type { Extension, TransactionSpec } from '@codemirror/state';
 import { EditorView, ViewPlugin, type PluginValue, type ViewUpdate } from '@codemirror/view';
 import { editorAtCaret, placeOf } from './cell-state.ts';
 import { leave, take } from './draft-edits.ts';
-import { readDraft, type Reading } from './draft.ts';
+import { lost, readDraft, type Reading } from './draft.ts';
 import { toName } from './links.ts';
 import { letGo } from './mend.ts';
 import { throughCell } from './state.ts';
@@ -29,6 +30,9 @@ class Leaving implements PluginValue {
   /** Undo or redo has changed the note, and what it brought back is still to be looked at. */
   private undone = false;
 
+  /** What goes on from a step that put back a draft's characters but no draft. */
+  private goOn: typeof undo | null = null;
+
   private readonly view: EditorView;
 
   constructor(view: EditorView) {
@@ -38,7 +42,10 @@ class Leaving implements PluginValue {
 
   /** Before the caret's cell answers an undo, which can move the caret once more. */
   update({ transactions }: ViewUpdate): void {
-    this.undone ||= transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
+    const back = transactions.find((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
+    if (!back) return;
+    this.undone = true;
+    this.goOn = lost(back) ? (back.isUserEvent("undo") ? undo : redo) : null;
   }
 
   destroy(): void {
@@ -71,7 +78,10 @@ class Leaving implements PluginValue {
 
   /** The caret has moved, or what is around it. A draft that undo has brought back is returned to, not left again. */
   check(): void {
-    const { view, undone } = this;
+    const { view, undone, goOn } = this;
+    this.goOn = null;
+    // a name and signs are no words of the note, so undo goes on to before them, and redo to after them
+    if (goOn?.(view)) return;
     this.undone = false;
     const r = readDraft(view.state);
     if (!r || this.pressing || editorAtCaret(view).compositionStarted) return;

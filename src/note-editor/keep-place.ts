@@ -195,7 +195,9 @@ function placed(tr: Transaction): EditorSelection | null {
   // the text an end of the selection was in can be gone, and a table come in its place
   const [{ main }, now, before, after] = [tr.startState.selection, tr.newSelection.main, tr.startState.field(modelField), tr.state.field(modelField)];
   const inTable = (["anchor", "head"] as const).some((end) => tableAround(after, now[end]) && !tableAround(before, main[end]));
-  return inTable || (runAt(before, main.head) && !runAt(after, now.head)) ? outside(tr, main, after) : null;
+  // one that has come between the ends would go with the next letter typed
+  const within = (model: Model, { from, to }: Range) => tablesOf(model).filter((b) => from < b.to && b.from < to).length;
+  return inTable || within(after, now) > within(before, main) || (runAt(before, main.head) && !runAt(after, now.head)) ? outside(tr, main, after) : null;
 }
 
 export const keepPlace: Extension = EditorState.transactionFilter.of((tr) => {
