@@ -133,7 +133,7 @@ for (const platform of PLATFORMS) {
     const neo = main(platform);
     // hidden ones too: a key of theirs is answered whether they show or not
     const every = (items: Item[]): Item[] => Array.from(items).flatMap((item) => (item.submenu ? every(item.submenu) : item.type === 'separator' ? [] : [item]));
-    const seen = () => Object.fromEntries(every(neo.template()).map(({ id, accelerator, registerAccelerator }) => [id, [accelerator, registerAccelerator]]));
+    const seen = (): Record<string, unknown[]> => Object.fromEntries(every(neo.template()).map(({ id, accelerator, registerAccelerator }) => [id, [accelerator, registerAccelerator]]));
     for (const [place, state] of Object.entries(PLACES)) {
       neo.at(state);
       const [first, listed] = [seen(), neo.list()];

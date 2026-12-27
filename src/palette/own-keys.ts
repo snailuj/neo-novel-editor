@@ -1,0 +1,69 @@
+// The writer's own keys, as they stand in library.json: `ownKeys`, by command. They are read whenever
+// NEO's other settings there are, so a key set on another device works here once those do: at the
+// next start, or when the writer comes back to NEO with the shelf showing. The menu is told, which
+// shows them; the window answers them (window.ts).
+import { chosen, keyed, type Keyed, type OwnKeys } from './keys.ts';
+import { MAC, ownSources, type Source, type Spot } from './sources.ts';
+
+/** NEO's own (app/core.js): the library in memory, once it is read, and its way to the disk. */
+declare let library: { ownKeys?: OwnKeys } | null;
+declare function writeLibrary(): Promise<unknown>;
+
+const app = window as unknown as { neo?: { menuKeys?(keys: Record<string, string | null>): void } };
+
+const sources: Source[] = [...ownSources];
+/** The keys of commands whose own list has none, by id. */
+const firsts = new Map<string, string>();
+
+export function ownKeys(): OwnKeys {
+  const kept = typeof library === 'undefined' ? null : library?.ownKeys;
+  return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
+}
+export const anyOwn = () => Object.keys(ownKeys()).length > 0;
+
+/** Every command there is, as it stands for a writer at `spot`, with the key it has now. */
+export const commandsAt = (spot: Spot): Keyed[] =>
+  keyed(sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? firsts.get(command.id) ?? null })), ownKeys(), MAC);
+
+/** The menu hears which keys to show, and which to let go. */
+export function tellMenu() {
+  const all = anyOwn() ? commandsAt({ element: null, typing: false, chosen: false }) : [];
+  const known = new Set(all.map(({ id }) => id));
+  app.neo?.menuKeys?.(Object.fromEntries([
+    ...chosen(ownKeys(), MAC).filter(([id]) => !known.has(id)), // one the menu hides just now
+    ...all.filter((c) => c.own || c.key !== c.first).map((c) => [c.id, c.key]),
+  ]));
+}
+
+export function addSource(source: Source, keysById: Record<string, string>) {
+  sources.push(source);
+  for (const [id, key] of Object.entries(keysById)) firsts.set(id, key);
+  if (anyOwn()) tellMenu();
+}
+
+/** A key for each command, null for none, and undefined for the one NEO gives. */
+export type Changes = Record<string, unknown>;
+function put(changes: Changes): Changes {
+  const kept: Changes = { ...ownKeys() };
+  const before = Object.fromEntries(Object.keys(changes).map((id) => [id, kept[id]]));
+  for (const [id, key] of Object.entries(changes)) {
+    if (key === undefined) Reflect.deleteProperty(kept, id);
+    else kept[id] = key;
+  }
+  library!.ownKeys = kept;
+  if (!anyOwn()) delete library!.ownKeys;
+  tellMenu();
+  return before;
+}
+
+/** Sets the keys and keeps them. Answers with what was there, which put back is the undo; throws, with all as it was, when they were not kept. */
+export async function setKeys(changes: Changes): Promise<Changes> {
+  const before = put(changes);
+  try {
+    await writeLibrary();
+  } catch (err) {
+    put(before);
+    throw err;
+  }
+  return before;
+}

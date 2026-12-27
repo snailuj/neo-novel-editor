@@ -1,0 +1,321 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { seedBook } from '../support/electron-profile.mjs';
+import { EDITOR, launchVault, placeButton, row } from '../support/notes-vault.mjs';
+import { choose, launch, openPalette, rows, run } from '../support/palette.mjs';
+
+// Rules for the writer's own keys, as they are pressed (src/palette/own-keys.ts). How they are set: set-key.spec.mjs.
+// - a command's own key does what choosing it in the palette does, where the caret is, and once;
+// - where the command can't work, the key says why and changes nothing;
+// - the key it had does nothing any more, wherever it is pressed, and nothing of the browser's shows behind it;
+// - what the writer set for no command here, or can't be read, changes no key.
+
+/** The writer's keys as if they had been read from the library now. */
+const give = (page, ownKeys) => page.evaluate((ownKeys) => { library.ownKeys = ownKeys; window.NeoPalette.readKeys(); }, ownKeys);
+const said = (page) => page.locator('#hint:not([hidden])');
+const hush = (page) => page.evaluate(() => { document.getElementById('hint').hidden = true; });
+const bookText = (page) => page.evaluate(() => [...document.querySelectorAll('#chapters .chapter-body p')].map((p) => p.innerHTML).join('|'));
+const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().note.text);
+
+/** Every key there is to give away, none of them NEO's: Alt or Ctrl+Alt with a letter, and those with Shift. */
+const FREE = ['Alt+', 'Alt+Shift+', 'CmdOrCtrl+Alt+', 'CmdOrCtrl+Alt+Shift+'].flatMap((held) => [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => held + letter));
+const asPress = (accelerator) => accelerator.replace('CmdOrCtrl', 'Control').replace(/[A-Z]$/, (letter) => letter.toLowerCase());
+
+/** What each command asked of the window or of the system since the last time this was called. */
+async function record({ app, page }) {
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const asked = globalThis.asked = [];
+    for (const name of ['showOpenDialog', 'showMessageBox']) dialog[name] = async () => { asked.push(name); return { canceled: true, response: 0 }; };
+    const [win] = BrowserWindow.getAllWindows();
+    for (const name of ['setFullScreen', 'minimize', 'maximize', 'close']) win[name] = () => { asked.push(name); };
+    BrowserWindow.getFocusedWindow = () => win;
+  });
+  await page.evaluate(() => { window.heard = []; window.neo.onMenu((message) => { window.heard.push(message); }); });
+}
+const asked = async ({ app, page }) => [...await app.evaluate(() => globalThis.asked.splice(0)), ...await page.evaluate(() => window.heard.splice(0))];
+async function next(vault, words) {
+  const all = [];
+  await expect.poll(async () => all.push(...await asked(vault)), { message: words }).toBeGreaterThan(0);
+  return all;
+}
+
+for (const side of ['shelf', 'book', 'notes']) {
+  test(`${side}: each item of the menu that can be used does by its own key what it does from the palette, once`, async () => {
+    test.setTimeout(90_000);
+    const vault = await launch(side);
+    const { app, page } = vault;
+    try {
+      if (side !== 'shelf') await choose(page, side === 'book' ? '#chapters .chapter-body p' : `${EDITOR} .cm-line`, 4);
+      await record(vault);
+      const items = (await page.evaluate(() => neo.menuCommands())).filter(({ id, role }) => !id.startsWith('plugin:') && (!role || ['minimize', 'zoom', 'close'].includes(role)));
+      const own = Object.fromEntries(items.map(({ id }, i) => [id, FREE[i]]));
+      await give(page, own);
+      await openPalette(page);
+      const works = new Set((await rows(page)).filter((r) => r.works).map((r) => r.words));
+      await page.keyboard.press('Escape');
+      let ran = 0;
+      for (const { id, words, key } of items) {
+        const press = () => page.keyboard.press(asPress(own[id]));
+        if (!works.has(words)) {
+          await hush(page);
+          await press();
+          await expect(said(page), words).toContainText(`${words}: `);
+          expect(await asked(vault), words).toEqual([]);
+          continue;
+        }
+        await run(page, words);
+        const chosen = await next(vault, words);
+        await press();
+        expect(await next(vault, words), `${words} by ${own[id]}`).toEqual(chosen);
+        // held, one that had no key till now is not done again and again, as nothing without a key ever was
+        if (!key) {
+          await page.keyboard.down('Alt');
+          const [last, held] = [own[id].at(-1), own[id].split('+').slice(0, -1).filter((k) => k !== 'Alt').map(asPress)];
+          for (const k of held) await page.keyboard.down(k);
+          for (let i = 0; i < 3; i++) await page.keyboard.down(`Key${last}`);
+          await page.keyboard.up(`Key${last}`);
+          for (const k of [...held, 'Alt']) await page.keyboard.up(k);
+          expect(await next(vault, words), `${words}, held`).toEqual(chosen);
+        }
+        ran += 1;
+      }
+      await page.waitForTimeout(100);
+      expect(await asked(vault), 'and nothing came late').toEqual([]);
+      expect(ran).toBeGreaterThan(side === 'notes' ? 15 : 25);
+      const menu = await app.evaluate(({ Menu }, ids) => ids.map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.accelerator), Object.keys(own));
+      expect(menu).toEqual(Object.values(own));
+    } finally {
+      await vault.fixture.close();
+    }
+  });
+}
+
+test('in a book: its text commands by their own keys act on the chosen words, and one undo takes each back', async () => {
+  const { page, fixture } = await launch('book');
+  try {
+    const first = page.locator('#chapters .chapter-body p').first();
+    const html = () => first.evaluate((el) => el.innerHTML);
+    await give(page, { 'key/bold': 'Alt+B', 'key/italic': 'F9', pasteAndMatchStyle: 'Alt+V', 'key/placeholder': 'CmdOrCtrl+Alt+H' });
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    await page.keyboard.press('Alt+b');
+    expect(await html()).toMatch(/^The <(b|strong)>harbour<\/\1> floods/);
+    expect(await page.evaluate(() => getSelection().toString())).toBe('harbour');
+    await page.keyboard.press('F9');
+    expect(await html()).toMatch(/<(i|em)>/);
+    await page.keyboard.press('Control+z');
+    expect(await html(), 'one undo takes back what one key did').not.toMatch(/<(i|em)>/);
+    await choose(page, '#chapters .chapter-body p', 0, 4);
+    await page.keyboard.press('Control+x');
+    await choose(page, '#chapters .chapter-body p', 27);
+    await page.keyboard.press('Alt+v');
+    await expect(first).toHaveText(/^harbour floods twice a day\. ?The\s*$/);
+    await page.keyboard.press('Control+Alt+h');
+    await expect(first.locator('.ph-mark')).toHaveCount(1);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('in a note: each of its commands by its own key does what its first key or the palette does, in the text and in a cell', async () => {
+  test.setTimeout(90_000);
+  const { page, fixture } = await launch('notes');
+  try {
+    const written = await noteText(page);
+    const SPOTS = {
+      text: () => choose(page, `${EDITOR} .cm-line`, 9, 15),
+      cell: async () => { await page.locator(`${EDITOR} td`, { hasText: 'stroke' }).click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End'); },
+    };
+    const again = async (go) => {
+      if (await page.locator('.hne-chooser, .hne-words-strip').count()) await page.keyboard.press('Escape');
+      if (!await page.evaluate(() => /^cm-content/.test(document.activeElement.className))) await choose(page, `${EDITOR} .cm-line`, 0);
+      for (let i = 0; i < 4 && await noteText(page) !== written; i++) await page.keyboard.press('Control+z');
+      expect(await noteText(page)).toBe(written);
+      await go();
+      await hush(page);
+    };
+    let tried = 0;
+    for (const [spot, go] of Object.entries(SPOTS)) {
+      await go();
+      await openPalette(page);
+      const offered = await page.evaluate(() => [...document.querySelectorAll('.palette-row')].filter((el) => /^note\//.test(el.dataset.id) && el.getAttribute('aria-disabled') !== 'true').map((el) => [el.dataset.id, el.querySelector('.palette-words').textContent]));
+      await page.keyboard.press('Escape');
+      const own = Object.fromEntries(offered.map(([id], i) => [id, FREE[i]]));
+      for (const [id, words] of offered.filter(([id]) => !/raw|comment|suggest/.test(id))) {
+        const became = [];
+        for (const act of [() => run(page, words), () => page.keyboard.press(asPress(own[id]))]) {
+          await give(page, {});
+          await again(go);
+          await give(page, own);
+          await act();
+          became.push(await page.evaluate(() => ({ text: window.hoard.paneMarks.state().note.text, strip: !!document.querySelector('.hne-words-strip'), said: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent })));
+        }
+        expect(became[0].text !== written || became[0].strip || became[0].said, `${words} did something`).toBeTruthy();
+        expect(became[1], `${words} in the ${spot}`).toEqual(became[0]);
+        tried += 1;
+      }
+      await give(page, {});
+      await again(go);
+    }
+    expect(tried).toBeGreaterThan(18);
+  } finally {
+    await fixture.close();
+  }
+});
+
+/** Where a key can be pressed, by how the writer gets there, and all that could have changed for it. */
+const EVERYWHERE = {
+  book: {
+    'the text of the book': (page) => choose(page, '#chapters .chapter-body p', 4, 11),
+    'the find bar': async (page) => { await page.evaluate(() => { openSearch(); }); await page.locator('#search-input').fill('ropes'); await page.keyboard.press('Control+a'); },
+    'the book\'s notes': async (page) => { await page.evaluate(() => { switchTab('notes'); }); await page.locator('#aux-editor').click(); await page.keyboard.type('plain'); await page.keyboard.press('Control+a'); },
+  },
+  notes: {
+    'the text of a note': (page) => choose(page, `${EDITOR} .cm-line`, 9, 15),
+    'a cell': async (page) => { await page.locator(`${EDITOR} td`, { hasText: 'stroke' }).click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End'); },
+    'the list of notes': (page) => row(page, 'Bells').focus(),
+    'the filter': async (page) => { await page.locator('#notes-list input').first().fill('b'); await page.keyboard.press('Control+a'); },
+  },
+};
+const state = (page) => page.evaluate(() => ({
+  editable: [...document.querySelectorAll('[contenteditable="true"]')].filter((el) => !el.closest('[hidden]')).map((el) => el.innerHTML.replace(/ class="[^"]*"| style=""/g, '')),
+  fields: [...document.querySelectorAll('input')].map((el) => el.value), dialogs: document.querySelectorAll('.modal-backdrop:not([hidden])').length,
+  size: getComputedStyle(document.documentElement).getPropertyValue('--editor-size') + (library.editorFontSize ?? ''), said: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent,
+}));
+
+for (const [side, places] of Object.entries(EVERYWHERE)) {
+  test(`${side}: a key taken off its command does nothing wherever it is pressed, and the page never hears of it`, async () => {
+    const vault = await launch(side);
+    const { page, fixture } = vault;
+    try {
+      // not those whose key is fixed: Undo, Copy and their like
+      const commands = (await page.evaluate(() => neo.menuCommands())).filter(({ role }) => !/^(?:undo|redo|cut|copy|paste|selectAll)$/.test(role ?? ''));
+      const keyed = [...commands.map(({ id, key }) => [id, key]), ['key/bold', 'CmdOrCtrl+B'], ['key/italic', 'CmdOrCtrl+I'], ['key/underline', 'CmdOrCtrl+U'], ['key/strikethrough', 'CmdOrCtrl+Shift+S'],
+        ['key/placeholder', 'CmdOrCtrl+Shift+X'], ['key/darling', 'CmdOrCtrl+Shift+D'], ['key/page-column', 'CmdOrCtrl+\\'], ['note/bold', 'CmdOrCtrl+B'], ['note/italic', 'CmdOrCtrl+I'], ['note/code', 'CmdOrCtrl+E'],
+        ['note/strike', 'CmdOrCtrl+Shift+X'], ['note/heading1', 'CmdOrCtrl+Alt+1'], ['note/quote', 'CmdOrCtrl+Shift+.'], ['note/raw-html', 'CmdOrCtrl+Shift+H'], ['note/link', 'CmdOrCtrl+K']].filter(([, key]) => key);
+      expect(keyed.length).toBeGreaterThan(30);
+      const presses = [...new Set(keyed.map(([, key]) => key.split(/[+-](?=.)/).map((part) => ({ CmdOrCtrl: 'Control', CommandOrControl: 'Control', Plus: 'Equal', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }[part] ?? (/^[A-Z]$/.test(part) ? part.toLowerCase() : part))).join('+')))];
+      await page.evaluate(() => { window.passed = []; document.addEventListener('keydown', (e) => { if (!/^(?:Control|Alt|Shift)$/.test(e.key)) window.passed.push(e.key); }, true); });
+      for (const [place, go] of Object.entries(places)) {
+        await give(page, {});
+        await go(page);
+        await hush(page);
+        await give(page, Object.fromEntries(keyed.map(([id]) => [id, null])));
+        const before = await state(page);
+        await page.evaluate(() => { window.passed = []; });
+        const typing = place !== 'the text of the book' ? ['Shift+Enter'] : [];
+        for (const press of presses.filter((one) => !typing.includes(one))) {
+          await page.keyboard.press(press);
+          expect(await state(page), `${press} in ${place}`).toEqual(before);
+        }
+        expect(await page.evaluate(() => window.passed), place).toEqual([]);
+        // the twin: with nothing taken off, the same key is heard again
+        await give(page, {});
+        await page.keyboard.press('Control+b');
+        if (/text|cell|the book's notes/.test(place)) expect(await state(page), place).not.toEqual(before);
+        else expect(await page.evaluate(() => window.passed), place).toEqual(['b']);
+        await page.keyboard.press('Control+b');
+      }
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
+test('a key NEO gives to a book\'s command and to a note\'s goes from the one it was taken off, and stays the other\'s', async () => {
+  const { page, fixture } = await launch('notes');
+  try {
+    const written = await noteText(page);
+    await choose(page, `${EDITOR} .cm-line`, 9, 15);
+    await give(page, { 'key/bold': null, 'File/Email Draft to Myself': 'Alt+E' });
+    await page.keyboard.press('Control+b');
+    await expect.poll(() => noteText(page)).not.toBe(written);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => noteText(page)).toBe(written);
+    await give(page, { 'note/bold': 'Alt+B' });
+    await page.keyboard.press('Control+b');
+    expect(await noteText(page)).toBe(written);
+    await page.keyboard.press('Alt+b');
+    await expect.poll(() => noteText(page)).not.toBe(written);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('an own key stands back for an input method and for AltGr, and over a dialog it says why not', async () => {
+  const { page, fixture } = await launch('book');
+  try {
+    await give(page, { 'Help/About NEO': 'CmdOrCtrl+Alt+E', 'key/bold': 'Alt+B', pasteAndMatchStyle: 'Alt+V' });
+    const about = page.locator('.modal-backdrop:not([hidden])');
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => {
+      window.passed = [];
+      const real = KeyboardEvent.prototype.getModifierState;
+      KeyboardEvent.prototype.getModifierState = function (state) { return state === 'AltGraph' && window.altGr ? true : real.call(this, state); };
+      document.addEventListener('keydown', (e) => { if (!/^(?:Control|Alt|Shift)$/.test(e.key)) window.passed.push(e.key); }, true);
+    });
+    await choose(page, '#chapters .chapter-body p', 27);
+    await page.evaluate(() => { window.altGr = true; });
+    await page.keyboard.press('Control+Alt+e');
+    await page.evaluate(() => { window.altGr = false; });
+    await expect(about).toHaveCount(0);
+    // a key the input method has taken, and one pressed while a word is being composed
+    const before = await bookText(page);
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'b', code: 'KeyB', modifiers: 1, windowsVirtualKeyCode: 229 });
+    expect(await bookText(page)).toBe(before);
+    await choose(page, '#chapters .chapter-body p', 27);
+    await cdp.send('Input.imeSetComposition', { text: 'so', selectionStart: 2, selectionEnd: 2 });
+    await page.keyboard.press('Control+Alt+e');
+    await expect(about).toHaveCount(0);
+    expect(await page.evaluate(() => window.passed)).toEqual(['e', 'b', 'e']);
+    await cdp.send('Input.insertText', { text: 'so' });
+    // the twin of each
+    await page.keyboard.press('Control+Alt+e');
+    await expect(about).toHaveCount(1);
+    expect(await page.evaluate(() => window.passed)).toEqual(['e', 'b', 'e']);
+    // over a dialog nothing but what belongs to a field runs, and the writer hears why
+    const under = await bookText(page);
+    await page.keyboard.press('Control+Alt+e');
+    await expect(said(page)).toHaveText('About NEO: Close the window that is open first.');
+    await expect(about).toHaveCount(1);
+    await page.keyboard.press('Alt+b');
+    await expect(said(page)).toHaveText('Bold: Close the window that is open first.');
+    expect(await bookText(page)).toBe(under);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('what is in the file for no command here, or can\'t be read, changes no key and stays in the file; the rest is there after a restart', async () => {
+  const ownKeys = { 'key/bold': 'Alt+B', 'key/italic': 'Hyper+Q', 'key/underline': 7, 'plugin:gone.away': 'Alt+G', undo: 'Alt+U', 'File/Email Draft to Myself': null };
+  let vault = await launch('book', { library: { ownKeys } });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const { page, app } = vault;
+      const html = () => page.locator('#chapters .chapter-body p').first().innerHTML();
+      if (i) { await placeButton(page, 'books').click(); await seedBook(page, '<p>The harbour floods twice a day.</p>'); }
+      await choose(page, '#chapters .chapter-body p', 4, 11);
+      await page.keyboard.press('Alt+g');
+      await page.keyboard.press('Control+b');
+      expect(await html()).toBe('The harbour floods twice a day.');
+      await page.keyboard.press('Alt+b');
+      expect(await html()).toMatch(/<(b|strong)>harbour/);
+      await page.keyboard.press('Alt+u');
+      expect(await html()).toMatch(/<(b|strong)>harbour/);
+      await page.keyboard.press('Control+z');
+      expect(await html()).not.toMatch(/<(b|strong)>/);
+      await page.keyboard.press('Control+u');
+      expect(await html()).toMatch(/<u>harbour/);
+      await page.keyboard.press('Control+z');
+      expect(await html()).not.toMatch(/<u>/);
+      const menu = await app.evaluate(({ Menu }) => ['File/Email Draft to Myself', 'undo'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.accelerator));
+      expect(menu).toEqual(['', 'CommandOrControl+Z']);
+      await page.evaluate(() => { library.uiZoom = 1; return writeLibrary(); });
+      expect(JSON.parse(readFileSync(path.join(vault.library, 'library.json'), 'utf8')).ownKeys).toEqual(ownKeys);
+      if (!i) { await vault.fixture.close({ remove: false }); vault = await launchVault({ profile: vault.profile }); }
+    }
+  } finally {
+    await vault.fixture.close();
+  }
+});

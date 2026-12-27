@@ -26,20 +26,19 @@
 //   the second click of a double click. All else is the writer's from the first key on, a space too.
 import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
-import { MAC, ownSources, type Source, type Spot } from './sources.ts';
+import { answer, pressed as namesOf, type Here as KeyPlace } from './keys.ts';
+import { addSource, anyOwn, commandsAt, tellMenu } from './own-keys.ts';
+import { MAC, type Source, type Spot } from './sources.ts';
 
 const app = window as unknown as {
   neo?: { logError?(text: string): void };
   popMenu?: { close?: (() => void) | null };
+  NeoSplit?: { contains(node: Node | null): boolean };
   toast?(text: string, ms: number): void;
 };
 const LATELY = 'neo.palette.lately';
 const SAY_AFTER = 400;
 const TELL_FOR = 8000;
-
-const sources: Source[] = [...ownSources];
-/** The keys of commands whose own list has none, by id. */
-const keys = new Map<string, string>();
 
 // ---- what was used lately, on this computer -----------------------------------------------
 function readLately(): string[] {
@@ -106,21 +105,28 @@ function atLetter(el: HTMLElement, letters: number): [Node, number] {
   return [last, last === el ? 0 : (last as Text).length];
 }
 
-interface Here { spot: Spot; back(): void }
-function hereNow(): Here {
+function spotNow(): Spot {
   const active = focused();
   const element = active instanceof HTMLElement && active !== document.body ? active : null;
+  const field = isField(element);
+  return {
+    element,
+    typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
+    chosen: field ? element.selectionStart !== element.selectionEnd : !getSelection()!.isCollapsed,
+  };
+}
+
+interface Here { spot: Spot; back(): void }
+function hereNow(): Here {
+  const spot = spotNow();
+  const { element } = spot;
   const field = isField(element);
   const selection = getSelection()!;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   const inside = !field && element?.isContentEditable && element.contains(anchorNode) && element.contains(focusNode);
   const letters = inside ? [lettersTo(element, anchorNode!, anchorOffset), lettersTo(element, focusNode!, focusOffset)] as const : null;
   return {
-    spot: {
-      element,
-      typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
-      chosen: field ? element.selectionStart !== element.selectionEnd : !selection.isCollapsed,
-    },
+    spot,
     back() {
       const to = element && asDrawnNow(element);
       to?.focus({ preventScroll: true });
@@ -139,6 +145,15 @@ function failed(what: string, command: string, err: unknown) {
   app.toast?.(t('{command} did not work: {why}. Try again.', { command, why: why(err) }), TELL_FOR);
 }
 
+const tell = ({ words }: Command, what: string) => { app.toast?.(`${words}: ${what}`, TELL_FOR); };
+/** Does what a command does. The writer has to be where it works. */
+function carryOut(command: Command) {
+  (async () => {
+    const said = await command.run();
+    if (typeof said === 'string') tell(command, said);
+  })().catch((err: unknown) => { failed(command.id, command.words, err); });
+}
+
 // ---- the dialog -----------------------------------------------------------------------------
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '', attributes: Record<string, string> = {}): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag);
@@ -155,7 +170,7 @@ function placeWords({ place }: Command): string {
 }
 
 function drawRow({ command, ranges }: Row, index: number): HTMLElement {
-  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, role: 'option', 'aria-selected': 'false', ...(command.blocked && { 'aria-disabled': 'true' }) });
+  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': command.id, role: 'option', 'aria-selected': 'false', ...(command.blocked && { 'aria-disabled': 'true' }) });
   const words = make('span', 'palette-words');
   let at = 0;
   for (const [from, to] of ranges) {
@@ -195,7 +210,7 @@ let open: Open | null = null;
 function openPalette(): Open {
   let here = hereNow();
   const { spot } = here;
-  const commands = sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? keys.get(command.id) ?? null }));
+  const commands = commandsAt(spot);
   const box = make('div', 'modal-backdrop', '', { id: 'command-palette' });
   const dialog = make('div', 'palette', '', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'palette-name' });
   const top = make('div', 'palette-top');
@@ -261,10 +276,7 @@ function openPalette(): Open {
     keepLately(command.id);
     close();
     hush(['Enter']);
-    (async () => {
-      const said = await command.run();
-      if (typeof said === 'string') app.toast?.(`${command.words}: ${said}`, TELL_FOR);
-    })().catch((err: unknown) => { failed(command.id, command.words, err); });
+    carryOut(command);
   }
 
   function goAway() {
@@ -400,13 +412,17 @@ const asked = (but: Element | null = null) => [...document.querySelectorAll('.mo
 /** What NEO gives the keyboard to in a dialog (app/startup.js, dialogify). */
 const FIRST_STOP = 'input:not([type=hidden]), select, textarea, .m-ok, button, [tabindex="0"]';
 
-function ask(e: KeyboardEvent) {
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  if (e.repeat) return;
-  if (open) { open.close(); return; }
+/** The menus at the caret go, as for a press elsewhere. */
+function closeMenus() {
   app.popMenu?.close?.();
   document.querySelector('.spell-menu')?.remove();
+}
+
+function ask(e: KeyboardEvent) {
+  stop(e);
+  if (e.repeat) return;
+  if (open) { open.close(); return; }
+  closeMenus();
   if (asked()) return;
   try {
     open = openPalette();
@@ -415,11 +431,44 @@ function ask(e: KeyboardEvent) {
   }
 }
 
+// ---- the writer's own keys ------------------------------------------------------------------
+/** A press no command could have: a letter, or a key that moves the caret, with nothing held. */
+const isTyping = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:F\d+|Enter)$/.test(e.key);
+function placeOf(element: Element | null): KeyPlace {
+  if (element?.closest('#chapters .chapter-body')) return 'words';
+  return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
+}
+
+/**
+ * Does what a key of the writer's own asks for, as choosing the command in the palette does: where
+ * the caret is, and saying why where it can't be done. The key a command had is swallowed, so that
+ * neither NEO, the browser nor the menu acts on it. False for any other key, which goes on.
+ * Vim's moving about is like the rest of NEO here: a key with Ctrl or Alt is a command's before it is Vim's.
+ */
+function ownKey(e: KeyboardEvent): boolean {
+  if (!e.isTrusted || isTyping(e) || !anyOwn()) return false; // one the code presses is a command at work
+  const spot = spotNow();
+  const asks = answer(commandsAt(spot), namesOf(e, MAC), placeOf(spot.element), MAC);
+  if (!asks) return false;
+  stop(e);
+  const once = () => { held.add(codeOf(e)); }; // till it is let go
+  if (asks === 'dead') { once(); return true; }
+  closeMenus();
+  // what stood in the way may have been one of them
+  const command = commandsAt(spotNow()).find(({ id }) => id === asks.id) ?? asks;
+  const why = command.place !== 'text' && asked() ? t('Close the window that is open first.') : command.blocked;
+  // held down, a command with a key of NEO's goes on, as it does by that one; no other ever did
+  if (why || !command.first) once();
+  if (why) tell(command, why);
+  else carryOut(command);
+  return true;
+}
+
 window.addEventListener('keydown', (e) => {
   if (isLeftOver(e)) { stop(e); return; }
   if (composing(e)) { if (open) e.stopImmediatePropagation(); return; }
   if (isPaletteKey(e)) { ask(e); return; }
-  if (!open) return;
+  if (!open) { ownKey(e); return; }
   e.stopImmediatePropagation();
   open.key(e);
 }, true);
@@ -472,14 +521,13 @@ for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 
 }
 
 /** For a plugin: more commands, asked for each time the palette opens, and the keys of those it declares in its plugin.json. */
-export interface NeoPalette { add(source: Source, keysById?: Record<string, string>): void }
+export interface NeoPalette {
+  add(source: Source, keysById?: Record<string, string>): void;
+  /** NEO's page has read the library anew (app/shelf.js, app/saving.js). */
+  readKeys(): void;
+}
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = {
-  add(source, keysById = {}) {
-    sources.push(source);
-    for (const [id, key] of Object.entries(keysById)) keys.set(id, key);
-  },
-};
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellMenu };
 window.NeoPalette = Object.freeze(palette);

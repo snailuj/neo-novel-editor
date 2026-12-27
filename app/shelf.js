@@ -30,10 +30,15 @@ async function coverDataUrl(meta) {
   return url;
 }
 
+// library.json as just read from the disk, with the writer's own keys in it (src/palette/own-keys.ts)
+function takeLibrary(lib) {
+  library = lib;
+  if (window.NeoPalette) NeoPalette.readKeys();
+}
 async function loadLibrary() {
   libraryDirPath = await window.neo.libraryPath();
   applyShelfZoom();
-  library = applyDeviceLook(await window.neo.readLibrary());
+  takeLibrary(applyDeviceLook(await window.neo.readLibrary()));
   // A first shelf is named in the language NEO had when it was made. If the
   // writer never renamed it, it follows a change of language.
   const DEFAULT_SHELF = 'Works in Progress';
