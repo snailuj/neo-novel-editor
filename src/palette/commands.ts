@@ -1,5 +1,5 @@
 // What the command palette lists, and in what order. Pure: window.ts draws it.
-import { match } from '../hoard/names/match.ts';
+import { LEVELS, match, type Fit } from '../hoard/names/match.ts';
 import type { NameRow } from '../hoard/names/types.ts';
 
 /** Where a command works: with a book open, on the shelf or in a book, in text, in a note, or anywhere. */
@@ -44,12 +44,27 @@ function rowOf({ id, words }: Command): NameRow {
   return row;
 }
 
+const [, STARTS, WORDS] = LEVELS;
+/**
+ * The best match first. A name's start and the start of a later word of it are as good as each
+ * other for this: those that can run here come before those that can't. Then what was used lately,
+ * and then the order the commands were handed over in, which is the menu's.
+ */
+function byFit(offered: Map<string, Command>, recent: readonly string[]): (a: Fit, b: Fit) => number {
+  const order = [...offered.keys()];
+  const used = recent.filter((id) => offered.has(id));
+  const places = new Map([...used, ...order.filter((id) => !used.includes(id))].map((id, i) => [id, i]));
+  const kind = (level: number) => (level === WORDS ? STARTS : level);
+  const dead = ({ row }: Fit) => (offered.get(row.id)!.blocked ? 1 : 0);
+  return (a, b) => kind(a.level) - kind(b.level) || dead(a) - dead(b) || a.level - b.level || places.get(a.row.id)! - places.get(b.row.id)!;
+}
+
 /** The groups to show, none of them empty. */
 export function listed(commands: readonly Command[], typed: string, recent: readonly string[]): Group[] {
   const offered = new Map(oneOfEach(commands).map((c) => [c.id, c]));
   const plain = (list: Command[]): Row[] => list.map((command) => ({ command, ranges: [] }));
   if (typed.trim()) {
-    const found = match([...offered.values()].map(rowOf), typed, { recent, limit: offered.size });
+    const found = match([...offered.values()].map(rowOf), typed, { limit: offered.size, compare: byFit(offered, recent) });
     return found.length ? [{ name: 'found', rows: found.map(({ row, ranges }) => ({ command: offered.get(row.id)!, ranges })) }] : [];
   }
   const used = recent.flatMap((id) => offered.get(id) ?? []);

@@ -131,7 +131,7 @@ async function next(vault, words) {
 const menuItems = (app) => app.evaluate(({ Menu }) => {
   const list = (items, above, open) => items.filter((i) => i.visible && i.type !== 'separator').flatMap((i) => {
     const words = [...above, i.label.replace(/&&/g, '&')];
-    return i.submenu ? list(i.submenu.items, words, open && i.enabled) : [{ id: i.id, words: words.slice(1).join(': '), role: i.role ?? null, enabled: open && i.enabled }];
+    return i.submenu ? list(i.submenu.items, words, open && i.enabled) : [{ id: i.id, words: (['Close', 'Zoom'].includes(i.label) ? words : words.slice(1)).join(': '), role: i.role ?? null, enabled: open && i.enabled }];
   });
   return list(Menu.getApplicationMenu().items, [], true);
 });

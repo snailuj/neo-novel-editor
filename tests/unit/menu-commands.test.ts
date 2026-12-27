@@ -77,6 +77,8 @@ function leaves(items: Item[], above: string[] = [], open = true): { item: Item;
 }
 /** The Mac's own menu of what other apps offer, and its own About, which Help has NEO's of. */
 const LEFT_OUT = new Set(['services', 'about']);
+/** Words that don't say on their own what they act on, which their menu's name does. */
+const UNCLEAR = new Set(['Close', 'Zoom']);
 const wanted = (items: Item[]) => Array.from(leaves(items)).filter(({ item }) => !LEFT_OUT.has(item.role ?? ''));
 
 after(() => { createRequire(import.meta.url)('../../i18n.js').setLocale('en', {}, {}); });
@@ -88,7 +90,7 @@ for (const platform of PLATFORMS) {
       neo.at(state);
       const [items, commands] = [wanted(neo.template()), neo.list()];
       assert.ok(items.length > 50, `${items.length} items`);
-      assert.deepEqual(commands.map((c) => c.words), items.map(({ path }) => path.slice(1).join(': ').replace(/&&/g, '&')));
+      assert.deepEqual(commands.map((c) => c.words), items.map(({ path }) => (UNCLEAR.has(path.at(-1)!) ? path : path.slice(1)).join(': ').replace(/&&/g, '&')));
       assert.deepEqual(commands.map((c) => c.enabled), items.map(({ open }) => open));
       assert.equal(new Set(commands.map((c) => c.id)).size, commands.length, 'an id is used once');
       neo.heard();
@@ -149,6 +151,29 @@ test('no id NEO has had is lost', () => {
   assert.ok(kept.length > 90, `${kept.length} ids`);
   assert.deepEqual(kept.filter((id) => !now.has(id)), []);
   assert.deepEqual([...now].filter((id) => !id.startsWith('plugin:') && !kept.includes(id)), [], 'new ids to add to the list');
+});
+
+// Written by hand, for what an item does with no book open is in the page. One missing here or there is
+// offered on the shelf and does nothing, or is refused in a book.
+const FOR_A_BOOK = [
+  /^File\/(?:Export\/.+|Email Draft to Myself|Take Snapshot|Import Chapters…)$/, /^Edit\/Find & Replace$/,
+  /^Format\/(?:Align Paragraph|Align Book Prose)\/.+$/, /^Format\/(?:Flush|Poetry) Paragraph$/,
+  /^Format\/(?:Scene Heading|Action|Character|Parenthetical|Dialogue|Transition|Shot|Underline Scene Headings|\(CONT'D\) for a Returning Speaker)$/,
+];
+test('each item that works on the open book, and no other, says that it needs one', () => {
+  const met = new Set<RegExp>();
+  for (const platform of PLATFORMS) {
+    const neo = main(platform);
+    for (const state of Object.values(PLACES)) {
+      neo.at(state);
+      for (const { id, place } of neo.list()) {
+        const rule = FOR_A_BOOK.find((one) => one.test(id));
+        if (rule) met.add(rule);
+        assert.equal(place === 'book', !!rule, `${id} on ${platform}`);
+      }
+    }
+  }
+  assert.equal(met.size, FOR_A_BOOK.length);
 });
 
 test('what a book has to be open for says so, and so does what the notes grey', () => {

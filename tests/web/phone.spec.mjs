@@ -85,6 +85,8 @@ async function shelf(page) {
     await page.locator('#fr-name').fill('Wren Ashby');
     await page.locator('.fr-choice[data-style=pantser]').tap();
     await page.locator('#fr-done').tap();
+    // it goes once what was answered is saved; until then it is a dialog in the way
+    await expect(page.locator('#firstrun')).toBeHidden();
   }
   await expect(page.locator('#bookshelf-view')).toBeVisible();
 }
@@ -137,7 +139,7 @@ test('with a keyboard, Ctrl+P lists what the page can do with no menu, runs it w
   const palette = page.getByRole('dialog', { name: 'Run a command' });
   const row = (words) => palette.getByRole('option', { name: words });
   await page.keyboard.press('Control+p');
-  await expect(row('Bold')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row(/^Bold In a book/)).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.type('bold');
   await expect(palette.getByText('Open a book first.')).toBeVisible();
   await shot(page, 'palette');

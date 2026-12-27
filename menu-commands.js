@@ -5,7 +5,8 @@
 //   id      its English place in the menu ("File/Export/PDF (.pdf)"), or the role of one of Electron's
 //           own items ("undo"): the same in every language. An item given other words later says
 //           `id: '<the old one>'` in the template, so a key or a history kept by the id still finds it
-//   words   as the menu shows them, a submenu's name before its item's
+//   words   as the menu shows them, a submenu's name before its item's, and the Window menu's before
+//           those of its own that don't say what they act on: "Window: Close"
 //   place   'book' (one has to be open), 'books' (a book or the shelf), 'text' (the caret is in some), ''
 //   key     the accelerator, or null
 //   run     what a click does (main process only)
@@ -31,6 +32,8 @@ const NEEDS_BOOK = new Set(['Export', 'Email Draft to Myself', 'Take Snapshot', 
   'Scene Heading', 'Action', 'Character', 'Parenthetical', 'Dialogue', 'Transition', 'Shot',
   'Underline Scene Headings', '(CONT\'D) for a Returning Speaker']);
 
+const UNCLEAR = new Set(['close', 'zoom']);
+
 const words = (item) => String(item.label || item.role || '').replace(/&&/g, '&');
 
 function placeOf(role, path, bookItems) {
@@ -53,15 +56,15 @@ function named(items, english, bookItems, above = []) {
 /** What the built menu offers, in its order. A role with no way to run it here is left out: a Mac's
     Services, and its own About, for Help has NEO's. */
 function commandsOf(items, menu, { app, Menu }) {
-  const list = (items, above, enabled) => items
+  const list = (items, above, enabled, inWindow = false) => items
     .filter((item) => item.visible !== false && item.type !== 'separator' && (!item.role || item.submenu || ROLES[item.role]))
     .flatMap((item) => {
       const on = enabled && item.enabled !== false;
-      if (item.submenu) return list(item.submenu, [...above, words(item)], on);
+      if (item.submenu) return list(item.submenu, [...above, words(item)], on, item.role === 'windowMenu');
       const built = menu && menu.getMenuItemById && menu.getMenuItemById(item.id);
       const roleKey = built && built.getDefaultRoleAccelerator && built.getDefaultRoleAccelerator();
       return [{
-        id: item.id, words: [...above.slice(1), words(item)].join(': '), place: item.place, enabled: on,
+        id: item.id, words: [...above.slice(inWindow && UNCLEAR.has(item.role) ? 0 : 1), words(item)].join(': '), place: item.place, enabled: on,
         key: item.accelerator || roleKey || null, ...(item.role && { role: item.role }),
         run: (win) => (item.role ? ROLES[item.role]({ win, app, Menu }) : item.click({}, win, {}))
       }];

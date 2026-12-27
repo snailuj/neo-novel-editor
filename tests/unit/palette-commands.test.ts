@@ -40,6 +40,25 @@ test('letters typed: each row holds them in order, marked, and a command spelt o
   assert.deepEqual(listed(menu, 'qqqq', []), []);
 });
 
+// The words a letter or two might mean, in the order the palette is handed them.
+test('of commands that match equally well, those that can run come first, and then the order they were handed over in', () => {
+  const first = (commands: Command[], typed: string, recent: string[] = []) => wordsOf(listed(commands, typed, recent)).flat();
+  const table = ['Add a row below', 'Add a column after', 'Remove row', 'Remove table', 'Remove column', 'Add a row above', 'Add a column before'].map((w) => command(w));
+  assert.deepEqual(first(table, 'row'), ['Add a row below', 'Remove row', 'Add a row above']);
+  assert.deepEqual(first(table, 'column'), ['Add a column after', 'Remove column', 'Add a column before']);
+  assert.deepEqual(first(table, 'row', ['Add a row above']), ['Add a row above', 'Add a row below', 'Remove row'], 'one used lately is before the others');
+  const [starts, holds] = [command('Comment on selection', { blocked: 'Open a note first.' }), command('Add Comment')];
+  // one that starts a later word of its name with what was typed matches as well as one that starts its name
+  assert.deepEqual(first([starts, holds], 'comment'), ['Add Comment', 'Comment on selection']);
+  assert.deepEqual(first([holds, { ...starts, blocked: null }], 'comment'), ['Comment on selection', 'Add Comment']);
+  // but a worse match that can run is no answer to what was spelt out
+  assert.deepEqual(first([command('Bring out old ledgers'), command('Bold', { blocked: 'Open a book first.' })], 'bold'), ['Bold', 'Bring out old ledgers']);
+  assert.deepEqual(first([command('Undone and Undo All'), command('Undo', { blocked: 'Put the caret in some text first.' })], 'undo'), ['Undo', 'Undone and Undo All']);
+  // over the menu itself, what a writer would mean by a few letters
+  const MEANT = { export: 'Export: Plain Text (.txt)', 'exp pdf': 'Export: PDF (.pdf)', import: 'Import Manuscripts…', find: 'Find & Replace', full: 'Full Screen', paste: 'paste', snap: 'Take Snapshot' };
+  for (const [typed, meant] of Object.entries(MEANT)) assert.equal(first(menu, typed)[0], meant, typed);
+});
+
 test('of two commands in the same words the one that cannot run here is left out, and both stay where neither can', () => {
   const [book, note] = [command('Bold', { id: 'a', blocked: 'Open a book first.' }), command('Bold', { id: 'b' })];
   const ids = (commands: Command[]) => listed(commands, '', []).flatMap((g) => g.rows.map((r) => r.command.id));
