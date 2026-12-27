@@ -254,7 +254,8 @@ const settling = ViewPlugin.fromClass(class {
   }
 });
 
-const settle = (view: EditorView): boolean => {
+/** Settles at once what has been composed, for a key or a press that goes on from it. */
+export const settle = (view: EditorView): boolean => {
   view.plugin(settling)?.now();
   return false;
 };

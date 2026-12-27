@@ -20,6 +20,7 @@ import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type E
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
 import { alter, cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { settle } from './compose.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
 import { cellGuard, effectsOf } from './guard.ts';
@@ -191,6 +192,7 @@ class Keeper implements PluginValue {
   constructor(note: EditorView) {
     this.note = note;
     const { defaultView } = note.dom.ownerDocument;
+    defaultView?.addEventListener("mousedown", this.finish, true);
     defaultView?.addEventListener("mouseup", this.hold, true);
     defaultView?.addEventListener("mouseup", this.keep);
   }
@@ -207,6 +209,7 @@ class Keeper implements PluginValue {
 
   destroy(): void {
     const { defaultView } = this.note.dom.ownerDocument;
+    defaultView?.removeEventListener("mousedown", this.finish, true);
     defaultView?.removeEventListener("mouseup", this.hold, true);
     defaultView?.removeEventListener("mouseup", this.keep);
     cellEditors.delete(this.note);
@@ -296,6 +299,9 @@ class Keeper implements PluginValue {
     this.note.dispatch({ selection: { anchor: place.from + seat.lead.length + main.head } });
     return true;
   }
+
+  /** What a press does can take the cell's editor away, and with it what a word just composed there means for a link. */
+  private readonly finish = (): void => { if (this.seat?.view) settle(this.seat.view); };
 
   /**
    * NEO takes the focus off all but text fields when the mouse goes up in its side pane

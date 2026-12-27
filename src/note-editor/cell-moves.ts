@@ -9,11 +9,12 @@ import { dropSpare, type Edit } from './edits.ts';
 import { sound } from './filter.ts';
 import { above, below, type Cell, type Grid } from './grid.ts';
 import { openDrawn } from './links.ts';
+import { held, takeBack } from './mend.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { dropRest } from './press.ts';
 import { offers, reshaped, type Act } from './shape.ts';
-import { inSource, modelField, rawChanges, reshape, trusted } from './state.ts';
+import { inSource, modelField, rawChanges, reshape, setComposed, trusted } from './state.ts';
 import { cellsOf, inTheWay, tableBox } from './table-widget.ts';
 import { nextUnit, outsideLink, prevUnit, runAfter, runAt, runBefore } from './units.ts';
 import { showSource } from './widgets.ts';
@@ -321,7 +322,8 @@ function leaveLine({ model, run }: Beside, way: Way, to: number): Edit {
  */
 function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
   const at = besideTable(state, way);
-  if (!at) return null;
+  // a bracket just typed there is taken back first
+  if (!at || (way < 0 && takeBack(at.model, state.field(held), at.head))) return null;
   const stop = nextStop({ state }, at.model, at.edge, way, at.run);
   const into = stop && "table" in stop ? spotIn({ state }, stop.table, ...entry(stop.grid, way)) : null;
   const to = into ?? (way > 0 ? moveRight : moveLeft)(at.model, at.head);
@@ -360,6 +362,8 @@ function reachesTable(tr: Transaction, head: number): boolean {
 export const keepsTables = EditorState.transactionFilter.of((tr) => {
   const { startState: state } = tr;
   const { head, empty } = state.selection.main;
+  // the way made for text composed over other text is no deletion
+  if (tr.effects.some((e) => e.is(setComposed))) return tr;
   if (!tr.docChanged || !tr.isUserEvent("delete") || !empty || inSource(state) || state.field(placeField, false)) return tr;
   return erasedBeside(state, tr.isUserEvent("delete.forward") ? 1 : -1) ?? (reachesTable(tr, head) ? [] : tr);
 });

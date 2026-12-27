@@ -177,3 +177,50 @@ describe('a typed link in a cell', () => {
     expect(asked).toEqual([['name', 'Nobody', false]]);
   });
 });
+
+describe('a link that starts the text below a table', () => {
+  const below = (line: string): string => note('by').replace('Below.', line);
+  const at = (editor: HtmlEditor, text: string): number => editor.getDoc().indexOf(text);
+
+  it('has its bracket taken back by a Backspace, and only then does one go into the table', () => {
+    const editor = mount(below('[Sea]] now'));
+    select(editor, at(editor, 'Sea'));
+    type(editor, '[');
+    expect(editor.getDoc()).toBe(below('[[Sea]] now'));
+    press(editor, 'Backspace');
+    expect(editor.getDoc()).toBe(below('[Sea]] now'));
+    expect(cellWithCaret(editor)).toBe(null);
+    press(editor, 'Backspace');
+    press(editor, 'Backspace');
+    expect(editor.getDoc()).toBe(below('Sea]] now'));
+    expect(cellWithCaret(editor)).toBe(tableCell(editor, 0, 1));
+  });
+
+  it('is composed over with the caret still in front of it', async () => {
+    for (const [link, gives] of [['[[Sea|Quay]]', '[[Sea|Quai]]'], [`${A}Quay</a>`, `${A}Quai</a>`]] as const) {
+      const editor = mount(below(`${link} now`));
+      select(editor, at(editor, link));
+      const from = at(editor, 'Quay');
+      await composeThrough(editor, ['Quai'], [from, from + 4]);
+      expect(editor.getDoc()).toBe(below(`${gives} now`));
+      expect(cellWithCaret(editor)).toBe(null);
+    }
+  });
+});
+
+it('a word composed at a link in a cell is settled before a press takes the caret elsewhere', async () => {
+  for (const go of [
+    (editor: HtmlEditor) => enter(editor, 1),
+    (editor: HtmlEditor) => pressOn(editor.view.contentDOM.querySelector('p, .hne-p')!),
+  ]) {
+    const line = 'by [[Sea|Quay]] now';
+    const editor = within(line);
+    const from = line.indexOf('Quay');
+    const done = composeThrough(inCell(editor), ['Quays'], [from, from + 4]);
+    // the browser has told of the end of it, and nothing has had time to follow
+    expect(editor.getDoc()).toBe(note('by [[Sea|Quays]] now'));
+    go(editor);
+    await done;
+    expect(editor.getDoc()).toBe(note('by [[Sea|Quay]]s now'));
+  }
+});
