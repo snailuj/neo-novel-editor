@@ -118,8 +118,11 @@ export interface Ahead { path: string; upTo: number; version: string }
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 
-/** `staying`: how many books, notes and other files are on this device only (`Sync.staying`). */
-export interface SyncStatus { pending: number; clashes: number; staying: number; online: boolean | null; lastSync: string | null }
+/**
+ * `staying`: how many books, notes and other files are on this device only (`Sync.staying`).
+ * `waitsFor`: a folder of the library that cannot be looked into, '' for the library itself. Sync stands still until it can be.
+ */
+export interface SyncStatus { pending: number; clashes: number; staying: number; waitsFor: string | null; online: boolean | null; lastSync: string | null }
 
 /** Something that stays on this device: a book's folder, a note, or another file by its path (`.neo`: the app's own records), and how many files of it do. `part`: the server has the note or book, and only these files of it, such as its comments, are here alone. */
 export interface Staying { path: string; files: number; part?: true }
@@ -463,11 +466,19 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** `state.stays` by how the disk here tells names apart. */
   let stays = new Map<string, string>();
   let counted: Staying[] | null = null;
-  let unseen = '';
+  let waitsFor: string | null = null;
   const keyOf = (p: string) => (ignoresCase ? foldKey(p) : p);
   const staysHere = (p: string) => stays.size > 0 && holders(p).some((h) => stays.has(keyOf(h)));
+  type Missed = (at: string, err: unknown) => void;
+  /** Sync stands still rather than take what is in there for gone. */
+  function standStill(at: string, err: unknown): never {
+    const why = `${at || 'the library'} could not be looked into: ${(err as Error).message}`;
+    if (waitsFor !== at) log('sync', `${why}. Nothing is sent or fetched until it can be`);
+    waitsFor = at;
+    throw new SyncOffline(why, { whole: true, cause: err });
+  }
   /** Every library file under `folder` by its path here, listed by the server or not. `missed` hears of a folder that could not be looked into. */
-  function filesUnder(folder: string, missed: (at: string, err: unknown) => void = () => undefined): string[] {
+  function filesUnder(folder: string, missed: Missed = () => undefined): string[] {
     let ents: fs.Dirent[] = [];
     try { ents = fs.readdirSync(path.join(root, folder), { withFileTypes: true }); } catch (err) { if (!isGone(err)) missed(folder, err); }
     return ents.flatMap((e) => {
@@ -477,8 +488,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     });
   }
   /** The files here that `name` holds. */
-  const heldFiles = (name: string): string[] => (name.endsWith('/')
-    ? [name, `.neo/${name}`].flatMap((folder) => filesUnder(folder))
+  const heldFiles = (name: string, missed?: Missed): string[] => (name.endsWith('/')
+    ? [name, `.neo/${name}`].flatMap((folder) => filesUnder(folder.slice(0, -1), missed))
     : [name, ...(isNote(name) ? besideNote(name) : [])].filter((p) => fs.existsSync(localPath(root, p))));
   /** A second copy of the names, for when the index cannot be read: without them all of it would go up. */
   const staysFile = path.join(dir, 'stays.json');
@@ -492,7 +503,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     stays = new Map([...names].map((name) => [keyOf(name), name]));
     counted = null;
     state.stays = stays.size ? [...stays.values()] : undefined;
-    writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform);
+    try { writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform); } catch (err) { log('sync state', `the second copy of what stays was not saved: ${(err as Error).message}`); }
     saveNow();
   }
   /** Drops the names whose file is gone here, so that what takes such a name later travels as any other. What else such a name held stays under its own. */
@@ -501,7 +512,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       try { fs.statSync(path.join(root, name)); return false; } catch (err) { return isGone(err); }
     });
     // a library whose drive is away has lost nothing
-    if (gone.length && fs.existsSync(dir)) setStays([...stays.values()].filter((name) => !gone.includes(name)).concat(gone.flatMap(heldFiles)));
+    if (!gone.length || !fs.existsSync(dir)) return;
+    try { setStays([...stays.values()].filter((name) => !gone.includes(name)).concat(gone.flatMap((name) => heldFiles(name)))); } catch (err) {
+      log('sync state', `what stays here was not saved, and will be with the next change: ${(err as Error).message}`); // no reason to refuse the writer's save
+    }
   }
   /** Whether the server lists the place of a name. */
   const isListed = (name: string) => isSynced(asListed(name.endsWith('/') ? `${name}_` : name), state.folders);
@@ -542,19 +556,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const empty = await isEmpty(there, async () => (await r.get('library.json'))?.bytes);
     await lock(() => {
       scanNow(['']);
-      if (empty) { state.joined = true; saveNow(); return; }
       // by name, so one that cannot be read now counts too, and so does one in a folder the server may list later
-      const here = filesUnder('', (folder, err) => {
-        const why = `${folder || 'the library'} could not be looked into at the first connect: ${(err as Error).message}`;
-        if (why !== unseen) log('sync', `${why}. Nothing is sent or fetched until it can be`);
-        unseen = why;
-        throw new SyncOffline(why, { whole: true, cause: err });
-      });
+      const goes = (p: string) => empty && travels(asListed(p));
+      const here = filesUnder('', (at, err) => { if (!goes(`${at}/_`)) standStill(at, err); }).filter((p) => !goes(p));
       state.joined = true;
       for (const p of here.map(asListed)) if (travels(p)) (files[p] ??= { version: null, hash: '', stamp: '' }).old = true;
       setStays(staysOf(here, there, keyOf));
       letStay();
-      if (stays.size) log('sync', `the server has files already, so ${sync.staying().length} books, notes and other files it lacks stay on this device until they are uploaded from here`);
+      if (!empty && stays.size) log('sync', `the server has files already, so ${sync.staying().length} books, notes and other files it lacks stay on this device until they are uploaded from here`);
     });
   }
 
@@ -562,7 +571,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function meets(p: string): void {
     const names = holders(p).map((h) => stays.get(keyOf(h))).filter((name) => name !== undefined);
     if (!names.length) return;
-    const others = names.flatMap(heldFiles).filter((q) => keyOf(q) !== keyOf(p));
+    const others = names.flatMap((name) => heldFiles(name, standStill)).filter((q) => keyOf(q) !== keyOf(p));
     setStays([...stays.values()].filter((name) => !names.includes(name)).concat(others));
     localFirst(p);
     if (files[p]) files[p].old = true;
@@ -1691,6 +1700,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       await fn(r);
       if (online !== true) trace('sync', `connected to ${r.url}`);
       online = true;
+      waitsFor = null; counted = null;
       lastSync = new Date().toISOString();
     } catch (err) {
       if (!(err instanceof SyncOffline)) throw err;
@@ -1882,16 +1892,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       open();
       if (counted) return counted;
       const count = new Map<string, number>();
-      for (const p of new Set([...stays.values()].filter(isListed).flatMap(heldFiles))) count.set(entryOf(p), (count.get(entryOf(p)) ?? 0) + 1);
-      const whole = (p: string) => p === '.neo' || stays.has(keyOf(p)) || stays.has(keyOf(`${p}/`));
-      counted = [...count].map(([p, n]) => ({ path: p, files: n, ...(whole(p) ? {} : { part: true as const }) })).sort((a, b) => (a.path < b.path ? -1 : 1));
+      for (const p of new Set([...stays.values()].filter(isListed).flatMap((name) => heldFiles(name)))) count.set(entryOf(p), (count.get(entryOf(p)) ?? 0) + 1);
+      const theirs = new Set(Object.keys(files).filter((p) => files[p].version !== null).map(entryOf));
+      counted = [...count].map(([p, n]) => ({ path: p, files: n, ...(p !== '.neo' && theirs.has(p) ? { part: true as const } : {}) })).sort((a, b) => (a.path < b.path ? -1 : 1));
       return counted;
     },
     async upload(paths) {
       await lock(() => {
         open();
         const going = [...stays.values()].filter((name) => isListed(name) && (!paths || paths.includes(entryOf(name))));
-        const known = new Set(going.flatMap(heldFiles).map(keyOf));
+        const known = new Set(going.flatMap((name) => heldFiles(name)).map(keyOf));
         setStays([...stays.values()].filter((name) => !going.includes(name)));
         scanNow(['']);
         for (const p of Object.keys(files)) if (known.has(keyOf(p))) files[p].old = true;
@@ -1899,7 +1909,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       });
       sync.nudge();
     },
-    status: () => { open(); return { pending: sendable().length, clashes: clashCount, staying: sync.staying().length, online, lastSync }; },
+    status: () => { open(); return { pending: sendable().length, clashes: clashCount, staying: sync.staying().length, waitsFor, online, lastSync }; },
     trace: (source, line) => { open(); trace(source, line); },
     onItsWay: (p) => lock(() => {
       open();

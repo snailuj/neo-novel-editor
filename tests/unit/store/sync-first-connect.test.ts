@@ -396,3 +396,67 @@ test('only the comments of a note the server has are said to be a part of it', a
   await ticks(1, a);
   assert.deepEqual(a.sync.staying(), [{ path: 'book-a', files: 3 }, { path: 'lore/Mine.html', files: 2 }, { path: 'lore/Theirs.html', files: 1, part: true }, { path: 'stray.html', files: 1 }]);
 });
+
+// Rule: what cannot be looked at now is not taken for gone.
+test('a folder that is locked while another device adds to a book that stays keeps that book here', async (t) => {
+  const { a, b, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, MINE);
+  await ticks(1, a, b);
+  await b.write('book-a/notes.html', 'from the other'); await ticks(1, b);
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof fs.readdirSync>) => (String(args[0]).startsWith(a.root) && String(args[0]).endsWith('chapters') ? busy() : list(...args)));
+  await ticks(2, a);
+  t.mock.restoreAll();
+  assert.deepEqual([a.sync.status().online, a.sync.status().waitsFor, a.logs.filter((l) => /book-a\/chapters could not be looked into/.test(l)).length], [false, 'book-a/chapters', 1]);
+  await ticks(3, a);
+  assert.deepEqual([a.read('book-a/notes.html'), await onServer('book-a/chapters/c1.html'), a.sync.status().waitsFor], ['from the other', null, null]);
+  assert.deepEqual(a.sync.staying().find((e) => e.path === 'book-a'), { path: 'book-a', files: 3, part: true });
+});
+
+test('old files outside the list stay when all the server lists is empty, and the rest goes up', async (t) => {
+  const { a, server, onServer } = await setup(t);
+  const less = ['.neo/', 'book-*/', 'inbox/'];
+  await server.restart(less);
+  await fill(a, { 'lore/Old.html': 'old', 'inbox/Mine.html': 'mine' });
+  await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('inbox/Mine.html')], [[], 'mine']);
+  await a.write('lore/Later.html', 'made later');
+  await server.restart([...less, 'lore/']); await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('lore/Old.html'), await onServer('lore/Later.html')], [[['lore/Old.html', 1]], null, 'made later']);
+});
+
+test('a save goes through when a name has just ended and that cannot be written down', async (t) => {
+  for (const file of ['stays.json', 'state.json']) {
+    const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+    await fill(a, { 'lore/Mine.html': 'mine' }); await ticks(1, a);
+    fs.rmSync(path.join(a.root, 'lore', 'Mine.html'));
+    const move = fs.renameSync;
+    let hits = 0;
+    t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => { if (String(args[1]).endsWith(file)) { hits += 1; busy(); } return move(...args); });
+    try { await a.write('lore/Theirs.html', 'typed'); } finally { t.mock.restoreAll(); }
+    assert.ok(hits > 0, file);
+    assert.match(a.logs.join('\n'), /what stays.*EBUSY/, file);
+    await a.write('lore/Mine.html', 'new'); await ticks(1, a);
+    assert.deepEqual([await onServer('lore/Theirs.html'), await onServer('lore/Mine.html'), names(a)], ['typed', 'new', []], file);
+  }
+});
+
+test('the records of a book that is gone here are no part of a book the server has', async (t) => {
+  const { a } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, { ...MINE, '.neo/book-a/chapters/c1.json': '{}' }); await ticks(1, a);
+  fs.rmSync(path.join(a.root, 'book-a'), { recursive: true }); await ticks(1, a);
+  assert.deepEqual(a.sync.staying()[0], { path: 'book-a', files: 1 });
+});
+
+test('what stays does so though the second copy of the names cannot be written', async (t) => {
+  const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, { 'lore/Mine.html': 'mine' });
+  const move = fs.renameSync;
+  let hits = 0;
+  t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => { if (String(args[1]).endsWith('stays.json')) { hits += 1; busy(); } return move(...args); });
+  try { await ticks(1, a); } finally { t.mock.restoreAll(); }
+  assert.ok(hits > 0);
+  assert.deepEqual([a.sync.status().online, a.read('lore/Theirs.html'), a.sync.pending()], [true, 'theirs', []]);
+  a.crash(); await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('lore/Mine.html')], [[['lore/Mine.html', 1]], null]);
+});

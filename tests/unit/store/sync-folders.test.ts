@@ -268,6 +268,7 @@ test('a fetch that was still to be tried again is not taken for a delete when it
 test('a server that starts again with another list in the middle of a tick loses nothing and is sent nothing it does not list', async (t) => {
   for (let after = 0; after < 10; after += 1) {
     const { a, server, onServer, other } = await setup(t, NO_LORE);
+    await ticks(1, a); // connected first: what is outside the list before that stays
     await a.write('lore/a.html', 'mine'); await a.write('book-a/n.html', 'n'); await ticks(1, a);
     await other('lore/theirs.html', 'theirs');
     await a.write('book-a/n.html', 'n2');
