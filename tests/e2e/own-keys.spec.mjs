@@ -319,3 +319,42 @@ test('what is in the file for no command here, or can\'t be read, changes no key
     await vault.fixture.close();
   }
 });
+
+test('in a window that is shown, where the menu hears keys as well: an own key does its command once, and the old key does nothing', async () => {
+  const vault = await launch('book', { visible: true });
+  const { app, page, fixture } = vault;
+  try {
+    await choose(page, '#chapters .chapter-body p', 4, 11);
+    await page.evaluate(() => { window.heard = []; window.neo.onMenu((message) => { window.heard.push(message); }); });
+    /** The key as the system hands it to the window, before the page and the menu. */
+    const press = async (keyCode, ...modifiers) => {
+      await app.evaluate(({ BrowserWindow }, { keyCode, modifiers }) => {
+        const [win] = BrowserWindow.getAllWindows();
+        win.focus();
+        for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers });
+      }, { keyCode, modifiers });
+      await page.waitForTimeout(250);
+      return page.evaluate(() => window.heard.splice(0).map((message) => (typeof message === 'string' ? message : JSON.stringify(message))));
+    };
+    const commands = await page.evaluate(() => neo.menuCommands());
+    const typewriter = commands.find((c) => c.key === 'CmdOrCtrl+Shift+T');
+    const light = commands.find((c) => c.words === 'Page: Light');
+    expect(light.key).toBeNull();
+    const first = await press('t', 'control', 'shift');
+    expect(first, 'the menu hears it').toHaveLength(1);
+    await give(page, { [typewriter.id]: 'Alt+G', [light.id]: 'CmdOrCtrl+Alt+L' });
+    expect(await press('t', 'control', 'shift')).toEqual([]);
+    expect(await press('g', 'alt')).toEqual(first);
+    expect(await press('l', 'control', 'alt')).toHaveLength(1);
+    // given to another, the old key is that one's
+    await give(page, { [typewriter.id]: null, [light.id]: 'CmdOrCtrl+Shift+T' });
+    const other = await press('t', 'control', 'shift');
+    expect(other).toHaveLength(1);
+    expect(other).not.toEqual(first);
+    expect(await press('g', 'alt')).toEqual([]);
+    await give(page, undefined);
+    expect(await press('t', 'control', 'shift')).toEqual(first);
+  } finally {
+    await fixture.close();
+  }
+});
