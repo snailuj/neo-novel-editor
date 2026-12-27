@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Command, Place } from '../../src/palette/commands.ts';
-import { answer, holders, keyed, pressed, refusal, type Here, type OwnKeys } from '../../src/palette/keys.ts';
+import { answer, fixed, holders, keyed, pressed, refusal, type Here, type OwnKeys } from '../../src/palette/keys.ts';
 
 // Rules for the writer's own keys (src/palette/keys.ts):
 // - a press goes by one name on every keyboard: its letter, or its place where it types no letter of ours;
 // - a key that types, edits, or is the computer's own is refused, however it comes: pressed, or from the file;
 // - a command has the key the writer gave it, or none if it was taken off, or the one NEO gives it;
+// - one whose own key no other can have keeps that key, whatever the file says;
 // - of a key pressed: the writer's runs its command, one taken away does nothing, and any other is NEO's.
 
 const US: Record<string, string> = { Minus: '-_', Equal: '=+', Comma: ',<', Period: '.>', Slash: '/?', Semicolon: ';:', Quote: '\'"', BracketLeft: '[{', BracketRight: ']}', Backslash: '\\|', Backquote: '`~' };
@@ -71,7 +72,7 @@ const command = (id: string, key: string | null, place: Place, blocked: string |
 const LIST = [
   command('goals', 'CmdOrCtrl+,', ''), command('email', 'CmdOrCtrl+E', 'book'), command('code', 'CmdOrCtrl+E', 'note'), command('about', null, ''),
   command('bold', 'CmdOrCtrl+B', 'book'), command('note bold', 'CmdOrCtrl+B', 'note'), command('underline', 'CmdOrCtrl+U', 'book'),
-  command('flush', 'Shift+Enter', 'book'), command('larger', 'CmdOrCtrl-Plus', 'books'), command('help', 'CmdOrCtrl+/', ''), command('paste plain', 'Shift+CommandOrControl+V', 'text'),
+  command('flush', 'Shift+Enter', 'book'), command('larger', 'CmdOrCtrl-Plus', 'books'), command('help', 'CmdOrCtrl+/', ''), command('paste plain', 'Shift+CommandOrControl+V', 'text'), command('undo', 'CommandOrControl+Z', 'text'), command('quit', 'CmdOrCtrl+Q', ''),
 ];
 const keysOf = (own: OwnKeys, mac = false) => Object.fromEntries(keyed(LIST, own, mac).map((c) => [c.id, c.key]));
 const FIRST = keysOf({});
@@ -92,6 +93,21 @@ test('each command has the writer\'s key, or none if it was taken off, or NEO\'s
     assert.equal(c.first, FIRST[c.id]);
     assert.equal(c.own, ['goals', 'email', 'about'].includes(c.id), c.id);
   }
+});
+
+test('Undo, Copy and their like keep the key that no other command can have; what the file says of them is passed over', () => {
+  const kept = (mac: boolean) => LIST.filter((c) => fixed(c, mac)).map((c) => c.id);
+  assert.deepEqual(kept(false), ['undo']);
+  assert.deepEqual(kept(true), ['undo', 'quit']);
+  assert.equal(fixed(LIST.find((c) => c.id === 'undo')!, false), 'Ctrl+Z is Undo everywhere in NEO, so it can’t be changed.');
+  assert.equal(fixed(LIST.find((c) => c.id === 'quit')!, true), 'Your computer uses ⌘Q itself.');
+  for (const own of [{ undo: 'Alt+U' }, { undo: null }]) {
+    assert.deepEqual(keyed(LIST, own, false).filter((c) => c.own || c.key !== c.first), []);
+    assert.equal(answer(keyed(LIST, own, false), ['CmdOrCtrl+Z'], 'words', false), null);
+    assert.equal(answer(keyed(LIST, own, false), ['Alt+U'], 'words', false), null);
+  }
+  assert.equal(keysOf({ quit: null }).quit, null, 'the twin: Ctrl+Q is NEO\'s off the Mac');
+  assert.equal(keysOf({ quit: null }, true).quit, 'CmdOrCtrl+Q');
 });
 
 test('who has a key: the commands that work where this one does, and never itself', () => {

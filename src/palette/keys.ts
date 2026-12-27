@@ -62,15 +62,25 @@ const always = (mac: boolean): Record<string, string> => ({
   'Mod+P': t('Run a command'), 'Mod+Enter': t('Send'), F2: t('Rename'), F10: t('Open the menu'), 'Shift+F10': t('Open the menu'),
 });
 
+/** Why a key can never be had: it is the computer's own, or does the same everywhere. */
+function reserved(accelerator: string, mac: boolean): string | null {
+  const key = spelt(accelerator, mac);
+  const keys = withKeys(accelerator, mac);
+  if ((mac ? MAC_ITSELF : PC_ITSELF).test(key)) return t('Your computer uses {keys} itself.', { keys });
+  const command = always(mac)[key.replace(mac ? 'Cmd' : 'Ctrl', 'Mod')];
+  return command ? t('{keys} is {command} everywhere in NEO, so it can’t be changed.', { keys, command }) : null;
+}
+/** Why a command keeps the key NEO gives it: no other could have it, so without it the key would be lost. Null where it can be changed. */
+export const fixed = ({ key }: Pick<Command, 'key'>, mac: boolean): string | null => (key ? reserved(key, mac) : null);
+
 /** Why a key can't be a command's, in words; null when it can. */
 export function refusal(accelerator: string, mac: boolean): string | null {
   const key = spelt(accelerator, mac);
   const keys = withKeys(accelerator, mac);
-  if ((mac ? MAC_ITSELF : PC_ITSELF).test(key)) return t('Your computer uses {keys} itself. Choose others.', { keys });
-  const command = always(mac)[key.replace(mac ? 'Cmd' : 'Ctrl', 'Mod')];
-  if (command) return t('{keys} is {command} everywhere in NEO, so it can’t be changed. Choose others.', { keys, command });
-  if (ABOUT.test(key)) return t('{keys} moves you about the window, so it can’t be changed. Choose others.', { keys });
-  if (EDITS.test(key)) return t('{keys} moves the caret or deletes as you type. Choose others.', { keys });
+  const reason = reserved(accelerator, mac)
+    ?? (ABOUT.test(key) ? t('{keys} moves you about the window, so it can’t be changed.', { keys }) : null)
+    ?? (EDITS.test(key) ? t('{keys} moves the caret or deletes as you type.', { keys }) : null);
+  if (reason) return `${reason} ${t('Choose others.')}`;
   return types(key, mac) ? t('{keys} is for typing. Add {one} or {other}.', { keys, one: mac ? '⌘' : 'Ctrl', other: mac ? '⌃' : 'Alt' }) : null;
 }
 
@@ -97,7 +107,7 @@ const meet = (a: Place, b: Place) => (['words', 'note'] as const).some((here) =>
 
 /** The commands, each with the key it has now. One that NEO gives and the writer gave to another is the other's. */
 export function keyed(commands: readonly Command[], own: OwnKeys, mac: boolean): Keyed[] {
-  const all = commands.map((command) => ({ command, key: ownKey(own, command.id, mac) }));
+  const all = commands.map((command) => ({ command, key: fixed(command, mac) ? undefined : ownKey(own, command.id, mac) }));
   const given = all.filter(({ key }) => key);
   return all.map(({ command, key }) => {
     const first = command.key;
