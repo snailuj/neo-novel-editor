@@ -454,6 +454,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   const told = new Set<string>();
   /** Each file found by the last full scan outside the list with words the server does not have. */
   let notServed: string[] = [];
+  /** Why each folder the last full scan could not list was skipped; `saidUnread` is what has been logged. */
+  let unread: string[] = [];
+  const saidUnread = new Set<string>();
 
   /** Asks the server what it serves. A list that cannot be read is no reason to send everything: the sync waits, and it is logged once. */
   async function learn(r: Remote): Promise<void> {
@@ -573,17 +576,24 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     dirty();
   }
 
-  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not. */
-  function walk(abs: string, out: string[], left: string[]): void {
+  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not; a folder that cannot be listed, in `trouble`. */
+  function walk(abs: string, out: string[], left: string[], trouble?: string[]): void {
     let ents: fs.Dirent[];
-    try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+    try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch (err) {
+      if (isGone(err)) return;
+      // what is in it is neither sent nor known to have changed: say so, once
+      const why = `${wirePath(root, abs) || 'the library folder'} could not be read here: ${(err as Error).message}`;
+      if (!saidUnread.has(why)) { saidUnread.add(why); log('sync scan', why); }
+      trouble?.push(why);
+      return;
+    }
     for (const e of ents) {
       const child = path.join(abs, e.name);
       const p = wirePath(root, child);
       if (!isSynced(p) || !(e.isDirectory() || e.isFile())) continue;
       // a folder travels when what is in it does
       const goes = travels(asListed(e.isDirectory() ? `${p}/_` : p));
-      if (e.isDirectory()) walk(child, out, left);
+      if (e.isDirectory()) walk(child, out, left, trouble);
       else (goes ? out : left).push(p);
     }
   }
@@ -663,7 +673,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function filesIn(scope: string): string[] {
     const found: string[] = [];
     const left: string[] = [];
-    if (scope === '') { walk(root, found, left); sayWhatStays(left); return found; }
+    if (scope === '') {
+      const trouble: string[] = [];
+      walk(root, found, left, trouble);
+      unread = trouble;
+      sayWhatStays(left);
+      return found;
+    }
     const abs = localPath(root, scope);
     let st: fs.Stats | undefined;
     try { st = fs.statSync(abs); } catch { /* gone */ }
@@ -1672,6 +1688,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function tickNow(): Promise<void> {
     try { await sync.scan(); } catch (err) { if (remote) { failedHere(err); changed(); } throw err; }
     await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); await readHistory(r); }, true);
+    // the server is well, but a folder here was not read: what is in it may not have gone
+    if (remote && unread.length && lastError === null) { failedHere(new Error(unread.join('; '))); changed(); }
   }
   const pushRun = () => sync.push();
   const pullRun = () => sync.pull();

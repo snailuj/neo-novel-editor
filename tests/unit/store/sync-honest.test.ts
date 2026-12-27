@@ -87,3 +87,23 @@ test('a push alone after a failed list of changes keeps lastError', async (t) =>
   await a.sync.tick();
   assert.equal(a.sync.status().lastError, null);
 });
+
+// Rule: a folder here that cannot be listed is logged and named as a local error.
+test('a folder that cannot be listed is logged and is a local error', async (t) => {
+  const { a } = await two(t);
+  const real = fs.readdirSync;
+  const lore = path.join(a.root, 'lore');
+  t.mock.method(fs, 'readdirSync', (...x: Parameters<typeof fs.readdirSync>) => {
+    if (String(x[0]) === lore) throw Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' });
+    return (real as (...y: unknown[]) => unknown)(...x);
+  });
+  await a.sync.tick();
+  await a.sync.tick();
+  const s = a.sync.status();
+  assert.equal(s.lastError?.kind, 'local');
+  assert.match(s.lastError!.message, /lore.*EIO/);
+  assert.equal(a.logs.filter((l) => l.includes('EIO')).length, 1, 'logged once');
+  t.mock.restoreAll();
+  await a.sync.tick();
+  assert.equal(a.sync.status().lastError, null);
+});
