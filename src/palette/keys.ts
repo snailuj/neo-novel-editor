@@ -169,6 +169,8 @@ export function answer(commands: readonly Keyed[], names: readonly string[], her
   for (const name of names) {
     const says = answerTo(commands, name, here, mac);
     if (says !== undefined) return says;
+    // a command's somewhere else, and so not the place's here
+    if (commands.some((c) => c.key && same(name, c.key, mac))) return null;
   }
   return null;
 }

@@ -66,6 +66,7 @@ interface Pane {
   offer(notes: readonly { id: string; words: string; shown: boolean }[]): void;
   library(): readonly Listed[];
   noteView(view: NoteView): void;
+  head(control: HTMLElement): void;
   reload(): Promise<void>;
   took(html: string): void;
   onShown(fn: (page: ShownPage | null) => void): void;

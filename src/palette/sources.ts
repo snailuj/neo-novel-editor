@@ -91,6 +91,12 @@ const pageKeys = (): PageKey[] => [
   { id: 'key/page-column', words: t('Show or hide the page beside the book'), key: 'CmdOrCtrl+\\', at: 'book' },
 ];
 
+/** As the browser does it for its key: the page is asked first, and one that refuses has said why. */
+function style(browser: NonNullable<PageKey['browser']>): boolean {
+  const asked = new InputEvent('beforeinput', { inputType: `format${browser[0]!.toUpperCase()}${browser.slice(1)}`, bubbles: true, cancelable: true, composed: true });
+  return !(document.activeElement ?? document.body).dispatchEvent(asked) || document.execCommand(browser);
+}
+
 function whyNotKey(at: PageKey['at'], spot: Spot): string | null {
   if (at === 'styled' && spot.styled) return null; // of a book's page on the shelf too
   if (!bookOpen()) return t('Open a book first.');
@@ -99,7 +105,7 @@ function whyNotKey(at: PageKey['at'], spot: Spot): string | null {
 
 const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature || app.featureOn?.(feature) !== false).map(({ id, words, key, at, pressed = key, browser }) => ({
   id, words, key, place: 'book', onWords: at === 'styled', blocked: whyNotKey(at, spot),
-  run: () => (press(pressed, at === 'book' ? null : document.activeElement) || (browser && document.execCommand(browser)) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
+  run: () => (press(pressed, at === 'book' ? null : document.activeElement) || (browser && style(browser)) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
 }));
 
 export const ownSources: readonly Source[] = [fromMenu, fromPlugins, fromKeys];

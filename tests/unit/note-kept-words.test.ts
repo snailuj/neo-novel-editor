@@ -45,7 +45,7 @@ function open() {
   const answers: (() => void)[] = [];
   const page = { id: ID, title: 'Quay', html: HTML };
   const note = startNoteEdit({ invoke: async () => null, on: () => {} } as unknown as Parameters<typeof startNoteEdit>[0], {
-    body, go: async () => {}, start: async () => {}, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, beforeLeave: () => {}, held: async () => {},
+    body, go: async () => {}, start: async () => {}, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {}, held: async () => {},
   }, {
     vault: 'v', page: () => page, isLibrarians: () => false, create: async () => ({ why: 'it has a file' }), filed: () => {}, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {}, unwarn: () => {},
     save: (_id, _before, after) => new Promise((resolve) => {

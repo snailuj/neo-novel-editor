@@ -194,6 +194,8 @@ test('the letter\'s command comes before the place\'s, whoever the letter is: NE
   assert.equal(asks({ ...ABOUT, snapshot: null }, 'Dvorak', 'Ctrl+S'), 'dead');
   assert.equal(asks({ ...ABOUT, goals: 'CmdOrCtrl+S' }, 'Dvorak', 'Ctrl+S'), 'goals');
   assert.equal(asks({ spelling: null }, 'Dvorak', 'Ctrl+S'), null, 'a dead place is not the letter\'s');
+  const inNote = keyed(list, ABOUT, false);
+  assert.equal(answer(inNote, pressed(pressOn('Dvorak', 'Ctrl+S'), false), 'note', false), null, 'the letter is the book\'s, and in a note its place is still no one\'s');
   // the twins: the key itself, and a letter that no command has
   for (const layout of ['US', 'Dvorak', 'French']) assert.equal(asks(ABOUT, layout, 'Ctrl+;'), 'about', layout);
   assert.equal(asks(ABOUT, 'French', 'Ctrl+M'), 'about');

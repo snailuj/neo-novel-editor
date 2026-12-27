@@ -27,7 +27,18 @@
 //
 // A file with just the words that were sent is this note, whether or not its answer came.
 //
+// Read first on a phone (held upright and touched, PHONE_READS): a note in live preview opens with
+// no caret and no keyboard. Wider, or with a pointer, it is typed in as above.
+//
+//   the note is | Edit     | Done          | window widens | window narrows       | another note
+//   read        | typed in | -             | typed in      | -                    | opens read
+//   typed in    | -        | read, saved   | stays         | stays if Edit was    | opens read
+//               |          |               |               | pressed or the       |
+//               |          |               |               | keyboard is in it    |
+//   raw HTML    | typed in, and the note stays so when it is shown as it reads again
+//
 // Rules:
+// - Turning-Takes-No-Keyboard: a note that someone is typing in is never turned to reading;
 // - Nothing-Typed-Is-Lost: a save that cannot be made leaves the words in the editor, or
 //   kept for the note until it is next shown (on this computer, past a restart), and says why;
 // - Never-Write-Over: a change made to the file elsewhere is merged in when it is in
@@ -49,6 +60,7 @@ import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-not
 import { key, pageName } from '../../librarian/links.ts';
 import { createHtmlEditor, type HtmlEditor, type Mode, type NoteHost, type NoteRef } from '../../note-editor/index.ts';
 import { leaveDraft } from '../../note-editor/leaving.ts';
+import { onPress } from '../../note-editor/press.ts';
 import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
@@ -100,6 +112,8 @@ interface Pane {
   /** The list the page shown was drawn against. */
   library(): readonly Listed[];
   noteView(view: NoteView): void;
+  /** Puts a control of the note shown in the page's toolbar. */
+  head(control: HTMLElement): void;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
 }
@@ -143,6 +157,8 @@ interface Session {
   failed?: boolean;
   /** Its words, while the line above it counts them. */
   words: number | null;
+  /** The writer asked to type in it, or was typing as the window narrowed: a phone does not turn it to reading. */
+  typing?: boolean;
 }
 
 /** What the writer is told of an edit that was not made. */
@@ -160,6 +176,10 @@ const LOOK_AGAIN = 1000;
 /** How many notes opened lately are remembered, to be offered first. */
 const RECENT = 50;
 const MAC = /Mac/.test(navigator.platform);
+/** A window with room for one side (notes-screen.js), worked by a finger. */
+const PHONE_READS = '(max-width: 699.98px) and (pointer: coarse)';
+/** Pixels of the page's side that its toolbar covers. */
+const UNDER_BAR = 52;
 
 const button = (className: string, text: string) => {
   const b = document.createElement('button');
@@ -401,6 +421,55 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   pane.body.before(mode, heard, aside);
   pane.body.after(box);
 
+  // ---- reading first on a phone -------------------------------------------------------
+  const onPhone = window.matchMedia(PHONE_READS);
+  const toggle = button('hoard-col-button hoard-note-toggle', '');
+  toggle.hidden = true;
+  pane.head(toggle);
+  const readsOnly = (at: Session) => onPhone.matches && !at.typing && at.editor.getMode() === 'live';
+
+  /** The button, there while a phone shows a note as it reads, and named for what it would do. */
+  function drawToggle() {
+    toggle.hidden = !(session && onPhone.matches && session.editor.getMode() === 'live');
+    toggle.textContent = session?.typing ? t('Done') : t('Edit');
+  }
+
+  /** The editor locked or opened as the note now stands, and the page drawn by it. */
+  function lock() {
+    if (session) session.editor.setReadOnly(readsOnly(session));
+    refresh();
+  }
+
+  /** The first place in sight in a note whose caret is out of it, or null while it is in sight. `under` pixels at the top are covered. */
+  function seenFrom(view: EditorView, under = 0): number | null {
+    const { top, bottom } = (box.closest('.hoard-col-scroll') ?? document.body).getBoundingClientRect();
+    const caret = view.coordsAtPos(view.state.selection.main.head);
+    if (caret && caret.top >= top + under && caret.bottom <= bottom) return null;
+    return view.posAtCoords({ x: box.getBoundingClientRect().left + 1, y: Math.max(top + under, box.getBoundingClientRect().top) + 1 }, false);
+  }
+
+  // the rest of a double press is dropped (press.ts), and does not take the keyboard from the text
+  toggle.addEventListener('mousedown', (e) => { if (e.detail > 1) e.preventDefault(); });
+  // within the press, or a phone brings up no keyboard
+  onPress(toggle, () => {
+    const at = session;
+    if (!at) return;
+    at.typing = !at.typing;
+    // a word being composed ends as the focus goes, which the editor cannot take in while it is being locked
+    const { activeElement } = document;
+    if (!at.typing && activeElement instanceof HTMLElement && box.contains(activeElement)) activeElement.blur();
+    lock();
+    // what was typed is saved as the keyboard leaves the text, as anywhere else
+    if (!at.typing) return;
+    const anchor = seenFrom(at.editor.view, UNDER_BAR);
+    if (anchor !== null) at.editor.view.dispatch({ selection: { anchor } });
+    at.editor.focus();
+  });
+  onPhone.addEventListener('change', () => {
+    if (session && onPhone.matches && box.contains(document.activeElement)) session.typing = true;
+    lock();
+  });
+
   /** The notes there are, offered by title until their other names are read. */
   function know(list: readonly Listed[]) {
     pages = list;
@@ -508,6 +577,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const raw = session?.editor.getMode() === 'source';
     box.hidden = !session;
     pane.body.hidden = !!session;
+    drawToggle();
     live.hidden = !raw;
     text.textContent = [
       isNote && o.isLibrarians(page.id) ? t('The librarian\'s note. A change you make here is yours, and the history says so.') : '',
@@ -829,7 +899,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   const warning = saveWarning(o);
-  const notSaved = (why: string) => warning.failed(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
+  const touched = window.matchMedia('(pointer: coarse)');
+  // on a phone the note may be locked by now, or be before the words are read
+  const notSaved = (why: string) => warning.failed(touched.matches
+    ? t('Your change was not saved: {why}. It is still in the note. NEO tries again when the connection returns, when you type more and when you leave the note.', { why })
+    : t('Your change was not saved: {why}. It is still in the editor; type again to retry.', { why }));
 
   /** `now`: the note is being gone from, so nothing waits for more to be typed. */
   async function round(now: boolean) {
@@ -925,6 +999,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
       doc: base || typed, host, mode, label: `Text of ${page.title}`,
+      // one with no file yet has nothing to read
+      readOnly: mode === 'live' && onPhone.matches && !page.unmade,
       extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);
@@ -941,7 +1017,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       o.warn(t('This note could not be shown as it reads: {why}. Its HTML is shown instead, and you can change it here.', { why: err instanceof Error ? err.message : String(err) }));
     }
     if (base && typed !== base) editor.update(typed);
-    session = { id: page.id, title: page.title, editor, base, conflict: null, unmade: page.unmade, words: page.unmade || isWritten(page.id, base) ? null : wordsIn(page.id, base) };
+    session = { id: page.id, title: page.title, editor, base, conflict: null, unmade: page.unmade, typing: !!page.unmade, words: page.unmade || isWritten(page.id, base) ? null : wordsIn(page.id, base) };
     words.started(editor.view);
     readNotes();
     refresh();
@@ -1021,13 +1097,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const view = editor.view;
     // before the places are taken that it can move
     leaveDraft(view);
-    const { top, bottom } = (box.closest('.hoard-col-scroll') ?? document.body).getBoundingClientRect();
-    const caret = view.coordsAtPos(view.state.selection.main.head);
-    const inSight = caret && caret.top >= top && caret.bottom <= bottom;
-    const at = inSight ? null : view.posAtCoords({ x: box.getBoundingClientRect().left + 1, y: Math.max(top, box.getBoundingClientRect().top) + 1 }, false);
+    const at = seenFrom(view);
     editor.setMode(on ? 'source' : 'live');
+    // the raw HTML is for typing in, and the note stays so after it
+    session.typing = true;
+    lock();
     view.dispatch({ effects: EditorView.scrollIntoView(at ?? view.state.selection.main.head, { y: at === null ? 'nearest' : 'start' }) });
-    refresh();
     editor.focus();
   }
   live.addEventListener('click', () => { setRaw(false); });
