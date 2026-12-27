@@ -222,8 +222,9 @@ test('the letter\'s command comes before the place\'s, whoever the letter is: NE
 });
 
 test('a key NEO uses for no command of the list can be had, once the writer has heard what it does', () => {
+  const list = [...LIST, command('scene', 'CmdOrCtrl+2', 'book')];
   const choose = (keys: string, { id = 'goals', own = {}, vim = false, mac = false, over = {} } = {}) => {
-    const all = keyed(LIST, own, mac);
+    const all = keyed(list, own, mac);
     const to = wish(press(keys, over), all.find((c) => c.id === id)!, all, mac, vim);
     return to && (to.to === 'taken' ? [to.key, to.use, ...to.by.map((c) => c.id)] : to.to);
   };
@@ -241,6 +242,8 @@ test('a key NEO uses for no command of the list can be had, once the writer has 
   for (const keys of ['Ctrl+8', 'Ctrl+D', 'Ctrl+Shift+1', 'Ctrl+Alt+Enter']) assert.equal(choose(keys), 'free', keys);
   assert.equal(choose('Ctrl+1', { own: { goals: 'CmdOrCtrl+1' } }), 'same');
   assert.deepEqual(choose('Ctrl+1', { own: { about: 'CmdOrCtrl+1' } }), ['CmdOrCtrl+1', null, 'about']);
+  assert.deepEqual(choose('Ctrl+D', { own: { about: 'CmdOrCtrl+D' }, vim: true }), ['CmdOrCtrl+D', null, 'about']);
+  assert.deepEqual(choose('Ctrl+2'), ['CmdOrCtrl+2', null, 'scene'], 'its command says it all');
   assert.equal(choose('Ctrl+U', { id: 'underline', own: { underline: null }, vim: true }), 'free', 'NEO\'s own key for it');
   assert.equal(choose('Ctrl+PageDown', { mac: true }), 'refused', 'a Mac\'s ⌃ and Page Down move the caret');
   assert.equal(keysOf({ goals: 'CmdOrCtrl+PageDown' }).goals, 'CmdOrCtrl+PageDown');
