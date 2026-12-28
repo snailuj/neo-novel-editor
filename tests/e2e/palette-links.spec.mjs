@@ -82,7 +82,7 @@ test('a command run over a link half typed does what its key does there, by Ente
     const click = (words) => async () => {
       await openPalette(page);
       await page.locator(FIELD).fill(words);
-      await page.locator(`${PALETTE} [role="option"]`, { has: page.locator('.palette-words', { hasText: new RegExp(`^${words}$`) }) }).first().click();
+      await page.locator(`${PALETTE} .palette-row`, { has: page.locator('.palette-words', { hasText: new RegExp(`^${words}$`) }) }).first().click();
     };
     for (const where of ['its name', 'its words', 'its words, in a cell']) {
       for (const [words, key] of [['Bold', 'Control+b'], ['Undo', 'Control+z'], ...(where === 'its name' ? [] : [['Edit this link', 'Control+k']])]) {

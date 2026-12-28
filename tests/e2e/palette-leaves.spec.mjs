@@ -136,7 +136,7 @@ test('Enter or Space held on Close, or pressed twice, in a narrow window, leaves
       await choose(page, FIRST, 4, 11);
       const before = await words(page);
       await openPalette(page);
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
       await expect(page.locator(`${PALETTE} .m-cancel`)).toBeFocused();
       await hold(page, key);
       await page.keyboard.press(key);
@@ -168,7 +168,7 @@ test('the second click of a double click on a row, on Close or beside the palett
     });
     await width(vault, [600, 800]);
     const twice = async (box) => page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
-    for (const what of [`${PALETTE} [role="option"]:has-text("Page: Light")`, `${PALETTE} .m-cancel`]) {
+    for (const what of [`${PALETTE} .palette-row:has-text("Page: Light")`, `${PALETTE} .m-cancel`]) {
       await openPalette(page);
       await page.locator(FIELD).fill('page light');
       const box = await page.locator(what).boundingBox();

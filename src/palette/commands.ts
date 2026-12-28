@@ -15,12 +15,14 @@ export interface Command {
   place: Place;
   /** Why it can't run where the writer is, in words; null when it can. */
   blocked: string | null;
+  /** It works on the words the caret is in, over a dialog too when they are the dialog's. */
+  onWords?: boolean;
   /** Throws, or rejects, when it could not do its work. A string it answers with is told to the writer: that there was nothing to do, say. */
   run(): unknown;
 }
 
-export interface Row { command: Command; ranges: [number, number][] }
-export interface Group { name: 'lately' | 'all' | 'found'; rows: Row[] }
+export interface Row<C extends Command = Command> { command: C; ranges: [number, number][] }
+export interface Group<C extends Command = Command> { name: 'lately' | 'all' | 'found'; rows: Row<C>[] }
 
 const LATELY = 5;
 
@@ -29,7 +31,7 @@ export const lately = (ids: readonly string[], id: string): string[] => [id, ...
 const same = (command: Command) => command.words.toLowerCase();
 
 /** Bold in a book and bold in a note are two commands: only the one that works here is shown. */
-function oneOfEach(commands: readonly Command[]): Command[] {
+function oneOfEach<C extends Command>(commands: readonly C[]): C[] {
   const works = new Set(commands.filter((c) => !c.blocked).map(same));
   return commands.filter((c) => !c.blocked || !works.has(same(c)));
 }
@@ -60,9 +62,9 @@ function byFit(offered: Map<string, Command>, recent: readonly string[]): (a: Fi
 }
 
 /** The groups to show, none of them empty. */
-export function listed(commands: readonly Command[], typed: string, recent: readonly string[]): Group[] {
+export function listed<C extends Command>(commands: readonly C[], typed: string, recent: readonly string[]): Group<C>[] {
   const offered = new Map(oneOfEach(commands).map((c) => [c.id, c]));
-  const plain = (list: Command[]): Row[] => list.map((command) => ({ command, ranges: [] }));
+  const plain = (list: C[]): Row<C>[] => list.map((command) => ({ command, ranges: [] }));
   if (typed.trim()) {
     const found = match([...offered.values()].map(rowOf), typed, { limit: offered.size, compare: byFit(offered, recent) });
     return found.length ? [{ name: 'found', rows: found.map(({ row, ranges }) => ({ command: offered.get(row.id)!, ranges })) }] : [];
@@ -70,7 +72,7 @@ export function listed(commands: readonly Command[], typed: string, recent: read
   const used = recent.flatMap((id) => offered.get(id) ?? []);
   const all = [...offered.values()].filter((c) => !used.includes(c))
     .sort((a, b) => a.words.localeCompare(b.words, undefined, { sensitivity: 'base' }));
-  return ([{ name: 'lately', rows: plain(used) }, { name: 'all', rows: plain(all) }] as Group[]).filter((group) => group.rows.length);
+  return ([{ name: 'lately', rows: plain(used) }, { name: 'all', rows: plain(all) }] as Group<C>[]).filter((group) => group.rows.length);
 }
 
 // ---- keys -------------------------------------------------------------------------------
@@ -78,18 +80,20 @@ export function listed(commands: readonly Command[], typed: string, recent: read
 interface Chord { cmd: boolean; ctrl: boolean; alt: boolean; shift: boolean; key: string }
 
 /** An accelerator's parts. "CmdOrCtrl-Plus" is parted by a dash. */
-function chordOf(accelerator: string, mac: boolean): Chord {
+export function chordOf(accelerator: string, mac: boolean): Chord {
   const parts = accelerator.split(/[+-](?=.)/);
   const key = parts.pop()!;
   const has = (words: RegExp) => parts.some((part) => words.test(part));
   const either = has(/^(?:CmdOrCtrl|CommandOrControl)$/);
-  return { cmd: has(/^(?:Cmd|Command)$/) || (either && mac), ctrl: has(/^(?:Ctrl|Control)$/) || (either && !mac), alt: has(/^(?:Alt|Option)$/), shift: has(/^Shift$/), key };
+  return { cmd: has(/^(?:Cmd|Command|Meta|Super)$/) || (either && mac), ctrl: has(/^(?:Ctrl|Control)$/) || (either && !mac), alt: has(/^(?:Alt|Option)$/), shift: has(/^Shift$/), key };
 }
 
 /** Each named key as a keyboard event has it, on a Mac's keys, and in words. */
-const NAMED: Record<string, [event: string, mac: string, other: string]> = {
+export const NAMED: Record<string, [event: string, mac: string, other: string]> = {
   Plus: ['+', '+', '+'], Minus: ['-', '−', '−'], Enter: ['Enter', '↩', 'Enter'],
   Up: ['ArrowUp', '↑', '↑'], Down: ['ArrowDown', '↓', '↓'], Left: ['ArrowLeft', '←', '←'], Right: ['ArrowRight', '→', '→'],
+  Space: [' ', 'Space', 'Space'], Tab: ['Tab', '⇥', 'Tab'], Escape: ['Escape', '⎋', 'Esc'], Backspace: ['Backspace', '⌫', 'Backspace'], Delete: ['Delete', '⌦', 'Delete'],
+  Home: ['Home', '↖', 'Home'], End: ['End', '↘', 'End'], PageUp: ['PageUp', '⇞', 'Page Up'], PageDown: ['PageDown', '⇟', 'Page Down'], Insert: ['Insert', 'Insert', 'Insert'],
 };
 
 /** A key as the platform writes it: ⇧⌘F, or Ctrl+Shift+F. */
@@ -97,7 +101,7 @@ export function withKeys(accelerator: string, mac: boolean): string {
   const { cmd, ctrl, alt, shift, key } = chordOf(accelerator, mac);
   const name = NAMED[key]?.[mac ? 1 : 2] ?? key;
   if (mac) return [ctrl && '⌃', alt && '⌥', shift && '⇧', cmd && '⌘', name].filter(Boolean).join('');
-  return [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', name].filter(Boolean).join('+');
+  return [cmd && 'Win', ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', name].filter(Boolean).join('+');
 }
 
 /** The key press that asks for a command NEO's page answers itself. */

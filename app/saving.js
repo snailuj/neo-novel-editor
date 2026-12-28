@@ -1399,7 +1399,7 @@ async function lookAtDisk(forUndo) {
         // and the next save would make that stick. Look again next time.
         if (gen !== libraryGeneration || libraryWritesPending) return;
         if (lib && lib.firstRunDone && JSON.stringify(lib) !== JSON.stringify(library)) {
-          library = lib;
+          takeLibrary(lib);
           const shelf = $('#bookshelf-view');
           const keep = shelf.scrollTop;
           await renderShelves();

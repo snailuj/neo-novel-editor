@@ -137,9 +137,9 @@ test('with a keyboard, Ctrl+P lists what the page can do with no menu, runs it w
   const { page, errors } = await phone();
   await shelf(page);
   const palette = page.getByRole('dialog', { name: 'Run a command' });
-  const row = (words) => palette.getByRole('option', { name: words });
+  const row = (words) => palette.getByRole('row', { name: words });
   await page.keyboard.press('Control+p');
-  await expect(row(/^Bold In a book/)).toHaveAttribute('aria-disabled', 'true');
+  await expect(row(/^Bold In a book/).getByRole('gridcell', { name: 'Bold', exact: true })).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.type('bold');
   await expect(palette.getByText('Open a book first.')).toBeVisible();
   await shot(page, 'palette');
@@ -153,6 +153,18 @@ test('with a keyboard, Ctrl+P lists what the page can do with no menu, runs it w
   await page.keyboard.type('bold');
   await row('Bold').tap();
   await expect(body(page).locator('b, strong')).toHaveText('back');
+  // a key of the writer's own is set, works, and is in the library on the server
+  await page.keyboard.press('Control+p');
+  await palette.getByRole('button', { name: 'Change the key of Underline, now Ctrl+U' }).tap();
+  await shot(page, 'palette-key');
+  await page.keyboard.press('Alt+u');
+  await expect(palette.locator('.palette-told')).toContainText('It runs with Alt+U now.');
+  await palette.getByRole('button', { name: 'Close' }).tap();
+  await page.keyboard.press('Control+u');
+  await expect(body(page).locator('u')).toHaveCount(0);
+  await page.keyboard.press('Alt+u');
+  await expect(body(page).locator('u')).toHaveText('back');
+  await expect.poll(() => JSON.parse(library()['library.json'] ?? '{}').ownKeys).toEqual({ 'key/underline': 'Alt+U' });
   expect(errors).toEqual([]);
 });
 
