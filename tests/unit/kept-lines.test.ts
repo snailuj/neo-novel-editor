@@ -116,14 +116,13 @@ class Neo {
       body.replaceChildren(...[...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('p')].map((p) => document.importNode(p, true)));
       this.known = new Map(this.lines.map((line) => [line, line.textContent]));
       this.otherwise.clear();
-      for (const fn of shown) fn({ id, title: id, html });
+      for (const fn of shown) fn({ id, title: id, html, whose: { librarian: false } });
     };
     const answers: Record<string, (payload: never) => unknown> = {
       'pages.edit': (change) => this.save(change),
       'pages.read': ({ id }: { id: string }) => ({ html: this.files.get(id) }),
       'pages.list': () => [],
       'marks.list': () => [],
-      'review.owners': () => ({ librarian: [] }),
     };
     const place = { page: root, list: root, side: root, shows: () => true };
     startPaneMarks({

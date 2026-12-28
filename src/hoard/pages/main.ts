@@ -2,8 +2,8 @@
 // a write, a new page or a rename; each payload is checked against its schema (schemas/ipc)
 // before the store sees it.
 import {
-  validateHoardPagesBacklinksV1, validateHoardPagesCreateV1, validateHoardPagesNamesV1, validateHoardPagesReadV1,
-  validateHoardPagesRenameV1, validateHoardPagesWriteV1,
+  validateHoardPagesBacklinksV1, validateHoardPagesCreateV1, validateHoardPagesNamesV1, validateHoardPagesPointV1, validateHoardPagesReadV1,
+  validateHoardPagesRenameV1, validateHoardPagesUnpointV1, validateHoardPagesWriteV1,
 } from '../../generated/validators.cjs';
 import { checked } from '../checked.ts';
 import type { ChannelHost } from '../host.ts';
@@ -32,16 +32,22 @@ export function startPages(
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
   const notes = new NoteIndex(store, host.log.bind(host));
-  // what a sync or another editor changed is looked for after the answer, for the next question
+  /** Looks for what a sync or another editor changed; the answers stay as they were when that fails. */
+  const look = () => notes.refresh().catch((err: unknown) => host.log('warn', 'pages.names: the look for changes made outside NEO failed', String(err)));
+  // after the answer, for the next question: these are asked as the writer types
   const thenLook = async <T>(answer: Promise<T>): Promise<T> => {
     const given = await answer;
-    notes.refresh().catch((err: unknown) => host.log('warn', 'pages.names: the look for changes made outside NEO failed', String(err)));
+    look();
     return given;
   };
   // no payload asks for every name
   host.handle('pages.names', async (payload) => thenLook(notes.names(checked('pages.names', validateHoardPagesNamesV1, payload ?? {}).since)));
   host.handle('pages.backlinks', async (payload) => thenLook(notes.backlinks(checked('pages.backlinks', validateHoardPagesBacklinksV1, payload).id)));
-  host.handle('pages.dead-names', () => thenLook(notes.deadNames()));
+  host.handle('pages.dead-names', async (payload) => {
+    const { since } = checked('pages.dead-names', validateHoardPagesNamesV1, payload ?? {});
+    await look();
+    return notes.deadNames(since);
+  });
   /** What a note's properties may be, and the values the notes hold. */
   const properties = async (): Promise<KnownProperties> => {
     const scheme = await libraryScheme(host.paths.library(), (why) => host.log('warn', 'pages.properties: the scheme will not load, so the neutral one is used', { path: SCHEME_FILE, why }));
@@ -62,6 +68,13 @@ export function startPages(
     const { id, newPath, openBookId } = checked('pages.rename', validateHoardPagesRenameV1, payload);
     return store.rename(id, newPath, openBookId);
   });
+  host.handle('pages.point', async (payload) => {
+    const { name, id, undo } = checked('pages.point', validateHoardPagesPointV1, payload);
+    await look();
+    const done = await store.point(name, id, await notes.waiting(name), undo);
+    return { ...done, left: (await notes.waiting(name)).size };
+  });
+  host.handle('pages.unpoint', (payload) => store.unpoint(checked('pages.unpoint', validateHoardPagesUnpointV1, payload).undo));
   const recovery = ready
     .then(() => store.recover(null))
     .then(() => undefined)

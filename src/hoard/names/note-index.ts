@@ -14,12 +14,13 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
-import { namesFile } from '../pages/file-name.ts';
-import { TREES, type Tree } from '../pages/identity.ts';
+import { askedName, folderFor, namesFile } from '../pages/file-name.ts';
+import { TREES, UNLINKABLE, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
-import type { Backlink, DeadName, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, UsedValues } from './types.ts';
+import { slipsAmong } from './slips.ts';
+import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, Used, UsedValues } from './types.ts';
 
 export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange' | 'onStopped'>;
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
@@ -36,9 +37,20 @@ const treeOf = (id: string) => id.slice(0, id.indexOf('/')) as Tree;
 
 /** The name a link waits for, without a page's extension; null where no new note could answer it (an address outside the trees). */
 function awaited(link: ReadLink): string | null {
-  const plain = (name: string) => name.replace(/\.(?:html|md)$/i, '');
-  if (link.path === null) return plain(link.name);
-  return (TREES as readonly string[]).includes(treeOf(link.path)) ? plain(pageName(link.path)) : null;
+  if (link.path === null) return askedName(link.name);
+  return (TREES as readonly string[]).includes(treeOf(link.path)) ? askedName(pageName(link.path)) : null;
+}
+
+/** Letters of a sentence kept on each side of a link, a word more or less. */
+const BESIDE = 120;
+
+/** A sentence without what is far from its link: some have no end. */
+function cut(sentence: string, [from, to]: [number, number]): NonNullable<Used['words']> {
+  const start = from <= BESIDE ? 0 : from - (/\s(\S.*)$/s.exec(sentence.slice(from - BESIDE, from))?.[1]!.length ?? 0);
+  const end = sentence.length - to <= BESIDE ? sentence.length : to + (/^.*\S(?=\s)/s.exec(sentence.slice(to, to + BESIDE))?.[0].length ?? 0);
+  const [before, after] = [start ? '\u2026' : '', end < sentence.length ? '\u2026' : ''];
+  const moved = before.length - start;
+  return { text: before + sentence.slice(start, end) + after, at: [from + moved, to + moved] };
 }
 
 /** Which note a name reaches among one set of notes; each name is worked out once. */
@@ -60,6 +72,8 @@ class Leads {
 export class NoteIndex {
   readonly #source: NoteSource;
   readonly #log: Log;
+  /** The names no note answers to, as they were last worked out. */
+  #dead: DeadNames | null = null;
   /** By id, in the order of the ids. */
   #notes: ReadonlyMap<string, Kept> = new Map();
   /** Made at the first question after a note came or went; an edit moves no name. */
@@ -250,23 +264,61 @@ export class NoteIndex {
     return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
   }
 
-  /** Every name that is used and that no note answers to, the most used first. */
-  async deadNames(): Promise<DeadName[]> {
-    await this.#current();
+  /** Every link that waits for a note, with the name it waits for and that name's key. */
+  *#deadLinks(): Generator<{ from: string; note: ReadNote; link: ReadLink; name: string; at: string }> {
     const others = this.#otherNames();
-    const found = new Map<string, DeadName>();
     for (const [from, { note }] of this.#notes) {
       for (const link of note.links) {
         const name = this.#to(link) === null ? awaited(link) : null;
         // an address can miss a note whose name is there: the address is wrong, the name is not dead
         const at = name && key(name);
-        if (!name || !at || others.has(at) || this.#named(name) !== null) continue;
-        let dead = found.get(at);
-        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: namesFile(name) });
-        dead.count++;
-        if (dead.notes.at(-1) !== from) dead.notes.push(from);
+        if (name && at && !others.has(at) && this.#named(name) === null) yield { from, note, link, name, at };
       }
     }
-    return [...found].sort(([a, x], [b, y]) => y.count - x.count || byText(a, b)).map(([, dead]) => dead);
+  }
+
+  /** Every name that is used and that no note answers to, those in the most notes first; or the revision alone when it is still the one the caller has. */
+  deadNames(): Promise<DeadNames>;
+  deadNames(since: number | undefined): Promise<DeadNamesAnswer>;
+  async deadNames(since?: number): Promise<DeadNamesAnswer> {
+    await this.#current();
+    const revision = this.#revision;
+    if (since === revision) return { revision };
+    if (this.#dead?.revision !== revision) this.#dead = { revision, names: this.#listDead() };
+    return this.#dead;
+  }
+
+  /** The notes whose links wait for a name, each with the addresses it has for it. */
+  async waiting(name: string): Promise<Map<string, string[]>> {
+    await this.#current();
+    const uses = new Map<string, string[]>();
+    for (const { from, link, at } of this.#deadLinks()) {
+      if (at !== key(name)) continue;
+      const paths = uses.get(from) ?? [];
+      if (link.path !== null && !paths.includes(link.path)) paths.push(link.path);
+      uses.set(from, paths);
+    }
+    return uses;
+  }
+
+  #listDead(): DeadName[] {
+    const found = new Map<string, DeadName>();
+    for (const { from, note, link, name, at } of this.#deadLinks()) {
+      let dead = found.get(at);
+      if (!dead) {
+        dead = { name, count: 0, notes: [], file: namesFile(name), used: { id: from, title: note.title, words: null }, near: [], start: { title: name } };
+        found.set(at, dead);
+      }
+      dead.count++;
+      if (dead.notes.at(-1) !== from) dead.notes.push(from);
+      if (!dead.used.words && link.sentence) dead.used = { id: from, title: note.title, words: cut(link.sentence, link.at!) };
+      const folder = link.path === null || dead.start.folder ? null : folderFor(link.path);
+      if (folder) dead.start = { title: name, folder };
+    }
+    // a link is pointed at a note by its title, which has to reach it
+    const reached = [...this.#notes].filter(([id, { note }]) => !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
+    const near = slipsAmong(reached.map(([id, { note }]) => ({ id, title: note.title, aliases: note.aliases })));
+    for (const dead of found.values()) if (!dead.file) dead.near = near(dead.name.slice(dead.name.lastIndexOf('/') + 1));
+    return [...found].sort(([a, x], [b, y]) => y.notes.length - x.notes.length || y.count - x.count || byText(a, b)).map(([, dead]) => dead);
   }
 }

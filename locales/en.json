@@ -189,5 +189,29 @@
   "the comments on {n} notes": {
     "one": "the comments on {n} note",
     "other": "the comments on {n} notes"
+  },
+  "Used in {n} notes": {
+    "one": "Used in {n} note",
+    "other": "Used in {n} notes"
+  },
+  "Point to {title} in {n} notes": {
+    "one": "Point to {title}",
+    "other": "Point to {title} in {n} notes"
+  },
+  "Not written yet, {n} names": {
+    "one": "Not written yet, {n} name",
+    "other": "Not written yet, {n} names"
+  },
+  "{name} now points to {title} in {n} notes.": {
+    "one": "{name} now points to {title}.",
+    "other": "{name} now points to {title} in {n} notes."
+  },
+  "{n} notes could not be changed, so they still use it.": {
+    "one": "{n} note could not be changed, so it still uses it.",
+    "other": "{n} notes could not be changed, so they still use it."
+  },
+  "{n} notes were changed since, so their links still lead to {title}.": {
+    "one": "{n} note was changed since, so its links still lead to {title}.",
+    "other": "{n} notes were changed since, so their links still lead to {title}."
   }
 }
