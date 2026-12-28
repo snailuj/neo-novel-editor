@@ -13,6 +13,7 @@
 //   Back                       leaves, as before          Notes
 //   "Show in the list"         the list, on the row       Notes, on the row
 //   a book or the shelf shows  -                          back to the pane; Notes, when the screen returns
+//   Go to                      "Go to a note or book" comes up over either (palette/go-to.ts)
 // Which one shows is not kept over a reload.
 export interface NotesScreen {
   isOpen(): boolean;
@@ -55,6 +56,8 @@ export function installSections({ notes, sections }: { notes: NotesScreen; secti
     if (shown) sections.find((s) => s.id === id)?.read().catch((err: unknown) => console.error(`${id} did not read`, err));
   }
 
+  // at once, for a phone brings its keyboard up only for a press
+  by('notes-go').addEventListener('click', () => { window.NeoPalette?.goTo(); });
   foot.addEventListener('click', ({ target }) => {
     const id = (target as Element).closest('button')?.dataset.section;
     if (id !== undefined && (id || shown)) choose(id);

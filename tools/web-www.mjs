@@ -53,12 +53,14 @@ index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="we
 const desktop = await readFile(path.join(root, 'index.html'), 'utf8');
 index = edit(index, '<h1>Neohoard</h1>', `<h1>Neohoard</h1>\n      ${piece(desktop, '<nav id="places"', '</nav>')}`);
 const all = '<button type="button" id="notes-all"><span aria-hidden="true">&#8249;</span> <span data-back data-i18n>All notes</span><span data-back hidden></span></button>';
-// a section of the plugin's stands over the list when its button at the foot is chosen (src/web/notes-sections.ts)
+// a section of the plugin's stands over the list when its button at the foot is chosen, and "Go to"
+// is Ctrl+O for a hand with no keyboard (src/web/notes-sections.ts)
 const place = '<div id="notes-section" tabindex="-1" hidden></div>';
 const tabs = `<nav id="notes-tabs" data-i18n-label="Notes, search and the librarian">
         <button type="button" data-section="" aria-current="page" data-i18n>Notes</button>
         <button type="button" data-section="search" data-i18n>Search</button>
         <button type="button" data-section="ripple" data-i18n>Ripple</button>
+        <button type="button" id="notes-go" aria-haspopup="dialog" data-i18n>Go to</button>
       </nav>`;
 const notes = [
   ['<h1>NEO</h1>', '<h1>Neohoard</h1>'],
