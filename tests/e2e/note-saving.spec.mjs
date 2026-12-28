@@ -177,7 +177,7 @@ test('far down a long note the word is in the toolbar, and a card leaves the las
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
   await button(page, 'Use the file\'s text').click();
   // the lines left out are far above, so it is said where they are
-  await expect(card(page)).toHaveText(/The lines you did not choose are kept above the text\.$/);
+  await expect(card(page)).toHaveText(/The lines you did not choose are above the text\.$/);
   expect((await typedLine(page)).typing).toBe(true);
 }));
 
@@ -264,7 +264,7 @@ test('two texts that differ in formatting alone show their HTML, and the one not
   const { page, library } = vault;
   await openNote(page, 'Tide tables', 'Lore', 'Coast');
   await editAt(page, 'write the hours');
-  await page.keyboard.press('Shift+ControlOrMeta+ArrowLeft');
+  for (let n = 0; n < 2; n++) await page.keyboard.press('Shift+ControlOrMeta+ArrowLeft');
   change(library, TIDES, 'the hours down.', '<em>the hours down.</em>');
   await page.keyboard.press('ControlOrMeta+b');
   await expect(card(page).locator('.hoard-note-text')).toHaveText([/<strong>down\.<\/strong>/, /<em>the hours down\.<\/em>/]);
