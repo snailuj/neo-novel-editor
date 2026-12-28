@@ -48,6 +48,13 @@ export interface Query {
   filters: Filter[];
 }
 
+/** A filter, or words up to the next white space or the quote that pairs with theirs, and where it stands. */
+export interface Token {
+  start: number;
+  end: number;
+  filter: Filter | null;
+}
+
 /** A filter with the names of the library's properties it means; empty when no note has one. */
 export interface Bound extends Filter {
   names: ReadonlySet<string>;
@@ -126,23 +133,29 @@ export function unquoted(words: string): string {
   return quoted ? quoted[1]!.trim() : words;
 }
 
-export function parseQuery(text: string): Query {
-  const filters: Filter[] = [];
-  let rest = '';
-  let from = 0;
+/** What is typed, a filter or a run of words at a time, as the rules above cut it. */
+export function* tokens(text: string): Generator<Token> {
   for (let at = 0; at < text.length;) {
     if (/\s/.test(text[at]!)) {
       at++;
       continue;
     }
     const found = filterAt(text, at);
-    if (!found) {
-      at = wordsEnd(text, at);
-      continue;
-    }
-    filters.push(found.filter);
-    rest += text.slice(from, at);
-    from = at = found.end;
+    const end = found?.end ?? wordsEnd(text, at);
+    yield { start: at, end, filter: found?.filter ?? null };
+    at = end;
+  }
+}
+
+export function parseQuery(text: string): Query {
+  const filters: Filter[] = [];
+  let rest = '';
+  let from = 0;
+  for (const { start, end, filter } of tokens(text)) {
+    if (!filter) continue;
+    filters.push(filter);
+    rest += text.slice(from, start);
+    from = end;
   }
   return { words: unquoted((rest + text.slice(from)).replace(/\s+/g, ' ').trim()), filters };
 }
