@@ -479,7 +479,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   const toggle = button('hoard-col-button hoard-note-toggle', '');
   toggle.hidden = true;
   pane.head(toggle);
-  const card = startSaveCard({ box, bar: toggle, typedIn: () => onPhone.matches && !!session?.typing });
+  const card = startSaveCard({ box, bar: toggle, isOpen: () => !!session, typedIn: () => onPhone.matches && !!session?.typing });
   card.fill([problem, unkept], [mine, theirs, saveAgain, saveNew]);
   pane.body.before(mode, heard, card.card, aside);
   const readsOnly = (at: Session) => onPhone.matches && !at.typing && at.editor.getMode() === 'live';
@@ -639,22 +639,25 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (there) pages = [...pages, { id, ...parseId(id), title: titleOf(id) }];
   }
 
+  const inPages = (id: string) => pages.some((p) => p.id === id);
+  /** Whether a note with a file has words that will be in it only once the writer is back there: until those kept from before are looked for in their files, that is not known. */
+  let isChecked = false;
+  const isLeft = (id: string) => isChecked && (session?.id !== id || !!session.failed || session.conflict !== null);
+  /** What became of a note that has words kept here. */
+  function fateOf(id: string): string {
+    const { unmade } = kept.get(id)!;
+    const vars = { title: titleOf(id) };
+    if (unmade && !unmade.gone) return t('{title} is not made yet.', vars);
+    return unmade || !inPages(id) ? t('{title} was deleted or moved somewhere else.', vars) : t('{title} is not saved.', vars);
+  }
   let offered = '[]';
-  /** Offers the notes that have words kept here and are not in the list, and those asked for with no answer. */
+  /** Offers the notes that have words kept here and in no file: those not in the list, those asked for with no answer, and those gone from with a save refused or a choice to make. */
   function drawOffers() {
     const none = kept.ids().filter((id) => {
       const { unmade, sent } = kept.get(id)!;
-      const there = pages.some((p) => p.id === id);
-      return unmade ? sent !== undefined || !there : pages.length > 0 && !there;
+      return unmade ? sent !== undefined || !inPages(id) : pages.length > 0 && (!inPages(id) || isLeft(id));
     });
-    const notes = none.map((id) => {
-      const { unmade } = kept.get(id)!;
-      const vars = { title: titleOf(id) };
-      return {
-        id, shown: session?.id === id,
-        words: `${unmade && !unmade.gone ? t('{title} is not made yet.', vars) : t('{title} was deleted or moved somewhere else.', vars)} ${kept.stored(id) ? t('What you typed is kept.') : ONLY_HERE()}`,
-      };
-    });
+    const notes = none.map((id) => ({ id, shown: session?.id === id, words: `${fateOf(id)} ${kept.stored(id) ? t('What you typed is kept.') : ONLY_HERE()}` }));
     if (offered === JSON.stringify(notes)) return;
     offered = JSON.stringify(notes);
     pane.offer(notes);
@@ -1330,7 +1333,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
   dropSaved().catch((err: unknown) => {
     console.warn('hoard: page column: the words kept from before were not checked against their notes', err);
-  }).finally(drawOffers);
+  }).finally(() => {
+    isChecked = true;
+    drawOffers();
+  });
 
   // the caret's line is kept above a card that stands over the foot of the column
   const clearOfCard = EditorView.scrollMargins.of(() => {

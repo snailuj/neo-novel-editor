@@ -585,7 +585,7 @@ it('words kept for any note that is gone by the time they are looked for are off
   await turns();
   neo.typeAtEnd(' Loud.');
   neo = await again(neo, false);
-  expect(neo.offers).toEqual([]);
+  expect(neo.offers).toEqual(['Tollen is not saved. What you typed is kept.']);
   library.files.delete('sources/Tollen.html');
   neo = await again(neo, true);
   expect(neo.offers).toEqual(['Tollen was deleted or moved somewhere else. What you typed is kept.']);

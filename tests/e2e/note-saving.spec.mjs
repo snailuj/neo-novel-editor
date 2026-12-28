@@ -1,14 +1,17 @@
 import { test, expect } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { answers, editAt, EDITOR, launchVault, LONG, onDisk, openNote, PAGE, TIDES, VAULT } from '../support/notes-vault.mjs';
+import { goTo } from '../support/go-to.mjs';
+import { answers, editAt, EDITOR, LAMPS, launchVault, LONG, onDisk, openNote, PAGE, TIDES, VAULT } from '../support/notes-vault.mjs';
 
 // What the app tells the writer of a note's saving (wiki/save-line.ts, save-card.ts), with real keys.
 // Rules, for each thing that can come of a save:
 // - it is said beside the note, in sight, and the file is as it says;
 // - the line being typed stays where it is on the screen, and nothing lies over it;
 // - the keyboard stays where it was, whichever button is pressed;
-// - of two texts that cannot both be had, neither is lost, whichever is chosen.
+// - of two texts that cannot both be had, neither is lost, whichever is chosen;
+// - of a note gone from, nothing is left beside what comes in its place, but for words that are in no
+//   file: those are said to be, by the list, until they are.
 
 const LONG_ID = 'lore/Long note.html';
 const NOTES = { ...VAULT, [LONG_ID]: LONG };
@@ -28,8 +31,8 @@ const typedLine = (page) => page.evaluate((editor) => {
   return { top: Math.round(top), clear: line.contains(hit), typing: !!document.activeElement.closest(editor) };
 }, EDITOR);
 
-async function onVault(run) {
-  const vault = await launchVault({ notes: NOTES });
+async function onVault(run, more = {}) {
+  const vault = await launchVault({ notes: { ...NOTES, ...more } });
   try { await run(vault); } finally { await vault.fixture.close(); }
 }
 const tides = async ({ page }) => {
@@ -357,3 +360,52 @@ test('undo in the raw HTML after a class was changed elsewhere puts no letters b
   await undo(page);
   expect(await screenIs(page)).toBe(theirs);
 }));
+
+const offer = (page) => page.locator('.hoard-unmade-note');
+const inList = (page, name) => page.locator('#notes-list').getByRole('button', { name });
+/** What stands in a note's place once it is gone from, each reached as a writer does. */
+const AWAY = {
+  'the front page': { go: (page) => inList(page, 'Recently changed').click(), there: (page) => page.locator(`${PAGE} .hoard-front`) },
+  'the names not written yet': { go: (page) => inList(page, /^Not written yet/).click(), there: (page) => page.locator(`${PAGE} .hoard-unwritten`) },
+  'another note, by Ctrl+O': { go: (page) => goTo(page, 'Lamp keepers'), there: (page) => page.locator(`${PAGE} .hoard-wiki-title`, { hasText: 'Lamp keepers' }) },
+};
+const OUT = { [LAMPS]: NOTES[LAMPS].replace('one lamp', 'one [[Lens]]') };
+
+for (const [place, { go, there }] of Object.entries(AWAY)) {
+  test(`gone to ${place}, a note whose save failed or waits for a choice is said not to be saved, and one that is saved is not`, () => onVault(async (vault) => {
+    const { app, page, library } = vault;
+    const leave = async () => {
+      await go(page);
+      await expect(there(page)).toBeVisible();
+      await expect(card(page)).toBeHidden();
+      await expect(word(page).filter({ hasText: /./ })).toHaveCount(0);
+    };
+    await tides(vault);
+    await page.keyboard.type(' Bells ring.');
+    await leave();
+    expect(onDisk(library, TIDES)).toContain('twice a day. Bells ring.</p>');
+    await expect(offer(page)).toHaveCount(0);
+
+    // gone from before the pause that a save waits for
+    await goTo(page, 'Tide tables');
+    await answers(app, { 'pages.edit': 'fail' });
+    await editAt(page, 'floods twice');
+    await page.keyboard.type(' Twice.');
+    await leave();
+    await expect(offer(page)).toHaveText(/^Tide tables is not saved\. What you typed is kept\./);
+    expect(onDisk(library, TIDES)).not.toContain('Twice.');
+    change(library, TIDES, 'The harbour floods twice a day. Bells ring.', 'The harbour never floods.');
+    await answers(app, {});
+    await offer(page).getByRole('button', { name: 'Open it' }).click();
+    await expect(card(page).locator('.hoard-note-text')).toHaveText(['The harbour floods twice a day. Bells ring. Twice.', 'The harbour never floods.']);
+    await expect(offer(page)).toBeHidden();
+
+    await leave();
+    await expect(offer(page)).toHaveText(/^Tide tables is not saved\./);
+    await goTo(page, 'Tide tables');
+    await button(page, 'Keep what I typed').click();
+    await expect(word(page)).toHaveText(/^Saved/);
+    expect(onDisk(library, TIDES)).toContain('<p>The harbour floods twice a day. Bells ring. Twice.</p>');
+    await expect(offer(page)).toHaveCount(0);
+  }, OUT));
+}

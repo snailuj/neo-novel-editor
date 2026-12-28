@@ -74,7 +74,7 @@
 }
 /* while a phone's note is typed in, how its saving stands takes the room of Back and Forward, which All notes stands in for */
 @media (max-width: 479.98px) {
-  #notes-page .hoard-col-bar:has(> .hoard-note-save) :is(.hoard-wiki-back, .hoard-wiki-forward, .hoard-crumbs) { display: none; }
+  #notes-page .hoard-col-bar:has(> .hoard-note-save:not([hidden])) :is(.hoard-wiki-back, .hoard-wiki-forward, .hoard-crumbs) { display: none; }
 }
 /* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
 @media (max-width: 343.98px) {

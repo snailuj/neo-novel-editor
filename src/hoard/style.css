@@ -490,7 +490,7 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 /* What is said of a note's saving (wiki/save-line.ts, save-card.ts): a word beside its title, and
    a card for what the writer must know or choose, in sight however far down the note they are. */
 .hoard-note-save, .hoard-note-remark { font-size: 12px; line-height: 1.3; color: var(--pc-muted); }
-.hoard-note-remark[hidden], .hoard-note-card[hidden], .hoard-note-card [hidden] { display: none; }
+:is(.hoard-note-save, .hoard-note-remark, .hoard-note-card)[hidden], .hoard-note-card [hidden] { display: none; }
 .hoard-col-bar .hoard-note-save { flex: 0 1 auto; padding-inline: 8px; text-align: end; text-wrap: balance; }
 .hoard-note-card {
   position: sticky; inset-block-start: 48px; z-index: 1;

@@ -3,7 +3,8 @@
 // - it is said beside the note, in sight above the keyboard, and the file is as it says;
 // - the line being typed stays where it is on the screen, and nothing lies over it;
 // - every button is big enough for a thumb, and leaves the keyboard up;
-// - of two texts that cannot both be had, neither is lost.
+// - of two texts that cannot both be had, neither is lost;
+// - a note gone from leaves nothing in the toolbar of what comes in its place, and is said not to be saved if it is not.
 import { expect, test } from '@playwright/test';
 import { note, vault } from './support.mjs';
 
@@ -327,4 +328,39 @@ test('words left offline as the page was closed are saved when the note is next 
   await expect(editor(next)).toContainText('The last line. And a tenth.');
   await expect(word(next)).toHaveText(/^Saved/, { timeout: 20_000 });
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+});
+
+test('gone to the names not written yet, Back is in the toolbar again, and a note that is not saved is said so over the list', async () => {
+  v.write(HARBOUR, note('Lamp Harbour', '<p>A harbour of nine lamps, by [[Nobody yet]].</p>\n<p>The last line.</p>\n' + '<p>More of the harbour.</p>\n'.repeat(40)));
+  const { page, errors } = await typing();
+  const offer = page.locator('.hoard-unmade-note');
+  const names = async () => {
+    await page.getByRole('button', { name: 'All notes', exact: true }).tap();
+    await page.locator('#notes-list .hoard-tree-unwritten').tap();
+    await expect(page.locator('#notes-page .hoard-unwritten')).toBeVisible();
+  };
+  await page.keyboard.type(' Bells.');
+  await expect(word(page)).toHaveText(/^Saved/);
+  await names();
+  await button(page, 'Back to Lamp Harbour').tap();
+  await expect(editor(page)).toContainText('The last line. Bells.');
+  await expect(offer).toHaveCount(0);
+  // read, and far down it, where nothing is said of its saving
+  await page.locator('#notes-page .hoard-col-scroll').evaluate((el) => { el.scrollTop = 600; });
+  await expect(page.locator('#notes-page .hoard-note-meta')).not.toBeInViewport();
+  await expect(page.locator('#notes-page .hoard-wiki-back')).toBeVisible();
+  await page.locator('#notes-page .hoard-col-scroll').evaluate((el) => { el.scrollTop = 0; });
+
+  v.write(HARBOUR, v.read(HARBOUR).replace('The last line. Bells.', 'The last line is gone.'));
+  await button(page, 'Edit').tap();
+  await editor(page).locator('.cm-line', { hasText: 'last line' }).tap();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Twice.');
+  await names();
+  await expect(card(page)).toBeHidden();
+  await page.getByRole('button', { name: 'All notes', exact: true }).tap();
+  await expect(offer).toHaveText(/^Lamp Harbour is not saved\. What you typed is kept\./);
+  await offer.getByRole('button', { name: 'Open it' }).tap();
+  await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
+  expect(errors).toEqual([]);
 });

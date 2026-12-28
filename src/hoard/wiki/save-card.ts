@@ -29,8 +29,8 @@ const WORDS: Partial<Record<SaveState, () => string>> = {
   choose: () => t('Not saved: choose which text to keep'),
 };
 
-/** `box`: the note's editor. `bar`: the control in the toolbar that the word goes before. `typedIn`: whether a phone's note is typed in. */
-export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(): boolean }) {
+/** `box`: the note's editor. `bar`: the control in the toolbar that the word goes before. `isOpen`: whether a note is shown. `typedIn`: whether a phone's note is typed in. */
+export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen(): boolean; typedIn(): boolean }) {
   const { box, bar } = at;
   const word = el('span', 'hoard-note-save');
   const remark = el('span', 'hoard-note-remark');
@@ -58,8 +58,8 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   let line: Element | null = null;
   let watch: IntersectionObserver | null = null;
   const isUp = () => word.nextSibling === bar;
-  function place() {
-    // the line under the title is another part's (note-panel.ts), and comes after this
+  /** The line under the title, which is another part's (note-panel.ts) and comes after this, is looked for and watched. */
+  function findLine() {
     const meta = inner().querySelector('.hoard-note-meta');
     if (meta !== line) {
       watch?.disconnect();
@@ -67,9 +67,14 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
       watch = new IntersectionObserver((seen) => { inSight = seen.at(-1)!.isIntersecting; place(); }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px` });
       if (line) watch.observe(line);
     }
+  }
+  function place() {
+    findLine();
     const up = !line || !inSight || at.typedIn() || (isOver() && !card.classList.contains('foot'));
     const says = up ? shorter : words;
     if (word.textContent !== says) word.textContent = says;
+    // on a phone it has the room of Back and Forward, which it is to have only while it says something or the note is typed in
+    word.hidden = !at.isOpen() || (up && !says && !at.typedIn());
     if (up && !isUp()) bar.before(word);
     else if (!up && word.parentElement !== line) line!.append(word);
   }
