@@ -760,8 +760,14 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   /** A note written from a table, which may be the one shown by now. */
   async function saveOther(id: string, before: string, after: string): Promise<NoteSaved> {
     const saved = await o.save(id, before, after);
-    if ('html' in saved && session?.id === id && session.conflict === null) take(session, session.base, saved.html);
+    // after its own save, whose answer may be on its way: until that is here, words the file has would be taken for another's
+    if ('html' in saved && session?.id === id) saving = saving.then(() => takeFile(id)).catch((err: unknown) => { console.warn('hoard: page column: a note did not follow its file', { id }, err); });
     return saved;
+  }
+  /** The note shown brought up to its file, which was written from beside it. */
+  async function takeFile(id: string) {
+    const html = await readFile(id);
+    if (html !== null && session?.id === id && session.conflict === null && html !== session.base) take(session, session.base, html);
   }
   const statuses = startStatusCells({
     box,

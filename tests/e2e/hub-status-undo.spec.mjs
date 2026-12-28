@@ -170,6 +170,30 @@ test('a row that was behind its note is brought up to it, the note left as it is
   });
 });
 
+test('the status written from the hub is not taken for a stranger\'s while the piece itself is typed in', async () => {
+  await onHub(async (vault) => {
+    const { app, page, file } = vault;
+    await answers(app, { 'pages.edit': 'hold' });
+    await pick(page, RING, 'revised');
+    await expect.poll(() => holding(app)).toBe(1);
+    await table(page).getByText(RING).click();
+    await expect(page.locator(`${COLUMN} .hoard-wiki-title`)).toHaveText(RING);
+    await typeAfter(page, 'Salt on the rope.', ' One');
+    await expect.poll(() => holding(app)).toBe(2);
+    await page.keyboard.type(' two');
+    // the piece's own save answers after the status has: its words are in the file, and not yet known to be
+    await answers(app, { 'pages.edit': 'made late' });
+    await release(app);
+    await page.keyboard.type(' three');
+    await answers(app, {});
+    await release(app);
+    await expect.poll(() => file(RINGS)).toContain('Salt on the rope. One two three');
+    expect(statusIn(file(RINGS))).toBe('revised');
+    await expect(page.getByRole('button', { name: 'Keep what I typed' })).toBeHidden();
+    await expect.poll(() => text(page)).toBe(file(RINGS));
+  });
+});
+
 /** Whole numbers from a seed, the same each run. */
 const dice = (seed) => (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
 
