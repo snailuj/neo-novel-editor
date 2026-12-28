@@ -30,6 +30,7 @@ import { startSections, whereShown, type NotesScreen } from './notes-sections.ts
 import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import { startGoTo } from './wiki/go-to.ts';
 import { startNotePanel } from './wiki/note-panel.ts';
 import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
@@ -71,7 +72,7 @@ NeoPlugins.register({
     const gitStatus = () => neo.invoke('git.status');
     const marks = startMarks(neo, { follow: (target) => { wiki.follow(target); } });
     reviewChapters(neo, marks);
-    const wiki = startWiki(neo);
+    const wiki = startWiki(neo, vault);
     // with no book open their place is over the list of notes, where the bar at its foot leads too
     const inSections = whereShown(neo, (id) => sections.show(id));
     const search = startSearch(inSections, { open: (id, at) => wiki.pane.open(id, at) });
@@ -88,6 +89,7 @@ NeoPlugins.register({
     // after the page's own editing, so that a note shown has its editor by the time it is told of
     const panel = startNotePanel(neo, wiki.pane, { editor: paneMarks.editor });
     const ripple = startRipple(inSections, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
+    startGoTo(neo, wiki.pane);
     const sections = startSections({
       notes: (window as unknown as { NeoNotes: NotesScreen }).NeoNotes,
       note: { asked: () => wiki.pane.place.trail.current, onShown: wiki.pane.onShown },

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { EDITOR, launchVault, note, onDisk, openNote, PAGE } from '../support/notes-vault.mjs';
+import { EDITOR, launchVault, note, onDisk, openNote, PAGE, row } from '../support/notes-vault.mjs';
 import { clickOn, dragOver, marked, readMarks } from '../support/pane-page.mjs';
 
 // What a writer's own keys, pointer and clipboard do to an ordinary HTML note
@@ -81,7 +81,8 @@ test('the first line of a note is edited as its second is, under a title shown o
 
 test('a page just made is written in from its first line', async () => {
   await using('First', async ({ page, library }) => {
-    await page.locator('#notes-list .hoard-tree-new').first().click();
+    await row(page, 'Lore').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'New page here' }).click();
     await page.keyboard.type('Brand new');
     await page.keyboard.press('Enter');
     await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Brand new');

@@ -231,6 +231,76 @@ test('while it is read it says so, a slow or failed read says that with a way to
   });
 });
 
+test('with the front page: the arrows walk every row over the folders both ways, and Back leads from a note to the list to the front page, the keyboard in each', async () => {
+  await onNotes()(async ({ page, library }) => {
+    const top = (name) => page.locator('#notes-list').getByRole('button', { name, exact: true });
+    const heading = page.locator('.hoard-page-column').getByRole('heading', { name: 'Recently changed' });
+    const rows = [top('New note'), top('Recently changed'), way(page), page.locator('#notes-list .hoard-tree-name[data-key]').first()];
+    await expect(way(page)).toBeVisible();
+    await rows[0].focus();
+    for (const next of rows.slice(1)) {
+      await page.keyboard.press('ArrowDown');
+      await expect(next).toBeFocused();
+    }
+    for (const next of rows.slice(0, -1).reverse()) {
+      await page.keyboard.press('ArrowUp');
+      await expect(next).toBeFocused();
+    }
+
+    await rows[2].press('Enter');
+    await expect(title(page)).toHaveText('Not written yet (5)');
+    await expect(heading).toBeHidden();
+    await expect(page.locator('#notes-list [aria-current=page]')).toHaveCount(1);
+    await entry(page, 'Kelp Treaty').getByRole('button').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type('Signed twice.');
+    // at once: what was typed is saved on the way
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(title(page)).toHaveText('Not written yet (4)');
+    await expect(title(page)).toBeFocused();
+    expect(onDisk(library, 'lore/Kelp Treaty.html')).toContain('Signed twice.');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(heading).toBeFocused();
+    await expect(page.locator(LIST)).toBeHidden();
+    await expect(title(page)).toBeHidden();
+    await expect(page.locator('.hoard-front-title').first()).toHaveText('Kelp Treaty');
+    await expect(page.locator('.hoard-front-title')).toHaveCount(6);
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(title(page)).toBeFocused();
+    await expect(title(page)).toHaveText('Not written yet (4)');
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(title(page)).toHaveText('Kelp Treaty');
+    await expect(title(page)).toBeFocused();
+    await button(page, 'Back to Not written yet').click();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(heading).toBeVisible();
+    // neither page is a note to go to
+    await page.keyboard.press('Control+o');
+    await expect(page.locator('#go-to .go-note').first()).toBeVisible();
+    expect((await page.locator('#go-to .go-note .palette-words').allTextContents()).filter((name) => /written|recent/i.test(name))).toEqual([]);
+  });
+});
+
+test('its command takes the keyboard from the note at once, though what was typed there is slow to save', async () => {
+  await onNotes()(async ({ app, page, library }) => {
+    await read(page, QUAY);
+    await page.locator(EDITOR).click();
+    await page.keyboard.press('Control+End');
+    await answers(app, { 'pages.edit': 'hold' });
+    await page.keyboard.type(' Foghorn');
+    await run(page, 'Show names not written yet');
+    await page.keyboard.type('zzz');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await release(app);
+    await expect(title(page)).toHaveText('Not written yet (5)');
+    await expect(title(page)).toBeFocused();
+    expect(onDisk(library, QUAY)).toContain('Foghorn');
+    expect(onDisk(library, QUAY)).not.toContain('zzz');
+  });
+});
+
 test('a library with no pages has no row for it', async () => {
   await onNotes({})(async ({ page }) => {
     await expect(page.locator('#notes-list')).toContainText('No notes yet.');

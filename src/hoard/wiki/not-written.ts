@@ -54,20 +54,19 @@ import type { Near } from '../names/slips.ts';
 import type { DeadName, DeadNamesAnswer } from '../names/types.ts';
 import { key } from '../../librarian/links.ts';
 import type { Command } from '../../palette/commands.ts';
-import { titleOf } from '../pages/identity.ts';
 import { count, t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 
 /** The list's stop in the trail of pages. A page's id has a slash. */
 export const NOT_WRITTEN = 'not-written';
-/** What a stop in the trail is called. */
-export const stopName = (id: string): string => (id === NOT_WRITTEN ? t('Not written yet') : titleOf(id));
 
 /** How many names of a group are drawn at first, and with each Show more. */
 const PART = 50;
 
 interface Host {
   title: HTMLElement;
+  /** The page's side, which has the keyboard while the list is on its way. */
+  page(): HTMLElement;
   /** What scrolls the list. */
   scroller: HTMLElement;
   /** Goes to the list as to a page. */
@@ -498,8 +497,11 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     commands: (): Command[] => [{
       id: 'names/not-written', words: t('Show names not written yet'), key: null, place: '', blocked: host.blocked(),
       run: async () => {
-        await openAnew();
-        host.title.focus();
+        const opening = openAnew();
+        const page = host.page();
+        page.focus({ preventScroll: true }); // no letter typed from now on is for the text left
+        await opening;
+        if (shown && document.activeElement === page) host.title.focus();
       },
     }],
   };

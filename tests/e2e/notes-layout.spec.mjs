@@ -267,19 +267,19 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
   }, { library: { uiZoom: 1.5 } });
 });
 
-/** The filter and New page of the list shown: Tab goes between them in the order they are drawn, the filter first. */
+/** The filter and New note of the list shown: Tab goes between them in the order they are drawn, the filter first. */
 async function filterThenNew(page, list) {
   const filter = page.locator(`${list} .hoard-tree-filter-input`);
-  const newPage = page.locator(`${list} .hoard-tree-new`);
-  expect((await filter.boundingBox()).y).toBeLessThan((await newPage.boundingBox()).y);
+  const newNote = page.locator(`${list} .hoard-tree-new`);
+  expect((await filter.boundingBox()).y).toBeLessThan((await newNote.boundingBox()).y);
   await filter.click();
   await page.keyboard.press('Tab');
-  await expect(newPage).toBeFocused();
+  await expect(newNote).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(filter).toBeFocused();
 }
 
-test('Tab reaches the filter and then New page, as they are drawn, on Notes and beside a book', async () => {
+test('Tab reaches the filter and then New note, as they are drawn, on Notes and beside a book', async () => {
   await onVault(async (vault) => {
     const { page } = vault;
     await placeButton(page, 'notes').click();
@@ -293,7 +293,7 @@ test('Tab reaches the filter and then New page, as they are drawn, on Notes and 
   });
 });
 
-test('what the list says under New page starts where the names start', async () => {
+test('what the list says under New note starts where the names start', async () => {
   await onVault(async (vault) => {
     const { app, page } = vault;
     const startOf = (selector) => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().left));

@@ -16,6 +16,7 @@ import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { linkOn } from './history/links.ts';
+import { noteTimes, type NoteTimes } from './history/note-times.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { dropLeftLines, linkedLog, type LogEntry } from './history/vault-log.ts';
@@ -130,6 +131,8 @@ export interface History {
    * with whether any of those commits was not the librarian's. Oldest first, as GitLayer.changed.
    */
   changed(from: string, to: string, under: string): Promise<{ rel: string; byAuthor: boolean }[]>;
+  /** When each note last changed, by the writer and by the librarian. */
+  noteTimes(): Promise<NoteTimes>;
 }
 
 type StandingClaim = ReturnType<Claims['all']>[number];
@@ -561,6 +564,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   return {
     repo, git, author: options.author, pullMarker, recovery, gate, around,
+    noteTimes: noteTimes({ git, repo, librarian: options.librarian.email, log: gitLog }),
     async credit(claim) {
       // first, as what follows says whether a file is there
       if (!repo.serves(claim.path)) throw notServed(claim.path);

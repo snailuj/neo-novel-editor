@@ -53,9 +53,13 @@ index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="we
 const desktop = await readFile(path.join(root, 'index.html'), 'utf8');
 index = edit(index, '<h1>Neohoard</h1>', `<h1>Neohoard</h1>\n      ${piece(desktop, '<nav id="places"', '</nav>')}`);
 const all = '<button type="button" id="notes-all"><span aria-hidden="true">&#8249;</span> <span data-back data-i18n>All notes</span><span data-back hidden></span></button>';
+// "Go to" is Ctrl+O for a hand with no keyboard; the desktop's bar has none (src/hoard/notes-sections.ts)
+const RIPPLE = '<button type="button" data-section="ripple" data-i18n>Ripple</button>';
+const goTo = '<button type="button" id="notes-go" aria-haspopup="dialog" data-i18n>Go to</button>';
 const notes = [
   ['<h1>NEO</h1>', '<h1>Neohoard</h1>'],
   ['<main id="notes-page"', `${all}\n    <main id="notes-page"`],
+  [RIPPLE, `${RIPPLE}\n        ${goTo}`],
 ].reduce((html, [at, now]) => edit(html, at, now), piece(desktop, '<div id="notes-view"', '</main>\n  </div>'));
 index = edit(index, '<!-- ======================= FIRST RUN', `${notes}\n\n  <!-- ======================= FIRST RUN`);
 index = edit(index, '<!-- Bottom bar', `${piece(desktop, '<aside id="split-column"', '</aside>')}\n\n    <!-- Bottom bar`);

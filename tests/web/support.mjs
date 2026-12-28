@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { withoutHooks } from '../support/without-hooks.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 
@@ -31,6 +32,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
   }
   const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Writer', '-c', 'user.email=writer@example.invalid', ...args], { encoding: 'utf8' });
   git('init', '-q');
+  withoutHooks(repo);
   git('add', '.');
   git('commit', '-qm', 'notes');
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
@@ -48,7 +50,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
   });
   const browser = await chromium.launch();
   return {
-    git,
+    git, repo,
     read: (name) => fs.readFileSync(path.join(repo, name), 'utf8'),
     write: (name, text) => fs.writeFileSync(path.join(repo, name), text),
     remove: (name) => fs.rmSync(path.join(repo, name)),
