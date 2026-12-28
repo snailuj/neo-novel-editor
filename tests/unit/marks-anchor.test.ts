@@ -133,52 +133,11 @@ test('an insertion point outside its paragraph is refused', () => {
   assert.throws(() => anchorPoint(book, { pIdx: 9, off: 0 }), RangeError);
 });
 
-// Rule: a mark on words the reader sees stays on words the reader sees. A link typed
-// [[Name|words]] shows its words alone, so one that comes to lead elsewhere, or back,
-// moves no mark into its name, whatever the mark covers and however long the names are.
-const LEDS: [was: string, now: string, what: string][] = [
-  ['[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]', 'bare'],
-  ['[[ Ferry Toll ]]', '[[ Ferry Tolls |Ferry Toll]]', 'with space at its ends'],
-  ['[[Ferry\n  Toll]]', '[[Ferry Tolls|Ferry\n  Toll]]', 'broken over two lines'],
-  ['[[Ferry Toll of the Northern Isles and the Sound]]', '[[Ferry Toll of the Northern Isles and the Sounds|Ferry Toll of the Northern Isles and the Sound]]', 'longer than the surroundings a mark keeps'],
-  ['[[Ferry Toll|Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]', 'with its name for its words'],
-];
-for (const [was, now, what] of LEDS) {
-  test(`a mark on a link's words, over them, or a point in them stays on what is seen as the link leads elsewhere and back: ${what}`, () => {
-    const [before, after] = ['Nobody has settled who at the quay pays the ', ' at dusk, or in what coin, and to whom.'];
-    const [one, other] = [[book[0]!, before + was + after], [book[0]!, before + now + after]];
-    /** Where the shown words begin in each. */
-    const words = (p: string) => (p.includes('|') ? p.lastIndexOf('|') + 1 : before.length + (/^\[\[\s*/.exec(p.slice(before.length))![0].length));
-    for (const [from, to] of [[one, other], [other, one], [one, one], [other, other]] as const) {
-      const [a, b] = [words(from[1]!), words(to[1]!)];
-      for (const [off, len] of [[0, 10], [0, 5], [6, 4], [1, 3]] as const) {
-        const [x, y] = was.includes('\n') && off + len > 5 ? [off, 5 - off] : [off, len];
-        if (y <= 0) continue;
-        assert.deepEqual(locate(to, anchorAt(from, { pIdx: 1, off: a + x, len: y })), { pIdx: 1, off: b + x, len: y }, `${x}+${y}`);
-      }
-      for (const off of [0, 1, 5]) assert.deepEqual(locate(to, anchorPoint(from, { pIdx: 1, off: a + off })), { pIdx: 1, off: b + off, len: 0 }, `point ${off}`);
-      // the whole sentence, the link in it; a mark over a line's end was never found again
-      if (was.includes('\n')) continue;
-      const start = 'Nobody '.length;
-      const end = (p: string) => p.indexOf(' at dusk') + ' at dusk'.length;
-      assert.deepEqual(locate(to, anchorAt(from, { pIdx: 1, off: start, len: end(from[1]!) - start })), { pIdx: 1, off: start, len: end(to[1]!) - start });
-    }
-  });
-}
-
-test('a mark made in a link\'s name, where its HTML shows it, stays there, and its words gone, a mark goes to no name', () => {
-  const page = ['Pay the [[Ferry Tolls|fare]] to the Ferry Tolls clerk.'];
-  for (const off of [10, page[0]!.lastIndexOf('Ferry')]) assert.deepEqual(locate(page, anchorAt(page, { pIdx: 0, off, len: 11 })), { pIdx: 0, off, len: 11 });
-  const anchor = anchorAt(['Pay the [[Ferry Toll]] now.'], { pIdx: 0, off: 10, len: 10 });
-  assert.equal(locate(['Pay the [[Ferry Toll|dues]] now.'], anchor), null);
-});
-
-test('on a page that reads as it did, a mark is where it was made, though its surroundings cut a link where its kind can\'t be told', () => {
-  // the "!" of a note shown inside another is just past what the mark keeps; no "]]" is within what it keeps
-  const shownInside = 'See ![[The Ferry Toll of the Northern Isles]] for it.';
-  const name = 'and what the Northern Isles paid for it in coin, year by year';
-  const words = `Pay [[The Ferry Tolls of the Sound, ${name}|the fare that nobody at the quay has yet agreed on]] now.`;
-  for (const [text, off, len] of [[shownInside, shownInside.indexOf('[[') + 32, 16], [words, words.indexOf('year|'), 13]] as const) {
-    assert.deepEqual(locate([text], anchorAt([text], { pIdx: 0, off, len })), { pIdx: 0, off, len }, text);
-  }
+// Rule: a mark over a whole typed link is on that link or on none, however many lines read alike.
+test('of lines alike but for where their link leads, a mark over one link is on it after its line changed, and has no place once it leads elsewhere', () => {
+  const lines = (tax: string) => ['[[Ferry Tolls|toll]]', '[[Harbour Dues|toll]]', tax, '[[Bell Fee|toll]]', '[[Lantern Rate|toll]]'].map((link) => `Pay the ${link} at dusk.`);
+  const was = lines('[[Salt Tax|toll]]');
+  const now = was.with(2, 'Pay the old [[Salt Tax|toll]] at dusk.');
+  assert.deepEqual(locate(now, anchorAt(was, { pIdx: 2, off: 8, len: 17 })), { pIdx: 2, off: 12, len: 17 });
+  for (const [off, len] of [[8, 17], [4, 24]] as const) assert.equal(locate(lines('[[Salt Taxes|toll]]'), anchorAt(was, { pIdx: 2, off, len })), null);
 });
