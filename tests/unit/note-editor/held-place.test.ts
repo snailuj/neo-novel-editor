@@ -1,6 +1,6 @@
 // Where a template goes whose file was being read while the writer, their undo, or another hand went
 // on in the note (src/note-editor/held-place.ts). Every expected note is written out by hand; "|" is
-// where the template was picked, or two of them what was chosen.
+// where the template was picked, or two of them what was chosen. The random test is held to rules.
 import { afterEach, describe, expect, it } from './kit.ts';
 import { redo, undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
@@ -8,6 +8,7 @@ import type { Template } from '../../../src/note-editor/insert-template.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { marked } from './marked.ts';
 import { mount, paste, select, type } from './mount.ts';
+import { random } from './random.ts';
 
 const note = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>Trip</title>\n<body>\n<h1>Trip</h1>\n${body}\n</body>\n`;
 const template = (body: string): Template => ({ body, props: [] });
@@ -174,5 +175,125 @@ describe('a place in a table', () => {
     const [body, row] = [`<p>y</p>\n${table('\n<tr><td>b|</td></tr>')}\n<p>z</p>`, '\n<tr><td>b</td></tr>'];
     expect(read(body, (editor) => { outside(editor, row, ''); }, SIGNED)).toBe(note(`<p>y</p>\n${table('')}\n${SIGNED}\n<p>z</p>`));
     expect(read(body, (editor) => { outside(editor, `\n${table(row)}`, ''); }, SIGNED)).toBe(note(`<p>y</p>\n${SIGNED}\n<p>z</p>`));
+  });
+});
+
+// ---- at random ----
+
+const wordsOf = (html: string): string[] => html.slice(html.indexOf('<body>')).replace(/<[^>]*>/g, ' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+/** With a space at each end, so that words beside it stay words of their own. */
+const SPACED = '<p> signed <em>off</em> </p>';
+const TEMPLATES: [string, string[]][] = [[BAGS, ['Bags', 'Socks']], [SPACED, ['signed', 'off']]];
+const BODIES = [
+  '<p>ant bee</p>\n<p>cat dog</p>\n<p></p>\n<p>elk fox</p>', '<p>ant bee cat</p>\n<h2>dog</h2>\n<p>elk</p>\n<p></p>',
+  '<p></p>\n<p>ant bee</p>\n<ul>\n<li>cat</li>\n<li>dog</li>\n</ul>\n<p>elk fox</p>',
+];
+
+const ONE_WORD = /^(?:Trip|ant|bee|cat|dog|elk|fox|w\d+)$/;
+const READS = Number(process.env['HELD_READS'] ?? 500);
+
+/** The ends of words and the empty lines, where words put in run into no other; in a list what is pasted does. */
+const spots = (doc: string) => [...doc.matchAll(/(?<=[\p{L}\p{N}])(?=[ <])|(?<=<p>)(?=<\/p>)/gu)].map((m) => m.index)
+  .filter((at) => at > doc.indexOf('</h1>') && !/<li>[^<]*$/.test(doc.slice(0, at)));
+
+/** The word that ends at a place. */
+const wordAt = (doc: string, to: number) => [to - /[\p{L}\p{N}]*$/u.exec(doc.slice(0, to))![0].length, to] as const;
+
+function oneRead(seed: number) {
+  const { int, pick, next } = random(seed);
+  let made = 0;
+  const word = () => `w${++made}`;
+  const editor = mount(note(pick(BODIES)));
+  const doc = () => editor.getDoc();
+  select(editor, pick(spots(doc())));
+  const log: string[] = [];
+  const caret = () => { if (next() < 0.6) select(editor, pick(spots(doc()))); };
+  const doings: Record<string, () => void> = {
+    type: () => { caret(); type(editor, ` ${word()}`); },
+    paste: () => { caret(); paste(editor, { html: `<h2>${word()}</h2><p>${word()} ${word()}</p>`, text: '' }); },
+    'paste words': () => { caret(); paste(editor, { text: ` ${word()} ${word()}` }); },
+    undo: () => { undo(editor.view); },
+    redo: () => { redo(editor.view); },
+    'type over': () => {
+      const [from, to] = wordAt(doc(), pick(spots(doc())));
+      select(editor, from, to);
+      type(editor, word());
+    },
+    'outside word': () => { const at = pick(spots(doc())); editor.update(`${doc().slice(0, at)} ${word()}${doc().slice(at)}`); },
+    'outside line': () => { editor.update(doc().replace(pick(['</h1>\n', '</p>\n']), (end) => `${end}<p>${word()}</p>\n`)); },
+    'outside gone': () => { const gone = wordsOf(doc()).slice(1); if (gone.length) editor.update(doc().replace(new RegExp(` ?\\b${pick(gone)}\\b`), '')); },
+  };
+  const go = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      const name = pick(Object.keys(doings));
+      log.push(name);
+      doings[name]!();
+    }
+  };
+  // before the pick
+  for (let i = int(3); i > 0; i--) doings['type']!();
+  select(editor, pick(spots(doc())));
+  if (next() < 0.5) type(editor, ` ${word()}`);
+  const picked = editor.view.state.selection.main.head;
+  const [wordFrom] = wordAt(doc(), picked);
+  if (next() < 0.2) select(editor, wordFrom, picked);
+  const { from, to } = editor.view.state.selection.main;
+  const chosen = doc().slice(from, to);
+  const [before, after]: string[][] = [wordsOf(doc().slice(0, picked)), wordsOf(`<body>${doc().slice(picked)}`)];
+  const line = doc().slice(doc().lastIndexOf('<p>', picked), picked);
+  const inEmpty = line === '<p>' && doc().startsWith('</p>', picked);
+  const place = editor.holdPlace();
+  const start = doc();
+  go(1 + int(9));
+  const was = doc();
+  const [given, own] = pick(TEMPLATES);
+  const goes = place.from < place.to;
+  const refused = editor.insertTemplate(template(given), place);
+  return { editor, seed, log, start, picked, was, now: doc(), given, own, refused, before, after, inEmpty, chosen, goes };
+}
+
+describe('at random: typing, pasting, undo, redo and another hand while a template is read', () => {
+  it('keep every word once and in its order, the template whole, and what stood before the place before it', () => {
+    const seen = new Set<string>();
+    const went = new Set<boolean>();
+    let [filled, back, runIn] = [0, 0, 0];
+    for (let seed = 1; seed <= READS; seed++) {
+      const { editor, log, start, picked, was, now, given, own, refused, before, after, inEmpty, chosen, goes } = oneRead(seed);
+      const about = JSON.stringify({ seed, log, start: `${start.slice(0, picked)}|${start.slice(picked)}`, was, now }, null, 1);
+      expect(refused, about).toBe(null);
+      const all = wordsOf(now);
+      const at = all.indexOf(own[0]!);
+      expect(all.slice(at, at + own.length), about).toEqual([...own]);
+      const rest = [...all.slice(0, at), ...all.slice(at + own.length)];
+      const kept = wordsOf(was).filter((w) => !goes || w !== chosen);
+      // an undo can take the space from between two words, and the template go in where it was
+      const isRunIn = kept.some((w) => !ONE_WORD.test(w));
+      runIn += Number(isRunIn);
+      expect(isRunIn ? rest.join('') : rest, about).toEqual(isRunIn ? kept.join('') : kept);
+      if (chosen) went.add(goes);
+      expect(now, about).toContain(given === SPACED ? ' signed <em>off</em> ' : given);
+      expect(before.filter((w) => all.indexOf(w) > at), about).toEqual([]);
+      // but in a heading, which a template goes after whole
+      const headed = wordsOf(`<body>${was.match(/<h2>.*<\/h2>/g)?.join('') ?? ''}`);
+      expect(after.filter((w) => all.includes(w) && !headed.includes(w) && all.indexOf(w) < at), about).toEqual([]);
+      if (inEmpty && given === SPACED) {
+        expect(now, about).toContain(SPACED);
+        filled++;
+      }
+      if (log.includes('undo') && log.includes('redo')) back++;
+      for (const name of log) seen.add(name);
+      undo(editor.view);
+      expect(editor.getDoc(), about).toBe(was);
+      redo(editor.view);
+      expect(editor.getDoc(), about).toBe(now);
+      editor.destroy();
+      document.body.textContent = '';
+    }
+    // each kind of doing came about, and the cases that are looked at more closely
+    expect(seen.size).toBe(9);
+    expect(went.size).toBe(2);
+    expect(filled).toBeGreaterThan(READS / 40);
+    expect(back).toBeGreaterThan(READS / 10);
+    expect(runIn).toBeLessThan(READS / 50);
   });
 });
