@@ -288,6 +288,7 @@ const LONG = { ...NOTES, 'lore/Long.html': tagged('Long', ['a tag that somebody 
 for (const [name, { library, list, size }] of Object.entries({
   night: {}, light: { library: { pageTheme: 'light' } }, 'the narrowest list': { list: 300 },
   'at Interface size 2': { library: { uiZoom: 2 }, size: [1280, 900] },
+  'at Interface size 2 in a small window': { library: { uiZoom: 2 }, size: [1000, 800] },
 })) {
   test(`the list can be read and pressed, and nothing sticks out: ${name}`, async () => {
     await withTags(async ({ app, page }) => {
@@ -301,9 +302,10 @@ for (const [name, { library, list, size }] of Object.entries({
       await expect(rows(page)).toHaveCount(68);
       const looks = await contrast(page, '#notes-section');
       expect([looks.faint, looks.seen > 100]).toEqual([[], true]);
-      expect(await small(page, '#notes-section')).toEqual([]);
+      expect(await small(page, '#notes-section, #notes-tabs')).toEqual([]);
       expect(await page.evaluate(() => ['notes-section', 'notes-tabs'].filter((id) => { const el = document.getElementById(id); return el.scrollWidth > el.clientWidth; }))).toEqual([]);
-      if (!size) expect(await page.locator('#notes-tabs button').evaluateAll((all) => new Set(all.map((b) => b.offsetTop)).size), 'the bar is one row').toBe(1);
+      // a second row would take the height of a row of tags, and in the smallest list there are few
+      expect(await page.locator('#notes-tabs button').evaluateAll((all) => new Set(all.map((b) => b.offsetTop)).size), 'the bar is one row').toBe(1);
       // a name of several lines is cut at two, and is whole where the keyboard is
       const long = rows(page).filter({ hasText: 'the whole of a sentence' });
       const height = () => long.evaluate((el) => el.offsetHeight);
