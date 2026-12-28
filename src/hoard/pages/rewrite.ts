@@ -1,12 +1,14 @@
 // Rewriting [[links]] in a page's or chapter's HTML, for a rename. A link is found as the
 // window finds it (wiki/links.ts): in each paragraph's text, inline code masked, by the
-// grammar in librarian/links.ts. Only the link's target is replaced; its anchor, alias,
-// spacing and any markup around it stay byte for byte. Paragraphs of class wiki-code are
+// grammar in librarian/links.ts. Only the link's target is replaced, and the words after
+// its pipe where the caller asks; its anchor, spacing and any markup stay byte for byte. Paragraphs of class wiki-code are
 // fenced code (wiki/convert.ts), so they are left alone. A target that markup splits
 // (`[[<b>Old</b>]]`) cannot be replaced without unbalancing the tags, so it is counted and
 // left. Pure: the caller says which targets resolve to the renamed page.
 import { escapeHtml, isHtmlNote, noteBlocks, unitsOf, type Units } from '../../librarian/html-note.ts';
-import { maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
+import { key, maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
+import { readdress, rewordLinks, type Reword } from '../../librarian/note-address.ts';
+import { plainName } from '../../note-editor/names.ts';
 
 const PARAGRAPH = /<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi;
 const CODE_CLASS = /\bclass\s*=\s*(?:"[^"]*\bwiki-code\b[^"]*"|'[^']*\bwiki-code\b[^']*')/i;
@@ -27,6 +29,8 @@ interface Found {
   from: number;
   to: number;
   title: string;
+  /** The words after the pipe that change too: their range in the paragraph's text, and what they become. */
+  words: { from: number; to: number; now: string } | null;
 }
 
 /** Every <p> of a page or chapter, and every block of an ordinary HTML note. */
@@ -35,7 +39,20 @@ function paragraphsOf(html: string): { innerAt: number; inner: string; code: boo
   return [...html.matchAll(PARAGRAPH)].map((p) => ({ innerAt: p.index + p[0].indexOf('>') + 1, inner: p[2]!, code: CODE_CLASS.test(p[1] ?? '') }));
 }
 
-function* found(html: string, retarget: Retarget): Generator<Found> {
+const inCode = (before: string) => (before.match(/<code\b/gi)?.length ?? 0) > (before.match(/<\/code\s*>/gi)?.length ?? 0);
+
+/** The words of a typed link that `reword` changes; null for an embed, a link with no words of its own, one in <code>, or markup among its words. */
+function wordsOf(m: RegExpExecArray, inner: string, units: Found['units'], reword: Reword): Found['words'] {
+  const display = m.indices!.groups!['display'];
+  if (!display || m.groups!['embed'] || inCode(inner.slice(0, units.start[m.index]))) return null;
+  const from = units.text.indexOf('|', display[0]) + 1;
+  const to = display[1];
+  if (inner.slice(units.end[from - 1], units.start[to]).includes('<')) return null;
+  const now = reword(units.text.slice(from, to));
+  return now === null ? null : { from, to, now };
+}
+
+function* found(html: string, retarget: Retarget, reword: Reword | null): Generator<Found> {
   const pattern = new RegExp(WIKILINK.source, 'gud');
   let pIdx = -1;
   for (const { innerAt, inner, code } of paragraphsOf(html)) {
@@ -47,8 +64,10 @@ function* found(html: string, retarget: Retarget): Generator<Found> {
       const range = m.indices?.groups?.['target'];
       if (!range) continue;
       const title = retarget(m.groups!['target']!.trim());
-      if (title === null || title === units.text.slice(range[0], range[1])) continue;
-      yield { pIdx, innerAt, inner, units, off: m.index, len: m[0].length, from: range[0], to: range[1], title };
+      if (title === null) continue;
+      const words = reword && wordsOf(m, inner, units, reword);
+      if (!words && title === units.text.slice(range[0], range[1])) continue;
+      yield { pIdx, innerAt, inner, units, off: m.index, len: m[0].length, from: range[0], to: range[1], title, words };
     }
   }
 }
@@ -60,18 +79,56 @@ export interface Rewritten {
   skipped: number;
 }
 
-export function rewriteHtml(html: string, retarget: Retarget): Rewritten {
+export function rewriteHtml(html: string, retarget: Retarget, reword: Reword | null = null): Rewritten {
   const splices: { at: number; to: number; with: string }[] = [];
+  let rewritten = 0;
   let skipped = 0;
-  for (const f of found(html, retarget)) {
+  for (const f of found(html, retarget, reword)) {
     const a = f.units.start[f.from]!;
     const b = f.units.end[f.to - 1]!;
     if (f.to <= f.from || f.inner.slice(a, b).includes('<')) { skipped++; continue; }
-    splices.push({ at: f.innerAt + a, to: f.innerAt + b, with: escapeHtml(f.title) });
+    rewritten++;
+    if (f.title !== f.units.text.slice(f.from, f.to)) splices.push({ at: f.innerAt + a, to: f.innerAt + b, with: escapeHtml(f.title) });
+    if (f.words) splices.push({ at: f.innerAt + f.units.start[f.words.from]!, to: f.innerAt + f.units.end[f.words.to - 1]!, with: escapeHtml(f.words.now) });
   }
   let out = html;
   for (const s of splices.reverse()) out = out.slice(0, s.at) + s.with + out.slice(s.to);
-  return { html: out, rewritten: splices.length, skipped };
+  return { html: out, rewritten, skipped };
+}
+
+/** Links to the title `was` go to `is`. */
+export function retargeting(was: string, is: string): Retarget {
+  const wanted = key(was);
+  return (target) => (key(target) === wanted ? is : null);
+}
+
+/**
+ * The words of links under a rename from the title `was` to `is`: the title becomes the new
+ * one, its short name the new short name. A title that is its own short name is read as the
+ * short name, which is what the [ list shows.
+ */
+export function rewording(was: string, is: string): Reword {
+  const nfc = (s: string) => s.normalize('NFC');
+  return (words) => {
+    const shown = nfc(words);
+    const now = shown === nfc(plainName(was)) ? plainName(is) : shown === nfc(was) ? is : null;
+    return now === null || nfc(now) === shown ? null : now;
+  };
+}
+
+/** `reword`, but for words among those `quotes` have: a comment is found by its quote, which no rename rewrites. */
+export const sparing = (reword: Reword, quotes: readonly string[]): Reword => (words) => (
+  quotes.some((quote) => quote.includes(words) || words.includes(quote)) ? null : reword(words));
+
+/** One file's links to a renamed page changed: a note's words and addresses for it, then the [[links]] `retarget` answers for. */
+export function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null; reword: Reword | null }): Rewritten {
+  const note = isHtmlNote(html);
+  // the move did the renamed note's links to itself, words and addresses in one write, so none here has the old address
+  const worded = note && r.reword ? rewordLinks(rel, html, r.id, r.reword) : { html, changed: 0 };
+  const byAddress = note ? readdress(rel, worded.html, r.id, r.newId) : worded;
+  const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget, r.reword) : { html: byAddress.html, rewritten: 0, skipped: 0 };
+  // a reworded link is one of those readdressed
+  return { ...out, rewritten: out.rewritten + byAddress.changed };
 }
 
 /** One link to change through the window's `replace`: the paragraph, the link's range in its text, what it reads and what it should. */
@@ -84,11 +141,13 @@ export interface WindowEdit {
 }
 
 /** The same rewrite as window edits, in file order. A target that markup splits is included: `replace` works on text. */
-export function editsFor(html: string, retarget: Retarget): WindowEdit[] {
+export function editsFor(html: string, retarget: Retarget, reword: Reword | null = null): WindowEdit[] {
   const edits: WindowEdit[] = [];
-  for (const f of found(html, retarget)) {
+  for (const f of found(html, retarget, reword)) {
     const expected = f.units.text.slice(f.off, f.off + f.len);
-    const replacement = f.units.text.slice(f.off, f.from) + f.title + f.units.text.slice(f.to, f.off + f.len);
+    const rest = (from: number) => f.units.text.slice(from, f.off + f.len);
+    const tail = f.words ? f.units.text.slice(f.to, f.words.from) + f.words.now + rest(f.words.to) : rest(f.to);
+    const replacement = f.units.text.slice(f.off, f.from) + f.title + tail;
     edits.push({ pIdx: f.pIdx, off: f.off, len: f.len, expected, replacement });
   }
   return edits;

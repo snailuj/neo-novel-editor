@@ -35,6 +35,7 @@
 // again, Gone as read-only text, "Opening…" after 300 ms, and a scroll place per stop.
 import { isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { paragraphHtml } from '../html.ts';
+import { key } from '../../librarian/links.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
@@ -42,6 +43,7 @@ import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
+import { startOf, type Unmade } from './note-start.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
 import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
@@ -50,9 +52,9 @@ import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
 
-interface StoredRead { id: string; title: string; html: string }
-/** The page shown, as the column's editing and marks see it. */
-export interface ShownPage { id: string; title: string; html: string }
+/** The page shown, as the column's editing and marks see it. `unmade`: it has no file, as it is only being started or its file has gone. */
+export interface ShownPage { id: string; title: string; html: string; unmade?: Unmade }
+type StoredRead = ShownPage;
 /** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
 export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
 
@@ -136,6 +138,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   let showAt: Spot | null = null;
   // an ordinary HTML note, as its editor shows it
   let noteView: NoteView | null = null;
+  // a note begun and not drawn yet, which has no file to read
+  let starting: ShownPage | null = null;
+  // the move that the list was last read for
+  let listedFor = -1;
   const shownListeners: ((page: ShownPage | null) => void)[] = [];
   const leaving: (() => Promise<void>)[] = [];
   const beforeLeaving = async () => { for (const fn of leaving) await fn(); };
@@ -179,7 +185,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const showPagesButton = button('hoard-col-quiet', t('Show Pages'));
   const emptyWords = el('p', '', at.words.empty);
   empty.append(emptyWords, showPagesButton);
-  root.append(bar, title, status, againButton, body, empty);
+  // the notes with words and no file, each to be opened
+  const offers = el('div', 'hoard-unmade');
+  offers.setAttribute('role', 'status');
+  root.append(bar, offers, title, status, againButton, body, empty);
   scroller.append(root);
   frame.append(scroller);
   column.element.append(frame);
@@ -195,9 +204,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       return () => release?.();
     },
     renamed: async (from, to) => {
-      for (const place of [beside, onNotes]) place.trail.rename(from, to);
-      if (stored?.id === from) stored = { ...stored, id: to };
-      for (const fn of renamedListeners) fn(from, to);
+      named(from, to);
       release?.();
       // the page shown may be the one renamed, or hold a link to it
       if (at.trail.current) await showCurrent();
@@ -212,6 +219,19 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
 
+  /** A page has a new id, and so a new title: whatever knows it by either follows. */
+  const named = (from: string, to: string) => {
+    for (const place of [beside, onNotes]) place.trail.rename(from, to);
+    if (stored?.id === from) {
+      stored = { ...stored, id: to, title: titleOf(to) };
+      title.textContent = stored.title;
+    }
+    for (const fn of renamedListeners) fn(from, to);
+  };
+
+  /** The page shown, if it has a file, which is what the list and the page's menu are about. */
+  const currentPage = () => (stored && !stored.unmade ? stored.id : null);
+
   const refreshNav = () => {
     const { trail } = at;
     backButton.disabled = !trail.canBack;
@@ -220,7 +240,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: titleOf(trail.next) }) : t('Forward'));
     backButton.title = `${backButton.getAttribute('aria-label')} (Alt+Left)`;
     forwardButton.title = `${forwardButton.getAttribute('aria-label')} (Alt+Right)`;
-    actionsButton.disabled = !stored;
+    actionsButton.disabled = !currentPage();
     empty.hidden = !!trail.current;
   };
 
@@ -388,6 +408,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     return line;
   };
 
+  // the list last read
+  let library: readonly Listed[] = [];
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
   // A link found when it is followed, against the list read again, so a page made, moved or
   // removed outside the tree since the page was drawn is reached or said gone. Dropped if
@@ -395,15 +417,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const follow = async (target: string): Promise<'opened' | 'missing' | 'dropped'> => {
     // a page gone to since (Back, another link) stands over this one
     const mine = ++moves;
-    let library: Listed[];
     try {
       library = await readList();
     } catch (err) {
-      if (mine === moves) throw err;
-      console.warn('hoard: page column: the list for a link the writer went on from did not read', err);
-      return 'dropped';
+      // a note can be started with no answer, from the list last read
+      if (mine === moves && (!library.length || resolverOf(library).get(target))) throw err;
+      console.warn('hoard: page column: the list for a link did not read', err);
     }
     if (mine !== moves) return 'dropped';
+    listedFor = mine;
     const id = resolverOf(library).get(target);
     if (!id) return 'missing';
     await open(id);
@@ -411,7 +433,6 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   let resolver: Resolver | null = null;
-  let library: readonly Listed[] = [];
   const render = (page: { title: string; html: string }, pages: Resolver) => {
     resolver = pages;
     title.textContent = page.title;
@@ -440,22 +461,37 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     });
   };
 
+  interface Read { page: StoredRead | null; library: readonly Listed[] }
+  // One with no file is shown as the writer has it, with an answer or without.
+  const readBoth = async (id: string): Promise<Read> => {
+    if (starting?.id === id) return { page: starting, library };
+    try {
+      // read for each page drawn, so its links reach the library as it is now; this showing's
+      // own list, so one read earlier and answered later never decides them
+      const listed = await readList();
+      const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
+      return { page: page ?? noteView?.unmade(id, true) ?? null, library: listed };
+    } catch (err) {
+      const page = noteView?.unmade(id, false);
+      if (!page) throw err;
+      console.warn('hoard: page column: whether a note not made yet has a file did not read', err);
+      return { page, library };
+    }
+  };
+
   // The page to show and the list its links are read against, or null when another page has
   // been asked for or it did not read. What the writer types while they are read is not in
   // them, so it is saved and they are read again, before anything is drawn over it.
-  const readAgain = async (id: string, wanted: () => boolean): Promise<{ page: StoredRead | null; library: Listed[] } | null> => {
+  const readAgain = async (id: string, wanted: () => boolean): Promise<Read | null> => {
     for (;;) {
       const before = typed;
       await beforeLeaving();
       if (!wanted()) return null;
       try {
-        // read for each page drawn, so its links reach the library as it is now; this showing's
-        // own list, so one read earlier and answered later never decides them
-        const library = await readList();
-        const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
-        await sayLong(id, page);
+        const read = await readBoth(id);
+        await sayLong(id, read.page);
         if (!wanted()) return null;
-        if (typed === before) return { page, library };
+        if (typed === before) return read;
       } catch (err) {
         if (wanted()) stuck(t('“{title}” could not be read: {why}.', { title: titleOf(id), why: why(err) }));
         return null;
@@ -484,6 +520,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (!here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true)) title.focus();
   };
 
+  // A note gone from with nothing typed in it and no file is nowhere to come back to.
+  const forgetLeft = (left: StoredRead | null) => {
+    if (!left?.unmade || left.id === stored?.id || noteView?.unmade(left.id, true)) return;
+    for (const { trail } of [beside, onNotes]) trail.forget(left.id);
+  };
+
   // Nothing shown, once what was typed in the page that was is saved; a later request wins.
   const showNothing = async () => {
     const mine = ++asked;
@@ -493,6 +535,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       await beforeLeaving();
     } while (typed !== before);
     if (mine !== asked) return;
+    const left = stored;
     stored = null;
     title.textContent = '';
     status.textContent = '';
@@ -500,6 +543,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     body.replaceChildren();
     drawCrumbs(null);
     for (const fn of shownListeners) fn(null);
+    forgetLeft(left);
     tree.markShown(null);
     refreshNav();
   };
@@ -517,6 +561,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     againButton.hidden = true;
     place.page.append(frame);
     place.list.append(tree.element);
+    // on the Notes screen the list is always there to find them in, and on a phone it comes first
+    if (place === onNotes) tree.element.prepend(offers);
+    else bar.after(offers);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
     emptyWords.textContent = place.words.empty;
     actionsButton.title = place.words.actions;
@@ -568,7 +615,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const { page } = got;
     const was = drawingOver(id);
     const caret = words ? null : was;
-    stored = page ? { id, title: page.title, html: page.html } : null;
+    const left = stored;
+    starting = null;
+    stored = page ? { id, title: page.title, html: page.html, unmade: page.unmade } : null;
     drawCrumbs(stored ? id : null);
     let found: Element | undefined;
     if (!page) {
@@ -582,9 +631,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (words) found = markAt(words);
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
+    forgetLeft(left);
     // last, as what is shown with a page may scroll to itself
     goToWords(words, found);
-    tree.markShown(stored?.id ?? null);
+    tree.markShown(currentPage());
     refreshNav();
     if (caret) selectAgain(body, caret);
     else if (hadFocus) focusTitle();
@@ -597,6 +647,30 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     at.trail.visit(id);
     at.openPage();
     return showCurrent();
+  };
+  /**
+   * A note that has no file, shown with the caret in it. Its file is made once something is typed in
+   * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
+   * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
+   * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
+   * well as a tree. A name that a note has already, or one being started, opens that one.
+   */
+  const start = async (ask: { title?: string; folder?: string } = {}): Promise<void> => {
+    if (listedFor !== moves) {
+      const mine = ++moves;
+      library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
+      if (mine !== moves) return;
+    }
+    const pages = resolverOf(library);
+    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
+    const starts = noteView?.starts() ?? [];
+    const name = ask.title?.trim() ?? '';
+    const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
+    const there = (name && pages.get(name)) || same?.id;
+    if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || noteView!.isOtherName(title) || starts.some((s) => key(titleOf(s.id)) === key(title)));
+    const id = there ?? starting!.id;
+    await open(id);
+    if (stored?.id === id) noteView?.focus();
   };
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
@@ -643,9 +717,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
   const pageKeys = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.isComposing) return;
-    if (e.key === 'F2' && !e.altKey && !e.shiftKey && stored) {
+    if (e.key === 'F2' && !e.altKey && !e.shiftKey && currentPage()) {
       e.preventDefault();
-      tree.edit('rename', stored.id).catch(warn('rename did not start'));
+      tree.edit('rename', currentPage()!).catch(warn('rename did not start'));
       return;
     }
     if (!e.altKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
@@ -675,7 +749,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
   neo.on('notes-open', notesShow);
   neo.on('notes-close', beforeLeaving);
-  window.addEventListener('focus', () => { if (notes.isOpen()) tree.refresh(true); });
+  window.addEventListener('focus', () => {
+    if (notes.isOpen()) tree.refresh(true);
+    // its file may have been made meanwhile, somewhere else
+    if (stored?.unmade?.name) showCurrent();
+  });
   if (notes.isOpen()) notesShow();
 
   return {
@@ -683,6 +761,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** The page a [[link]] names, by title, opened here: 'missing' when no page has it. */
     follow: (target: string) => follow(target),
     go,
+    /** Counts the pages the writer has gone to: what waited for an answer gives way when it has moved on. */
+    moves: () => moves,
+    start,
     /** The list read with the page shown. */
     library: () => library,
     noteView(view: NoteView) { noteView = view; },
@@ -690,8 +771,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     head(control: HTMLElement) { actionsButton.before(control); },
     back,
     forward,
-    /** The stored page shown (wiki/... or sources/...); null while none is. */
-    currentPage: () => stored?.id ?? null,
+    /** The stored page shown (wiki/... or sources/...); null while none is, or it has no file. */
+    currentPage,
     /** The Pages tab of the left pane, for tests and the console. */
     tree: { refresh: () => tree.refresh(), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null) },
     /** The page shown again, as saved now (after an import, say). */
@@ -712,6 +793,27 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (!stored || !resolver) return;
       stored = { ...stored, html };
       render(stored, resolver);
+    },
+    named,
+    /** The note shown under this id has a file now, which holds `html`; or none, while it is `unmade`. */
+    filed(id: string, html: string, unmade?: Unmade) {
+      if (stored?.id === id) stored = { ...stored, html, unmade };
+      refreshNav();
+      tree.refresh(true).then(() => { tree.markShown(currentPage()); }).catch(warn('the list did not take in a note just made'));
+      o.changed();
+    },
+    /** The notes that have words and no file, drawn where the writer finds them from any page. */
+    offer(notes: readonly { id: string; words: string; shown: boolean }[]) {
+      offers.replaceChildren(...notes.map(({ id, words, shown }, n) => {
+        const row = el('div', `hoard-unmade-note${shown ? ' shown' : ''}`);
+        const said = el('p', '', words);
+        said.id = `hoard-unmade-${n}`;
+        const openIt = button('hoard-unmade-open', t('Open it'));
+        openIt.setAttribute('aria-describedby', said.id);
+        openIt.addEventListener('click', () => { open(id).then(() => noteView?.focus()).catch(warn('a note not made yet did not open')); });
+        row.append(said, openIt);
+        return row;
+      }));
     },
     /** The page shown, as last drawn; null while none is. */
     shown: (): ShownPage | null => (stored ? { ...stored } : null),

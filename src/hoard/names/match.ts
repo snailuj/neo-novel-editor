@@ -9,7 +9,7 @@
 // Every place and length here counts UTF-16 units, as a string's own do; a name is only
 // ever gone through a whole letter at a time, so no range parts one of two units.
 import { fold, foldQuery, originalSpan, type Folded } from '../search/fold.ts';
-import type { NameRow } from './types.ts';
+import { isStarted, type NameRow } from './types.ts';
 
 export interface Match {
   row: NameRow;
@@ -116,8 +116,8 @@ function inOrder(text: string, letters: readonly string[]): boolean {
 }
 
 function levelOf(name: Name, q: Query): number | null {
-  const from = beginning(name, q);
-  if (name.text.startsWith(q.text, from)) return name.text.length === from + q.text.length ? EXACT : STARTS;
+  if (name.text === q.text) return EXACT;
+  if (name.text.startsWith(q.text, beginning(name, q))) return STARTS;
   if (wordSpans(name, q.words)) return WORDS;
   if (name.text.includes(q.text)) return CONTAINS;
   return inOrder(name.text, q.letters) ? IN_ORDER : null;
@@ -230,12 +230,19 @@ export function match(rows: readonly NameRow[], query: string, options: MatchOpt
   const q = queryOf(query);
   const alphabet = (name: Name) => name.text.slice(beginning(name, q));
   const byRow = (a: NameRow, b: NameRow) => byText(a.title, b.title) || byText(a.id, b.id);
+  const titleOf = (row: NameRow) => namesOf(row)[0]!;
   if (!q.text) {
-    return [...rows].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime || byText(alphabet(namesOf(a)[0]!), alphabet(namesOf(b)[0]!)) || byRow(a, b))
+    return [...rows].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime || byText(alphabet(titleOf(a)), alphabet(titleOf(b))) || byRow(a, b))
       .slice(0, limit).map((row) => ({ row, alias: null, ranges: [] }));
   }
+  const aliased = (a: Hit, b: Hit) => isAlias(a.name) - isAlias(b.name);
+  const bare = ({ text, main }: Name) => text.slice(main);
+  /** Of names that are the query or start with it. */
+  const near = (a: Hit, b: Hit) => (a.level === EXACT ? aliased(a, b) : 0) || Number(isStarted(a.row)) - Number(isStarted(b.row))
+    || byText(bare(titleOf(a.row)), bare(titleOf(b.row)));
+  const other = (a: Hit, b: Hit) => rank(a.row) - rank(b.row) || aliased(a, b)
+    || a.name.raw.length - b.name.raw.length || byText(alphabet(a.name), alphabet(b.name));
   const hits = rows.flatMap((row) => bestOf(row, q) ?? []);
-  hits.sort(options.compare ?? ((a, b) => a.level - b.level || isAlias(a.name) - isAlias(b.name) || rank(a.row) - rank(b.row)
-    || a.name.raw.length - b.name.raw.length || byText(alphabet(a.name), alphabet(b.name)) || byRow(a.row, b.row)));
+  hits.sort(options.compare ?? ((a, b) => a.level - b.level || (a.level <= STARTS ? near(a, b) : other(a, b)) || byRow(a.row, b.row)));
   return hits.slice(0, limit).map((hit) => ({ row: hit.row, alias: hit.name.alias, ranges: written(hit.name, spansOf(hit, q)) }));
 }

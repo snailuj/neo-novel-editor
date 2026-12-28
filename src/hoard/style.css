@@ -53,10 +53,10 @@
 :is(.hoard-marks, .hoard-pane-marks) .hoard-mark.waiting .s-actions { opacity: 1; }
 .hoard-composer { cursor: default; }
 
-/* The wiki: a [[link]] to a page is underlined in the accent, one to no page dotted and
-   muted. Its pages are set flush left without indents (window.ts). */
+/* The wiki: a [[link]] to a page is underlined in the accent, one to no page dashed and
+   muted, as in a note (note-editor/theme.ts). Its pages are set flush left without indents (window.ts). */
 ::highlight(plugin-hoard-wiki-link) { color: var(--accent); text-decoration: underline solid var(--accent); }
-::highlight(plugin-hoard-wiki-missing) { color: var(--muted); text-decoration: underline dotted var(--muted); }
+::highlight(plugin-hoard-wiki-missing) { color: var(--muted); text-decoration: underline dashed var(--muted); }
 
 /* A page's blocks, in a chapter and in the pane alike: each is a paragraph whose
    class names what it is (wiki/convert.ts). Markers are drawn, so they are never text. */
@@ -116,7 +116,7 @@
 /* white paper in NEO's dark room: its gold is too pale for words on white */
 body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
 /* what is scrolled to stops short of the toolbar (.hoard-col-bar), and not under it */
-.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
+.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
 .hoard-col-inner { max-inline-size: 38em; margin-inline: auto; padding-block-end: 64px; font-size: 15px; }
 .hoard-col-bar {
   position: sticky; inset-block-start: 0; z-index: 2;
@@ -167,13 +167,13 @@ body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb
 .hoard-wiki-empty { font-size: 13px; color: var(--pc-muted); }
 .hoard-wiki-empty p { margin: 0; }
 /* Links on a page are buttons that look like links, the size of their line (WCAG's inline
-   exception); one to no page is dotted and muted, and says so in its tooltip. */
+   exception); one to no page is dashed and muted, and says so in its tooltip. */
 .hoard-wiki-link {
   background: none; border: none; padding: 0; font: inherit; color: var(--pc-accent, var(--accent));
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: start;
 }
 .hoard-marks .hoard-wiki-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-wiki-missing { color: var(--muted); text-decoration: underline dotted; text-underline-offset: 2px; }
+.hoard-wiki-missing { color: var(--muted); text-decoration: underline dashed; text-underline-offset: 2px; }
 /* A real link or image on a page in the column: one locked piece of the text, kept as written.
    A border and a label mark it, not colour alone; an image has no words, so its label is
    drawn from its alt text. */
@@ -294,7 +294,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 .hoard-tree .hoard-again { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
 /* what is still of the other place's page is out of sight; why it is slow to change is not */
 .hoard-moving .hoard-col-inner > :not(.hoard-wiki-status, .hoard-again) { visibility: hidden; }
-#notes-page .hoard-col-scroll { padding-inline: 32px 21px; scrollbar-gutter: stable; }
+#notes-page .hoard-col-scroll { padding-inline: 32px 21px; }
 #notes-page .hoard-col-inner { max-inline-size: 578px; }
 #notes-page .hoard-wiki-title { font-size: 22px; }
 #notes-page .hoard-wiki-page, #notes-page .hoard-note-editor { font-size: 17px; }
@@ -365,9 +365,27 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
   padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
 }
 .hoard-note-mode { margin-block-end: 12px; }
+/* as high as the longest it says as a note begins, whose words stand unseen beside it with no width of their own */
+.hoard-note-state { display: flow-root; }
+.hoard-note-state[data-room]::before { content: attr(data-room); float: inline-start; inline-size: 100%; margin-inline-end: -100%; visibility: hidden; }
 .hoard-note-mode button { margin-block-start: 8px; }
 .hoard-note-mode button:hover, .hoard-note-beside button:hover { border-color: var(--pc-accent); color: var(--pc-accent); }
-.hoard-note-mode button[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+.hoard-note-mode button[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+.hoard-note-mode .hoard-note-problem { margin-block-start: 4px; color: color-mix(in srgb, var(--red) 50%, var(--ink)); }
+.hoard-note-mode button[hidden], .hoard-note-mode p[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+/* where the note is on its way to being written, said once when that changes and not at each word */
+.hoard-note-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The notes that have words and no file: above any page, and on the Notes screen at the head of the list. */
+.hoard-unmade-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-block-end: 12px; padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent); font-size: 13px;
+}
+.hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 6px; overflow-wrap: anywhere; }
+.hoard-unmade-open { min-block-size: 44px; min-inline-size: 44px; padding-inline: 8px; background: none; border: 0; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.hoard-tree .hoard-unmade-note { color: var(--hoard-row-hi); margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); margin-block-start: 12px; }
+#notes-list .hoard-unmade-note { margin-inline: var(--notes-indent) 8px; }
+/* the note itself says it, where it is in sight */
+.hoard-unmade-note.shown { display: none; }
 /* Words typed that the note or page may lack, shown with it until they are removed. */
 .hoard-note-beside {
   display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 12px; padding: 8px 12px;
@@ -420,7 +438,16 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 :where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
 /* the words of the card the writer is at, over what already marks them; in full ink, as a struck word's own grey is too faint on it */
 :where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: var(--ink); }
+/* a link's own colours are too faint on these, and its line takes the colour of its words */
+.hoard-note-editor .hne-link::highlight(hoard-pane-comment),
+.hoard-note-editor .hne-link::highlight(hoard-pane-highlight),
+.hoard-note-editor .hne-link::highlight(hoard-pane-flagged),
+.hoard-note-editor .hne-link::highlight(hoard-wiki-found) { color: var(--ink); }
+/* a suggestion's line goes under a link's, which says what the link leads to */
+.hoard-note-editor .hne-link::highlight(hoard-pane-suggestion),
+.hoard-note-editor .hne-link::highlight(hoard-pane-insertion) { text-underline-offset: 0.5em; }
 .hoard-pane-marks { margin-block-start: 40px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
+.hoard-pane-marks.bare { border-block-start: 0; }
 .hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
 .hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
 .hoard-pane-add, .hoard-pane-suggest {
@@ -472,6 +499,8 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
    without colour. */
 .hoard-typed-sign { display: none; }
 ins.hoard-typed { text-decoration: underline solid var(--pc-accent); text-underline-offset: 0.2em; }
+/* clear of a link's own line, which says what the link leads to */
+ins.hoard-typed:has(.hne-link), .hne-link ins.hoard-typed { text-underline-offset: 0.5em; }
 del.hoard-typed { text-decoration: line-through; color: var(--pc-muted); }
 mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, transparent); color: inherit; }
 .hoard-typed-aside { font-style: italic; color: var(--pc-muted); }

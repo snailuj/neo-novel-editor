@@ -1,8 +1,9 @@
 // Rules for renaming and moving pages while ordinary HTML notes link by address:
 // - Links-Lead-Where-They-Led: after any rename or move, every address in every note leads
 //   to the file it led to before, under its new name if that is the one renamed;
-// - Only-Addresses-Change: nothing in a note changes but its addresses and a <title> that
-//   was its file's name; the words, headings among them, are the writer's;
+// - Only-Addresses-Change: nothing in a note changes but its addresses, a <title> that
+//   was its file's name, and a link's words that were exactly that name; every other word,
+//   headings among them, is the writer's;
 // - Half-Done-Is-Finished: a rename stopped at any step is finished by the next start, to
 //   the same bytes as one that was not stopped.
 import assert from 'node:assert/strict';
@@ -97,7 +98,12 @@ for (const [from, newPath] of RENAMES) {
     const expected = Object.fromEntries(Object.entries(before).map(([rel, l]) => [is(rel), rel.startsWith('_deprecated') ? l : l.map(is)]));
     assert.deepEqual(leads(library), expected);
     assert.equal(has(from), false);
-    for (const [rel, text] of Object.entries(FILES)) if (rel !== 'wiki/Kelp.html' && rel !== 'projects/Tide.html') assert.equal(without(get(is(rel))), without(text), `Only-Addresses-Change in ${rel}`);
+    const [was, now] = [from, to].map((id) => path.basename(id, '.html').replaceAll('&', '&amp;'));
+    for (const [rel, text] of Object.entries(FILES)) {
+      if (rel === 'wiki/Kelp.html' || rel === 'projects/Tide.html') continue;
+      const worded = rel.startsWith('_deprecated') ? text : text.replaceAll(`>${was}</a>`, `>${now}</a>`);
+      assert.equal(without(get(is(rel))), without(worded), `Only-Addresses-Change in ${rel}`);
+    }
     assert.equal(done.headingLeft, path.basename(from) !== path.basename(to));
   });
 }
@@ -108,8 +114,8 @@ test('Only-Addresses-Change: a rename writes the notes that link to the page, th
   const done = await store.rename('lore/People/Ada.html', 'People/Bea.html', null);
   assert.equal(get('lore/People/Bea.html'), FILES['lore/People/Ada.html']!.replace('<title>Ada</title>', '<title>Bea</title>'));
   assert.equal(get('projects/Tide.html'), FILES['projects/Tide.html']!.replace('href=../lore/People/Ada.html>', 'href="../lore/People/Bea.html">').replace('[[Ada]]', '[[Bea]]'));
-  assert.equal(get('INDEX.html'), FILES['INDEX.html']!.replace('lore/People/Ada', 'lore/People/Bea'));
-  assert.equal(get('Daily/2026/One.html'), FILES['Daily/2026/One.html']!.replace('People/Ada', 'People/Bea'));
+  assert.equal(get('INDEX.html'), FILES['INDEX.html']!.replace('lore/People/Ada', 'lore/People/Bea').replace('>Ada</a>', '>Bea</a>'));
+  assert.equal(get('Daily/2026/One.html'), FILES['Daily/2026/One.html']!.replace('People/Ada', 'People/Bea').replace('>Ada</a>', '>Bea</a>'));
   assert.equal(get('_deprecated/Old.html'), FILES['_deprecated/Old.html']);
   assert.equal(get('wiki/Kelp.html'), '<p data-block="a1">[[Bea]] grows.</p>');
   assert.deepEqual([done.rewrittenFiles, done.rewrittenLinks], [5, 6]);

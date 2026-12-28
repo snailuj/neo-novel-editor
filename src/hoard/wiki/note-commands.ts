@@ -16,8 +16,8 @@ import type { Command } from '../../palette/commands.ts';
 import type { Source } from '../../palette/sources.ts';
 import { t } from '../say.ts';
 
-/** One of the page's own buttons. */
-interface Act { offered(): boolean; run(): void }
+/** What one of the page's own buttons does, and why it can't now, in words; null when it can. */
+interface Act { blocked(): string | null; run(): void }
 
 export interface NoteParts {
   /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */
@@ -79,7 +79,7 @@ export const noteCommands = (note: NoteParts): Source => ({ element }) => {
       return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => did(alter(editor!.view, act)));
     }),
     make('raw-html', raw ? t('Show live preview') : t('Show raw HTML'), 'CmdOrCtrl+Shift+H', editor ? null : t('Open a note first.'), () => { note.setRaw(!raw); }),
-    make('comment', t('Comment on selection'), null, note.comment.offered() ? null : t('Open a note first.'), () => { note.comment.run(); }),
-    make('suggest', t('Suggest change'), null, note.suggest.offered() ? null : t('Open one of the librarian\'s pages first.'), () => { note.suggest.run(); }),
+    make('comment', t('Comment on selection'), null, note.comment.blocked(), () => { note.comment.run(); }),
+    make('suggest', t('Suggest change'), null, note.suggest.blocked(), () => { note.suggest.run(); }),
   ];
 };
