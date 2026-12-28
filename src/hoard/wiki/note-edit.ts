@@ -455,7 +455,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   toggle.hidden = true;
   pane.head(toggle);
   const card = startSaveCard({ box, bar: toggle, typedIn: () => onPhone.matches && !!session?.typing });
-  card.card.append(problem, card.texts, mine, theirs, saveAgain, saveNew);
+  card.fill(problem, [mine, theirs, saveAgain, saveNew]);
   pane.body.before(mode, heard, card.card, aside);
   const readsOnly = (at: Session) => onPhone.matches && !at.typing && at.editor.getMode() === 'live';
 
@@ -560,17 +560,17 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function drawState() {
     const at = session;
     const conflicting = typeof at?.conflict === 'string';
-    const now = at ? startLine({ ...at, typed: hasWords(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
+    const now = at ? startLine({ ...at, typed: hasWords(at), failed: !!at.failed, twin: conflicting }) : { state: '', text: '' };
     card.still(() => {
       if (line.textContent !== now.text) line.textContent = now.text;
       // the room for what it says as a note begins is kept until another is shown, or its first letter would move the text
       if (now.state === 'empty') line.dataset['room'] = now.text;
       else if (!at) delete line.dataset['room'];
-      drawSaved();
-      // what asks for something is said beside its buttons
-      const asks = !card.card.hidden && ['failed', 'twin', 'gone'].includes(now.state);
+      // what asks for something is said beside its buttons, and there before the card is given its place
+      const asks = !!at && ['failed', 'choose', 'gone'].includes(saveState(factsOf(at))) && ['failed', 'twin', 'gone'].includes(now.state);
       if (asks === mode.contains(line)) (asks ? problem : live).before(line);
-      line.hidden = !now.text;
+      line.hidden = !now.text || (asks && now.state === 'failed' && !!problem.textContent);
+      drawSaved();
       mode.hidden = !text.textContent && (line.hidden || asks);
     });
     if (state !== `${now.state} ${at?.id}`) heard.textContent = now.text;
@@ -1047,7 +1047,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (hasWords(at)) {
       at.failed = true;
       keep(at);
-      warning.failed(t('This note was not made: {why}. Your words are still here.', { why }));
+      warning.failed(`${t('This note was not made: {why}.', { why })} ${whereKept()}`);
       drawState();
       retry = setTimeout(() => { flush(); }, TRY_AGAIN);
     } else asBegun(at);
@@ -1112,12 +1112,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   const touched = window.matchMedia('(pointer: coarse)');
+  function whereKept(): string {
+    if (!kept.stored()) return t('Your words are only in this window, so keep it open until they are saved.');
+    if (!onServer) return t('Your words are kept on this computer.');
+    return touched.matches ? t('Your words are kept on this phone.') : t('Your words are kept in this browser.');
+  }
   function notSaved(at: Session, reason: string) {
     at.failed = true;
-    const where = !kept.stored() ? t('Your words are only in this window, so keep it open until they are saved.')
-      : !onServer ? t('Your words are kept on this computer.')
-        : touched.matches ? t('Your words are kept on this phone.') : t('Your words are kept in this browser.');
-    warning.failed(`${t('Your change was not saved: {why}.', { why: reason })} ${where}`);
+    warning.failed(`${t('Your change was not saved: {why}.', { why: reason })} ${whereKept()}`);
     drawState();
   }
 

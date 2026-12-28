@@ -328,7 +328,8 @@ for (const [where, seen] of Object.entries({ 'before the pane has seen it': fals
       await writeFile(path.join(library, ...NOTE.split('/')), newer);
       if (seen) await openPage(page, NOTE);
       else await page.getByRole('button', { name: 'Keep what I typed' }).click();
-      await expect(page.locator(`${BESIDE}-words`)).toHaveText(`The wall is old.${TYPED}`);
+      // with the file's own line, had the writer passed that over before it changed again
+      await expect(page.locator(`${BESIDE}-words`)).toHaveText(seen ? `The wall is old.${TYPED}` : `The wall is old.\nThe wall is old.${TYPED}`);
       await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [], text: newer });
       expect(pageFile(library, NOTE)).toBe(newer);
     });

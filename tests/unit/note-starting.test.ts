@@ -23,8 +23,7 @@ const LINKS = '<p>By [[Night Ferry]] and [[lore/Night Ferry]] and [[Night Ferry#
   + '<p><a href="../lore/Moon%20Pull.html">the moon</a> <a href="../lore/Tollen.html">the fair</a> <a href="../wiki/Gone.html">gone</a> <a href="../lore/a%20~1.html">short</a></p>';
 const EMPTY = 'This note isn\'t made yet. Nothing is saved until you type, and then it goes in inbox.';
 const MAKING = 'Making this note in inbox…';
-const KEPT = 'This note isn\'t made yet. What you typed is kept on this computer.';
-const NOT_MADE = 'This note was not made: the server does not answer. Your words are still here.';
+const NOT_MADE = 'This note was not made: the server does not answer. Your words are kept on this computer.';
 const TWIN = 'This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.';
 const GONE = 'This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.';
 const OFFER = 'Night Ferry is not made yet. What you typed is kept.';
@@ -306,7 +305,7 @@ it('a new note that is not made is asked for again, though the names or the list
     neo.type('Fog');
     await after(800);
     await after(3000);
-    expect([channel, neo.alert, neo.line]).toEqual([channel, NOT_MADE, KEPT]);
+    expect([channel, neo.alert, neo.line]).toEqual([channel, NOT_MADE, '']);
     library.broken.clear();
     await after(15_000);
     await after(3000);
@@ -459,7 +458,7 @@ async function again(was: NeoWindow, lands: boolean): Promise<NeoWindow> {
 
 it('one that could not be made says why, keeps the words, and is made by Save again, which asks once', async () => {
   await notMade();
-  expect([neo.alert, neo.line, file(), kept()]).toEqual([NOT_MADE, KEPT, undefined, [FERRY]]);
+  expect([neo.alert, neo.line, file(), kept()]).toEqual([NOT_MADE, '', undefined, [FERRY]]);
   library.way = 'through';
   const button = neo.button('Save again')!;
   button.click();
@@ -490,7 +489,7 @@ it('a folder the server does not share is why it was not made, in words the writ
   await begin();
   neo.type('Fog');
   await after(800);
-  expect(neo.alert).toBe('This note was not made: the server does not share the inbox folder. Your words are still here.');
+  expect(neo.alert).toBe('This note was not made: the server does not share the inbox folder. Your words are kept on this computer.');
 });
 
 it('words all taken out of one not made leave nothing: no alert, nothing kept, nothing asked', async () => {
@@ -535,7 +534,7 @@ it('a file made though the answer was lost is this note, and what was typed sinc
   library.way = 'lost';
   neo.type('Fog');
   await after(800);
-  expect([neo.line, linesOf(file()!)]).toEqual([KEPT, ['Night Ferry', 'Fog']]);
+  expect([neo.line, linesOf(file()!)]).toEqual(['', ['Night Ferry', 'Fog']]);
   neo.type(' bank');
   library.way = 'through';
   await after(800);
@@ -744,7 +743,7 @@ it('one deleted is shown by every click on a link to it, by whichever of its nam
   library.files.delete('lore/Who holds the lamp.html');
   library.broken.add('pages.create');
   await neo.press('Save as a new note');
-  await each('not made again', KEPT);
+  await each('not made again', '');
   library.broken.clear();
   expect(madeFiles()).not.toContain('inbox/Who holds the lamp 2.html');
 });

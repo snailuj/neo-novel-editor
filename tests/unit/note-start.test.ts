@@ -62,12 +62,11 @@ test('spaces, empty lines and emptied blocks are nothing typed, and any letter, 
 });
 
 test('each state has its own words, and only the line of a short note counts', () => {
-  const note = { id: 'inbox/Who holds the lamp.html', title: 'Who holds the lamp', unmade: { name: 'Who holds the lamp?' }, typed: false, failed: false, twin: false, words: null, phone: false };
+  const note = { id: 'inbox/Who holds the lamp.html', title: 'Who holds the lamp', unmade: { name: 'Who holds the lamp?' }, typed: false, failed: false, twin: false, words: null };
   const line = (change: object) => startLine({ ...note, ...change });
   assert.deepEqual(line({}), { state: 'empty', text: 'This note isn\'t made yet. Nothing is saved until you type, and then it goes in inbox. A file name can\'t hold ?, so the file is called Who holds the lamp.' });
   assert.deepEqual(line({ typed: true }), { state: 'making', text: 'Making this note in inbox…' });
-  assert.deepEqual(line({ typed: true, failed: true }), { state: 'failed', text: 'This note isn\'t made yet. What you typed is kept on this computer.' });
-  assert.equal(line({ typed: true, failed: true, phone: true }).text, 'This note isn\'t made yet. What you typed is kept in this browser.');
+  assert.deepEqual(line({ typed: true, failed: true }), { state: 'failed', text: 'This note isn\'t made yet. What you typed is kept.' });
   assert.equal(line({ typed: true, twin: true }).text, 'This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.');
   assert.equal(line({ unmade: { name: 'x', gone: true } }).text, 'This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.');
   const made = { id: 'lore/Harbours/Quay.html', unmade: undefined };

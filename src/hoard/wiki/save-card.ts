@@ -35,6 +35,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   card.hidden = true;
   const texts = el('div', 'hoard-note-texts');
   texts.hidden = true;
+  const asks = el('div', 'hoard-note-asks');
   const room = el('div', 'hoard-note-room');
   box.before(room);
 
@@ -74,12 +75,14 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     const node = at?.focusNode;
     return (node instanceof Element ? node : node?.parentElement)?.getBoundingClientRect() ?? null;
   }
-  /** Over the text, or in its place above it. */
+  /** The card, over the text or in its place above it, where it leaves the line being typed in sight. */
   function stand() {
-    card.classList.remove('over', 'foot');
-    card.style.insetBlock = '';
-    if (!typing()) return;
-    card.classList.add('over');
+    isPlaced = true;
+    if (isOver()) dodge();
+    place();
+  }
+  /** Below the text, where it would cover the line being typed. */
+  function dodge() {
     const [line, { top, bottom }] = [caret(), card.getBoundingClientRect()];
     if (!line || line.top >= bottom || line.bottom <= top) return;
     card.classList.add('foot');
@@ -108,8 +111,16 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   }
 
   const boxTop = () => box.getBoundingClientRect().top;
-  /** What changes in the text or above it, with the line being typed left where it is while the keyboard is in it. */
+  let depth = 0;
+  let isPlaced = true;
+  /** The card is given its place once the text is back in its own. */
   function still(draw: () => void) {
+    depth++;
+    try { hold(draw); } finally { depth--; }
+    if (!depth && !isPlaced) stand();
+  }
+  /** What changes in the text or above it, with the line being typed left where it is while the keyboard is in it. */
+  function hold(draw: () => void) {
     if (!typing()) {
       draw();
       return;
@@ -143,8 +154,12 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
 
   let about = '';
   return {
+    /** What is to be read and pressed there, from the top. */
+    fill(problem: HTMLElement, buttons: readonly HTMLElement[]) {
+      asks.append(...buttons);
+      card.append(problem, texts, asks);
+    },
     card,
-    texts,
     typing,
     still,
     /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from, as they read. */
@@ -154,14 +169,22 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
       const next = now.both ? [...part(t('You typed'), now.both[0]!), ...part(t('The file says'), now.both[1]!)] : [];
       if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
       texts.hidden = !next.length;
-      const asks = ['failed', 'choose', 'gone'].includes(state);
-      say(asks || state === 'offline' ? '' : now.remark);
-      const what = asks ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
+      const isAsking = ['failed', 'choose', 'gone'].includes(state);
+      say(isAsking || state === 'offline' ? '' : now.remark);
+      const what = isAsking ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
       card.hidden = !what;
-      card.classList.toggle('asks', asks);
-      if (what && what !== about) stand();
+      asks.hidden = !isAsking;
+      card.classList.toggle('asks', isAsking);
+      card.classList.toggle('both', !!next.length);
+      if (what && what !== about) {
+        isPlaced = false;
+        card.classList.remove('foot');
+        card.classList.toggle('over', typing());
+        card.style.insetBlock = '';
+      }
       about = what;
-      place();
+      if (!depth && !isPlaced) stand();
+      else place();
     },
     /** Another note: what the last one left above its text goes. */
     clear() {

@@ -164,7 +164,7 @@ test('words whose note could not be made are there after NEO is closed and opene
     await WAYS['a click in the text'](first.page);
     await expect(line(first.page)).toHaveText(EMPTY);
     await first.page.keyboard.type('Fog on the water.');
-    await expect(alert(first.page)).toHaveText('This note was not made: the disk could not be reached. Your words are still here.');
+    await expect(alert(first.page)).toHaveText('This note was not made: the disk could not be reached. Your words are kept on this computer.');
   } finally {
     await first.fixture.app.close();
   }
@@ -222,6 +222,16 @@ test('an offer leaves the bar at the foot of the Notes screen in reach at twice 
   });
 });
 
+/** Whether the card lies over any words of the line that the caret is in. */
+const coversCaret = () => {
+  const [card, spot] = [document.querySelector('.hoard-note-card'), getSelection().focusNode];
+  const line = (spot instanceof Element ? spot : spot?.parentElement)?.closest('.hoard-note-editor .cm-line');
+  if (!line || !card.checkVisibility()) return false;
+  const words = document.createRange();
+  words.selectNodeContents(line);
+  const [over, under] = [card.getBoundingClientRect(), words.getBoundingClientRect()];
+  return over.top < under.bottom - 1 && under.top < over.bottom - 1;
+};
 for (const [name, ready] of Object.entries({
   dark: () => {},
   light: () => { document.body.classList.replace('night', 'light'); },
@@ -246,6 +256,8 @@ for (const [name, ready] of Object.entries({
             expect(await small(page, root), what).toEqual([]);
           }
           for (const words of buttons) await expect(button(page, words), what).toBeInViewport({ ratio: 1 });
+          // where both texts and their buttons fill the window, there is no room beside the line typed in
+          if (name !== 'twice the size' || state !== 'made elsewhere') expect(await page.evaluate(coversCaret), what).toBe(false);
           if (shots) await page.screenshot({ path: path.join(shots, `start-${state}-${place}-${name}.png`.replaceAll(' ', '-')) });
         };
         await WAYS['a click in the text'](page);
@@ -259,6 +271,7 @@ for (const [name, ready] of Object.entries({
         // it stays in sight however far down the note the writer is
         for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
         await expect(button(page, 'Save again')).toBeInViewport({ ratio: 1 });
+        expect(await page.evaluate(coversCaret), `${name}, ${place}, far down`).toBe(false);
         for (let i = 0; i < 30; i++) await page.keyboard.press('Backspace');
         await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'inbox/Rope.html');
         await expect(title(page)).toHaveText('Rope');
