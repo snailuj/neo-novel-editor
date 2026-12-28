@@ -88,6 +88,7 @@
   const shelf = document.getElementById('bookshelf-view');
   const places = document.getElementById('places');
   const list = document.getElementById('notes-list');
+  const section = document.getElementById('notes-section'); // a plugin's, over the list
   const page = document.getElementById('notes-page');
   const edge = document.getElementById('notes-edge');
   const PLACE = 'neo.place'; // both kept per device, never in the library
@@ -104,7 +105,7 @@
     } catch { /* as above */ }
   };
 
-  const listeners = { open: new Set(), close: new Set(), list: new Set() };
+  const listeners = { open: new Set(), close: new Set(), list: new Set(), page: new Set() };
   let filled = null;
   let books = null;
   let settled = false; // the writer has chosen a place, or a book has opened: where NEO starts is over
@@ -222,16 +223,18 @@
 
   // ---- the keyboard ----
   const last = new Map(); // where the focus was in each side when it left
-  for (const side of [list, page]) {
+  for (const side of [list, section, page]) {
     side.addEventListener('focusout', (e) => { if (!side.contains(e.relatedTarget)) last.set(side, e.target); });
   }
+  // the list's side: the list, or the section over it
+  const left = () => (section.hidden ? list : section);
   const enter = (side, spot) => {
     const to = spot && spot.isConnected && side.contains(spot) ? spot : side;
     to.focus({ preventScroll: to === side });
   };
   // ---- one side at a time ----
   const oneSide = window.matchMedia('(max-width: 699.98px)');
-  const turned = () => (view.dataset.side === 'note' ? page : list);
+  const turned = () => (view.dataset.side === 'note' ? page : left());
   // The side turned to takes the keyboard from the one that goes out of sight, and from the button between them
   function turn(side, spot) {
     const had = view.contains(document.activeElement) && !side.contains(document.activeElement);
@@ -239,8 +242,12 @@
     if (oneSide.matches && had) enter(side, spot);
   }
 
-  // the note's own row, else the row the list's Tab stop is on
-  const row = () => list.querySelector('[aria-current="page"]') || list.querySelector('[tabindex="0"]');
+  // the note's own row, else the row the list's Tab stop is on, or where the section was left
+  const row = () => left().querySelector('[aria-current="page"]') || (section.hidden ? list.querySelector('[tabindex="0"]') : last.get(section));
+  const back = () => {
+    turn(left(), row());
+    enter(left(), row());
+  };
   // Esc in the note goes to its row and closes nothing. The plugin's handlers inside have it first:
   // one that takes it cancels it.
   page.addEventListener('keydown', (e) => {
@@ -248,8 +255,7 @@
     e.stopPropagation();
     if (e.defaultPrevented) return;
     e.preventDefault();
-    turn(list, row());
-    enter(list, row());
+    back();
   });
 
   window.NeoNotes = Object.freeze({
@@ -275,18 +281,19 @@
     arrive() { if (filled && !shelf.hidden) choose('notes'); },
     // Runs now if the shelf shows, else once it does
     onShelf(run) { if (view.hidden) run(); else waiting.push(run); },
-    // F6: between the list and the note, the list first from anywhere else
-    step(back) {
-      const here = [list, page].find((side) => side.contains(document.activeElement));
-      const to = here === list || (!here && back) ? page : list;
+    // F6: between the list's side and the note, the list's first from anywhere else
+    step(backwards) {
+      const here = [left(), page].find((side) => side.contains(document.activeElement));
+      const to = here === left() || (!here && backwards) ? page : left();
       turn(to);
       enter(to, last.get(to) || (to === list ? row() : null));
     },
-    // In a window with room for one side: the note, or the list, which has something to show ('list')
-    showPage() { turn(page); },
+    // In a window with room for one side: the note, which one is opening in ('page'), or the list,
+    // which has something to show ('list')
+    showPage() { tell('page'); turn(page); },
     showList() { tell('list'); turn(list, row()); },
     // The way back from the note, to the list's side as it was left
-    back() { turn(list, row()); },
+    back,
     // Whether the note has the window to itself, so that Back has somewhere to go
     onlyPage: () => isOpen() && oneSide.matches && turned() === page,
     on(name, fn) {

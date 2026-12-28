@@ -1,12 +1,15 @@
 // A search over chapters' and pages' paragraphs, the same in both halves: the worker runs it over
 // the library's files and the window over the open book's paragraphs as they stand.
-// Titles that hold the phrase come first, then each match in the order the chapters are
-// given, without overlaps; a phrase never runs from one paragraph into the next. Each
-// hit is a place on the words as written (fold.ts maps the folded match back), with a
-// little of the paragraph either side, cut at a word, for the results list.
+// Titles that hold the phrase come first, then a hit for each page whose property values
+// hold it, then each match in the order the chapters are given, without overlaps; a phrase
+// never runs from one paragraph into the next. Each hit in a paragraph is a place on the
+// words as written (fold.ts maps the folded match back), with a little of the paragraph
+// either side, cut at a word, for the results list. Pages picked by property filters alone
+// are listed one hit a page (listPages).
 //
 // Pure.
 import { fold, foldQuery, originalSpan, type Folded } from './fold.ts';
+import { showing, spoken, type Bound, type Property, type Shown } from './query.ts';
 
 export interface ChapterText {
   bookId: string;
@@ -18,24 +21,28 @@ export interface ChapterText {
   paragraphs: readonly string[];
 }
 
-/** A page of the library's wiki/ or sources/ folder, searched by its id (`<tree>/<path>`). */
+/** A page of one of the library's trees, searched by its id (`<tree>/<path>`). */
 export interface PageText {
   page: string;
   /** The page's title (its file name without .html), which a search looks in. */
   title: string;
   paragraphs: readonly string[];
+  /** The page's properties, folded (query.ts); a book has none. */
+  properties?: readonly Property[];
 }
 
 export type Text = ChapterText | PageText;
 
 interface Place {
-  kind: 'title' | 'text';
+  kind: 'title' | 'text' | 'property';
   pIdx: number;
   off: number;
   len: number;
   before: string;
   match: string;
   after: string;
+  /** For a property hit, the property's full key; before, match, after, off and len are then of its value. Absent when a filter showed none. */
+  property?: string;
 }
 
 export interface BookHit extends Place {
@@ -94,17 +101,53 @@ function owner(item: Text): Pick<PageHit, 'page' | 'title'> | Pick<BookHit, 'boo
     : { bookId: item.bookId, chId: item.chId, chapter: item.label ?? item.title };
 }
 
+// The hits so far: each one counted, the first `limit` of them kept.
+function tally<T extends Text>({ limit, cap }: { limit: number; cap: number }) {
+  const found: Found<HitOf<T>> = { hits: [], total: 0, capped: false };
+  const add = (place: Place, item: T) => {
+    if (found.hits.length < limit) found.hits.push({ ...owner(item), ...place } as HitOf<T>);
+    found.total++;
+    if (found.total >= cap) found.capped = true;
+  };
+  return { found, add };
+}
+
+// A match in a paragraph or a value, with the words either side of it.
+const around = (text: string, off: number, len: number) => ({ off, len, before: before(text, off), match: text.slice(off, off + len), after: after(text, off + len) });
+
+const propertyPlace = (shown: Shown | null): Place => (shown
+  ? { kind: 'property', pIdx: 0, property: shown.key, ...around(shown.text, shown.off, shown.len) }
+  : { kind: 'property', pIdx: 0, off: 0, len: 0, before: '', match: '', after: '' });
+
+/** One hit a page, for pages the filters hold for: the value that matched, or none. */
+export function listPages(pages: Iterable<PageText>, filters: readonly Bound[], options: { limit: number; cap: number }): Found<PageHit> {
+  const { found, add } = tally<PageText>(options);
+  for (const page of pages) {
+    if (found.capped) break;
+    add(propertyPlace(showing(page.properties ?? [], filters)), page);
+  }
+  return found;
+}
+
+// Each match in an item's paragraphs, until the count stops.
+function inText<T extends Text>(item: T, q: string, foldOf: ScanOptions<T>['foldOf'], found: { capped: boolean }, add: (place: Place, item: T) => void): void {
+  for (let pIdx = 0; pIdx < item.paragraphs.length; pIdx++) {
+    const text = item.paragraphs[pIdx]!;
+    const folded = foldOf?.(item, pIdx) ?? fold(text);
+    for (let a = folded.text.indexOf(q); a >= 0; a = folded.text.indexOf(q, a + q.length)) {
+      if (found.capped) return;
+      const { off, len } = originalSpan(text, folded.at, a, a + q.length);
+      add({ kind: 'text', pIdx, ...around(text, off, len) }, item);
+    }
+  }
+}
+
 export function searchChapters<T extends Text>(items: Iterable<T>, query: string, options: ScanOptions<T>): Found<HitOf<T>> {
   const q = foldQuery(query);
-  const found: Found<HitOf<T>> = { hits: [], total: 0, capped: false };
+  const { found, add } = tally<T>(options);
   if (!q) return found;
   const list = [...items];
-  const foldOf = options.foldOf ?? ((item: T, pIdx: number) => fold(item.paragraphs[pIdx]!));
-  const add = (place: Place, item: T) => {
-    if (found.hits.length < options.limit) found.hits.push({ ...owner(item), ...place } as HitOf<T>);
-    found.total++;
-    if (found.total >= options.cap) found.capped = true;
-  };
+  const named = list.filter((item) => 'properties' in item) as (T & PageText)[];
 
   for (const item of list) {
     if (found.capped) return found;
@@ -112,16 +155,11 @@ export function searchChapters<T extends Text>(items: Iterable<T>, query: string
       add({ kind: 'title', pIdx: 0, off: 0, len: 0, before: '', match: item.title, after: '' }, item);
     }
   }
-  for (const item of list) {
-    for (let pIdx = 0; pIdx < item.paragraphs.length; pIdx++) {
-      const text = item.paragraphs[pIdx]!;
-      const folded = foldOf(item, pIdx);
-      for (let a = folded.text.indexOf(q); a >= 0; a = folded.text.indexOf(q, a + q.length)) {
-        if (found.capped) return found;
-        const { off, len } = originalSpan(text, folded.at, a, a + q.length);
-        add({ kind: 'text', pIdx, off, len, before: before(text, off), match: text.slice(off, off + len), after: after(text, off + len) }, item);
-      }
-    }
+  for (const item of named) {
+    if (found.capped) return found;
+    const shown = spoken(item.properties ?? [], q);
+    if (shown) add(propertyPlace(shown), item);
   }
+  for (const item of list) inText(item, q, options.foldOf, found, add);
   return found;
 }
