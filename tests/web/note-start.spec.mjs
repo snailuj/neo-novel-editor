@@ -88,9 +88,9 @@ test('with no connection it opens as well, and its words are kept, offered on th
   await page.locator('.hoard-note-editor .hne-link-missing').tap();
   await expect(line(page)).toContainText('Nothing is saved until you type', { timeout: 15_000 });
   await page.keyboard.type('Fog on the water.');
-  await expect(alert(page)).toHaveText('This note was not made: the server does not answer. Your words are still here.', { timeout: 15_000 });
-  await expect(line(page)).toHaveText('This note isn\'t made yet. What you typed is kept in this browser.');
-  await inReach(page, 'Save again');
+  await expect(line(page)).toHaveText('This note isn\'t made yet. What you typed is kept in this browser.', { timeout: 15_000 });
+  await expect(page.locator('#notes-page .hoard-note-save')).toHaveText('Offline');
+  await expect(page.locator('#web-net')).toHaveText('Offline. Your words are kept on this phone and saved when it is back online with the note open.');
   await shot(page, 'not made');
   await page.goBack();
   await expect(offer(page)).toContainText('Night Ferry is not made yet. What you typed is kept.');
