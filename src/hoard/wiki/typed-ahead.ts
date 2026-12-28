@@ -19,7 +19,15 @@ export interface Ahead {
   hold(): void;
   /** The writer put back where they were, with what they had chosen. */
   back(): void;
+  /** Takes no more letters. What has the keyboard gives it up to the page. */
   end(): void;
+}
+/** The page the note is awaited on. */
+export interface Around {
+  /** Has the keyboard, with no letter typed going anywhere. */
+  rest(): void;
+  /** Its keys for going back and forward. */
+  walk(e: KeyboardEvent): void;
 }
 
 const isText = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
@@ -37,7 +45,7 @@ window.addEventListener('beforeinput', (e) => { if (hasKeys() && e.inputType.sta
 window.addEventListener('keydown', (e) => { if (hasKeys() && asksUndo(e)) stop(e); }, true);
 
 /** Takes the keyboard, till `end`. `kept`: what was typed for the note before this. */
-export function typeAhead(name: string, kept = keepWords()): Ahead {
+export function typeAhead(name: string, { rest, walk }: Around, kept = keepWords()): Ahead {
   const here = hereNow();
   const { field } = kept;
   field.className = 'typed-ahead';
@@ -49,9 +57,10 @@ export function typeAhead(name: string, kept = keepWords()): Ahead {
   });
   field.addEventListener('beforeinput', kept.type);
   field.addEventListener('paste', kept.paste);
-  field.addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });
+  field.addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); else walk(e); });
   const hold = () => { field.focus({ preventScroll: true }); };
-  const waiting = () => document.activeElement === field || !isText(document.activeElement);
+  let over = false;
+  const waiting = () => !over && (document.activeElement === field || !isText(document.activeElement));
   // a press on nothing, or on a button that lets go of it, is no going elsewhere
   const letGo = () => { setTimeout(() => { if (field.isConnected && isNowhere(document.activeElement) && document.activeElement !== field) hold(); }, 0); };
   document.addEventListener('focusout', letGo);
@@ -60,7 +69,11 @@ export function typeAhead(name: string, kept = keepWords()): Ahead {
   return {
     settled: () => done, text: () => field.value, steps: kept.steps, waiting, hold, back: () => { here.back(); },
     end() {
+      if (over) return;
+      over = true;
       document.removeEventListener('focusout', letGo);
+      // before it goes, so that a word being composed is ended and not lost
+      if (document.activeElement === field) rest();
       field.remove();
       if (up === field) up = null;
     },

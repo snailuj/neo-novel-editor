@@ -8,6 +8,8 @@
 //   they went on in       | it is not shown (1) | the same, and nothing  | -
 //     another text or note|                     |   moves them           |
 //
+//   Going to another page, by whatever way, is going on elsewhere from the press on (letGo).
+//
 //   What was typed and is in no note shown goes in a file of its own, and they are told which. One that
 //   cannot be made is kept with the other words that have no file (note-edit.ts), and offered there.
 //   The same asked for again while the writer waits is the same note.
@@ -23,7 +25,7 @@ import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { keptWords } from './note-edit.ts';
 import { namedBy, startOf, type Unmade } from './note-start.ts';
-import { typeAhead, type Ahead } from './typed-ahead.ts';
+import { typeAhead, type Ahead, type Around } from './typed-ahead.ts';
 
 /** A note asked for (start in pane.ts). */
 export interface Ask {
@@ -36,7 +38,7 @@ export interface Ask {
 /** Its message is all there is to say to the writer. */
 export class ToSay extends Error {}
 
-interface Host {
+interface Host extends Around {
   /** Shows it, its caret in place and without the keyboard; false when the writer has gone elsewhere. It fails where the note does not open. */
   show(ask: Ask, ahead: Ahead): Promise<boolean>;
   /** Gives the note shown the keyboard. */
@@ -152,14 +154,23 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
   }
 
   /** `kept`: what was typed for it already. */
-  return (ask: Ask = {}, kept?: Kept): Promise<void> => {
+  const start = (ask: Ask = {}, kept?: Kept): Promise<void> => {
     if (!kept?.field.value && now?.ahead.waiting() && now.ask.title === ask.title && now.ask.folder === ask.folder) {
       now.ahead.hold();
       return now.done;
     }
-    const ahead = typeAhead(ask.title || t('New note'), kept);
+    letGo(true); // one hold on the keyboard at a time, or the earlier takes it back once this ends
+    const ahead = typeAhead(ask.title || t('New note'), host, kept);
     const mine = { ask, ahead, done: run(ask, ahead).finally(() => { if (now === mine) now = null; }) };
     now = mine;
     return mine.done;
   };
+  /** The writer has gone to another page: the note awaited, if one is, has what they typed till now and no more. `back`: they go to where they were before it. Says whether one was. */
+  const letGo = (back = false) => {
+    const waited = !!now?.ahead.waiting();
+    if (waited && back) now?.ahead.back();
+    now?.ahead.end();
+    return waited;
+  };
+  return { start, letGo };
 }
