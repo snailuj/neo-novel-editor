@@ -1392,7 +1392,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   async function isThere(at: Session, none: boolean): Promise<boolean> {
     const asked = at.conflict;
     const file = await neo.invoke('pages.read', { id: at.id }) as { html: string } | null;
-    if (session !== at || asked === null || at.conflict !== asked || (none && hasWords(at))) return false;
+    if (session !== at || at.conflict === null || (none && hasWords(at))) return false;
     cutShort(at);
     if (!file) noFileFor(at, { name: at.title });
     else if (none) at.conflict = file.html;

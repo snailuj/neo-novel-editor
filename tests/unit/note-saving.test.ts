@@ -360,6 +360,25 @@ test('two texts that read the same show their HTML and say so, and the one not c
   assert.equal(beside(), '');
 });
 
+test('of two choices pressed one after the other the one that was made first stands', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  const go = library.hold('pages.read');
+  neo.button('Use the file\'s text')!.click();
+  const land = library.hold('pages.edit');
+  await neo.press('Keep what I typed');
+  await go();
+  assert.equal(neo.lines.at(-1), 'Bells ring. Twice.', 'while the save of it is out');
+  assert.equal(document.querySelector('.hoard-note-problem')!.textContent, '', 'and the other press fails at nothing');
+  await land();
+  await after(800);
+  assert.equal(neo.lines.at(-1), 'Bells ring. Twice.');
+  assert.match(inFile(library), /Bells ring\. Twice\./);
+  assert.equal(beside(), 'No bell rings.');
+});
+
 test('as more is typed while the choice waits, it is shown there and kept', async () => {
   const { neo, library } = await open();
   elsewhere(library, 'No bell rings.');
