@@ -126,8 +126,9 @@ const bytesNow = (file: string): Buffer | null => {
   }
 };
 const readNow = (file: string): string | null => bytesNow(file)?.toString('utf8') ?? null;
+// Windows numbers files in 64 bits, more than a plain stat's number holds: two files would round to one, and a rename would move one over the other.
 const sameFile = (a: string, b: string) => {
-  const [x, y] = [statSync(a), statSync(b)];
+  const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
   return x.ino === y.ino && x.dev === y.dev;
 };
 
