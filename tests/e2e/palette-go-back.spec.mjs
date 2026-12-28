@@ -172,12 +172,17 @@ test('it does not come up over a dialog that waits, gives way to one that comes 
     const show = () => page.evaluate(() => { optionModal('Which?', null, [{ label: 'This', value: 'this' }]).then((v) => { window.answer = v; }); });
     await show();
     await expect(dialog).toHaveCount(1);
+    // however short a time it is up
+    await page.evaluate(() => {
+      window.came = 0;
+      new MutationObserver((all) => { for (const { addedNodes } of all) for (const el of addedNodes) if (el.id === 'go-to') window.came++; }).observe(document.body, { childList: true });
+    });
     await page.keyboard.press('Control+o');
-    await expect(page.locator(GO)).toHaveCount(0);
-    expect(await page.evaluate(() => window.kept)).toEqual(['o']);
+    expect(await page.evaluate(() => [window.came, window.kept])).toEqual([0, ['o']]);
     await page.locator('.modal-backdrop button', { hasText: 'This' }).click();
     await expect.poll(() => page.evaluate(() => window.answer)).toBe('this');
     await openGo(page, 'strokes');
+    expect(await page.evaluate(() => window.came)).toBe(1);
     await show();
     await goClosed(page);
     await expect(dialog).toHaveCount(1);

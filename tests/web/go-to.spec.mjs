@@ -4,7 +4,7 @@ import { note, vault } from './support.mjs';
 // Rules for "Go to a note or book" (src/palette/go-to.ts) in the phone's page:
 // - the button at the foot of the Notes list brings it up, and a tap on a row goes there;
 // - it stands in one column over the whole screen, above the keyboard, with nothing under 44 px, and
-//   tells of no keys;
+//   tells of no keys, as on any touch screen;
 // - the phone's Back closes it, and nothing else;
 // - with a keyboard, Ctrl+O brings it up from the shelf and from a book, and the browser never opens a
 //   file for it.
@@ -61,6 +61,12 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     await page.evaluate(() => document.documentElement.style.setProperty('--kb', '300px'));
     expect(await dialog(page).evaluate((el) => Math.round(innerHeight - el.getBoundingClientRect().bottom))).toBe(300);
     await page.evaluate(() => document.documentElement.style.setProperty('--kb', '0px'));
+    // a wider touch screen has no keys to tell of either
+    const small = page.viewportSize();
+    await page.setViewportSize({ width: 900, height: 1100 });
+    await expect(dialog(page).getByRole('button', { name: 'Close' })).toBeVisible();
+    expect(await dialog(page).evaluate((el) => [innerWidth, ...[...el.querySelectorAll('kbd')].filter((at) => at.checkVisibility()).map((at) => at.textContent)])).toEqual([900]);
+    await page.setViewportSize(small);
     await rows(page).nth(1).tap();
     await expect(dialog(page)).toHaveCount(0);
     await expect(page.locator('#notes-page')).toContainText('The harbour floods twice a day.');

@@ -184,7 +184,8 @@ test('with three thousand notes each key is answered in under 50 ms of work, and
     await expect(page.locator(`${GO} .palette-row`)).toHaveCount(20, { timeout: 30_000 });
     await page.keyboard.press('Escape');
     await openGo(page);
-    /** What a key does, and the drawing of it, timed in the page; the letter goes the way a typed one does. */
+    /** What a key does, and the drawing of it, timed in the page; the letter goes the way a typed one does.
+        The best of three rounds is the work: another program having the processor adds to one of them, not to all. */
     const took = await page.evaluate((field) => {
       const input = document.querySelector(field);
       const key = (inputType, data) => {
@@ -194,9 +195,10 @@ test('with three thousand notes each key is answered in under 50 ms of work, and
         return performance.now() - start;
       };
       const all = {};
-      for (const typed of ['harbour bell', 'the 2', 'hbr 12', 'zzz']) {
-        for (const letter of typed) all[`${input.value}${letter}`] = key('insertText', letter);
-        while (input.value) all[`${input.value} less one`] = key('deleteContentBackward', null);
+      const best = (name, ms) => { all[name] = Math.min(ms, all[name] ?? Infinity); };
+      for (const typed of Array(3).fill(['harbour bell', 'the 2', 'hbr 12', 'zzz']).flat()) {
+        for (const letter of typed) best(`${input.value}${letter}`, key('insertText', letter));
+        while (input.value) best(`${input.value} less one`, key('deleteContentBackward', null));
       }
       return all;
     }, GO_FIELD);
