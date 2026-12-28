@@ -115,6 +115,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   const none = el('p', 'hoard-tree-empty');
   bodyEl.append(status, alert, againButton, list, empty, none);
   element.append(filterLabel, head, bodyEl);
+  const listedListeners: ((pages: readonly Listed[]) => void)[] = [];
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
   const form = el('form', 'hoard-tree-editor');
@@ -297,6 +298,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     dropVanished();
     dispatch({ type: 'listed' });
     draw();
+    for (const fn of listedListeners) fn(entries);
     if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
     againButton.hidden = true;
   };
@@ -621,6 +623,10 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     element,
     refresh,
     status,
+    /** Puts an element between the filter and the pages: a row that is no page of the list. */
+    above(row: HTMLElement) { filterLabel.after(row); },
+    /** Told of the pages each time they are read. */
+    onListed(fn: (pages: readonly Listed[]) => void) { listedListeners.push(fn); },
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */
     markShown(id: string | null) {
       const moved = id !== shownId; // the same page drawn again leaves the list as the writer has it

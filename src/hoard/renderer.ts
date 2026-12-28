@@ -21,6 +21,7 @@
 // (wiki/places.ts), and the Search and Ripple sections stand over that list, one at a time
 // (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
 // needs API 8. A book has a hub, the note that keeps its facts (book/hub-row.ts), which needs API 9.
+import { startHubRow } from './book/hub-row.ts';
 import { startMadeLine } from './book/made.ts';
 import { startBookWindow } from './book/window.ts';
 import { startCompanion } from './companion/window.ts';
@@ -102,6 +103,7 @@ NeoPlugins.register({
     });
     const line = startMadeLine(neo, wiki.pane, wiki.say);
     const book = startBookWindow(neo, { pane: wiki.pane, typed: paneMarks, say: wiki.say, madeFrom: line.madeFrom, made: () => line.ask() });
-    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, sections, book }) });
+    const hub = startHubRow(neo, { pane: wiki.pane, choose: async () => null });
+    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, sections, book, hub }) });
   },
 });

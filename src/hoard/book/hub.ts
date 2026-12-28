@@ -1,5 +1,10 @@
-// The project page a book made from a page belongs to, by the page's own `project` property.
+// A book's hub, the note under projects/ that keeps its facts: the one a page's own `project`
+// property names, what a new one is called, and what the row above the pages says of it. Pure.
 import { noteProperties } from '../../librarian/html-note.ts';
+import { key } from '../../librarian/links.ts';
+import { linkedName } from '../pages/file-name.ts';
+import { titleOf } from '../pages/identity.ts';
+import { t } from '../say.ts';
 import type { Listed } from '../wiki/tree.ts';
 
 const fold = (text: string) => text.normalize('NFC').toLowerCase();
@@ -17,4 +22,33 @@ export function hubOf(html: string, pages: readonly Pick<Listed, 'id'>[]): strin
   const wanted = new Set(names.flatMap((name) => [`projects/${name}.html`, `projects/${name}-(project).html`]));
   const found = pages.filter((page) => wanted.has(fold(page.id)));
   return found.length === 1 ? found[0]!.id : undefined;
+}
+
+/** What a new hub is called: the book's title, or that and what it is where another note has the name; '' for a book with no title. */
+export function hubName(book: string, pages: readonly Pick<Listed, 'id'>[]): string {
+  const title = book.trim();
+  if (!title) return '';
+  const taken = new Set(pages.map(({ id }) => key(titleOf(id))));
+  const free = (name: string) => !taken.has(key(linkedName(name)));
+  if (free(title)) return title;
+  let name = `${title}-(project)`;
+  for (let n = 2; !free(name); n++) name = `${title}-(project) ${n}`;
+  return name;
+}
+
+export interface HubRow {
+  state: 'none' | 'here' | 'gone' | 'begun';
+  /** The page id the row is about. */
+  id: string | null;
+  name: string;
+  /** The line under the name. */
+  words: string;
+}
+
+/** What the row says of the hub `hub` names. `pages`: the library's page ids, or null until they are read. `begun`: a hub started for the book, which has no file yet. */
+export function hubRow({ hub, pages, begun }: { hub: string | undefined; pages: ReadonlySet<string> | null; begun: string | null }): HubRow {
+  if (begun) return { state: 'begun', id: begun, name: titleOf(begun), words: t('This book’s hub, once it is made') };
+  if (!hub) return { state: 'none', id: null, name: t('Choose this book’s hub'), words: '' };
+  if (pages && !pages.has(hub)) return { state: 'gone', id: hub, name: titleOf(hub), words: t('This book’s hub is gone. Choose another.') };
+  return { state: 'here', id: hub, name: titleOf(hub), words: t('This book’s hub') };
 }

@@ -147,6 +147,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const leaving: (() => Promise<void>)[] = [];
   const beforeLeaving = async () => { for (const fn of leaving) await fn(); };
   const renamedListeners: ((from: string, to: string) => void)[] = [];
+  const filedListeners: ((id: string) => void)[] = [];
   const actions: ((page: ShownPage) => PageAction | null)[] = [];
   // while the tree renames or moves a page, saves wait (held), so none goes to an id that
   // is gone; released once everything that knows the page by id has its new one
@@ -774,8 +775,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     forward,
     /** The stored page shown (wiki/... or sources/...); null while none is, or it has no file. */
     currentPage,
-    /** The Pages tab of the left pane, for tests and the console. */
-    tree: { refresh: () => tree.refresh(), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null) },
+    /** The Pages tab of the left pane: a row over its pages (book/hub-row.ts), and for tests and the console. */
+    tree: {
+      refresh: (quietly?: boolean) => tree.refresh(quietly), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null),
+      above: tree.above, onListed: tree.onListed,
+    },
     /** The page shown again, as saved now (after an import, say). */
     reload: () => showCurrent(),
     /** Where the page stands now: read it each time, as the page moves. */
@@ -805,6 +809,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     filed(id: string, html: string, unmade?: Unmade) {
       if (stored?.id === id) stored = { ...stored, html, unmade };
       refreshNav();
+      if (!unmade) for (const fn of filedListeners) fn(id);
       tree.refresh(true).then(() => { tree.markShown(currentPage()); }).catch(warn('the list did not take in a note just made'));
       o.changed();
     },
@@ -829,6 +834,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     beforeLeave(fn: () => Promise<void>) { leaving.push(fn); },
     /** Told when the tree renames or moves a page, before the column reads it again. */
     onRenamed(fn: (from: string, to: string) => void) { renamedListeners.push(fn); },
+    /** Told when a note that was begun has its file. */
+    onFiled(fn: (id: string) => void) { filedListeners.push(fn); },
+    /** Whether a note begun here under this id still has no file. */
+    isBegun: (id: string) => !!noteView?.unmade(id, false),
     /** Adds to the page's menu: an item for the page shown, or null for one that has none. */
     addAction(fn: (page: ShownPage) => PageAction | null) { actions.push(fn); },
     /** Resolves once no rename or move is under way; a save waits for it. */
