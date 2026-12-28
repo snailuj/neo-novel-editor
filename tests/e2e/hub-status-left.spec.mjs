@@ -380,6 +380,43 @@ for (const [when, news] of Object.entries(NEWS)) {
   });
 }
 
+test('the same status asked for again elsewhere, over a newer one of the note, is not taken for settled', async () => {
+  await onHub(async (vault) => {
+    const { app, page, file, notes, library } = vault;
+    await refused(vault);
+    await leave(page);
+    await writeFile(path.join(library, ...RINGS.split('/')), set(notes[RINGS], 'revising', 'published'));
+    expect(await kept(page, '"was":"revising"', '"was":"published"')).toContain('"was":"published"');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(600);
+    await expect(wish(page, RING).locator('p')).toHaveText(NOT(RING, 'revised'));
+    expect(await kept(page)).toContain('"revised"');
+    await answers(app, {});
+    await press(page, RING, 'Try again').click();
+    await expect.poll(() => statusIn(file(RINGS))).toBe('revised');
+  });
+});
+
+test('a piece renamed while its status is out keeps what another window has asked for since, which is said once the answer is no', async () => {
+  await onHub(async (vault) => {
+    const { app, page, file, library } = vault;
+    await failing(app, 'fail late');
+    await pick(page, RING, 'revised');
+    await expect.poll(() => holding(app)).toBe(1);
+    await leave(page);
+    expect(await kept(page, '"revised"', '"published"')).toContain('"published"');
+    const to = 'writing/Thirteen rings.html';
+    await rename(path.join(library, ...RINGS.split('/')), path.join(library, ...to.split('/')));
+    await page.evaluate(([from, to]) => window.hoard.wiki.pane.named(from, to), [RINGS, to]);
+    expect(await kept(page)).toMatch(/Thirteen rings.*"published"/);
+    await release(app);
+    await expect(wish(page, 'Thirteen rings').locator('p')).toHaveText(NOT('Thirteen rings', 'published'));
+    await answers(app, {});
+    await press(page, 'Thirteen rings', 'Try again').click();
+    await expect.poll(() => statusIn(file(to))).toBe('published');
+  });
+});
+
 test('one let go before this window has read what another asked for since leaves that kept', async () => {
   await onHub(async (vault) => {
     const { page } = vault;

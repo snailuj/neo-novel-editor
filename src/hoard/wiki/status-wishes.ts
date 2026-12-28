@@ -206,7 +206,7 @@ export function startWishes(o: WishesOptions) {
   function follow() {
     for (const [id, wish] of wishes) {
       const later = wish.why === null ? undefined : o.store.take(id);
-      if (!later || later.word === wish.word) continue;
+      if (!later || (later.word === wish.word && later.was === wish.was)) continue;
       // the other window's may be out still, and until it is made the reason here holds
       Object.assign(wish, { word: later.word, was: later.was, why: later.why ?? wish.why, again: () => { o.again(wish); } });
       // its table says it anew
@@ -280,12 +280,18 @@ export function startWishes(o: WishesOptions) {
       const old = wishes.get(from);
       // one that has a new name is there, whatever was looked for under the old one
       if (old) old.gone = false;
+      // what is kept goes along as it is: of one still out here, another window may have kept a later one
       if (old && old.at.id !== from) {
+        const kept = o.store.take(from);
         wishes.delete(from);
+        wishes.set(old.at.id, old);
         o.store.drop(from);
+        if (kept) o.store.keep(old.at.id, kept);
       }
-      if (old) keep(old);
-      for (const wish of wishes.values()) if (o.store.get(wish.at.id)?.hub !== wish.at.hub) keep(wish);
+      for (const { at: { id, hub } } of wishes.values()) {
+        const kept = o.store.take(id);
+        if (kept && kept.hub !== hub) o.store.keep(id, { ...kept, hub });
+      }
       draw();
     },
   };
