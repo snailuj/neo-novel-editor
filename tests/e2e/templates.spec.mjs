@@ -237,6 +237,22 @@ test('an empty new note offers a template above it, never takes the keyboard for
   }
 });
 
+test('over raw HTML the line says why it cannot pick, as the command does', async () => {
+  const { page, fixture } = await launch();
+  try {
+    await begin(page, 'Night boat');
+    await openPalette(page);
+    await page.locator(FIELD).fill('Show raw HTML');
+    await page.keyboard.press('Enter');
+    await expect(page.locator(PALETTE)).toBeHidden();
+    await page.locator(START).click();
+    await expect(page.locator('#hint')).toHaveText('Show the note\'s live preview first.');
+    await expect(page.locator(PICKER)).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('picked from that line, a note asked for by name keeps its name', async () => {
   const { page, library, fixture } = await launch();
   try {

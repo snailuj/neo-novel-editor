@@ -131,6 +131,10 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
   // the caret stays in the note, where the picker puts it back
   button.addEventListener('mousedown', (e) => { e.preventDefault(); });
   onPress(button, () => {
+    if (editor()?.getMode() === 'source') {
+      tell(t('Show the note\'s live preview first.'));
+      return;
+    }
     editor()?.focus();
     insert();
   });
