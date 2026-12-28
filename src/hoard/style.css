@@ -21,10 +21,10 @@
 }
 .hoard-marks:hover .hoard-add, .hoard-add:focus-visible { opacity: 1; }
 .hoard-add:hover { color: var(--accent); }
-.hoard-alert, .hoard-status { margin-inline: 12px; margin-block: 0 8px; font-size: 12px; }
+.hoard-alert, .hoard-front-alert, .hoard-status { margin-inline: 12px; margin-block: 0 8px; font-size: 12px; }
 .hoard-alert { color: var(--red); }
 .hoard-status { color: var(--muted); }
-.hoard-alert:empty, .hoard-status:empty { display: none; }
+:is(.hoard-alert, .hoard-front-alert, .hoard-status):empty { display: none; }
 
 .hoard-mark { cursor: default; }
 .hoard-mark.active { border-inline-start-width: 6px; }
@@ -219,7 +219,7 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
   border: 1px solid var(--muted); border-radius: 4px;
 }
 .hoard-tree :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.hoard-tree .hoard-alert, .hoard-tree .hoard-status, .hoard-tree-empty { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
+.hoard-tree :is(.hoard-alert, .hoard-front-alert, .hoard-status), .hoard-tree-empty { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
 /* in sight however far down the list the writer is */
 .hoard-tree .hoard-tree-status { position: sticky; inset-block-start: 0; z-index: 4; margin: 0; padding: 4px 14px 8px 18px; background: var(--pane); }
 .hoard-tree-empty { font-size: 12px; color: var(--muted); }
@@ -305,7 +305,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 /* a name starts 18px in from its row, past the arrow; the 11px kept for the scroll bar are the rest of the 16 at the end */
 #notes-list .hoard-tree { --tree-in: calc(var(--notes-indent) - 18px); --tree-out: 5px; display: flex; flex-direction: column; block-size: 100%; }
 /* what the list says starts where the names do, past the arrow */
-#notes-list .hoard-tree :is(.hoard-alert, .hoard-status, .hoard-again, .hoard-tree-empty) { margin-inline-start: var(--notes-indent); }
+#notes-list .hoard-tree :is(.hoard-alert, .hoard-front-alert, .hoard-status, .hoard-again, .hoard-tree-empty) { margin-inline-start: var(--notes-indent); }
 /* its own ground covers the rows it stands over, from edge to edge */
 #notes-list .hoard-tree .hoard-tree-status { margin-inline: 0; padding-inline: var(--notes-indent) var(--tree-out); }
 #notes-list .hoard-tree-body { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block: 6px 20px; }
@@ -368,8 +368,8 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 .hoard-front-title { font-family: var(--body-font); font-size: 17px; line-height: 1.35; color: var(--ink); }
 .hoard-front-where, .hoard-front-when, .hoard-front-none { font-size: 13px; color: var(--muted); }
 .hoard-front-when { text-align: end; font-variant-numeric: tabular-nums; }
-.hoard-front :is(.hoard-alert, .hoard-status) { margin-inline: 0; font-size: 13px; }
-.hoard-front .hoard-alert { color: color-mix(in srgb, var(--red) 50%, var(--ink)); }
+.hoard-front :is(.hoard-front-alert, .hoard-status) { margin-inline: 0; font-size: 13px; }
+.hoard-front .hoard-front-alert { color: color-mix(in srgb, var(--red) 50%, var(--ink)); }
 .hoard-front .hoard-again { margin-block-end: 16px; }
 /* a narrow note side: the folder goes under the title */
 @container front (max-width: 520px) {
