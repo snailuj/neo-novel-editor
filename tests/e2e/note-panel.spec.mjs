@@ -47,11 +47,7 @@ async function onVault(run, options = {}) {
   }
 }
 async function size({ app, page }, width, height = 900) {
-  // Electron now and then drops Playwright's answer ("Resulting promise was garbage collected"), most
-  // often just after it starts. Asked twice for a size, the window has that size, so it is asked again.
-  await expect(async () => {
-    await app.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
-  }).toPass({ timeout: 5000 });
+  await app.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
   // drawn at that width
   await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
