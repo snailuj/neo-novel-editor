@@ -11,6 +11,9 @@ const UNSEEN = /[\p{Cc}\p{Cs}]|(?![\u200c\u200d])\p{Cf}/gu;
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])$/i;
 const MEDIA = /\.(?:aac|aiff?|avi|avif|bmp|flac|gif|heic|jpe?g|m4a|m4v|mkv|mov|mp3|mp4|oga|ogg|ogv|opus|pdf|png|svg|tiff?|wav|webm|webp)$/i;
 
+/** The name a link asks for, without a page's extension. */
+export const askedName = (name: string): string => name.replace(/\.(?:html|md)$/i, '');
+
 /** Whether a link's name is a picture's, a PDF's, a sound's or a film's, and no note's. */
 export const namesFile = (name: string): boolean => MEDIA.test(name);
 

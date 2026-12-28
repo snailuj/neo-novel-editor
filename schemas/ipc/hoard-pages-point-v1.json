@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A request to lead every link that waits for a name to a page, version 1. The id is the tree and the path inside it, such as lore/Ferry Tolls.html.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "id"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "id": { "type": "string", "minLength": 1 }
+  }
+}

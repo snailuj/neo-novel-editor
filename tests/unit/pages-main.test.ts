@@ -29,7 +29,7 @@ test('the channels list, read, write, create and rename pages, and list the note
   const h = host(library);
   startPages(h.fake, undefined);
   assert.deepEqual([...h.handlers.keys()].sort(), [
-    'pages.backlinks', 'pages.create', 'pages.dead-names', 'pages.list', 'pages.names', 'pages.read', 'pages.rename', 'pages.typed', 'pages.write',
+    'pages.backlinks', 'pages.create', 'pages.dead-names', 'pages.list', 'pages.names', 'pages.point', 'pages.read', 'pages.rename', 'pages.typed', 'pages.unpoint', 'pages.write',
   ]);
 
   const listed = (await h.call('pages.list')) as { id: string }[];

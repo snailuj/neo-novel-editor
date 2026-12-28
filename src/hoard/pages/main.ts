@@ -2,8 +2,8 @@
 // a write, a new page or a rename; each payload is checked against its schema (schemas/ipc)
 // before the store sees it.
 import {
-  validateHoardPagesBacklinksV1, validateHoardPagesCreateV1, validateHoardPagesNamesV1, validateHoardPagesReadV1,
-  validateHoardPagesRenameV1, validateHoardPagesWriteV1,
+  validateHoardPagesBacklinksV1, validateHoardPagesCreateV1, validateHoardPagesNamesV1, validateHoardPagesPointV1, validateHoardPagesReadV1,
+  validateHoardPagesRenameV1, validateHoardPagesUnpointV1, validateHoardPagesWriteV1,
 } from '../../generated/validators.cjs';
 import { checked } from '../checked.ts';
 import type { ChannelHost } from '../host.ts';
@@ -53,6 +53,12 @@ export function startPages(
     const { id, newPath, openBookId } = checked('pages.rename', validateHoardPagesRenameV1, payload);
     return store.rename(id, newPath, openBookId);
   });
+  host.handle('pages.point', async (payload) => {
+    const { name, id } = checked('pages.point', validateHoardPagesPointV1, payload);
+    const done = await store.point(name, id, await notes.waiting(name));
+    return { ...done, left: (await notes.waiting(name)).size };
+  });
+  host.handle('pages.unpoint', (payload) => store.unpoint(checked('pages.unpoint', validateHoardPagesUnpointV1, payload).undo));
   const recovery = ready
     .then(() => store.recover(null))
     .then(() => undefined)

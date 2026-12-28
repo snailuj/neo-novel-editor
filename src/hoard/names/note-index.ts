@@ -14,7 +14,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
-import { folderFor, namesFile } from '../pages/file-name.ts';
+import { askedName, folderFor, namesFile } from '../pages/file-name.ts';
 import { TREES, UNLINKABLE, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
@@ -35,9 +35,8 @@ const treeOf = (id: string) => id.slice(0, id.indexOf('/')) as Tree;
 
 /** The name a link waits for, without a page's extension; null where no new note could answer it (an address outside the trees). */
 function awaited(link: ReadLink): string | null {
-  const plain = (name: string) => name.replace(/\.(?:html|md)$/i, '');
-  if (link.path === null) return plain(link.name);
-  return (TREES as readonly string[]).includes(treeOf(link.path)) ? plain(pageName(link.path)) : null;
+  if (link.path === null) return askedName(link.name);
+  return (TREES as readonly string[]).includes(treeOf(link.path)) ? askedName(pageName(link.path)) : null;
 }
 
 /** Letters of a sentence kept on each side of a link, a word more or less. */
@@ -269,6 +268,19 @@ export class NoteIndex {
     if (since === revision) return { revision };
     if (this.#dead?.revision !== revision) this.#dead = { revision, names: this.#listDead() };
     return this.#dead;
+  }
+
+  /** The notes whose links wait for a name, each with the addresses it has for it. */
+  async waiting(name: string): Promise<Map<string, string[]>> {
+    await this.#current();
+    const uses = new Map<string, string[]>();
+    for (const { from, link, at } of this.#deadLinks()) {
+      if (at !== key(name)) continue;
+      const paths = uses.get(from) ?? [];
+      if (link.path !== null && !paths.includes(link.path)) paths.push(link.path);
+      uses.set(from, paths);
+    }
+    return uses;
   }
 
   #listDead(): DeadName[] {

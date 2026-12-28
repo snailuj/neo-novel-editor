@@ -8,6 +8,7 @@
 // caller read (the rule pages.edit keeps), so a change that arrived from another device
 // is never written over. Every refusal is logged; every request names its page by an id
 // that identity.ts has checked, so no path leaves its tree.
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,13 +18,14 @@ import type { HoardRenameV1 } from '../../generated/hoard-rename-v1.js';
 import { isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { movedNote, type Reword } from '../../librarian/note-address.ts';
-import { booksWithOwnRepo } from '../../../server/history/commit.ts';
+import { booksWithOwnRepo, type AuthorsEdit } from '../../../server/history/commit.ts';
 import type { GitLayer, Paired } from '../../../server/history/layer.ts';
 import { isGuess } from '../companion/finding.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
+import { merge } from '../wiki/note-merge.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
-import { editsFor, relink, retargeting, rewording, sparing, type WindowEdit } from './rewrite.ts';
+import { editsFor, point, relink, retargeting, rewording, sparing, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -33,7 +35,7 @@ export interface PageStoreOptions {
   /** Takes writes into the library's history; absent, pages are written without it. */
   layer?: Pick<GitLayer, 'wrote'> & {
     /** As GitLayer.around; the server's also takes the files renamed, to keep them in a history whose clone ignores their new places. */
-    around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly { from: string; to: string }[]): Promise<Paired<T>>;
+    around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly { from: string; to: string }[], authors?: AuthorsEdit): Promise<Paired<T>>;
   };
   log: (level: Level, message: string, data?: unknown) => void;
   /** How a page, sidecar or note is written, moved or removed; the disk when absent. */
@@ -96,6 +98,11 @@ export interface Renamed {
   deferred: ChapterEdits[];
 }
 
+/** One note that had its links changed. */
+type Pointed = Pick<PageChange, 'page' | 'before' | 'after'>;
+/** How many of the last changes of links can be undone. */
+const POINTED_KEPT = 20;
+
 // The note of a rename in progress; see schemas/hoard-rename-v1.json.
 const JOURNAL = '.neo/pages/.rename.json';
 /** The note of the last rename that could not be finished, kept to look at. */
@@ -147,6 +154,8 @@ export class PageStore {
   // a list set its walk aside (a change ran beside it), so the index may lack a page that
   // came by sync: the next title check walks again, from inside the queue
   #stale = false;
+  /** The links last led to other pages, by what undoes them. */
+  readonly #pointed = new Map<string, Pointed[]>();
   readonly #listeners = new Set<(change: PageChange) => void>();
   readonly #stopListeners = new Set<() => void>();
 
@@ -697,6 +706,77 @@ export class PageStore {
       if (next !== now) await this.#writer.write(to, next, now);
     };
     await this.#untilFresh(plan, step);
+  }
+
+  /**
+   * Leads every link that waits for the name `name` in the notes `uses` to the page `id`, by its
+   * title or its address: `uses` has the addresses each note waits at. What a link shows stays.
+   * A note that is written over at that moment, or does not write, is left and logged, and the
+   * rest are done, as one commit of the author's. `undo` is what unpoint takes, or null when
+   * nothing changed.
+   */
+  point(name: string, id: string, uses: ReadonlyMap<string, readonly string[]>): Promise<{ notes: number; undo: string | null }> {
+    return this.#serial(() => this.op('point', async () => {
+      const index = await this.#checked();
+      if (index.resolve(titleOf(id))?.id !== id) throw new PageRefused('missing', `there is no note at ${id} that a link by its title reaches`);
+      // a note of the name that came since is where its links lead now
+      const done = index.resolve(name) ? [] : await this.#rewrite([...uses.keys()], (rel, html) => {
+        const out = point(rel, html, { name, to: id, paths: uses.get(rel)! });
+        if (out.skipped) this.o.log('warn', `pages.point: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { name });
+        return out.html;
+      });
+      this.o.log('info', 'pages.point', { name, id, uses: uses.size, notes: done.length });
+      if (!done.length) return { notes: 0, undo: null };
+      const undo = randomUUID();
+      this.#pointed.set(undo, done);
+      for (const old of [...this.#pointed.keys()].slice(0, -POINTED_KEPT)) this.#pointed.delete(old);
+      return { notes: done.length, undo };
+    }));
+  }
+
+  /** Gives the links that a point() changed back to where they led. A note that was typed in since keeps what was typed; one whose links were changed since is left, and can be tried again. */
+  unpoint(undo: string): Promise<{ notes: number; left: number }> {
+    return this.#serial(() => this.op('unpoint', async () => {
+      const pointed = this.#pointed.get(undo);
+      if (!pointed) throw new PageRefused('missing', 'NEO was closed since the links were changed, so they are not kept as they were');
+      const were = new Map(pointed.map((was) => [was.page, was]));
+      const done = await this.#rewrite([...were.keys()], (rel, html) => {
+        const { before, after } = were.get(rel)!;
+        const back = merge(after, before, html);
+        if (back === html) were.delete(rel);
+        return back ?? html;
+      });
+      for (const { page } of done) were.delete(page);
+      this.#pointed.set(undo, [...were.values()]);
+      this.o.log('info', 'pages.unpoint', { notes: done.length, left: were.size });
+      return { notes: done.length, left: were.size };
+    }));
+  }
+
+  /** Writes each page as `now` has it, those that differ, in one commit of the author's, and tells of them. Throws only when none was written. */
+  async #rewrite(ids: readonly string[], now: (rel: string, html: string) => string): Promise<Pointed[]> {
+    let failed: unknown;
+    const run = async () => {
+      const done: Pointed[] = [];
+      for (const page of ids) {
+        try {
+          const file = this.inside(parseId(page));
+          const before = await readFile(file, 'utf8');
+          const after = now(page, before);
+          if (after === before) continue;
+          await this.#writer.write(file, after, before);
+          done.push({ page, before, after });
+        } catch (err) {
+          if (!(err instanceof StaleWrite)) failed = err;
+          this.o.log('warn', 'pages.point.left', { page, why: String(err) });
+        }
+      }
+      return done;
+    };
+    const done = this.o.layer ? (await this.o.layer.around(ids, run, 'author', (wrote) => wrote.length > 0, undefined, 'page-links')).result : await run();
+    if (!done.length && failed) throw failed;
+    for (const change of done) this.#emit({ ...change, kind: 'edit', who: 'author' });
+    return done;
   }
 
   // Runs a step of a rename again, from what is on disk now, while other writes get in before it.

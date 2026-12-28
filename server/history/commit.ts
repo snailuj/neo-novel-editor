@@ -36,7 +36,11 @@ export type Reason =
   | 'import-author'
   | 'import'
   | 'page-before'
-  | 'page-rename';
+  | 'page-rename'
+  | 'page-links';
+
+/** An edit of the author's that has a commit to itself. */
+export type AuthorsEdit = 'page-rename' | 'page-links';
 
 /** The librarian's subjects start `librarian:`, and no other does: hoard tells whose lines a commit wrote by it. */
 export const SUBJECTS: Record<Reason, string> = {
@@ -51,9 +55,13 @@ export const SUBJECTS: Record<Reason, string> = {
   'librarian-after': 'librarian: edit',
   'import-author': 'Pages imported to the wiki: quotations and code, as the author\'s',
   import: 'librarian: pages imported to the wiki',
-  'page-before': 'Writing, before a page rename',
+  'page-before': 'Writing, before the links to a page change',
   'page-rename': 'Page renamed, and the links to it rewritten',
+  'page-links': 'Links changed to lead to another page',
 };
+
+/** The two commits around an edit: what was waiting before it, and the edit. */
+export const pairOf = (as: Who, authors: AuthorsEdit = 'page-rename'): [Reason, Reason] => (as === 'author' ? ['page-before', authors] : ['librarian-before', 'librarian-after']);
 
 // Whose commit each reason is: the librarian's own changes are theirs, all else the author's.
 const LIBRARIANS: ReadonlySet<Reason> = new Set(['librarian-after', 'import']);

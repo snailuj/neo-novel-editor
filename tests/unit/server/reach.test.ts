@@ -180,6 +180,7 @@ function seedClone(top: string, base: string, mode: Mode): void {
   }
   for (const n of ['Tide', 'Edited', 'Written', 'Renamed', 'Moved', 'Deleted', 'Marked']) write(top, `${base}lore/${n}.html`, OPEN);
   write(top, `${base}lore/Ref.html`, note('See [[Tide]].'));
+  write(top, `${base}lore/Waits.html`, note('See [[Gone]].'));
   write(top, `${base}projects/Plan.md`, '# Plan\n');
   write(top, `${base}book-1/book.json`, '{"id":"book-1","chapterOrder":["c1"]}');
   write(top, `${base}book-1/chapters/c1.html`, '<p>One.</p>');
@@ -319,7 +320,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   /** Takes what is there now, with what a test itself changed, as what no request may change. */
   const takeStock = () => { was = unserved(); };
   const heldAtStart = holdingSecret(repo);
-  return { mode, base, old, heldAtStart, repo, lib, other, outside, items, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
+  return { mode, base, old, heldAtStart, repo, lib, other, outside, items, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside), undo: '' };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -527,6 +528,11 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
     aim: (p) => [{ id: p, newPath: 'Brought.html', openBookId: null }, { id: 'lore/Tide.html', newPath: path.posix.relative('lore', p), openBookId: target(p).bookId ?? null }],
     good: { id: 'lore/Renamed.html', newPath: 'Named.html', openBookId: null }, got: (r) => assert.equal(r.id, 'lore/Named.html'),
   },
+  'pages.point': {
+    aim: (p) => [{ name: 'Gone', id: p }], good: { name: 'Gone', id: 'lore/Marked.html' },
+    got: (r, w) => { assert.deepEqual([r.notes, r.left], [1, 0]); w.undo = r.undo; },
+  },
+  'pages.unpoint': { good: (w: World) => ({ undo: w.undo }), got: (r) => assert.deepEqual(r, { notes: 1, left: 0 }) },
   'companion.read': { aim: (p) => [{ ...target(p), before: '', after: '<p>The Tide.</p>' }], good: { page: 'lore/Ref.html', before: '', after: '<p>The pier met the Tide.</p>' }, got: (r) => assert.deepEqual(r, { added: 1 }) },
   'companion.quiet': { aim: (p) => [{ page: p, quiet: true }], good: { page: 'lore/Ref.html', quiet: true }, got: (r) => assert.deepEqual(r, { quiet: ['lore/Ref.html'] }) },
   'companion.state': { good: null, got: (r) => assert.deepEqual(r, { quiet: ['lore/Ref.html'] }) },
@@ -542,7 +548,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
 };
 
 /** Payload fields that name no file. */
-const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'withdrawn', 'shown', 'since', 'text', 'scope', 'open', 'limit', 'cap']);
+const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'withdrawn', 'shown', 'since', 'text', 'scope', 'open', 'limit', 'cap', 'name', 'undo']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
   const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');
@@ -615,7 +621,7 @@ describe('Requests-Reach-Served-Files-Alone', { concurrency: 3 }, () => {
               // ripple says of a page or a card that is not there that something failed, in no words of its own
               assert.ok(reply.status < 500 || (channel.startsWith('ripple.') && reply.json.message === 'internal error'), `${channel} ${JSON.stringify(payload).slice(0, 200)}: ${JSON.stringify(reply.json)}`);
             }
-            const reply = await w.op(channel, good);
+            const reply = await w.op(channel, typeof good === 'function' ? good(w) : good);
             assert.equal(reply.status, 200, JSON.stringify(reply.json));
             await got(reply.json.result, w);
           });
@@ -645,7 +651,7 @@ describe('Requests-Reach-Served-Files-Alone', { concurrency: 3 }, () => {
           else { mkdirSync(path.dirname(path.join(w.lib, p)), { recursive: true }); symlinkSync(to, path.join(w.lib, p)); }
           w.takeStock();
           for (const [channel, { good }] of Object.entries(CHANNELS)) {
-            const reply = await w.op(channel, good);
+            const reply = await w.op(channel, typeof good === 'function' ? good(w) : good);
             assert.deepEqual([reply.status, reply.json.code], [409, 'linked'], channel);
           }
           for (const method of ['GET', 'PUT', 'DELETE']) assert.equal((await w.call(method, filePath(p), { headers: quoted(blobId(TRUTH)) })).status, 403, method);
