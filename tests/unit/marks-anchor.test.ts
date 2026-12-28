@@ -172,3 +172,13 @@ test('a mark made in a link\'s name, where its HTML shows it, stays there, and i
   const anchor = anchorAt(['Pay the [[Ferry Toll]] now.'], { pIdx: 0, off: 10, len: 10 });
   assert.equal(locate(['Pay the [[Ferry Toll|dues]] now.'], anchor), null);
 });
+
+test('on a page that reads as it did, a mark is where it was made, though its surroundings cut a link where its kind can\'t be told', () => {
+  // the "!" of a note shown inside another is just past what the mark keeps; no "]]" is within what it keeps
+  const shownInside = 'See ![[The Ferry Toll of the Northern Isles]] for it.';
+  const name = 'and what the Northern Isles paid for it in coin, year by year';
+  const words = `Pay [[The Ferry Tolls of the Sound, ${name}|the fare that nobody at the quay has yet agreed on]] now.`;
+  for (const [text, off, len] of [[shownInside, shownInside.indexOf('[[') + 32, 16], [words, words.indexOf('year|'), 13]] as const) {
+    assert.deepEqual(locate([text], anchorAt([text], { pIdx: 0, off, len })), { pIdx: 0, off, len }, text);
+  }
+});

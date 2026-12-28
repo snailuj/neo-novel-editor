@@ -55,7 +55,7 @@ test('names that differ in a number are not slips, however it is written', () =>
   for (const [a, b] of [
     ['Chapter Sixteen', 'Chapter Fifteen'], ['The Sixty Lamps', 'The Fifty Lamps'], ['Night Seventy', 'Night Seventeen'], ['Chapter Twenty-One', 'Chapter Twenty-Two'],
     ['The Sixtieth Tide', 'The Fiftieth Tide'], ['Chapter Thirteenth', 'Chapter Thirtieth'], ['Low Water XL', 'Low Water XLI'],
-    ['Chapter \u0663', 'Chapter \u0664'], ['Chapter \u0968', 'Chapter \u0969'], ['Quay\u06f1 Log', 'Quay\u06f2 Log'],
+    ['Chapter \u0663', 'Chapter \u0664'], ['Chapter \u0968', 'Chapter \u0969'], ['Chapter \u0661\u0662', 'Chapter \u0661\u0663'], ['Quay\u06f1 Log', 'Quay\u06f2 Log'],
     ['Version A (Time and Bell)', 'Version B (Time and Bell)'], ['Plan A of the Quay', 'Plan B of the Quay'], ['2 Bells Ring', '3 Bels Ring'],
   ] as const) {
     assert.deepEqual([near(a, b), near(b, a)], [[], []], `${a} and ${b}`);

@@ -58,7 +58,7 @@ test('each way of writing a link leads to the note and shows what it did', () =>
   // a name that formatting splits is left, and said
   const split = to(note('<p>[[Ferry <b>Toll</b>]] [[Ferry Toll]]</p>'));
   assert.deepEqual([split.html, split.rewritten, split.skipped], [note('<p>[[Ferry <b>Toll</b>]] [[Ferry Tolls|Ferry Toll]]</p>'), 1, 1]);
-  for (const was of ['[[<b>Ferry Toll</b>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[ <i>Ferry Toll</i>#Winter]]']) {
+  for (const was of ['[[<b>Ferry Toll</b>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[ <i>Ferry Toll</i>#Winter]]', '[[Ferry Toll#<i>Winter</i>]]']) {
     const { html, rewritten, skipped } = to(note(`<p>${was}</p>`));
     assert.deepEqual([html, rewritten, skipped], [note(`<p>${was}</p>`), 0, 1], was);
   }
