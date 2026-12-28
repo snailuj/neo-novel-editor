@@ -2,19 +2,18 @@
 // and "Start from a template", the line over a new note with nothing typed in it. What a template
 // becomes is template-fill.ts, and where it goes in the note the editor's insertTemplate.
 //
-// An empty new note that was begun with no name is begun again, under the template's name and the
-// day, for a note is named as it is begun. Everywhere else the template goes where the caret is.
+// An empty new note that was begun with no name is begun again (new-note.ts), under the template's
+// name and the day, for a note is named as it is begun; the template is read first, so that one that
+// can't be leaves the note there is. Everywhere else the template goes where the caret is.
 import { key } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { onPress } from '../../note-editor/press.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
-import type { Begin, Choosing } from '../../palette/choose.ts';
-import type { Ahead } from '../../palette/typed-ahead.ts';
+import type { Choosing } from '../../palette/choose.ts';
 import type { NamesAnswer, NameRow } from '../names/types.ts';
 import { isoDay } from '../pages/file-name.ts';
 import { isUnread } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
-import { startNote } from './go-to.ts';
 import { typedOver } from './note-start.ts';
 import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
@@ -78,23 +77,25 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
   }
 
   /** The note begun again under the template's name and the day, with the template in it. */
-  function beginAs(row: NameRow, page: ShownPage): Begin {
+  function beginAs(row: NameRow, page: ShownPage): Promise<void> {
     const day = `${row.title} ${isoDay(new Date())}`;
-    return {
+    return pane.start({
       title: day,
-      async start(ahead: Ahead) {
+      folder: page.id.slice(0, page.id.lastIndexOf('/')),
+      async from() {
         const [html, taken] = await Promise.all([source(row), names()]);
         const used = new Set(taken.filter(({ id }) => !isUnread(id)).flatMap(({ title, aliases }) => [title, ...aliases]).map(key));
         let title = day;
         for (let n = 2; used.has(key(title)); n++) title = `${day} ${n}`;
-        const folder = page.id.slice(0, page.id.lastIndexOf('/'));
-        const first = () => {
-          if (untouched(pane.shown())) put(row, html);
-          else tell(t('The note changed, so “{name}” did not go in.', { name: row.title }));
+        return {
+          title,
+          put() {
+            if (untouched(pane.shown())) put(row, html);
+            else tell(t('The note changed, so “{name}” did not go in.', { name: row.title }));
+          },
         };
-        await startNote(pane, { title, folder, first }, ahead);
       },
-    };
+    });
   }
 
   const choosing = (): Choosing => ({
@@ -111,11 +112,11 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
       const [page, at] = [pane.shown(), editor()];
       if (!page || !at) return tell(t('Put the caret in a note first.'));
       if (untouched(page) && !page.unmade!.name) return beginAs(row, page);
-      intoShown(row, page, at).catch((err: unknown) => unreadable(row, err));
+      return intoShown(row, page, at);
     },
     last: {
       words: t('Make a new template'),
-      run: () => ({ title: '', start: (ahead: Ahead) => startNote(pane, { title: '', folder: FOLDER }, ahead) }),
+      run: () => pane.start({ folder: FOLDER }),
     },
   });
   insert = () => { window.NeoPalette?.choose(choosing()); };

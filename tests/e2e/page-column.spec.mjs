@@ -192,12 +192,14 @@ const findAndColumn = (page) => page.evaluate(() => {
     const ys = [r.top + 3, r.top + r.height / 2, r.bottom - 3];
     return xs.some((x) => ys.some((y) => !el.contains(document.elementFromPoint(x, y))));
   }).map((el) => el.id || el.getAttribute('aria-label') || el.textContent);
+  // the first folders of the trail, which go where the toolbar has no room for them all
+  const gone = [...document.querySelectorAll('.hoard-crumb')].filter((el) => el.getBoundingClientRect().left < box('.hoard-crumbs').left).map((el) => el.textContent);
   return {
     find: box('#searchbar'), column: box('#split-column'), divider: box('#split-divider'), toolbar: box('.hoard-col-bar'),
     nav: box('#nav-pane'),
     overlay: document.querySelector('#editor-view').classList.contains('split-overlay'),
     findCovered: unreachable('#searchbar input, #searchbar button'),
-    columnCovered: unreachable('.hoard-col-bar button'),
+    columnCovered: unreachable('.hoard-col-bar button').filter((name) => !gone.includes(name)),
     // one row: no control of the bar starts below another's end
     rows: [...document.querySelectorAll('#searchbar input, #searchbar button')].map((el) => el.getBoundingClientRect())
       .some((a, _, all) => all.some((b) => a.top >= b.bottom)) ? 'wrapped' : 'one',

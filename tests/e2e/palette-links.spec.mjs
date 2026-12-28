@@ -111,7 +111,7 @@ test('a command run over a link half typed does what its key does there, by Ente
 /** The commands about links: whether each can run, and why not. */
 async function linkRows(page) {
   await openPalette(page);
-  const all = (await rows(page)).filter((row) => row.place === 'In a note' && /link/i.test(row.words));
+  const all = (await rows(page)).filter((row) => row.place === 'In a note' && /\blink\b/i.test(row.words));
   const said = [];
   for (const { words, works } of all) {
     await page.locator(FIELD).fill(words);
@@ -190,7 +190,8 @@ test('a link with no note opened by name begins the note, where what needs a fil
     await run(page, 'Turn Page into Book…');
     await expect(page.locator('#notes-status .plugin-status')).toHaveText('Open a page from your writing folder first.');
     await run(page, 'Ripple This Page');
-    await expect(page.locator('#notes-status .plugin-status')).toContainText('No page is open.');
+    // said in Ripple's own section, which the command brings over the list
+    await expect(page.locator('#notes-section .hoard-ripple .hoard-alert')).toContainText('No page is open.');
     await page.locator(EDITOR).focus();
     for (const words of ['Show raw HTML', 'Show live preview']) await run(page, words);
     await page.waitForTimeout(1200);

@@ -48,7 +48,10 @@ export interface NameRow {
   aliases: string[];
   /** Null until they are counted, which the page list does not do. */
   words: number | null;
-  /** When the file last changed, in milliseconds since the epoch. */
+  /**
+   * When it last changed, in milliseconds since the epoch: by the library's history once that is read
+   * (pages/lately.ts), where 0 is longer ago than was read; else by the file's own date.
+   */
   mtime: number;
 }
 

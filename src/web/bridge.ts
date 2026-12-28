@@ -6,7 +6,6 @@ import { installBack } from './back.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
-import { installSections, type NotesScreen } from './notes-sections.ts';
 import { pluginCalls } from './plugin.ts';
 import { createWebStore } from './store.ts';
 import type { Say } from './status.ts';
@@ -29,9 +28,9 @@ const win = window as unknown as {
   NeoI18n?: { t: Say };
   toast?(message: string, ms?: number): void;
   pocketBack?(): boolean;
-  NeoNotes: NotesScreen & { onlyPage(): boolean; back(): void };
-  /** The plugin's window half, for what was typed in a note (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void> }; ripple: { draw(): Promise<void> }; search: { field: HTMLInputElement; run(): Promise<void> } };
+  NeoNotes: { onlyPage(): boolean; back(): void };
+  /** The plugin's window half: what was typed in a note, and the section over the list of notes (src/hoard/renderer.ts). */
+  hoard?: { paneMarks: { flush(): Promise<void> }; sections: { close(): boolean } };
   NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
@@ -81,7 +80,7 @@ function closeOne(): boolean {
     return true;
   }
   if (win.pocketBack?.()) return true;
-  return toList() || sections?.close() === true;
+  return toList() || win.hoard?.sections.close() === true;
 }
 
 /** What was typed in the note shown, sent now. The editor keeps what does not go, and says so. */
@@ -170,15 +169,6 @@ function followTheme(): void {
   const paint = () => { bar.content = getComputedStyle(document.body).backgroundColor; };
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
-
-let sections: ReturnType<typeof installSections> | undefined;
-// the Notes screen's own script runs after this one
-document.addEventListener('DOMContentLoaded', () => {
-  sections = installSections({ notes: win.NeoNotes, sections: [
-    { id: 'ripple', read: async () => { await win.hoard?.ripple.draw(); } },
-    { id: 'search', read: async () => { if (!win.hoard?.search.field.value) win.hoard?.search.field.focus(); await win.hoard?.search.run(); } },
-  ] });
-});
 
 followTheme();
 installBack(window, closeOne);

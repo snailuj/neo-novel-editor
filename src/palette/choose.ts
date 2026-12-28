@@ -1,7 +1,6 @@
 // A list to pick one thing from by name, in the palette's dialog (over.ts), with a last row that
 // makes a new one. The hoard hands in the rows and the words (hoard/wiki/templates.ts, "Insert a
-// template"); the list, its reading line and a new note's first letters are listing.ts's, shared
-// with "Go to a note or book".
+// template"); the list and its reading line are listing.ts's, shared with "Go to a note or book".
 //
 //   It has                   | Letters           | Enter or a click                     | Esc, outside, Close
 //   nothing yet, "Reading…"  | kept              | waits, and says so (1)               | closes, caret back
@@ -21,12 +20,8 @@ import { match, type Match } from '../hoard/names/match.ts';
 import type { NameRow } from '../hoard/names/types.ts';
 import { t } from '../hoard/say.ts';
 import { plain } from './keys.ts';
-import { asked, drawRow, startTyped, telling } from './listing.ts';
+import { asked, drawRow, telling } from './listing.ts';
 import { failed, hush, openOver, type Frame, type Opener } from './over.ts';
-import type { Ahead } from './typed-ahead.ts';
-
-/** A new note to start once the dialog has closed; what is typed till it shows goes in it. */
-export interface Begin { title: string; start(ahead: Ahead): Promise<void> }
 
 export interface Choosing {
   /** What the ids of the dialog's parts begin with. */
@@ -42,8 +37,9 @@ export interface Choosing {
   read(): Promise<readonly NameRow[]>;
   /** What stands at the end of a row. */
   place(row: NameRow): string;
-  pick(row: NameRow): Begin | void;
-  last: { words: string; run(): Begin | void };
+  /** Both are asked for once the dialog has closed and the writer is back. */
+  pick(row: NameRow): Promise<void> | void;
+  last: { words: string; run(): Promise<void> | void };
 }
 
 const LOOK_AGAIN = 1000;
@@ -53,7 +49,7 @@ type Item = Match | null;
 const byName = (rows: readonly NameRow[]): Match[] =>
   rows.toSorted((a, b) => a.title.localeCompare(b.title)).map((row) => ({ row, alias: null, ranges: [] }));
 
-function chooser(from: Choosing, { field, list, chosen, choose, hint, readLater, close, back }: Frame) {
+function chooser(from: Choosing, { field, list, chosen, choose, hint, readLater, close }: Frame) {
   let items: Item[] = [];
   let waits = false;
   let shut = false;
@@ -106,12 +102,8 @@ function chooser(from: Choosing, { field, list, chosen, choose, hint, readLater,
   function pick(item: Item) {
     close();
     hush(['Enter']);
-    try {
-      const begin = item ? from.pick(item.row) : from.last.run();
-      if (begin) startTyped({ command: from.name, who: from.id, title: begin.title, start: (ahead) => begin.start(ahead), back });
-    } catch (err) {
-      failed(item?.row.id ?? 'the last row', from.name, err, from.id);
-    }
+    (async () => { await (item ? from.pick(item.row) : from.last.run()); })()
+      .catch((err: unknown) => { failed(item?.row.id ?? 'the last row', from.name, err, from.id); });
   }
 
   list.addEventListener('click', (e) => {

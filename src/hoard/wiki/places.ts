@@ -5,6 +5,7 @@
 // never a second editor on one file. Each place has its own trail of pages and its own place on the
 // page, so a book opened does not carry a note along and closing it brings the note back.
 import { t } from '../say.ts';
+import { FRONT } from './front.ts';
 import { PageHistory } from './history.ts';
 
 export interface Place {
@@ -27,7 +28,7 @@ export interface Place {
   scroll: number;
   /** What this place calls things. */
   readonly words: {
-    /** With no page picked. */
+    /** With no page picked; the Notes screen has its front page then (front.ts). */
     empty: string;
     /** With none to pick. */
     none: string;
@@ -53,7 +54,7 @@ export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
     scroll: 0,
     words: {
       empty: t('No page open. Pick one under Pages in the left pane, or Ctrl+click a [[link]] in your writing.'),
-      none: t('No pages yet. Pages are files in the wiki and sources folders of your library. Choose New page to make one.'),
+      none: t('No pages yet. Pages are files in your library’s folders, such as inbox, wiki and sources. Choose New note to start one in the inbox.'),
       actions: t('Rename, move or show in Pages'),
       inList: t('Show in Pages'),
       inTheList: 'in the Pages tab.',
@@ -64,6 +65,8 @@ export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
 }
 
 export function onNotesScreen(notes: NeoNotesScreen): Place {
+  const trail = new PageHistory();
+  trail.visit(FRONT);
   return {
     page: notes.page,
     shows: () => notes.isOpen(),
@@ -72,11 +75,11 @@ export function onNotesScreen(notes: NeoNotesScreen): Place {
     openPage: () => { notes.showPage(); },
     openList: () => { notes.showList(); },
     closePage: null,
-    trail: new PageHistory(),
+    trail,
     scroll: 0,
     words: {
-      empty: t('Choose a note from the list to read it here.'),
-      none: t('No notes yet. Notes live in your vault’s inbox, lore, projects, sources and writing folders. Choose New page to make one.'),
+      empty: '',
+      none: t('No notes yet. Notes live in your vault’s inbox, lore, projects, sources and writing folders. Choose New note to make one.'),
       actions: t('Rename, move or show in the list'),
       inList: t('Show in the list'),
       inTheList: 'in the list.',

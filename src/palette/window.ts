@@ -20,8 +20,9 @@ import { lately, listed, withKeys, type Command, type Row } from './commands.ts'
 import { GO_KEY, goTo, takeNotes, type Notes, type Went } from './go-to.ts';
 import { answer, fixed, plain, pressed as namesOf, same, type Keyed } from './keys.ts';
 import { make } from './make.ts';
-import { addSource, anyOwn, commandsAt, inShortcuts, onKeys, setKeys, tellKeys } from './own-keys.ts';
-import { ask, asked, closeMenus, codeOf, composing, failed, held, hush, isLeftOver, openNow, openOver, placeOf, spotNow, stop, toast, type Frame, type Hint, type Opener } from './over.ts';
+import { addSource, anyOwn, commandsAt, inShortcuts, keyOf, onKeys, setKeys, tellKeys } from './own-keys.ts';
+import { placeOf, spotNow } from './here.ts';
+import { ask, asked, closeMenus, codeOf, composing, failed, held, hush, isLeftOver, openNow, openOver, stop, toast, type Frame, type Hint, type Opener } from './over.ts';
 import { recorder, type Recorder, type Told } from './recorder.ts';
 import { MAC, placeWords, type Source } from './sources.ts';
 
@@ -203,8 +204,8 @@ function commandList({ box, field, list, spot, chosen, choose, hint, say, readLa
     enter(e: KeyboardEvent) {
       if (plain(e)) run(rows[chosen()]);
       else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
-        hush(['Enter']); // or a second quick one is the key that is set
         record(rows[chosen()]?.command);
+        if (recording) hush(['Enter'], { as: e }); // or a second quick one is the key that is set
       }
     },
     stops: () => (recording ? [recording.input, ...recording.el.querySelectorAll('button')] : [field, ...list.querySelectorAll<HTMLElement>('[aria-selected="true"] button')]),
@@ -299,9 +300,11 @@ export interface NeoPalette {
   goTo(): void;
   /** Brings up a list to pick from, for a command of the hoard's. */
   choose(from: Choosing): void;
+  /** For words that name a command's key. */
+  keyOf: typeof keyOf;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, notes: takeNotes, goTo: () => { ask(switcher); }, choose: (from) => { ask(choosing(from)); } };
+const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf, notes: takeNotes, goTo: () => { ask(switcher); }, choose: (from) => { ask(choosing(from)); } };
 window.NeoPalette = Object.freeze(api);

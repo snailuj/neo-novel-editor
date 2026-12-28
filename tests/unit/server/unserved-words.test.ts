@@ -97,6 +97,22 @@ test('the marks of a page whose place a link takes are gone from the devices wit
   assert.ok(existsSync(path.join(h.repo, marksOf(TIDE))));
 });
 
+test('a search of a folder that is not served gives neither its property values nor its property names', async (t) => {
+  const propertied = (key: string, value: string) => `<meta name="${key}" content="${value}">\n<p>Piles.</p>`;
+  const h = cloneOf(t, { [WHARF]: propertied('mooring', 'Zebrawood'), [TIDE]: propertied('draft_status', 'revising') });
+  const asked = async (s: Awaited<ReturnType<typeof serving>>, words: string) => {
+    const { status, json } = await s.op('search.query', { text: words, scope: 'all', open: null, limit: 50, cap: 100 });
+    assert.equal(status, 200, JSON.stringify(json));
+    return [json.result.groups.flatMap((g: { hits: { page: string }[] }) => g.hits.map((hit) => hit.page)), json.result.unknown];
+  };
+  const questions = ['zebrawood', 'mooring:zebrawood', '[mooring]', 'status:revising'];
+  const answered = async (s: Awaited<ReturnType<typeof serving>>) => Promise.all(questions.map((words) => asked(s, words)));
+  const s = await serving(t, h, ['lore']);
+  assert.deepEqual(await answered(s), [[[], []], [[], ['mooring']], [[], ['mooring']], [[TIDE], []]]);
+  await s.stop();
+  assert.deepEqual(await answered(await serving(t, h, ['lore', 'wiki'])), [[[WHARF], []], [[WHARF], []], [[WHARF], []], [[TIDE], []]]);
+});
+
 const at = '2026-12-01T10:00:00Z';
 const jobOf = (n: number, page: string, state = 'judged') => ({
   version: 1, type: 'job', id: `j-00000000000${n.toString(16)}`, at, state, origin: 'asked', source: { page, title: path.basename(page, '.html') }, source_hash: 'a'.repeat(64), commit: null, hop: 0,

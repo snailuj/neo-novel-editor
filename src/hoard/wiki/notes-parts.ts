@@ -1,7 +1,7 @@
 // The notes' parts besides the page itself, named here once for both places the page stands
 // (places.ts). Beside a book: the Pages tab (its button, its filter, its rows and the field that
 // renames one) and the divider beside the page column. On the Notes screen: all of the left side (the
-// list, its filter and + New page, the Books | Notes switch and the edge). In both: the small menus
+// list, its filter and + New note, the Books | Notes switch and the edge). In both: the small menus
 // any of them, or the page's toolbar, opened. The keyboard there is not in the book, nor on the
 // page, so what acts on the text the writer is in (page-undo.ts) asks this first.
 import type { Place } from './places.ts';

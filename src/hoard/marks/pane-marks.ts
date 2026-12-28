@@ -974,14 +974,14 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   return {
     commentOnSelection,
     suggestChange,
-    /** The editor of the note shown; null while none is. */
-    editor: notes.editor,
     /** The page's HTML with one change made, as the pane makes it (wiki/edit.ts). */
     editPage,
     /** What was typed in the page, saved now. */
     flush: async () => { await editing.flush(); await notes.flush(); },
     /** Whether a note has words that are still not in its file after a flush. */
     unsaved: (id: string) => notes.unsaved(id),
+    /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */
+    editor: notes.editor,
     reload: load,
     /** A note opened with the focus on the first suggestion typed in it. */
     openSuggestions: typed.openAt,

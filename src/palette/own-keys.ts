@@ -31,6 +31,11 @@ export const commandsAt = (spot: Spot): Keyed[] =>
 let heard = () => {};
 export const onKeys = (listener: () => void) => { heard = listener; };
 const NOWHERE: Spot = { element: null, typing: false, chosen: false, inChapter: false, styled: false };
+/** The key a command has now, as the platform writes it; null for none. The window's `neo-keys` event tells when one may have changed. */
+export function keyOf(id: string): string | null {
+  const key = commandsAt(NOWHERE).find((command) => command.id === id)?.key;
+  return key ? withKeys(key, MAC) : null;
+}
 
 /** The menu hears which keys to show, and which to let go. */
 export function tellKeys() {
@@ -41,6 +46,7 @@ export function tellKeys() {
     ...all.filter((c) => c.own || c.key !== c.first).map((c) => [c.id, c.key]),
   ]));
   heard();
+  window.dispatchEvent(new Event('neo-keys'));
 }
 
 export function addSource(source: Source, keysById: Record<string, string>) {

@@ -20,7 +20,7 @@
 //   Listed      the rows; the page shown carries aria-current and a mark.
 //   Filtered    the filter holds words: only titles holding them, the folders above them
 //               open; none matching says so and how to see every page again.
-//   Empty       "No pages yet…" saying where pages live and that New page makes one.
+//   Empty       "No pages yet…" saying where pages live and that New note starts one.
 //   ReadFailed  an alert naming what failed, with Try again; earlier rows stay.
 //   event          Unread             Reading                 Listed / Filtered / Empty / ReadFailed
 //   tab shows      read list          no-op                   no-op (read again only after a book opens)
@@ -39,15 +39,16 @@
 //   folders so clearing the filter gives back the writer's. Only a newer read's reply is
 //   drawn. Mutates nothing, so there is no undo.
 //
-// B. The row editor (Rename, Move, New page). States:
+// B. The row editor (Rename, Move, New page here). New note is none of its: it asks nothing
+//   (note-start.ts). States:
 //   closed   no field.
 //   open     a labelled field with its action button and Cancel; error null.
 //   invalid  as open, with aria-invalid and the reason in words under it (role=alert).
 //   pending  the field read-only, aria-busy; the action button disabled and saying
 //            "Renaming…", "Moving…" or "Making…".
 //   event              closed           open / invalid                                pending
-//   start (F2, menus,  open the field;  same field: focus it; another row: focus the   focus the field ("busy"),
-//     New page)        focus it         open field and say finish or cancel ("busy")  no request
+//   start (F2, menus)  open the field;  same field: focus it; another row: focus the   focus the field ("busy"),
+//                      focus it         open field and say finish or cancel ("busy")  no request
 //   input              -                keep the value; invalid judges it again       no-op (read-only)
 //   blur               -                judge it if changed -> invalid / open         no-op
 //   submit (Enter,     -                refused -> invalid, focus field; unchanged ->  no-op: guarded and
@@ -67,7 +68,7 @@
 //     page's folder)
 //   A slow reply stays pending: the writer can keep writing, read pages and leave the tab;
 //   nothing times out, because the store finishes a rename it started even after a restart.
-//   Origin is the row (or the New page button) that opened the field. Inverses: a rename or
+//   Origin is the row that opened the field, a folder's for a new page. Inverses: a rename or
 //   a move is undone by another (links follow both ways); a new page has no undo in the
 //   tree (Folder-Actions leaves out page delete): its file is removed from the folder.
 import { key } from '../../librarian/links.ts';

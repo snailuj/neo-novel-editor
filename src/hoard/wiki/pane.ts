@@ -9,7 +9,8 @@
 // pane, to open, make, rename and move; the trail follows a rename.
 //
 // The same page and tree also stand on the Notes screen, with no book open: the two places, and
-// what differs between them, are in wiki/places.ts, and stand() moves from one to the other.
+// what differs between them, are in wiki/places.ts, and stand() moves from one to the other. With
+// nothing picked there it shows the notes changed lately (front.ts), the first stop of that trail.
 //
 // An ordinary HTML note is shown by its own editor, which stands in the page's place (note-edit.ts).
 //
@@ -41,8 +42,10 @@ import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
+import { FRONT, startFront } from './front.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
+import { newNotes, type Ask } from './new-note.ts';
 import { startOf, type Unmade } from './note-start.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
@@ -83,8 +86,9 @@ const ICON = {
   forward: '<path d="m6 3 5 5-5 5"/>',
   more: '<circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  side: '<path d="M2.5 3h11v10h-11zM9.5 3v10"/>',
 };
-const iconButton = (className: string, icon: keyof typeof ICON, name: string) => {
+export const iconButton = (className: string, icon: keyof typeof ICON, name: string) => {
   const b = button(`hoard-col-button ${className}`, '');
   b.setAttribute('aria-label', name);
   b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true" class="hoard-icon-${icon}">${ICON[icon]}</svg>`;
@@ -118,7 +122,7 @@ function pageBlocks(page: string): { paragraph: HTMLElement; sources: Sources }[
   return paragraphs.map((paragraph, i) => ({ paragraph, sources: alike ? sourcesIn(paragraph, inner[i]!) : null }));
 }
 
-export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
+export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: string }) {
   const column = neo.column();
   const pagesTab = neo.addPane({ id: 'pages', title: t('Pages'), nav: true });
   const notes = neo.notes();
@@ -210,14 +214,18 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (at.trail.current) await showCurrent();
     },
     moves: () => moves,
-    changed: o.changed,
+    changed: () => { o.changed(); front.read(); },
     get paneRoot() { return at.list; },
     show: () => { at.openList(); },
+    start: () => start(),
+    above: () => { if (front.row.isConnected) front.row.focus(); },
+    elsewhere: (id) => front.holds(id),
     unread: (reason) => at.words.unread(reason),
     none: () => at.words.none,
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
+  const front = startFront(neo, { after: empty, tree, open: (id) => { openFromFront(id).catch(warn('a note changed lately did not open')); }, show: () => { goFront(); } });
 
   /** A page has a new id, and so a new title: whatever knows it by either follows. */
   const named = (from: string, to: string) => {
@@ -232,16 +240,25 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   /** The page shown, if it has a file, which is what the list and the page's menu are about. */
   const currentPage = () => (stored && !stored.unmade ? stored.id : null);
 
+  const stopName = (id: string) => (id === FRONT ? t('Recently changed') : titleOf(id));
+
   const refreshNav = () => {
     const { trail } = at;
     backButton.disabled = !trail.canBack;
     forwardButton.disabled = !trail.canForward;
-    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: titleOf(trail.previous) }) : t('Back'));
-    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: titleOf(trail.next) }) : t('Forward'));
+    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: stopName(trail.previous) }) : t('Back'));
+    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: stopName(trail.next) }) : t('Forward'));
     backButton.title = `${backButton.getAttribute('aria-label')} (Alt+Left)`;
     forwardButton.title = `${forwardButton.getAttribute('aria-label')} (Alt+Right)`;
     actionsButton.disabled = !currentPage();
     empty.hidden = !!trail.current;
+  };
+
+  /** The front page or a note, whichever is drawn now. The toolbar is not there with nowhere to go. */
+  const drawFront = (id: string | null) => {
+    front.show(id);
+    title.hidden = front.up();
+    bar.hidden = front.up() && !at.trail.canBack && !at.trail.canForward;
   };
 
   /** Follows a link the writer chose; `missing` says that it leads nowhere. */
@@ -518,8 +535,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // the page shown again leaves open, stays there, and Back or Forward keeps it. A link drawn
   // over falls to the body, and so does the button a page's own state disables.
   const focusTitle = () => {
-    const here = document.activeElement;
-    if (!here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true)) title.focus();
+    const here = document.activeElement as HTMLElement | null;
+    const gone = !here || here === document.body || (root.contains(here) && ((here as HTMLButtonElement).disabled === true || !here.checkVisibility()));
+    if (gone) (at.trail.current === FRONT ? front.heading : title).focus();
   };
 
   // A note gone from with nothing typed in it and no file is nowhere to come back to.
@@ -546,6 +564,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     drawCrumbs(null);
     for (const fn of shownListeners) fn(null);
     forgetLeft(left);
+    drawFront(null);
     tree.markShown(null);
     refreshNav();
   };
@@ -563,8 +582,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     againButton.hidden = true;
     place.page.append(frame);
     place.list.append(tree.element);
-    // on the Notes screen the list is always there to find them in, and on a phone it comes first
-    if (place === onNotes) tree.element.prepend(offers);
+    front.stand(place === onNotes);
+    // on the Notes screen they stand over the list or the section shown in its place (notes-sections.ts), and on a phone that side comes first
+    if (place === onNotes) onNotes.list.before(offers);
     else bar.after(offers);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
     emptyWords.textContent = place.words.empty;
@@ -580,6 +600,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (at === place) {
         leavingPlace = false;
         frame.classList.remove('hoard-moving');
+        front.read(); // in sight from now on
       }
     }
   };
@@ -599,8 +620,22 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     else if (words && noteView && noteView.raw() !== null && !noteView.find(words)) scroller.scrollTop = 0;
   };
 
-  // Shows the trail's current page, once it has read; a later request wins.
-  const showCurrent = async () => {
+  const showFront = async (hadFocus: boolean) => {
+    await showNothing();
+    // the title goes with its note, and the page's side took the keyboard from it (takeKeys)
+    if (hadFocus && at.trail.current === FRONT && document.activeElement === at.page) front.heading.focus();
+    else if (hadFocus) focusTitle();
+  };
+
+  // Whether what is asked for now is still wanted later: a later request wins, and so does a writer who
+  // has gone elsewhere.
+  const asking = (wanted = () => true) => {
+    const mine = ++asked;
+    return () => mine === asked && wanted();
+  };
+
+  // Shows the trail's current page, once it has read and while it is wanted.
+  const showCurrent = async (wanted?: () => boolean) => {
     const id = at.trail.current;
     const words = showAt;
     showAt = null;
@@ -609,10 +644,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const hadFocus = root.contains(document.activeElement);
     const dropped = () => !root.contains(document.activeElement) || (document.activeElement as HTMLButtonElement).disabled === true;
     refreshNav();
-    if (hadFocus && dropped()) title.focus();
+    if (hadFocus && dropped()) focusTitle();
     if (!id) return;
-    const mine = ++asked;
-    const got = await readSaying(id, () => mine === asked);
+    if (id === FRONT) {
+      await showFront(hadFocus);
+      return;
+    }
+    const got = await readSaying(id, asking(wanted));
     if (!got) return;
     const { page } = got;
     const was = drawingOver(id);
@@ -634,6 +672,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
     forgetLeft(left);
+    drawFront(id);
     // last, as what is shown with a page may scroll to itself
     goToWords(words, found);
     tree.markShown(currentPage());
@@ -643,44 +682,89 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   /** A stored page shown, and with at the words there marked and scrolled to. */
-  const open = (id: string, words?: Spot) => {
+  const open = (id: string, words?: Spot, wanted?: () => boolean) => {
     showAt = words ?? null;
     moves++;
     at.trail.visit(id);
     at.openPage();
-    return showCurrent();
+    return showCurrent(wanted);
+  };
+  /** Whether a note there is, or one begun, goes by this name, for one that goes to `to`. */
+  const isTaken = (title: string, to: string) => resolverOf(rivalsOf(library, to)).get(title) !== undefined || noteView!.isOtherName(title)
+    || rivalsOf(noteView!.starts(), to).some((s) => key(titleOf(s.id)) === key(title));
+  /** The list read for a new note, and the note shown saved, for until then the writer may go back to it; false when they have. */
+  const readyToStart = async (waiting: () => boolean): Promise<boolean> => {
+    if (listedFor !== moves) {
+      const mine = ++moves;
+      library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
+      if (mine !== moves) return false;
+    }
+    const before = moves;
+    await beforeLeaving();
+    return before === moves && waiting();
+  };
+  /** The note that goes by the name asked for, or one begun now. */
+  const noteFor = (ask: Ask): string => {
+    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
+    const to = `${ask.folder ?? ''}/`;
+    const starts = rivalsOf(noteView?.starts() ?? [], to);
+    const name = ask.title?.trim() ?? '';
+    const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
+    const there = (name && resolverOf(rivalsOf(library, to)).get(name)) || same?.id;
+    if (there) return there;
+    starting = startOf(ask, (title) => isTaken(title, to));
+    return starting.id;
+  };
+  /** A note asked for that the writer went from before it showed: it is no stop, and nothing is said of it. */
+  const letGoOf = (id: string) => {
+    if (at.trail.current !== id) return;
+    at.trail.forget(id);
+    status.textContent = '';
+    againButton.hidden = true;
+    refreshNav();
   };
   /**
    * A note that has no file, shown with the caret in it. Its file is made once something is typed in
    * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
    * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
    * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
-   * well as a tree. A name that a note has already, or one being started, opens that one. `shown` is
-   * waited for once the note shows, before it takes the keyboard.
+   * well as a tree. A name that a note has already, or one being started, opens that one. What is typed
+   * from now on is for the note, and a writer who goes elsewhere meanwhile is left there (new-note.ts).
    */
-  const start = async (ask: { title?: string; folder?: string; shown?: () => Promise<void> } = {}): Promise<void> => {
-    if (listedFor !== moves) {
-      const mine = ++moves;
-      library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
-      if (mine !== moves) return;
-    }
-    const to = `${ask.folder ?? ''}/`;
-    const pages = resolverOf(rivalsOf(library, to));
-    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
-    const starts = rivalsOf(noteView?.starts() ?? [], to);
-    const name = ask.title?.trim() ?? '';
-    const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
-    const there = (name && pages.get(name)) || same?.id;
-    if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || noteView!.isOtherName(title) || starts.some((s) => key(titleOf(s.id)) === key(title)));
-    const id = there ?? starting!.id;
-    await open(id);
-    if (stored?.id === id) await ask.shown?.();
-    if (stored?.id === id) noteView?.focus();
-  };
+  const start = newNotes(neo, {
+    root, vault: o.vault ?? 'unnamed', taken: isTaken,
+    focus: () => { noteView?.focus(); },
+    made() {
+      tree.refresh(true).catch(warn('the list did not take in a note just made'));
+      front.read();
+      o.changed();
+    },
+    async show(ask, ahead) {
+      if (!await readyToStart(ahead.waiting)) return false;
+      const id = noteFor(ask);
+      await open(id, undefined, ahead.waiting);
+      if (stored?.id === id) await ahead.settled();
+      if (stored?.id === id) return true;
+      if (at.trail.current === id && ahead.waiting()) throw new Error(status.textContent || t('the note did not show'));
+      letGoOf(id);
+      return false;
+    },
+  });
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
     moves++;
+    // where one side shows at a time, that is the list's
+    if (to === FRONT) at.openList();
     return showCurrent();
+  };
+  const openFromFront = async (id: string) => {
+    await open(id);
+    // one pressed with the pointer left the keyboard on the page's side (app/startup.js)
+    if (document.activeElement === at.page && stored?.id === id) title.focus();
+  };
+  const goFront = () => {
+    at.trail.visit(FRONT);
+    went(FRONT).catch(warn('the front page did not show'));
   };
   const back = () => went(at.trail.back());
   const forward = () => went(at.trail.forward());
@@ -793,6 +877,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,
+    /** What the page scrolls in, and its title. */
+    scroller,
+    title,
+    /** What holds them where the page stands: a panel beside the page goes here (note-panel.ts). */
+    frame,
     /** The page shown has just been saved with this HTML: its lines are drawn from it. */
     took(html: string) {
       if (!stored || !resolver) return;
@@ -805,6 +894,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (stored?.id === id) stored = { ...stored, html, unmade };
       refreshNav();
       tree.refresh(true).then(() => { tree.markShown(currentPage()); }).catch(warn('the list did not take in a note just made'));
+      front.read();
       o.changed();
     },
     /** The notes that have words and no file, drawn where the writer finds them from any page. */

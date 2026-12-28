@@ -44,15 +44,22 @@
   </div>
 
   <!-- ======================= NOTES ======================= -->
-  <!-- The notes with no book open (notes-screen.js): a plugin fills #notes-list and #notes-page -->
+  <!-- The notes with no book open (notes-screen.js): a plugin fills #notes-list and #notes-page, and
+       one with sections shows the bar that puts them over the list (src/hoard/notes-sections.ts) -->
   <div id="notes-view" hidden>
     <section id="notes-left" data-i18n-label="Your notes">
       <header id="notes-top"><h1>NEO</h1></header>
       <div id="notes-list" tabindex="-1"></div>
+      <div id="notes-section" tabindex="-1" hidden></div>
       <div id="notes-foot">
         <div id="notes-status" role="status"></div>
         <button type="button" class="sync-mark" id="sync-mark-notes" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="sync-pop" data-i18n-title title="Sync details"><svg class="sm-icon" aria-hidden="true" focusable="false"><use href="#sm-i-offline"/></svg><span class="sm-word"></span><b class="sm-badge" aria-hidden="true" hidden></b></button>
       </div>
+      <nav id="notes-tabs" data-i18n-label="Notes, search and the librarian" hidden>
+        <button type="button" data-section="" aria-current="page" data-i18n>Notes</button>
+        <button type="button" data-section="search" data-i18n>Search</button>
+        <button type="button" data-section="ripple" data-i18n>Ripple</button>
+      </nav>
       <div id="notes-edge" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="Resize the list" data-i18n-title title="Drag to resize. Double-click for the usual width."><span class="split-grip" aria-hidden="true"></span></div>
     </section>
     <main id="notes-page" tabindex="-1" data-i18n-label="Note"></main>

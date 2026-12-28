@@ -1,11 +1,9 @@
 // What the palette's lists of names have in common, "Go to a note or book" (go-to.ts) and the
 // chooser (choose.ts): a list read while the dialog is up, the line that says how the read goes
-// with "Try again", the drawing of a row, and a new note that takes what is typed till it shows.
+// with "Try again", and the drawing of a row.
 import { t, why } from '../hoard/say.ts';
 import { sayingWhenSlow } from '../hoard/slow.ts';
 import { make } from './make.ts';
-import { failed, hush, toast } from './over.ts';
-import { typeAhead, type Ahead } from './typed-ahead.ts';
 
 const app = window as unknown as { neo?: { logError?(text: string): void } };
 
@@ -89,26 +87,4 @@ export function drawRow(id: string, { kind, name, ranges, under, place }: Drawn,
   if (under) words.append(' ', make('small', '', under));
   el.append(icon, words, ' ', make('span', 'palette-place', place));
   return el;
-}
-
-/**
- * Gives a new note the keyboard: what is typed till it shows is kept and goes in it. One that
- * does not show puts the writer back where they were, and says why. `command` is what was asked
- * for, in its words, and `who` what the log calls it.
- */
-export async function startTyped(
-  { command, who, title, start, back }: { command: string; who: string; title: string; start(ahead: Ahead): Promise<void>; back(): void },
-): Promise<void> {
-  hush(['Enter']);
-  const ahead = typeAhead(title || t('New note'));
-  try {
-    await sayingWhenSlow(start(ahead), () => { toast(t('The note is taking a while to show. What you type goes in it.')); });
-  } catch (err) {
-    if (ahead.waiting()) back();
-    failed('a new note', command, err, who);
-    const words = ahead.text().trim();
-    if (words) toast(t('The note did not open: {why}. What you typed since is in no note: {words}', { why: why(err), words }));
-  } finally {
-    ahead.end();
-  }
 }

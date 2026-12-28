@@ -7,7 +7,7 @@ import { EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, pla
 // never drawn as if the answer were nothing: not an empty list, not an empty note, not a note with no
 // comments. What was read before stays on screen.
 
-const NONE = /No notes yet|No page|No comments|Choose a note/;
+const NONE = /No notes yet|No page|No comments|Choose New note/;
 /** The three things the screen reads, how a writer comes to ask for each, and what shows it came. */
 const READS = {
   'pages.list': {

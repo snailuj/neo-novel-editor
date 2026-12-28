@@ -169,7 +169,7 @@ test('a note that is slow to show is said to be, and what is typed meanwhile is 
 });
 
 test('a second quick Shift+Enter does nothing, on the row that makes a note and on a note\'s; one pressed later is the writer\'s', async () => {
-  const { page, fixture } = await launchGo('book');
+  const { page, app, fixture } = await launchGo('book');
   try {
     const before = await chapter(page);
     const twice = async (first, second) => { await page.keyboard.press(first); await page.waitForTimeout(100); await page.keyboard.press(second); };
@@ -188,6 +188,16 @@ test('a second quick Shift+Enter does nothing, on the row that makes a note and 
       expect(await chapter(page), `${name}: ${first}, ${second}`).toEqual(before);
       if (name === title) expect((await lines(page, BESIDE)).filter((line) => !line).length, `${name}: ${first}, ${second}`).toBeLessThan(2);
     }
+    // on Close, which a touch screen has, and a small window, too
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(620, 700); });
+    await choose(page, FIRST, 4, 11);
+    await openGo(page, 'Ebb');
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator(`${GO} .m-cancel`)).toBeFocused();
+    await twice('Enter', 'Shift+Enter');
+    await goClosed(page);
+    expect(await chapter(page), 'Close').toEqual(before);
+    await page.waitForTimeout(400);
     // the twin: once the quiet is over it breaks the line, as anywhere
     await choose(page, FIRST, 4, 11);
     await page.keyboard.press('Shift+Enter');
@@ -233,7 +243,7 @@ test('while either is being read the dialog says so, and a note waits for both: 
       await openGo(page, name);
       await expect(page.locator(TELL)).toHaveText('Reading the notes and books…');
       await page.keyboard.press(key);
-      await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read.');
+      await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read. What you type goes in it.');
       await page.waitForTimeout(300);
       await expect(page.locator(GO)).toHaveCount(1);
       await books(vault, 'real');
@@ -264,18 +274,18 @@ test('while either is being read the dialog says so, and a note waits for both: 
   }
 });
 
-test('a note that waits is let go of by a letter, by another row chosen, and by a read that fails; none is made', async () => {
+test('a note that waits is let go of by a letter of its name taken away, by another row chosen, and by a read that fails; none is made', async () => {
   const vault = await launchGo('notes');
   const { page, app, library, fixture } = vault;
   try {
     const before = inbox(library);
     await openGo(page, 'x');
     await page.keyboard.press('Escape');
-    for (const [how, letGo] of [['a letter', () => page.keyboard.type('p')], ['another row', () => page.keyboard.press('ArrowUp')], ['a failure', null]]) {
+    for (const [how, letGo] of [['a letter less', () => page.keyboard.press('Backspace')], ['another row', () => page.keyboard.press('ArrowUp')], ['a failure', null]]) {
       await books(vault, letGo ? 'hold' : 'fail');
       await openGo(page, 'lam');
       await page.keyboard.press('Shift+Enter');
-      if (letGo) await expect(page.locator('#go-why'), how).toHaveText('The note is made as soon as the notes and books are read.');
+      if (letGo) await expect(page.locator('#go-why'), how).toHaveText('The note is made as soon as the notes and books are read. What you type goes in it.');
       await letGo?.();
       await books(vault, 'real');
       if (letGo) await release(app);

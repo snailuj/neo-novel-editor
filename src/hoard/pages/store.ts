@@ -8,7 +8,7 @@
 // caller read (the rule pages.edit keeps), so a change that arrived from another device
 // is never written over. Every refusal is logged; every request names its page by an id
 // that identity.ts has checked, so no path leaves its tree.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
@@ -180,6 +180,16 @@ export class PageStore {
     const blocker = fileAbove(path.join(this.o.library(), ref.tree), ref.path);
     if (blocker) throw new PageRefused('unsafe', `${idOf(ref)} is not a page path: ${blocker} is a file, not a folder`);
     return file;
+  }
+
+  /** Whether a page's file is there now, served and not beyond a link. */
+  has(id: string): boolean {
+    try {
+      return lstatSync(this.inside(parseId(id)), { throwIfNoEntry: false })?.isFile() ?? false;
+    } catch (err) {
+      if (err instanceof PageRefused) return false;
+      throw err;
+    }
   }
 
   /** Runs one request, logging it if it is refused. */
