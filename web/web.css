@@ -10,6 +10,7 @@
 /* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
 #notes-view { bottom: var(--kb); }
 #notes-left, #notes-page .hoard-page-column { padding-block-start: 0; }
+#notes-page .hoard-note-card.over:not(.foot) { inset-block-start: 48px; }
 #notes-top h1 { letter-spacing: 2px; }
 #notes-all { display: none; }
 /* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
@@ -48,6 +49,10 @@
   #notes-page .hoard-col-bar { padding-inline-start: 90px; }
   /* with the list alone in sight, the note shown is not there to say that it is not made */
   #notes-view:not([data-side="note"]) .hoard-unmade-note.shown { display: flex; }
+}
+/* while a phone's note is typed in, how its saving stands takes the room of Back and Forward, which All notes stands in for */
+@media (max-width: 479.98px) {
+  #notes-page .hoard-col-bar:has(> .hoard-note-save) :is(.hoard-wiki-back, .hoard-wiki-forward, .hoard-crumbs) { display: none; }
 }
 /* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
 @media (max-width: 343.98px) {

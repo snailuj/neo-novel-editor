@@ -90,7 +90,7 @@ export function startLine(note: {
       : { state: 'written', text: t('In {folder}, written: {n} words.', { folder, n: count(words) }) };
   }
   if (note.twin) return { state: 'twin', text: t('This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.') };
-  if (unmade.gone) return { state: 'gone', text: t('This note was deleted or moved somewhere else. Nothing you type here is saved.') };
+  if (unmade.gone) return { state: 'gone', text: t('This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.') };
   if (note.failed) {
     return { state: 'failed', text: note.phone ? t('This note isn\'t made yet. What you typed is kept in this browser.') : t('This note isn\'t made yet. What you typed is kept on this computer.') };
   }

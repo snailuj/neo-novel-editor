@@ -1,0 +1,168 @@
+// Where a note's saving is told (its states are in save-line.ts): a word in the line under the
+// title, or in the toolbar while that line is out of sight or a phone's note is typed in; and a
+// card under the title for what the writer must know or choose.
+//
+// Text-Stands-Still: a card that comes while the keyboard is in the text stands over the column
+// and not in it, under the toolbar, or below the text where it would cover the line being typed.
+// What else comes or goes above the text is made up for by scrolling, and by empty room where the
+// column cannot be scrolled so far, until another note is shown.
+import { EditorView } from '@codemirror/view';
+import { t } from '../say.ts';
+import type { SaveState } from './save-line.ts';
+
+const el = (tag: string, className: string, words = '') => Object.assign(document.createElement(tag), { className, textContent: words });
+/** Pixels of the page's side that its toolbar covers. */
+const BAR = 44;
+
+const WORDS: Partial<Record<SaveState, () => string>> = {
+  editing: () => t('Editing'),
+  saving: () => t('Saving…'),
+  failed: () => t('Not saved'),
+  offline: () => t('Offline'),
+  gone: () => t('No longer in your vault'),
+  choose: () => t('Not saved: choose which text to keep'),
+};
+
+/** `box`: the note's editor. `bar`: the control in the toolbar that the word goes before. `typedIn`: whether a phone's note is typed in. */
+export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(): boolean }) {
+  const { box, bar } = at;
+  const word = el('span', 'hoard-note-save');
+  const remark = el('span', 'hoard-note-remark');
+  remark.hidden = true;
+  const card = el('div', 'hoard-note-card');
+  card.hidden = true;
+  const texts = el('div', 'hoard-note-texts');
+  texts.hidden = true;
+  const room = el('div', 'hoard-note-room');
+  box.before(room);
+
+  const typing = () => box.contains(document.activeElement);
+  const inner = () => box.parentElement!;
+  const scroller = () => box.closest<HTMLElement>('.hoard-col-scroll');
+  /** What the window's zoom makes of a pixel here. */
+  const zoom = () => box.currentCSSZoom ?? 1;
+  const isOver = () => !card.hidden && card.classList.contains('over');
+
+  // ---- the word ---------------------------------------------------------------------------
+  let inSight = true;
+  let line: Element | null = null;
+  let watch: IntersectionObserver | null = null;
+  const isUp = () => word.nextSibling === bar;
+  function place() {
+    // the line under the title is another part's (note-panel.ts), and comes after this
+    const now = inner().querySelector('.hoard-note-meta');
+    if (now !== line) {
+      watch?.disconnect();
+      line = now;
+      watch = new IntersectionObserver((seen) => { inSight = seen.at(-1)!.isIntersecting; place(); }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px` });
+      if (line) watch.observe(line);
+    }
+    const up = !line || !inSight || at.typedIn() || (isOver() && !card.classList.contains('foot'));
+    if (up && !isUp()) bar.before(word);
+    else if (!up && word.parentElement !== line) line!.append(word);
+  }
+
+  // ---- the card ---------------------------------------------------------------------------
+  /** The line the keyboard is at, in a table's cell too. */
+  function caret(): DOMRect | null {
+    const at = getSelection();
+    const spot = at?.rangeCount ? at.getRangeAt(0).getBoundingClientRect() : null;
+    if (spot?.height) return spot;
+    // an empty line has no letter to measure
+    const node = at?.focusNode;
+    return (node instanceof Element ? node : node?.parentElement)?.getBoundingClientRect() ?? null;
+  }
+  /** Over the text, or in its place above it. */
+  function stand() {
+    card.classList.remove('over', 'foot');
+    card.style.insetBlock = '';
+    if (!typing()) return;
+    card.classList.add('over');
+    const [line, { top, bottom }] = [caret(), card.getBoundingClientRect()];
+    if (!line || line.top >= bottom || line.bottom <= top) return;
+    card.classList.add('foot');
+    // a short note's card is under its last line, and not far off at the foot of the window
+    const spare = card.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
+    if (spare > 0) card.style.insetBlockEnd = `${parseFloat(getComputedStyle(card).insetBlockEnd) + spare / zoom()}px`;
+  }
+
+  /** Scrolls the column, which is made long enough for it; how far it went. */
+  function scroll(by: number): number {
+    const column = scroller();
+    if (!column) return 0;
+    const from = column.scrollTop;
+    if (by > 0) inner().style.minBlockSize = `${Math.ceil(column.clientHeight + from + by)}px`;
+    column.scrollTop = from + by;
+    return column.scrollTop - from;
+  }
+
+  /** What changes above the text, with the text left where it is while the keyboard is in it. */
+  function still(draw: () => void) {
+    const top = () => box.getBoundingClientRect().top;
+    const was = typing() ? top() : null;
+    draw();
+    if (was === null) return;
+    const by = (top() - was) / zoom();
+    if (!by) return;
+    const had = room.offsetHeight;
+    // down: the room left by what went is filled first. Up: what cannot be scrolled back leaves its room
+    const fills = Math.min(had, Math.max(0, by));
+    const left = by - fills - scroll(by - fills);
+    if (fills || left < 0) room.style.blockSize = `${had - fills - Math.min(0, left)}px`;
+  }
+
+  const part = (name: string, lines: readonly string[]) => {
+    const words = el('div', 'hoard-note-text', lines.join('\n') || t('Nothing: the lines were taken out.'));
+    // it scrolls when long, which a keyboard is to do too
+    words.tabIndex = 0;
+    words.setAttribute('role', 'group');
+    words.setAttribute('aria-label', name);
+    return [el('p', 'hoard-pane-mode-text', name), words];
+  };
+  const read = (parts: Iterable<Element>) => [...parts].map(({ textContent }) => textContent).join('\n');
+
+  /** Said where the word is as it comes, for that has no room for it in a toolbar. */
+  function say(words: string) {
+    if (remark.textContent === words) return;
+    remark.textContent = words;
+    remark.hidden = !words;
+    if (isUp()) card.append(remark);
+    else word.after(remark);
+  }
+
+  let about = '';
+  return {
+    card,
+    texts,
+    typing,
+    still,
+    /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from, as they read. */
+    draw(state: SaveState, now: { saved: string; remark: string; both: readonly (readonly string[])[] | null }) {
+      const words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
+      if (word.textContent !== words) word.textContent = words;
+      const next = now.both ? [...part(t('You typed'), now.both[0]!), ...part(t('The file says'), now.both[1]!)] : [];
+      if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
+      texts.hidden = !next.length;
+      const asks = ['failed', 'choose', 'gone'].includes(state);
+      say(asks || state === 'offline' ? '' : now.remark);
+      const what = asks ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
+      card.hidden = !what;
+      card.classList.toggle('asks', asks);
+      if (what && what !== about) stand();
+      about = what;
+      place();
+    },
+    /** Another note: what the last one left above its text goes. */
+    clear() {
+      room.style.blockSize = '';
+      inner().style.minBlockSize = '';
+    },
+    /** The line the writer is on is kept from under the card. */
+    margins: EditorView.scrollMargins.of(() => {
+      const side = scroller()?.getBoundingClientRect();
+      if (card.hidden || !side) return null;
+      const { top, bottom } = card.getBoundingClientRect();
+      return card.classList.contains('foot') ? { bottom: Math.max(0, side.bottom - top) } : { top: Math.max(0, bottom - side.top) };
+    }),
+  };
+}

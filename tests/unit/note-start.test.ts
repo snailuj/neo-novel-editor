@@ -69,7 +69,7 @@ test('each state has its own words, and only the line of a short note counts', (
   assert.deepEqual(line({ typed: true, failed: true }), { state: 'failed', text: 'This note isn\'t made yet. What you typed is kept on this computer.' });
   assert.equal(line({ typed: true, failed: true, phone: true }).text, 'This note isn\'t made yet. What you typed is kept in this browser.');
   assert.equal(line({ typed: true, twin: true }).text, 'This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.');
-  assert.equal(line({ unmade: { name: 'x', gone: true } }).text, 'This note was deleted or moved somewhere else. Nothing you type here is saved.');
+  assert.equal(line({ unmade: { name: 'x', gone: true } }).text, 'This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.');
   const made = { id: 'lore/Harbours/Quay.html', unmade: undefined };
   assert.deepEqual(line({ ...made, words: 12 }), { state: 'short', text: 'In lore / Harbours, only started: 12 of 40 words.' });
   assert.deepEqual(line({ ...made, words: 40 }), { state: 'written', text: 'In lore / Harbours, written: 40 words.' });

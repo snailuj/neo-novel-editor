@@ -43,17 +43,19 @@ function open() {
   let file = HTML;
   const writes: string[] = [];
   const answers: (() => void)[] = [];
-  const page = { id: ID, title: 'Quay', html: HTML };
+  let page: { id: string; title: string; html: string } | null = { id: ID, title: 'Quay', html: HTML };
   const note = startNoteEdit({ invoke: async () => null, on: () => {} } as unknown as Parameters<typeof startNoteEdit>[0], {
     body, go: async () => {}, open: async () => {}, start: async () => {}, moves: () => 0, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {}, held: async () => {},
   }, {
-    vault: 'v', page: () => page, isLibrarians: () => false, create: async () => ({ why: 'it has a file' }), filed: () => {}, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {}, unwarn: () => {},
+    vault: 'v', page: () => page, isLibrarians: () => false, create: async () => ({ why: 'it has a file' }), filed: () => {}, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {},
     save: (_id, _before, after) => new Promise((resolve) => {
       writes.push(after);
       answers.push(() => { file = after; resolve({ html: after }); });
     }),
   });
   note.shown();
+  // a note left open waits for midnight, to say which day it was saved
+  listening.push(() => { page = null; note.shown(); });
   const editor = () => ({ view: (document.querySelector('.hoard-note-editor .cm-content') as unknown as { cmTile: { view: Parameters<typeof type>[0]['view'] } }).cmTile.view });
   return {
     write: (text: string) => { type(editor(), text); },
