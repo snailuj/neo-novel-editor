@@ -75,7 +75,7 @@ export type StartState = '' | 'empty' | 'making' | 'failed' | 'twin' | 'gone' | 
 
 /** The state a note is in, and the line above it that says so; '' for a note like any other. */
 export function startLine(note: {
-  id: string; title: string; unmade?: Unmade; typed: boolean; failed: boolean; twin: boolean;
+  id: string; title: string; unmade?: Unmade; typed: boolean; failed: boolean; kept: boolean; twin: boolean;
   /** Its words, while they are counted. */
   words: number | null;
 }): { state: StartState; text: string } {
@@ -90,7 +90,7 @@ export function startLine(note: {
   if (note.twin) return { state: 'twin', text: t('This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.') };
   if (unmade.gone) return { state: 'gone', text: t('This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.') };
   if (note.failed) {
-    return { state: 'failed', text: t('This note isn\'t made yet. What you typed is kept.') };
+    return { state: 'failed', text: note.kept ? t('This note isn\'t made yet. What you typed is kept.') : t('This note isn\'t made yet, and what you typed is only in this window, so keep it open.') };
   }
   if (note.typed) return { state: 'making', text: t('Making this note in {folder}…', { folder }) };
   const why = renamed(unmade.name, note.title || titleOf(note.id));

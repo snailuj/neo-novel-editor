@@ -217,6 +217,30 @@ test('offline, the note says so and the page says what becomes of the words, whi
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth. An eleventh.'));
 });
 
+test('with the phone\'s storage full, offline words are not said to be kept, and are kept as soon as there is room', async () => {
+  const { page, context, before } = await typing();
+  await page.evaluate(() => {
+    for (let size = 2 ** 20; size >= 1; size /= 2) {
+      try { for (let n = 0; ; n++) localStorage.setItem(`filler ${size} ${n}`, 'x'.repeat(size)); } catch { /* full for this size */ }
+    }
+  });
+  await context.setOffline(true);
+  const cannot = 'Not connected. This browser cannot keep your words, so keep this page open until the server answers.';
+  await expect(top(page)).toHaveText(cannot);
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('Offline');
+  await page.waitForTimeout(7000); // the save has given up by now
+  await expect(top(page)).toHaveText(cannot);
+  expect(await page.locator('#notes-page').innerText()).not.toMatch(/\bkept\b/);
+  await stands(page, before);
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key); });
+  await expect(top(page)).toHaveText('Offline. Your words are kept on this phone and saved when it is back online with the note open.');
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain('The last line. And a tenth.');
+  await context.setOffline(false);
+  await expect(word(page)).toHaveText(/^Saved/, { timeout: 20_000 });
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+});
+
 test('words left offline as the page was closed are saved when the note is next opened', async () => {
   const { page, context } = await typing();
   await context.setOffline(true);

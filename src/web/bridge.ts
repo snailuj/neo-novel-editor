@@ -30,7 +30,7 @@ const win = window as unknown as {
   pocketBack?(): boolean;
   NeoNotes: { onlyPage(): boolean; back(): void };
   /** The plugin's window half: what was typed in a note, and the section over the list of notes (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void>; offline(is: boolean): void }; sections: { close(): boolean } };
+  hoard?: { paneMarks: { flush(): Promise<void>; offline(is: boolean): void; stored(offline: boolean): boolean }; sections: { close(): boolean } };
   NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
@@ -112,7 +112,9 @@ const line = createStatusLine({
   state: () => {
     const { since, unstored, refused } = writes.waits();
     const note = noteShown();
-    return { offline: !files.online || navigator.onLine === false, waitingSince: since, unstored: unstored || (note !== '' && !storage), refused, unreadable: unsent.unreadable(), note };
+    const offline = !files.online || navigator.onLine === false;
+    const isKept = win.hoard?.paneMarks.stored(offline) ?? (note === '' || !!storage);
+    return { offline, waitingSince: since, unstored: unstored || !isKept, refused, unreadable: unsent.unreadable(), note };
   },
 });
 const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld), putBack: puttingBack(appHeld) });

@@ -981,6 +981,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     unsaved: (id: string) => notes.unsaved(id),
     /** The phone's page has lost its server, or has it again (src/web/bridge.ts). */
     offline: notes.offline,
+    stored: notes.stored,
     /** What changes above a note's text, with the text left where it is while it is typed in. */
     still: notes.still,
     /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */

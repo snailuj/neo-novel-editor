@@ -5,7 +5,7 @@
 //   after a restart too, until its lines are in the file or the writer removes them;
 // - what could not be saved says why once, without the host's own words, and has a button.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { mock } from './note-editor/kit.ts';
 import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 
@@ -123,13 +123,83 @@ test('Save again sends one save however often it is pressed, and a second refusa
   assert.equal(library.asked.length, 1);
 });
 
-test('words the browser would not keep are not said to be kept', async (t) => {
+/** The browser takes no more words, until what this gives is run. */
+function full(t: TestContext): () => void {
+  const mocked = t.mock.method(Object.getPrototypeOf(localStorage), 'setItem', () => { throw new Error('the quota has been exceeded'); });
+  t.mock.method(console, 'warn', () => {});
+  return () => { mocked.mock.restore(); };
+}
+const ONLY_HERE = 'Your words are only in this window, so keep it open until they are saved.';
+const allSaid = () => [card(), seen('.hoard-note-mode'), seen('.hoard-note-beside'), ...document.querySelectorAll('.hoard-unmade-note:not([hidden]) p')].map((at) => (typeof at === 'string' ? at : at.textContent!)).join(' ');
+const onDisk = () => localStorage.getItem('hoard-note-drafts v') ?? '';
+
+for (const [what, spoil] of [
+  ['a save refused', (library: Library) => { library.broken.add('pages.edit'); }],
+  ['a choice to make', (library: Library) => { elsewhere(library, 'No bell rings.'); }],
+  ['a note gone', (library: Library) => { library.files.delete(ID); }],
+] as const) {
+  test(`with ${what}, words the browser would not keep are not said to be kept, and once it has room they are kept`, async (t) => {
+    const { neo, library } = await open();
+    spoil(library);
+    const room = full(t);
+    neo.typeAtEnd(' Twice.');
+    await after(800);
+    assert.ok(card().includes(ONLY_HERE), card());
+    assert.doesNotMatch(allSaid(), /\bkept\b/);
+    assert.equal(onDisk(), '');
+    room();
+    await after(3000);
+    assert.match(onDisk(), /Bells ring\. Twice\./, 'with nobody touching the note');
+    assert.ok(!allSaid().includes('only in this window'), allSaid());
+    if (what === 'a save refused') assert.match(alert(), /Your words are kept on this computer\.$/);
+  });
+}
+
+test('a note not made whose words the browser would not keep is not said to have them kept', async (t) => {
   const { neo, library } = await open();
-  library.broken.add('pages.edit');
-  t.mock.method(Object.getPrototypeOf(localStorage), 'setItem', () => { throw new Error('the quota has been exceeded'); });
+  library.broken.add('pages.create');
+  const room = full(t);
+  await neo.pane.start({ title: 'New quay', folder: 'lore' });
+  await turns();
+  neo.typeAtEnd('Rope.');
+  await after(800);
+  assert.ok(card().includes(ONLY_HERE), card());
+  await neo.pane.open(ID);
+  await turns();
+  assert.match(neo.offers.join(), /New quay is not made yet\./, 'the state the case is about');
+  assert.doesNotMatch(allSaid(), /\bkept\b/);
+  room();
+  await after(3000);
+  assert.match(neo.offers.join(), /What you typed is kept\./);
+});
+
+test('lines left out of a note that the browser would not keep are said to be only here', async (t) => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
   neo.typeAtEnd(' Twice.');
   await after(800);
-  assert.match(alert(), /^Your change was not saved: the server does not answer\. Your words are only in this window/);
+  const room = full(t);
+  await neo.press('Use the file\'s text');
+  assert.equal(beside(), 'Bells ring. Twice.');
+  assert.match(seen('.hoard-note-beside'), /only in this window, so keep it open/);
+  assert.doesNotMatch(allSaid(), /\bkept\b|stay here/);
+  room();
+  await after(3000);
+  assert.match(seen('.hoard-note-beside'), /They stay here until the note has them/);
+});
+
+test('the page is told whether words typed with no connection can be kept, before any are typed too', async (t) => {
+  const { neo } = await open(undefined, 'server');
+  assert.equal(neo.marks.stored(true), true);
+  const room = full(t);
+  assert.equal(neo.marks.stored(false), true, 'nothing waits, and what is typed is sent');
+  assert.equal(neo.marks.stored(true), false, 'there is no room for any');
+  neo.typeAtEnd(' Twice.');
+  assert.equal(neo.marks.stored(true), false);
+  room();
+  assert.equal(neo.marks.stored(true), true);
+  assert.match(localStorage.getItem('hoard-note-drafts server')!, /Bells ring\. Twice\./, 'and they are there, though no save was tried');
+  assert.deepEqual(Object.keys(localStorage).filter((key) => /room/.test(key)), []);
 });
 
 test('a change made elsewhere in another place is joined in, and a line says so for a while', async () => {

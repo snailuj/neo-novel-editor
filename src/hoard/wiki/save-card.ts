@@ -163,9 +163,9 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   let about = '';
   return {
     /** What is to be read and pressed there, from the top. */
-    fill(problem: HTMLElement, buttons: readonly HTMLElement[]) {
+    fill(says: readonly HTMLElement[], buttons: readonly HTMLElement[]) {
       asks.append(...buttons);
-      card.append(problem, texts, asks);
+      card.append(...says, texts, asks);
     },
     card,
     typing,
