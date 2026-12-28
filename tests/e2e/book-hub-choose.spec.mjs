@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { goClosed, GO, goRows, openGo } from '../support/go-to.mjs';
@@ -114,6 +114,29 @@ test('a new hub is a project note with the book\'s name, and is the book\'s only
     await expect(hubRow(page)).toHaveText('Tern Island This book’s hub');
     await expect.poll(() => onDisk(library, id)).toMatch(/<title>Tern Island<\/title>\n<meta name="type" content="project">[\s\S]*Where the terns nest\./);
   }, { book: { title: 'Tern Island', hub: undefined } });
+});
+
+test('a note deleted while the list stands open is not made the hub: the row says it is gone, and asks again', async () => {
+  await withBook(async ({ page, library, bookOnDisk, there }) => {
+    const before = facts(bookOnDisk());
+    await hubRow(page).click();
+    await expect(page.locator(`${CHOOSE} .palette-row`, { hasText: 'Salt road' })).toBeVisible();
+    await rm(path.join(library, ...OTHER_HUB.split('/')));
+    await page.locator(`${CHOOSE} .palette-row`, { hasText: 'Salt road' }).click();
+    await closed(page);
+    const alert = page.locator('#nav-pane .hoard-hub').getByRole('alert');
+    await expect(alert).toHaveText('Salt road was not made this book’s hub: its note is gone.');
+    await expect(hubRow(page)).toHaveText('Choose this book’s hub');
+    await page.waitForTimeout(500); // longer than a book's save waits
+    expect(facts(bookOnDisk())).toEqual(before);
+    expect(there(OTHER_HUB)).toBe(false);
+    await page.locator('#nav-pane .hoard-hub').getByRole('button', { name: 'Choose another' }).click();
+    await expect.poll(() => list(page)).toEqual(['Low Water | Has this book’s name, in Projects', 'Ferry timetable | Projects / Boats', MAKE]);
+    await page.locator(`${CHOOSE} .palette-row`, { hasText: 'Ferry timetable' }).click();
+    await expect(columnTitle(page)).toHaveText('Ferry timetable');
+    await expect(alert).toHaveCount(0);
+    await expect.poll(() => bookOnDisk().hub).toBe('projects/Boats/Ferry timetable.html');
+  });
 });
 
 test('another is chosen from the row\'s menu, the one it has says so, and one that has gone is chosen again by a press', async () => {

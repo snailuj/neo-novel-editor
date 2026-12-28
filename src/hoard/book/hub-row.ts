@@ -24,6 +24,9 @@
 //                        | its way             |                         |                 |
 //   not saved: why, and  | as the row says     | the same                | the same        |
 //     Try again          |                     |                         |                 |
+//   the one picked went  | as the row says     | the same                | the same        | the same
+//     as it was: that,   |                     |                         |                 |
+//     and Choose another |                     |                         |                 |
 //
 //   (1) for the open book alone. Another book that has this hub finds it gone when it opens.
 //   (2) the link only, and it says so. The way back is to choose it again.
@@ -37,6 +40,7 @@
 // is none to go to: what a press on the row does. A failure is said in the row, which comes into sight for it.
 import type { Source } from '../../palette/sources.ts';
 import { t, why } from '../say.ts';
+import { titleOf } from '../pages/identity.ts';
 import { notesMenu } from '../wiki/notes-parts.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Listed } from '../wiki/tree.ts';
@@ -64,8 +68,8 @@ export interface HubPane {
   };
 }
 
-/** A hub picked for the open book: a note there is, or one just begun, which has no file yet. */
-export type Picked = { id: string; begun: boolean };
+/** A hub picked for the open book: a note there is, one just begun, which has no file yet, or one whose file went while the list stood open. */
+export type Picked = { id: string; begun: boolean } | { id: string; gone: true };
 
 export interface HubRowOptions {
   pane: HubPane;
@@ -137,13 +141,14 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
     row.focus();
   };
 
-  const say = (text: string, failed = '', then: typeof retry = null) => {
+  const say = (text: string, failed = '', then: typeof retry = null, does = t('Try again')) => {
     status.textContent = text;
     alert.textContent = failed;
     retry = then;
     if (failed && !inSight()) pane.place.openList();
     // the button goes from under the keyboard, so the row takes it
     if (!then && document.activeElement === again) row.focus();
+    again.textContent = does;
     again.hidden = !then;
   };
 
@@ -203,7 +208,10 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
       if (seen && !inSight()) backToRow(); // on a phone the pane goes as the list comes up over it
       return;
     }
-    if (picked.begun) {
+    if ('gone' in picked) {
+      say('', t('{title} was not made this book’s hub: its note is gone.', { title: titleOf(picked.id) }), ask, t('Choose another'));
+      await pane.tree.refresh(true);
+    } else if (picked.begun) {
       begun.set(bookId, picked.id);
       draw();
     } else {

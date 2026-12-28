@@ -25,16 +25,37 @@ async function notesNow(neo: NeoApiV9): Promise<NameRow[]> {
 
 const WHY = { page: (folder: string) => t('Named in this book’s page, in {folder}', { folder }), title: (folder: string) => t('Has this book’s name, in {folder}', { folder }) };
 
+const readPage = async (neo: NeoApiV9, id: string) => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null;
+
+/** Whether the file of a note picked has gone, as the list may have stood open for long. One that cannot be read now is still a note, as far as is known. */
+async function hasGone(neo: NeoApiV9, id: string): Promise<boolean> {
+  try {
+    return await readPage(neo, id) === null;
+  } catch (err) {
+    log(`${id}: whether it is still there was not found out as it was made the hub: ${why(err)}`);
+    return false;
+  }
+}
+
+/** The note picked, shown; null where the writer went to another book as it was looked for. */
+async function showPicked(neo: NeoApiV9, pane: ChoosePane, id: string): Promise<Picked | null> {
+  const bookId = neo.book()?.id;
+  const gone = await hasGone(neo, id);
+  if (neo.book()?.id !== bookId) return null;
+  if (gone) return { id, gone };
+  await pane.open(id);
+  return { id, begun: false };
+}
+
 export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () => void): Promise<Picked | null> => {
   const book = neo.book();
   const palette = window.NeoPalette;
   if (!book || !palette) return null;
   // the page the book was made from says which project it is of; without it there is still the title
   const madeFrom = typeof book['madeFrom'] === 'string' ? book['madeFrom'] : null;
-  const readPage = async (id: string) => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null;
   const [rows, html] = await Promise.all([
     notesNow(neo),
-    madeFrom && readPage(madeFrom).catch((err: unknown) => { log(`${madeFrom}: the page the book was made from did not read, so its hub is guessed by the title: ${why(err)}`); return null; }),
+    madeFrom && readPage(neo, madeFrom).catch((err: unknown) => { log(`${madeFrom}: the page the book was made from did not read, so its hub is guessed by the title: ${why(err)}`); return null; }),
   ]);
   read();
   const title = book.title ?? '';
@@ -48,10 +69,7 @@ export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () =>
     make: { words: name ? t('Make a new hub named “{name}”', { name }) : t('Make a new hub'), place: t('In Projects') },
   });
   if (!chosen || neo.book()?.id !== book.id) return null;
-  if (chosen.id) {
-    await pane.open(chosen.id);
-    return { id: chosen.id, begun: false };
-  }
+  if (chosen.id) return showPicked(neo, pane, chosen.id);
   const id = await pane.begin({ title: name, folder: 'projects', type: 'project' });
   return id ? { id, begun: pane.isBegun(id) } : null;
 };
