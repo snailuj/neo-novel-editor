@@ -236,6 +236,9 @@ test('a book open has the sections beside it, where they work as before, and a r
     await hits(page).filter({ hasText: 'under the chapel' }).click();
     await expect(page.locator('#split-column .hoard-wiki-title')).toHaveText('Shoals');
     await expect(page.locator('#side-pane .plugin-side [aria-current]')).toHaveCount(0);
+    await field(page).fill('');
+    await expect(page.locator('.hoard-search .hoard-status')).toContainText('Type words');
+    await expect(page.getByRole('combobox', { name: 'Where to search' }).getByRole('option')).toHaveText(['Everything', 'Pages', 'This Book']);
     await menu(app, 'run-ripple');
     await expect(page.locator('#side-pane .hoard-ripple .hoard-status').first()).toContainText('watching the library');
 
@@ -244,7 +247,7 @@ test('a book open has the sections beside it, where they work as before, and a r
     await placeButton(page, 'notes').click();
     await expect(page.locator('#notes-list')).toBeVisible();
     await expect(tab(page, 'Notes')).toHaveAttribute('aria-current', 'page');
-    // This Book is no place to search now
+    // This Book is no place to search now, words or none
     await run(page, 'Search Library…');
     await expect(page.getByRole('combobox', { name: 'Where to search' }).getByRole('option')).toHaveText(['Everything', 'Pages']);
   });
