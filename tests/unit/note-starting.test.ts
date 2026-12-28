@@ -7,7 +7,8 @@
 //   any other file or over anyone else's words;
 // - No-Start-Before-Names-Are-Read: a name that finds no note by title may be another name of one, so
 //   its link waits for the names, and starts nothing without them;
-// - A-New-Name-Takes-No-Alias: a new note's file never has a name another note goes by;
+// - No-Wait-Without-End: words typed are kept, and their file asked for, however long the names take;
+// - A-New-Name-Takes-No-Alias: a new note's file never has a name another note is known to go by;
 // - A-Deleted-Note-Stays-Deleted: words kept for a note whose file has gone make no file by themselves;
 // - Said-When-It-Changes: each state is on the line above the text, and heard once as it is come to.
 import { afterEach, beforeEach } from 'node:test';
@@ -234,6 +235,81 @@ it('a name that a note has come to go by since the click is not taken at the fir
     await after(tried ? 15_000 : 800);
     expect([tried, neo.shown, others().map(([id]) => id).filter((id) => id.startsWith('inbox/'))]).toEqual([tried, 'inbox/Night Ferry 2.html', ['inbox/Night Ferry 2.html']]);
     expect(linesOf(library.files.get('inbox/Night Ferry 2.html')!)).toEqual(['Night Ferry', 'Fog']);
+  }
+});
+
+it('words typed in a new note are kept while the names have no answer, and in its file within seconds', async () => {
+  let release = async () => {};
+  await reopenWith('<p>[[Night Ferry]]</p>');
+  await begin();
+  release = library.hold('pages.names');
+  neo.type('Fog');
+  await after(800);
+  neo.type(' rolls');
+  await after(800);
+  expect([file(), JSON.stringify(localStorage).includes('Fog rolls')]).toEqual([undefined, true]);
+  await after(3000);
+  await after(800);
+  expect([linesOf(file()!), neo.alert, neo.lines[1], kept()]).toEqual([['Night Ferry', 'Fog rolls'], '', 'Fog rolls', []]);
+  await release();
+  expect([neo.lines[1], madeFiles()]).toEqual(['Fog rolls', [FERRY]]);
+});
+
+it('a window that closes while a new note waits for the names has every word when it is opened again', async () => {
+  await begin();
+  const release = library.hold('pages.names');
+  neo.type('Fog');
+  await after(800);
+  neo.type(' rolls');
+  await after(800);
+  // it goes without a word, as in a crash
+  const stored = { ...localStorage };
+  await neo.close(false);
+  await release();
+  localStorage.clear();
+  for (const [name, value] of Object.entries(stored)) localStorage.setItem(name, value);
+  neo = new NeoWindow(library);
+  await neo.start();
+  await neo.press('Open it');
+  expect([neo.lines[1], linesOf(file()!)[1]]).toEqual(['Fog rolls', 'Fog rolls']);
+});
+
+it('a new note is left for another, and saved as NEO closes, though the names have no answer', async () => {
+  for (const leave of ['another note', 'the book closes']) {
+    library.files.delete(FERRY);
+    await neo.pane.open(HOME);
+    await turns();
+    await begin();
+    const release = library.hold('pages.names');
+    neo.type('Fog');
+    let left = false;
+    const going = (leave === 'another note' ? neo.pane.open('sources/Tollen.html') : neo.bookClosed()).then(() => { left = true; });
+    await turns();
+    expect([leave, left, file()]).toEqual([leave, false, undefined]);
+    await after(3000);
+    expect([leave, left, linesOf(file()!)]).toEqual([leave, true, ['Night Ferry', 'Fog']]);
+    await going;
+    await release();
+  }
+});
+
+it('a new note that is not made is asked for again, though the names or the list of the notes have no answer', async () => {
+  for (const channel of ['pages.names', 'pages.list']) {
+    library.files.delete(FERRY);
+    await neo.pane.open(HOME);
+    await turns();
+    await begin();
+    const release = library.hold(channel);
+    library.broken.add('pages.create');
+    neo.type('Fog');
+    await after(800);
+    await after(3000);
+    expect([channel, neo.alert, neo.line]).toEqual([channel, NOT_MADE, KEPT]);
+    library.broken.clear();
+    await after(15_000);
+    await after(3000);
+    expect([channel, linesOf(file()!)]).toEqual([channel, ['Night Ferry', 'Fog']]);
+    await release();
   }
 });
 

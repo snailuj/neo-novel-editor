@@ -158,6 +158,9 @@ export class NeoWindow {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
   }
 
+  /** NEO asks for what is not saved before the open book closes, and waits for it. */
+  async bookClosed() { await Promise.all((this.on.get('book-close') ?? []).map((fn) => fn())); }
+
   /** From the Notes screen to beside a book, or back. */
   async move(toNotes: boolean) {
     this.notesOpen = toNotes;

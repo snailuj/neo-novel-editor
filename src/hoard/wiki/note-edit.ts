@@ -72,7 +72,7 @@ import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { linkedName, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
-import { sayingWhenSlow } from '../slow.ts';
+import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -889,12 +889,23 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return true;
   }
 
+  /** Reads the notes for a save, which waits only so long for them: a name taken twice is a smaller harm than words in no file. */
+  async function readInTime(read: Promise<void>, what: string): Promise<boolean> {
+    try {
+      if (await doneInTime(read)) return true;
+      console.warn(`hoard: page column: ${what} took too long, so a save goes on with those known`);
+    } catch (err) {
+      console.warn(`hoard: page column: ${what} did not read for a save`, err);
+    }
+    return false;
+  }
+
   /** Its file asked for, with all that is in it. */
   async function make(at: Session, now: boolean) {
     clearTimeout(retry);
     // its name may have been taken since the click; a window that closes has no time to ask
     keep(at);
-    const fresh = !leaving && await readNames().then(() => true, () => false);
+    const fresh = !leaving && await readInTime(readNames(), 'the names of the notes');
     if (session !== at || !isBegun(at) || at.conflict !== null) return;
     if (!hasWords(at)) { asBegun(at); return; }
     if (!settleName(at, now, fresh)) { keep(at); later(); return; }
@@ -918,7 +929,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       drawState();
       retry = setTimeout(() => { flush(); }, TRY_AGAIN);
     } else asBegun(at);
-    await readPages().catch((err: unknown) => { console.warn('hoard: page column: the notes did not list', err); });
+    await readInTime(readPages(), 'the list of the notes');
   }
 
   /** Its file is there with `html` in it, which is this note's: from now on it is one like any other. */
@@ -1028,6 +1039,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function flush(now = false): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = null;
+    // the saves before it may be long in coming, and a note with no file has its words nowhere else
+    if (session?.unmade) keep(session);
     saving = saving.then(() => round(now)).catch((err: unknown) => {
       console.warn('hoard: page column: a note did not save', err);
       if (session) {
