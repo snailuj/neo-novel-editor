@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from './note-editor/kit.ts';
 import { mount, select, type } from './note-editor/mount.ts';
 import { bigNote } from './note-editor/notes.ts';
 import { noteSigns } from '../../src/hoard/marks/note-signs.ts';
+import { parseModel } from '../../src/note-editor/model.ts';
+import { readable } from '../../src/note-editor/state.ts';
 import { headingsIn, outlineOf, type Heading } from '../../src/hoard/wiki/outline.ts';
 
 afterEach(() => { document.body.textContent = ''; });
@@ -72,13 +74,20 @@ describe('the outline of a note', () => {
     expect(seen.size).toBe(6);
   });
 
-  it('takes well under a frame to read from a note of a megabyte', () => {
-    const editor = open(bigNote(1024));
-    outlineOf(editor.view.state);
-    const times = Array.from({ length: 20 }, () => { const start = performance.now(); outlineOf(editor.view.state); return performance.now() - start; }).sort((a, b) => a - b);
-    console.log(`1 MB outline: median ${times[10]!.toFixed(1)} ms of ${outlineOf(editor.view.state).length} headings`);
-    expect(outlineOf(editor.view.state).length).toBeGreaterThan(100);
-    expect(times[10]).toBeLessThan(16);
+  // Times are compared with each other and never with a clock, so that a slow machine is slow on both sides.
+  it('reads a long note in step with its length, and in far less time than parsing it takes', () => {
+    const [short, long] = [open(bigNote(128)).view.state, open(bigNote(1024)).view.state];
+    const work = { short: () => outlineOf(short), long: () => outlineOf(long), parse: () => parseModel(readable(long)) };
+    const best = { short: Infinity, long: Infinity, parse: Infinity };
+    // turn about, so that a busy spell falls on them all; the quickest is the least disturbed
+    const time = (name: keyof typeof work) => { const start = performance.now(); work[name](); best[name] = Math.min(best[name], performance.now() - start); };
+    for (let turn = 0; turn < 20; turn++) { time('short'); time('long'); if (turn % 5 === 0) time('parse'); }
+    const longer = outlineOf(long).length / outlineOf(short).length;
+    console.log(`outline: ${best.short.toFixed(2)} ms, of a note with ${longer.toFixed(1)} times the headings ${best.long.toFixed(2)} ms, parsed in ${best.parse.toFixed(1)} ms`);
+    expect(outlineOf(short).length).toBeGreaterThan(100);
+    expect(longer).toBeGreaterThan(7);
+    expect(best.long / best.short).toBeLessThan(longer * 4);
+    expect(best.long).toBeLessThan(best.parse / 4);
   });
 });
 
