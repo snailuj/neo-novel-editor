@@ -126,7 +126,13 @@ test('in a note: each of its commands by its own key does what its first key or 
       text: () => choose(page, `${EDITOR} .cm-line`, 9, 15),
       cell: async () => { await page.locator(`${EDITOR} td`, { hasText: 'stroke' }).click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End'); },
     };
+    /** The block of properties over the words: whether it is unfolded, and whether a field of it is open. */
+    const block = () => page.evaluate(() => ({ unfolded: document.querySelector('.hoard-props-fold').ariaExpanded, field: !!document.querySelector('.hoard-prop.on') }));
+    const atFirst = await block();
     const again = async (go) => {
+      if ((await block()).field) await page.keyboard.press('Escape');
+      if ((await block()).unfolded !== atFirst.unfolded) await page.locator('.hoard-props-fold').click();
+      expect(await block()).toEqual(atFirst);
       if (await page.locator('.hoard-panel-close').isVisible()) await page.locator('.hoard-panel-close').click();
       if (await page.locator('.hne-chooser, .hne-words-strip').count()) await page.keyboard.press('Escape');
       if (!await page.evaluate(() => /^cm-content/.test(document.activeElement.className))) await choose(page, `${EDITOR} .cm-line`, 0);
@@ -149,9 +155,11 @@ test('in a note: each of its commands by its own key does what its first key or 
           await again(go);
           await give(page, own);
           await act();
-          became.push(await page.evaluate(() => ({ text: window.hoard.paneMarks.state().note.text, strip: !!document.querySelector('.hne-words-strip'), panel: !document.querySelector('.hoard-note-panel').hidden, said: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent })));
+          const seen = await page.evaluate(() => ({ text: window.hoard.paneMarks.state().note.text, strip: !!document.querySelector('.hne-words-strip'), panel: !document.querySelector('.hoard-note-panel').hidden, said: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent }));
+          became.push({ ...seen, ...await block() });
         }
-        expect(became[0].text !== written || became[0].strip || became[0].panel || became[0].said, `${words} did something`).toBeTruthy();
+        const { text, strip, panel, said, unfolded, field } = became[0];
+        expect(text !== written || strip || panel || said || unfolded !== atFirst.unfolded || field, `${words} did something`).toBeTruthy();
         expect(became[1], `${words} in the ${spot}`).toEqual(became[0]);
         tried += 1;
       }
