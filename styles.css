@@ -721,8 +721,31 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
 .palette-hints span { display: inline-block; margin-inline-end: 12px; }
 .palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* "Go to a note or book" (src/palette/go-to.ts): the name, whose it is where it is an old one, and the place at the end */
+.go-tell { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; font-size: 13px; line-height: 1.5; border-top: 1px solid var(--places-line); }
+.go-tell[hidden] { display: none; }
+.go-tell p { flex: 1; min-width: 200px; }
+.go-tell button { min-width: 44px; min-height: 44px; padding-inline: 16px; font-family: inherit; font-size: 13px; color: var(--places-ink-hi); background: none; border: 1px solid var(--places-ink); border-radius: 6px; cursor: pointer; }
+.go-tell button:hover { border-color: var(--accent); }
+.go-row { flex-wrap: nowrap; min-height: 48px; }
+.go-row .go-icon { flex: none; display: flex; color: var(--places-ink); }
+.go-row .palette-words { flex: 1; max-width: none; line-height: 1.4; }
+.go-row small { display: block; font-size: 12px; color: var(--places-ink); }
+.go-row .palette-place { flex: 0 1 auto; max-width: 45%; overflow-wrap: anywhere; text-align: end; }
+.go-make { margin-top: 6px; border-top: 1px solid var(--places-line); }
+.go-make:first-child { margin-top: 0; border-top: none; }
+.go-make .palette-words, .go-make .go-icon { color: var(--accent); }
+@media (max-width: 699.98px) {
+  .go-row { flex-wrap: wrap; }
+  .go-row .palette-words { flex-basis: calc(100% - 28px); }
+  .go-row .palette-place { max-width: none; margin-inline-start: 28px; text-align: start; }
+}
+@media (pointer: coarse) {
+  #go-to .palette-top .m-cancel.btn-quiet { display: block; }
+  #go-to :is(.palette-top kbd, .palette-hints) { display: none; }
+}
 @media (max-width: 640px) {
-  .palette { width: 100%; max-width: none; height: calc(100dvh / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
+  .palette { width: 100%; max-width: none; height: calc((100dvh - var(--kb, 0px)) / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
   .palette-top .m-cancel.btn-quiet { display: block; }
   .palette-top kbd, .palette-hints { display: none; }
   .palette-words { max-width: 100%; } /* the place and the key go under long words, which are not broken for them */

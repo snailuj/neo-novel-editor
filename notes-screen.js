@@ -21,8 +21,9 @@
 //     fails, or 10 s                        for Books runs       for Books runs
 //   choose Books         no-op              Books, kept          Books, kept; what    -
 //                                                                was typed saves behind
-//   choose Notes         Notes, kept, at    no-op                no-op                -
-//                        the note left there
+//   choose Notes, or     Notes, kept, at    no-op                no-op                -
+//     go to a note by    the note left there,
+//     its name           or gone to
 //   a book opens         Book open          Book open            Book open; the note  -
 //                                                                keeps its place
 //   Shelf                -                  -                    -                    Books
@@ -152,12 +153,15 @@
     dress();
   }
 
+  function choose(place) {
+    settled = true;
+    keep(PLACE, place);
+    show(place);
+  }
   places.addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (!button || button.getAttribute('aria-current')) return;
-    settled = true;
-    keep(PLACE, button.dataset.place);
-    show(button.dataset.place);
+    choose(button.dataset.place);
     button.focus({ preventScroll: true });
   });
 
@@ -267,6 +271,8 @@
       keep(PLACE, 'books');
       show('books');
     },
+    // A note is gone to from the shelf, by its name: as choosing Notes, but for the keyboard
+    arrive() { if (filled && !shelf.hidden) choose('notes'); },
     // Runs now if the shelf shows, else once it does
     onShelf(run) { if (view.hidden) run(); else waiting.push(run); },
     // F6: between the list and the note, the list first from anywhere else

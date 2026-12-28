@@ -16,7 +16,8 @@
 // How it stands over the page, and goes away again, is over.ts.
 import { t } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
-import { answer, fixed, plain, pressed as namesOf, type Keyed } from './keys.ts';
+import { GO_KEY, goTo, takeNotes, type Notes, type Went } from './go-to.ts';
+import { answer, fixed, plain, pressed as namesOf, same, type Keyed } from './keys.ts';
 import { make } from './make.ts';
 import { addSource, anyOwn, commandsAt, inShortcuts, onKeys, setKeys, tellKeys } from './own-keys.ts';
 import { ask, asked, closeMenus, codeOf, composing, failed, held, hush, isLeftOver, openNow, openOver, placeOf, spotNow, stop, toast, type Frame, type Hint, type Opener } from './over.ts';
@@ -214,6 +215,13 @@ const isPaletteKey = (e: KeyboardEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ct
   && (e.key.toLowerCase() === 'p' || (e.code === 'KeyP' && !/^[a-z]$/i.test(e.key)));
 const palette: Opener = { id: 'palette', words: () => t('Run a command'), show: openPalette };
 
+/** "Go to a note or book" is a command, so its key is the writer's to change. */
+const GO = 'key/go-to';
+const switcher = goTo(() => goKey());
+addSource(() => [{ id: GO, words: switcher.words(), key: GO_KEY, place: '', blocked: null, run: () => { ask(switcher); } }], {});
+const goKey = () => (anyOwn() ? commandsAt(spotNow()).find(({ id }) => id === GO)!.key : GO_KEY);
+const isKey = (e: KeyboardEvent, key: string | null) => !!key && !isTyping(e) && namesOf(e, MAC).some((name) => same(name, key, MAC));
+
 // ---- the writer's own keys ------------------------------------------------------------------
 /** A press no command could have: a letter, or a key that moves the caret, with nothing held. */
 const isTyping = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:F\d+|Enter)$/.test(e.key);
@@ -250,18 +258,28 @@ function ownKey(e: KeyboardEvent): boolean {
   return true;
 }
 
+/** Brings one of the two up, or sends it away. The browser hears nothing of its key: it would print, or open a file. */
+function press(e: KeyboardEvent, which: Opener) {
+  stop(e);
+  if (!e.repeat) ask(which);
+}
+function keyOver(e: KeyboardEvent, open: NonNullable<ReturnType<typeof openNow>>) {
+  if (!open.inner() && isKey(e, goKey())) { press(e, switcher); return; }
+  e.stopImmediatePropagation();
+  open.key(e);
+}
 window.addEventListener('keydown', (e) => {
   if (isLeftOver(e)) { stop(e); return; }
   const open = openNow();
-  if (composing(e)) { if (open) e.stopImmediatePropagation(); return; }
-  if (isPaletteKey(e) && !open?.inner()) {
-    stop(e);
-    if (!e.repeat) ask(palette);
+  if (composing(e)) {
+    if (open) e.stopImmediatePropagation();
+    else if (isKey(e, GO_KEY)) e.preventDefault();
     return;
   }
-  if (!open) { ownKey(e); return; }
-  e.stopImmediatePropagation();
-  open.key(e);
+  if (isPaletteKey(e) && !open?.inner()) press(e, palette);
+  else if (open) keyOver(e, open);
+  // the writer may have given its key to another command, or it another key: those are answered first
+  else if (!ownKey(e) && isKey(e, GO_KEY)) press(e, switcher);
 }, true);
 
 /** For a plugin: more commands, asked for each time the palette opens, and the keys of those it declares in its plugin.json. */
@@ -271,9 +289,13 @@ export interface NeoPalette {
   readKeys(): void;
   /** What the shortcuts window shows (app/menu.js), with the writer's keys in it. */
   inShortcuts: typeof inShortcuts;
+  /** The notes, for "Go to a note or book", handed in by the hoard once it has them. */
+  notes(from: Notes): Went;
+  /** Brings "Go to a note or book" up, for a button. */
+  goTo(): void;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts };
+const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, notes: takeNotes, goTo: () => { ask(switcher); } };
 window.NeoPalette = Object.freeze(api);
