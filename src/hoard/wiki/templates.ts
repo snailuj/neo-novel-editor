@@ -98,9 +98,10 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
 
   const changed = (row: NameRow) => { tell(t('The note changed, so “{name}” did not go in.', { name: row.title })); };
 
-  async function intoShown(row: NameRow, page: ShownPage, at: HtmlEditor) {
+  async function intoShown(row: NameRow, at: HtmlEditor) {
     const place = at.holdPlace();
-    const still = () => editor() === at && pane.shown()?.id === page.id && !place.lost;
+    // a note shown has an editor of its own; its id is another once it is named
+    const still = () => editor() === at && !!pane.shown() && !place.lost;
     let told = false;
     try {
       const html = await source(row, () => {
@@ -167,7 +168,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       const [page, at] = [pane.shown(), editor()];
       if (!page || !at) return tell(t('Put the caret in a note first.'));
       if (untouched(page) && !page.unmade!.name) return beginAs(row, page);
-      return intoShown(row, page, at);
+      return intoShown(row, at);
     },
     last: {
       words: t('Make a new template'),

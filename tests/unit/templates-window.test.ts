@@ -285,9 +285,26 @@ it('a slow one goes in no link that is being typed', async () => {
   expect(told).toEqual(['Finish the link you are typing first. Nothing went in.']);
 });
 
-it('a slow one goes in no note that was read again from the disk meanwhile', async () => {
+it('a slow one goes nowhere once its editor has another text', async () => {
   const now = HARBOUR.replace('last', 'other');
   await slowly(() => { caretAfter('last'); }, () => { neo.marks.editor()!.setDoc(now); });
   expect(neo.text).toBe(now);
   expect(told).toEqual(['The note changed, so “Bags” did not go in.']);
+});
+
+it('a slow one goes in the note it was picked for when that has got its name and its file meanwhile', async () => {
+  library.files.set('templates/Bags.html', note('Bags', '<h2>Bags for {{title}}</h2>'));
+  await neo.pane.start();
+  await turns();
+  neo.type('Night boat');
+  neo.view.dispatch({ selection: { anchor: neo.text!.lastIndexOf('</p>') } });
+  const go = library.hold('pages.read');
+  await pick('Bags', async () => {
+    await turns();
+    neo.type('Oars');
+    await after(5000);
+    expect(neo.shown).toBe('inbox/Night boat.html');
+    await go();
+  });
+  expect(neo.text).toContain('<h1>Night boat</h1>\n<h2>Bags for Night boat</h2>\n<p>Oars</p>');
 });
