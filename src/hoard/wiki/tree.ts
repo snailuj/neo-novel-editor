@@ -175,7 +175,7 @@ export function allFolders(roots: readonly Folder[]): Set<string> {
   return keys;
 }
 
-const ROOT_NAMES: Record<Tree, string> = { wiki: 'Wiki', lore: 'Lore', projects: 'Projects', sources: 'Sources', writing: 'Writing', inbox: 'Inbox' };
+const ROOT_NAMES: Record<Tree, string> = { wiki: 'Wiki', lore: 'Lore', projects: 'Projects', sources: 'Sources', writing: 'Writing', inbox: 'Inbox', templates: 'Templates' };
 /** What a row shows: a tree's own folder by its capitalised name, anything else as it is. */
 export const rowName = (row: Row) => (row.parent === null ? ROOT_NAMES[row.tree] : row.name);
 /** A row's accessible name: a folder's says how many pages it holds. */
