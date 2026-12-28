@@ -3,6 +3,7 @@
 // pages makes of the answer is hub-row.ts's.
 import type { NameRow, Names } from '../names/types.ts';
 import { t, why } from '../say.ts';
+import { stayed } from '../stayed.ts';
 import type { StartAsk } from '../wiki/note-start.ts';
 import type { Listed } from '../wiki/tree.ts';
 import { guessOf, hubName } from './hub.ts';
@@ -47,17 +48,30 @@ async function showPicked(neo: NeoApiV9, pane: ChoosePane, id: string): Promise<
   return { id, begun: false };
 }
 
+/** From now on, whether the writer still waits for the list. Letters typed on the row are for that, and not for other words. */
+function waitsOnRow(): () => boolean {
+  const row = document.querySelector('.hoard-hub');
+  return stayed((e) => !!row?.contains(e.target as Node) && (e as KeyboardEvent).key !== 'Tab');
+}
+
+/** The notes to choose from, and the page the book was made from: that says which project it is of, and without it there is still the title. */
+function notesAndPage(neo: NeoApiV9, book: NonNullable<ReturnType<NeoApiV9['book']>>) {
+  const madeFrom = typeof book['madeFrom'] === 'string' ? book['madeFrom'] : null;
+  return Promise.all([
+    notesNow(neo),
+    madeFrom && readPage(neo, madeFrom).catch((err: unknown) => { log(`${madeFrom}: the page the book was made from did not read, so its hub is guessed by the title: ${why(err)}`); return null; }),
+  ]);
+}
+
 export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () => void): Promise<Picked | null> => {
   const book = neo.book();
   const palette = window.NeoPalette;
   if (!book || !palette) return null;
-  // the page the book was made from says which project it is of; without it there is still the title
-  const madeFrom = typeof book['madeFrom'] === 'string' ? book['madeFrom'] : null;
-  const [rows, html] = await Promise.all([
-    notesNow(neo),
-    madeFrom && readPage(neo, madeFrom).catch((err: unknown) => { log(`${madeFrom}: the page the book was made from did not read, so its hub is guessed by the title: ${why(err)}`); return null; }),
-  ]);
+  const waits = waitsOnRow();
+  const [rows, html] = await notesAndPage(neo, book);
   read();
+  // the list would take the keyboard from the words they are in by now
+  if (!waits()) return { left: true };
   const title = book.title ?? '';
   const guess = guessOf({ html: html || null, title }, rows);
   const name = hubName(title, rows);

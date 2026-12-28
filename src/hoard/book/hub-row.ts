@@ -19,7 +19,7 @@
 //                        |                     | Don't make it the hub   |                 |
 //   and, over any of them:
 //   asking which: the    | nothing: it is      | nothing                 | the same        | the same
-//     notes are read     | asked once          |                         |                 |
+//     notes are read (4) | asked once          |                         |                 |
 //   saving               | nothing: it is on   | nothing                 | waits its turn  |
 //                        | its way             |                         |                 |
 //   not saved: why, and  | as the row says     | the same                | the same        |
@@ -31,6 +31,8 @@
 //   (1) for the open book alone. Another book that has this hub finds it gone when it opens.
 //   (2) the link only, and it says so. The way back is to choose it again.
 //   (3) and the hub's id is then the book's. A note begun and left with nothing in it never is one.
+//   (4) a writer who has gone on in other words by then keeps the keyboard: no list comes up over them,
+//       and the row says that it can be pressed again (stayed.ts).
 //
 // Repeats: opening the hub that is shown changes nothing; the list of hubs is one dialog, so a second
 // press cannot reach the row, and one made while its notes are still read is not heard; a second
@@ -68,8 +70,8 @@ export interface HubPane {
   };
 }
 
-/** A hub picked for the open book: a note there is, one just begun, which has no file yet, or one whose file went while the list stood open. */
-export type Picked = { id: string; begun: boolean } | { id: string; gone: true };
+/** A hub picked for the open book: a note there is, one just begun, which has no file yet, or one whose file went while the list stood open. `left`: the writer went on elsewhere before there was a list, so none came up. */
+export type Picked = { id: string; begun: boolean } | { id: string; gone: true } | { left: true };
 
 export interface HubRowOptions {
   pane: HubPane;
@@ -208,7 +210,8 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
       if (seen && !inSight()) backToRow(); // on a phone the pane goes as the list comes up over it
       return;
     }
-    if ('gone' in picked) {
+    if ('left' in picked) say(t('Your notes are read now. Press again to choose the hub.'));
+    else if ('gone' in picked) {
       say('', t('{title} was not made this book’s hub: its note is gone.', { title: titleOf(picked.id) }), ask, t('Choose another'));
       await pane.tree.refresh(true);
     } else if (picked.begun) {

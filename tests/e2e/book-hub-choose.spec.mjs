@@ -320,6 +320,7 @@ test('chosen with the left pane shut, a hub that does not save brings the pane o
     await expect(hubRow(page)).not.toBeInViewport();
     await app.evaluate(({ ipcMain }) => { ipcMain._invokeHandlers.set('book:writeMeta', async () => { throw new Error('no room on the disk'); }); });
     await run(page, 'Choose this book’s hub');
+    await expect(page.locator(CHOOSE_FIELD)).toBeFocused();
     await page.keyboard.type('low');
     await page.keyboard.press('Enter');
     const alert = page.locator('.hoard-hub').getByRole('alert');
@@ -359,3 +360,36 @@ for (const [typed, made] of [['', false], ['Where the terns nest.', true]]) {
     }, { book: { title: 'Tern Island', hub: undefined } });
   });
 }
+
+test('a writer who goes on in the chapter while the notes are read keeps the keyboard there, and the row can be pressed again', async () => {
+  await withBook(async ({ app, page, bookOnDisk }) => {
+    const chapter = page.locator('#chapters').getByText('Ness reached the harbour wall');
+    const status = page.locator('.hoard-hub > .hoard-status');
+    // pressed twice by a writer who waits, the list comes up all the same
+    await answers(app, { 'pages.names': 'hold' });
+    await hubRow(page).dblclick();
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await release(app);
+    await expect(page.locator(CHOOSE_FIELD)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await closed(page);
+
+    await answers(app, { 'pages.names': 'hold' });
+    await hubRow(page).click();
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await chapter.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' The rope went slack,');
+    await answers(app, {});
+    await release(app);
+    await expect(status).toHaveText('Your notes are read now. Press again to choose the hub.');
+    await page.keyboard.type(' and Ness let it go.');
+    await closed(page);
+    await expect(page.locator('#chapters')).toContainText('The rope went slack, and Ness let it go.');
+    expect(bookOnDisk().hub).toBeUndefined();
+    await hubRow(page).click();
+    await expect(page.locator(CHOOSE_FIELD)).toBeFocused();
+    await expect(status).toHaveText('');
+  });
+});
