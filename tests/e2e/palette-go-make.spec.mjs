@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { GO, GO_CHOSEN, GO_FIELD, goClosed, goRows, launchGo, openGo } from '../support/go-to.mjs';
-import { answers, EDITOR, editAt, holding, LAMPS, onDisk, openNote, PAGE, placeButton, release } from '../support/notes-vault.mjs';
+import { answers, EDITOR, editAt, holding, LAMPS, onDisk, openNote, PAGE, placeButton, release, row } from '../support/notes-vault.mjs';
 import { choose, FIELD, openPalette, PALETTE } from '../support/palette.mjs';
 
 // Rules for making a note from "Go to a note or book" (src/palette/go-to.ts):
@@ -293,25 +293,22 @@ test('a note that waits is let go of by a letter, by another row chosen, and by 
   }
 });
 
-test('a renamed note keeps its place in what was used lately, under its new name', async () => {
+test('a note renamed in the list while another is in sight keeps its place in what was used lately', async () => {
   const { page, fixture } = await launchGo('notes');
   try {
     await openNote(page, 'The old wall', 'Lore');
     await openNote(page, 'Lamp keepers', 'Coast');
     await openNote(page, 'Tide tables');
-    await openNote(page, 'Lamp keepers');
-    await page.locator(`${PAGE} .hoard-wiki-title`).focus();
+    await openNote(page, 'Low Water', 'Projects');
+    await row(page, 'Lamp keepers').focus();
     await page.keyboard.press('F2');
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Keepers');
     await page.keyboard.press('Enter');
-    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Keepers');
-    // two others since, and it is where it was: the third
-    await openNote(page, 'Tide tables');
-    await openNote(page, 'The old wall');
+    await expect(row(page, 'Keepers')).toHaveCount(1);
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Low Water');
     await openGo(page);
-    await expect.poll(async () => (await goRows(page)).slice(0, 3)).toEqual(['Tide tables | Lore / Coast', 'Keepers | Lore / Coast', 'Low Water | Book, on Synthetic shelf']);
-    await expect(page.locator(`${GO} .palette-group`).first()).toContainText('Keepers');
+    await expect.poll(async () => (await goRows(page)).slice(0, 3)).toEqual(['Tide tables | Lore / Coast', 'Keepers | Lore / Coast', 'The old wall | Lore']);
   } finally {
     await fixture.close();
   }
