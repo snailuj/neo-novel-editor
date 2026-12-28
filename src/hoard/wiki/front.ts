@@ -99,7 +99,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   /** Try again was pressed, and nothing has come of it yet. */
   let byHand = false;
   let all = false;
-  /** On the Notes screen, with nothing picked there. */
+  /** On the Notes screen, not beside a book. */
   let here = false;
   let picked = false;
   /** The note opened from this list on the phone, which is come back to here. */
@@ -108,7 +108,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   let due = false;
   let drawn = '';
 
-  const inSight = () => element.checkVisibility({ visibilityProperty: true });
+  const inSight = () => here && element.checkVisibility({ visibilityProperty: true });
 
   const rowOf = (note: LatelyNote, now: Date) => {
     const place = note.by === 'librarian' ? t('{folder}, by the librarian', { folder: placeOf(note.id) }) : placeOf(note.id);
@@ -167,7 +167,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
 
   // ---- reading ----
   let asked = 0;
-  let soon: ReturnType<typeof setTimeout> | undefined;
+  let next: ReturnType<typeof setTimeout> | undefined;
   const reads = sharedReads(async () => {
     const mine = ++asked;
     if (!notes && !problem) waits = 'reading';
@@ -190,13 +190,12 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
     byHand = false;
     draw();
   });
-  const once = () => { if (inSight()) reads.shared(); };
-  const read = async () => {
-    if (!inSight()) return;
-    await reads.shared();
-    clearTimeout(soon);
-    soon = setTimeout(once, AGAIN);
+  const readThen = async (wait: number) => {
+    if (inSight()) await reads.shared();
+    clearTimeout(next);
+    if (here) next = setTimeout(() => { readThen(EVERY); }, wait);
   };
+  const read = () => { readThen(AGAIN); };
   again.addEventListener('click', () => {
     if (byHand && waits === 'reading') return;
     byHand = true;
@@ -206,7 +205,6 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   });
   // on the phone the list says for both that they did not read (web/web.css)
   tree.again.addEventListener('click', read);
-  setInterval(once, EVERY);
   window.addEventListener('focus', read);
 
   // ---- what is pressed ----
