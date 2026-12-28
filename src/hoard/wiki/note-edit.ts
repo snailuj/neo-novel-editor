@@ -322,10 +322,11 @@ export function keptWords<T>(name: string, vault: string) {
     },
     keep(id: string, draft: T) { drafts.set(id, draft); due.add(id); write(); },
     drop(id: string) { if (drafts.delete(id)) { due.add(id); write(); } },
+    /** What the store has for the note now, by whatever window. */
+    there: (id: string) => new Map(read(own)).get(id),
     /** Let go in this window, and in the store too unless another window has put other words there for the note since. */
     letGo(id: string) {
-      const there = new Map(read(own)).get(id);
-      if (due.has(id) || JSON.stringify(there) === JSON.stringify(drafts.get(id))) this.drop(id);
+      if (due.has(id) || JSON.stringify(this.there(id)) === JSON.stringify(drafts.get(id))) this.drop(id);
       else drafts.delete(id);
     },
   };

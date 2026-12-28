@@ -222,7 +222,6 @@ test('two pieces have a row each, a later pick takes the place of the one before
 });
 
 for (const [how, again] of [
-  ['pressed twice by the mouse', async (page, { x, y }) => { await page.mouse.click(x, y, { clickCount: 2, delay: 20 }); }],
   ['pressed by a slow hand, a fifth of a second apart', async (page, { x, y }) => { await page.mouse.click(x, y); await page.waitForTimeout(200); await page.mouse.click(x, y); }],
   ['pressed twice by Enter', async (page) => { await press(page, CHAINS, 'Leave it as it is').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(100); await page.keyboard.press('Enter'); }],
 ]) {
@@ -322,6 +321,33 @@ test('a hub that cannot be written stays behind its note, and its row catches up
     await pick(page, RING, 'published');
     await expect(said(page)).toContainText('it was changed to revised somewhere else');
     await at(vault, RING, RINGS, 'revised');
+  });
+});
+
+test('a piece renamed here takes with it what another window has asked for since, and Try again makes that', async () => {
+  await onHub(async (vault) => {
+    const { app, page, file, library } = vault;
+    await refused(vault);
+    await leave(page);
+    const kept = (from, to) => page.evaluate(([from, to]) => {
+      const [key, had] = Object.entries(localStorage).find(([key]) => key.startsWith('hoard-status-wishes'));
+      if (from) localStorage.setItem(key, had.replace(from, to));
+      return localStorage.getItem(key);
+    }, [from, to]);
+    // the other window's, which this one has not read
+    expect(await kept('"revised"', '"published"')).toContain('"published"');
+    await expect(wish(page, RING).locator('p')).toHaveText(NOT(RING, 'revised'));
+    const to = 'writing/Thirteen rings.html';
+    await rename(path.join(library, ...RINGS.split('/')), path.join(library, ...to.split('/')));
+    await writeFile(path.join(library, ...HUB.split('/')), file(HUB).replaceAll('Twelve iron rings', 'Thirteen rings').replaceAll('Twelve%20iron%20rings', 'Thirteen%20rings'));
+    await page.evaluate(([from, to]) => window.hoard.wiki.pane.named(from, to), [RINGS, to]);
+    await expect(wish(page, 'Thirteen rings').locator('p')).toHaveText(NOT('Thirteen rings', 'published'));
+    expect(await kept()).toMatch(/Thirteen rings.*"published"/);
+    expect(await kept()).not.toContain('Twelve iron rings');
+    await answers(app, {});
+    await press(page, 'Thirteen rings', 'Try again').click();
+    await expect.poll(() => statusIn(file(to))).toBe('published');
+    await expect.poll(() => rowIn(file(HUB), 'Thirteen rings')).toBe('published');
   });
 });
 

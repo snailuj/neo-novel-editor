@@ -35,7 +35,7 @@ export interface KeptWish { hub: string; word: string; was: string; why: string 
 export interface LineHow { alert?: boolean; act?: [string, () => void]; undo?: boolean }
 
 export interface WishesOptions {
-  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void; letGo(id: string): void };
+  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void; letGo(id: string): void; there(id: string): KeptWish | undefined };
   /** What a note's file holds, or null for one that is not there. */
   read(id: string): Promise<string | null>;
   statusOf(html: string): string;
@@ -260,6 +260,11 @@ export function startWishes(o: WishesOptions) {
     spots: () => [...wishes.values()].map(({ at }) => at),
     /** The spots know their new names by now. */
     renamed(from: string) {
+      // another window may have asked for something else since, and that is what goes on under the new name
+      for (const [id, wish] of wishes) {
+        const later = wish.why === null ? undefined : o.store.there(id);
+        if (later && later.word !== wish.word) Object.assign(wish, { word: later.word, was: later.was, why: later.why ?? cutShort(), again: () => { o.again(wish); } });
+      }
       const old = wishes.get(from);
       if (old && old.at.id !== from) {
         wishes.delete(from);
