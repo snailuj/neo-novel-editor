@@ -503,7 +503,8 @@ test('in any note the links that wait for the name lead to the note, nothing els
   put(TOLLS, note('<p>x</p>'));
   const seen = { pointed: 0, left: 0, none: 0, marks: 0, noPlace: 0, kept: 0, undoKept: 0, typed: 0, typedKept: 0, typedLeft: 0 };
   const { undoes, undoesTyped } = undoing(lib, seen);
-  for (let seed = 0; seed < SEEDS; seed++) {
+  // and one where a link stands in brackets that show none
+  for (const seed of [...Array(SEEDS).keys(), 20849]) {
     const pick = seeded(seed);
     const id = `lore/Any ${seed % 50}.html`;
     const html = anyNote(pick);

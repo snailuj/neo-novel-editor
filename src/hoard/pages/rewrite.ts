@@ -213,11 +213,13 @@ function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewrit
 }
 
 /** For each place in a block's text, how many of the letters that a reader sees come before it: of a typed link those are its words, and of an embed none. Space is not counted, for it can go from inside a link to beside it. */
-function seenBefore(inner: string, units: Units): number[] {
+function seenBefore(inner: string, units: Units, note: boolean): number[] {
+  const shows = showing(inner, note);
   const seen = units.text.split('').map((letter) => /\S/.test(letter));
   for (const m of typedIn(inner, units)) {
     const { target, display } = m.indices!.groups!;
     const end = m.index + m[0].length;
+    if (!shows(units.start[m.index + m.groups!['embed']!.length]!, units.end[end - 1]!)) continue;
     const bar = display ? units.text.indexOf('|', display[0]) : end - 2;
     const piped = !!units.text.slice(bar + 1, end - 2).trim();
     const [from, to] = m.groups!['embed'] ? [end, end] : piped ? [bar + 1, end - 2] : [target![0], display ? display[0] : end - 2];
@@ -231,7 +233,7 @@ function seenBefore(inner: string, units: Units): number[] {
 export function strays(html: string, now: string): (anchor: Anchor) => boolean {
   const sides = [html, now].map((text) => {
     const all = paragraphsOf(text).map(({ inner }) => ({ inner, units: unitsOf(inner) }));
-    return { texts: all.map(({ inner }) => textOf(inner)), before: all.map(({ inner, units }) => seenBefore(inner, units)) };
+    return { texts: all.map(({ inner }) => textOf(inner)), before: all.map(({ inner, units }) => seenBefore(inner, units, isHtmlNote(text))) };
   });
   return (anchor) => {
     const [was, is] = sides.map(({ texts, before }) => {
