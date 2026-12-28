@@ -394,14 +394,11 @@ test('by keys alone: Tab goes from field to field, arrows light a row in its col
   });
 });
 
-test('a topic and a project with a note lead to it, and one with none looks as a missing link does', async () => {
+test('a topic and a project with a note lead to it, and one with none looks as a missing link does and begins the note', async () => {
   await onNote(async (vault) => {
     const { page } = vault;
     await expect(block(page).getByRole('link', { name: 'the bells' })).toHaveClass(/hoard-wiki-missing/);
     await expect(block(page).getByRole('link', { name: 'Harbour' })).not.toHaveClass(/hoard-wiki-missing/);
-    await block(page).getByRole('link', { name: 'the bells' }).click();
-    await says(page, 'There is no note at that link yet.');
-    await expect(title(page)).toHaveText('Tide tables');
     // a note picked is written as a link to it, and those there keep their bytes
     await field(page, 'topics').click();
     await page.keyboard.type('old w');
@@ -409,6 +406,12 @@ test('a topic and a project with a note lead to it, and one with none looks as a
     const bells = meta('topics', '[[Bell signals|the bells]]');
     await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], [bells, `${bells}\n<link rel="topic" href="../The%20old%20wall.html">`]));
     await page.keyboard.press('Escape');
+    // one with none begins it, and leaves no file until something is typed
+    await block(page).getByRole('link', { name: 'the bells' }).click();
+    await expect(title(page)).toHaveText('Bell signals');
+    await says(page, 'This note isn\'t made yet.');
+    await page.locator('.hoard-wiki-back').click();
+    await expect(title(page)).toHaveText('Tide tables');
     await block(page).getByRole('link', { name: 'Low Water' }).click();
     await expect(title(page)).toHaveText('Low Water');
   });
