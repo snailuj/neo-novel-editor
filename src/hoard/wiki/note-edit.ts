@@ -152,6 +152,8 @@ export interface NoteEditOptions extends Warnings {
   /** Where a card standing over the text begins, in the window; null for none. */
   covered(): number | null;
   tell(text: string): void;
+  /** A tag pressed among the note's properties. */
+  openTag?: ((tag: string) => void) | undefined;
 }
 
 interface Session {
@@ -742,7 +744,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   const properties = noteProperties({
     note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
     known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
-    host, folded: () => onPhone.matches, tell: o.tell,
+    host, folded: () => onPhone.matches, tell: o.tell, openTag: o.openTag,
   });
   aside.after(properties.element);
 

@@ -273,12 +273,12 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
 .hoard-tree-name[aria-expanded='false'] .hoard-tree-chevron::before { content: '▸'; }
 .hoard-tree-name[aria-expanded='true'] .hoard-tree-chevron::before { content: '▾'; }
 :dir(rtl) .hoard-tree-name[aria-expanded='false'] .hoard-tree-chevron { scale: -1 1; }
-.hoard-tree-label {
+:is(.hoard-tree-label, .hoard-tags-name) {
   flex: 1; min-inline-size: 0; overflow: hidden; overflow-wrap: break-word;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.hoard-tree-name:focus-visible .hoard-tree-label { -webkit-line-clamp: unset; }
-.hoard-tree-count { flex: none; font-size: 12px; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+:is(.hoard-tree-name, .hoard-tags-row):focus-visible :is(.hoard-tree-label, .hoard-tags-name) { -webkit-line-clamp: unset; }
+:is(.hoard-tree-count, .hoard-tags-count) { flex: none; font-size: 12px; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* the names with no note, above the list: a line keeps its row apart from the folders */
 .hoard-tree .hoard-tree-unwritten { border-block-end: 1px solid var(--hoard-line); }
 .hoard-tree .hoard-tree-unwritten[hidden] { display: none; }
@@ -355,12 +355,12 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-section .plugin-side-body, #notes-section .plugin-side-body :is(.hoard-status, .hoard-alert, .sticky) { margin-inline: 0; }
 #notes-section .plugin-side-body :is(p, li, h4, button, blockquote, ins, del, .hoard-who) { font-size: var(--notes-letters, 13px); line-height: 1.45; }
 #notes-section :is(.hoard-label, .hoard-search-label, .hoard-search-where, .hoard-typed-note-count) { font-size: 12px; }
-#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-ripple-head button) {
+#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-tags-field, .hoard-tags-sort, .hoard-ripple-head button) {
   min-block-size: 44px; min-inline-size: 0; border: 1px solid var(--muted); border-radius: 6px; background: transparent; color: inherit;
 }
-#notes-section .hoard-search-field { padding-inline: 10px; }
+#notes-section :is(.hoard-search-field, .hoard-tags-field) { padding-inline: 10px; }
 #notes-section :is(.hoard-search-property, .hoard-search-hint) { min-block-size: 44px; }
-#notes-section .hoard-search-scope { padding-inline: 6px; background: var(--pane); }
+#notes-section :is(.hoard-search-scope, .hoard-tags-sort) { padding-inline: 6px; background: var(--pane); }
 #notes-section .hoard-search .hoard-status { margin-block: 10px; }
 #notes-section .hoard-ripple-head button { padding-inline: 14px; }
 #notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
@@ -369,7 +369,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: inherit; }
 #notes-section .hoard-ripple-card .s-actions button:hover { color: var(--accent); }
 /* a row's words start where the headings do, and its ground reaches past them */
-#notes-section :is(.hoard-search-hit, .hoard-typed-note) { inline-size: calc(100% + 8px); margin-inline: -4px; }
+#notes-section :is(.hoard-search-hit, .hoard-typed-note, .hoard-tags-row) { inline-size: calc(100% + 8px); margin-inline: -4px; }
 #notes-section .hoard-typed-refresh { margin-inline-end: -4px; padding-inline-end: 4px; }
 #notes-section [aria-current='page'] { position: relative; font-weight: 600; }
 #notes-section [aria-current='page'] :is(.hoard-search-words, .hoard-typed-note-title .hoard-search-where, .hoard-typed-note-count) { font-weight: normal; }
@@ -777,6 +777,25 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-search-words { display: block; overflow-wrap: anywhere; }
 .hoard-search-words mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; }
 :where(.hoard-page-column)::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* The tags of the notes (tags/window.ts), over the list of notes alone: beside a book, whose pane
+   stacks its sections, some hundreds of rows would put the others out of reach. The field that
+   narrows them stays in sight over the rows, and a row the arrows come to is never behind it. */
+#side-pane [data-pane='tags'] { display: none; }
+.hoard-tags-top { position: sticky; inset-block-start: 0; z-index: 2; padding-block-end: 8px; background: var(--pane); }
+:is(.hoard-tags-filter, .hoard-tags-order) { display: flex; align-items: center; gap: 8px; min-block-size: 44px; font-size: 13px; }
+:is(.hoard-tags-filter, .hoard-tags-order) > span { color: var(--muted); }
+.hoard-tags-order { justify-content: space-between; margin-block-end: 6px; }
+.hoard-tags-field { flex: 1; font: inherit; }
+.hoard-tags-sort { font: inherit; font-size: 12px; }
+.hoard-tags .hoard-status { margin-block: 10px 0; }
+.hoard-tags-list { list-style: none; margin: 0; padding: 0; }
+.hoard-tags-row {
+  display: flex; align-items: center; gap: 12px; min-block-size: 44px; padding: 5px 4px; scroll-margin-block-start: 60px;
+  text-align: start; background: none; border: none; border-radius: 4px; color: inherit; font: inherit; cursor: pointer;
+}
+.hoard-tags-row:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+:is(.hoard-tags-row, .hoard-tags-field, .hoard-tags-sort):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Ripple beside the book: two buttons, what waits for the judge, and a card per proposal
    whose buttons show on hover or focus, as a comment's do. A change shows the old words

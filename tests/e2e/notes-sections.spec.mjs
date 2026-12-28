@@ -292,7 +292,7 @@ test('Tab goes through the section, the bar and on to the note, and back', async
     const stops = [];
     for (let n = 0; n < 12 && stops.at(-1) !== 'note'; n++) { stops.push(await at()); await page.keyboard.press('Tab'); if (await at() === 'note') stops.push('note'); }
     // the sync mark is there when there is something to say of the library's history
-    expect(stops.filter((stop) => stop !== 'sync-mark-notes')).toEqual(['hoard-search-field', 'hoard-search-property', 'hoard-search-scope', 'hoard-search-hit', 'Notes', 'Search', 'Ripple', 'notes-edge', 'note']);
+    expect(stops.filter((stop) => stop !== 'sync-mark-notes')).toEqual(['hoard-search-field', 'hoard-search-property', 'hoard-search-scope', 'hoard-search-hit', 'Notes', 'Tags', 'Search', 'Ripple', 'notes-edge', 'note']);
     await page.keyboard.press('Shift+Tab');
     expect(await at()).toBe('notes-edge');
   });

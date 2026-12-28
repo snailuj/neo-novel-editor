@@ -34,6 +34,10 @@
     "one": "{n} word · exported from NEO on {date}",
     "other": "{n} words · exported from NEO on {date}"
   },
+  "{name}, {n} notes": {
+    "one": "{name}, {n} note",
+    "other": "{name}, {n} notes"
+  },
   "{name}: {n} words": {
     "one": "{name}: {n} word",
     "other": "{name}: {n} words"

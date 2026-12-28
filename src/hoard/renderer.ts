@@ -19,7 +19,8 @@
 // the notes that have suggestions typed in them, whose cards are in the column
 // (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
 // (wiki/places.ts), and the Search and Ripple sections stand over that list, one at a time
-// (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
+// (notes-sections.ts), as does one that has no place beside a book, the notes' tags (tags/window.ts).
+// A tag pressed there or in a note is searched for. A page of the writer's own can be turned into a book (book/window.ts), which
 // needs API 8.
 import { startMadeLine } from './book/made.ts';
 import { startBookWindow } from './book/window.ts';
@@ -30,6 +31,7 @@ import { startSections, whereShown, type NotesScreen } from './notes-sections.ts
 import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import { startTags } from './tags/window.ts';
 import { startGoTo } from './wiki/go-to.ts';
 import { startTemplates } from './wiki/templates.ts';
 import { startNotePanel } from './wiki/note-panel.ts';
@@ -77,15 +79,19 @@ NeoPlugins.register({
     // with no book open their place is over the list of notes, where the bar at its foot leads too
     const inSections = whereShown(neo, (id) => sections.show(id));
     const search = startSearch(inSections, { open: (id, at) => wiki.pane.open(id, at) });
+    const openTag = (value: string) => { search.openFilter({ property: 'tags', value }); };
+    const tags = startTags(neo, { open: openTag });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
       vault,
       pages: wiki.links,
       saved: (change) => {
         panel.saved(change.page);
+        tags.saved();
         return companion.pageSaved(change, () => { paneMarks.reload(); });
       },
       typedChanged: () => { ripple.drawNotes(); },
+      openTag,
     });
     // after the page's own editing, so that a note shown has its editor by the time it is told of
     const panel = startNotePanel(neo, wiki.pane, { editor: paneMarks.editor });
@@ -96,6 +102,7 @@ NeoPlugins.register({
       notes: (window as unknown as { NeoNotes: NotesScreen }).NeoNotes,
       note: { asked: () => wiki.pane.place.trail.current, onShown: wiki.pane.onShown },
       sections: [
+        { id: 'tags', keeps: true, read: tags.read },
         // on a phone the field brings the keyboard up over the results that are there
         { id: 'search', read: async () => {
           if (!search.field.value || matchMedia('(pointer: fine)').matches) { search.field.focus(); search.field.select(); }

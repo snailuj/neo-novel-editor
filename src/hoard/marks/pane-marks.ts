@@ -101,7 +101,7 @@ const SENDING = 'Sending…';
 const NOT_YET = () => t('A note takes comments once it is made.');
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
 
-export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
+export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void; openTag?: (tag: string) => void }) {
   let page: ShownPage | null = null;
   let marks: Mark[] = [];
   let unreadable = false;
@@ -899,6 +899,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   const notes = startNoteEdit(neo, pane, {
     vault: o.vault,
+    openTag: o.openTag,
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
     ownerAwaited: () => !ownerKnown && page?.whose instanceof Promise,

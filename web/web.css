@@ -15,7 +15,7 @@
 /* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
 #notes-view :is(input, textarea, select) { font-size: 16px; }
 
-/* The bar at the foot of the list's side (styles.css) is a thumb's, a third of the width each, and a section
+/* The bar at the foot of the list's side (styles.css) is a thumb's, the width shared out equally, and a section
    over the list has a phone's letters. The section is the one beside a book, so its colours are the pane's. */
 #notes-view { --notes-letters: 14px; --notes-out: 16px; }
 #notes-section { scrollbar-gutter: auto; }
