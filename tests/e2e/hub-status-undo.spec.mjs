@@ -255,6 +255,91 @@ test('a note read again after its status was written, with no answer ever, does 
   });
 });
 
+const NOON = 'The bells ring at noon.';
+
+// an undo whose words were changed outside is passed over for the next one, and that may be a status
+test('an undo that passes over words changed outside takes back the status under them in the piece as in the row, and a redo puts back both', async () => {
+  await onHub(async (vault) => {
+    const { page, file, elsewhere } = vault;
+    await pick(page, RING, 'revised');
+    await at(vault, RING, RINGS, 'revised');
+    await typeAfter(page, LINE, TYPED);
+    await typedStands(vault);
+    await elsewhere(HUB, file(HUB).replace(LINE + TYPED, NOON));
+    await typeAfter(page, 'when the tide goes out.', ' Long.');
+    await expect.poll(() => file(HUB)).toMatch(/goes out\. Long\.[^]*ring at noon/);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => text(page)).not.toContain(' Long.');
+    await at(vault, RING, RINGS, 'revised');
+    await page.keyboard.press('Control+z');
+    await at(vault, RING, RINGS, 'revising');
+    await expect(said(page)).toContainText(`${RING} is revising again.`);
+    expect(await text(page)).toContain(NOON);
+    await page.keyboard.press('Control+y');
+    await at(vault, RING, RINGS, 'revised');
+    expect(await text(page)).toContain(NOON);
+  });
+});
+
+test('a redo that passes over words changed outside puts back the status after them in the piece as in the row', async () => {
+  await onHub(async (vault) => {
+    const { page, file, elsewhere } = vault;
+    // words taken out: the redo would take out what stands there by then
+    await typeAfter(page, LINE, '');
+    for (let n = 0; n < 'come later.'.length; n++) await page.keyboard.press('Backspace');
+    await expect.poll(() => file(HUB)).toContain('<p>The bells </p>');
+    await pick(page, RING, 'revised');
+    await at(vault, RING, RINGS, 'revised');
+    await page.keyboard.press('Control+z');
+    await at(vault, RING, RINGS, 'revising');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => file(HUB)).toContain(LINE);
+    await elsewhere(HUB, file(HUB).replace(LINE, NOON));
+    await page.evaluate(() => window.hoard.wiki.pane.reload());
+    await expect.poll(() => text(page)).toContain(NOON);
+    await page.keyboard.press('Control+y');
+    await at(vault, RING, RINGS, 'revised');
+    expect(await text(page)).toContain(NOON);
+  });
+});
+
+for (const [choice, stands] of [['Keep what I typed', LINE + TYPED], ['Use the file\'s text', NOON]]) {
+  test(`"${choice}" pressed by a key: what the writer types while the save is out goes in the text, and after a choice one undo takes back a status in both places`, async () => {
+    await onHub(async (vault) => {
+      const { app, page, file, elsewhere } = vault;
+      await pick(page, RING, 'revised');
+      await at(vault, RING, RINGS, 'revised');
+      await typeAfter(page, LINE, TYPED.slice(0, 5));
+      await elsewhere(HUB, file(HUB).replace(LINE, NOON));
+      await page.keyboard.type(TYPED.slice(5));
+      const button = page.getByRole('button', { name: choice });
+      await expect(button).toBeVisible();
+      // the one waits for its save, and the other for the file to be read
+      await answers(app, { 'pages.edit': 'made late', 'pages.read': 'made late' });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await answers(app, { 'pages.edit': 'made late' });
+      if (choice !== 'Keep what I typed') await release(app);
+      await expect(button).toBeHidden();
+      await page.keyboard.type(' abc');
+      if (choice === 'Keep what I typed') expect(await holding(app)).toBeGreaterThan(0);
+      await answers(app, {});
+      if (await holding(app)) await release(app);
+      await page.waitForTimeout(300);
+      await page.keyboard.type(' def');
+      await expect.poll(() => file(HUB)).toContain(' abc def');
+      expect(file(HUB)).toContain(stands.slice(0, 15));
+      expect(await text(page)).toBe(file(HUB));
+      for (let n = 0; n < 6 && statusIn(file(RINGS)) === 'revised'; n++) {
+        await page.keyboard.press('Control+z');
+        await page.waitForTimeout(400);
+      }
+      await at(vault, RING, RINGS, 'revising');
+    });
+  });
+}
+
 /** Whole numbers from a seed, the same each run. */
 const dice = (seed) => (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
 

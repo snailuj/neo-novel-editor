@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { pageBeside, pageFile } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // Linking to another note as it is typed (src/note-editor/draft.ts, chooser.ts), with real keys,
 // a real pointer and a real input method. What each key does by itself is held by the unit
@@ -252,7 +253,7 @@ test('a change made elsewhere comes in round a link being typed, and one in the 
     expect(saved()).toBe(quay('<p>One tax only.</p>\n<p>Second line, changed.</p>'));
     // the list can lie over the buttons above the note, and Esc puts it away
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Keep what I typed' }));
     await holds(`<p>One ${TAX} roads</p>\n<p>Second line, changed.</p>`);
   });
 });

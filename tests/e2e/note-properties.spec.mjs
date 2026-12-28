@@ -5,6 +5,7 @@ import { GO, openGo } from '../support/go-to.mjs';
 import { contrast } from '../support/looks.mjs';
 import { EDITOR, PAGE, answers, editAt, holding, launchVault, onDisk, openNote, release, row, vaultOnDisk } from '../support/notes-vault.mjs';
 import { run } from '../support/palette.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // The properties of a note, over its words (wiki/note-properties.ts), with a real pointer and real
 // keys. Rules:
@@ -436,9 +437,281 @@ test('while a note waits for a choice of texts its properties are only read, and
     await expect(block(page).getByRole('button', { name: 'Add property' })).toBeHidden();
     await expect(block(page)).toContainText('Choose which text to keep first.');
     await expect(box(page)).toHaveValue('Moor');
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await press(page, 'Keep what I typed');
     await expect(field(page, 'type')).toBeVisible();
     await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['a day.', 'a day!'], [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
+  });
+});
+
+const saveWord = (page) => page.locator(`${PAGE} .hoard-note-save`);
+const press = (page, name) => pressOnCard(page.locator(PAGE).getByRole('button', { name, exact: true }));
+
+test('a property whose save fails says so with Save again, is there after a restart, and Saved is said once the file has it', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const mine = changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']);
+    await answers(app, { 'pages.edit': 'fail' });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await expect(page.locator(`${PAGE} .hoard-note-card`).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are kept on this computer.');
+    await expect(saveWord(page)).toHaveText('Not saved');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    // the note can still be changed, as nothing is to be chosen
+    await expect(block(page).getByRole('button', { name: 'Add property' })).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(file(vault)).toBe(VAULT[TIDES]);
+
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard && !!library);
+    await page.locator('#places').getByRole('button', { name: 'Notes', exact: true }).click();
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    // the last save went out as the window closed, and nobody heard what came of it
+    await says(page, 'Choose which text to keep first.');
+    await expect(block(page).locator('[data-key="draft_status"]')).toContainText('revised');
+    await press(page, 'Keep what I typed');
+    await expect(saveWord(page)).toHaveText('Not saved');
+    await answers(app, {});
+    await press(page, 'Save again');
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(mine);
+  });
+});
+
+test('of a property set here and elsewhere, the block shows the text that is chosen, and each choice can be turned round', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const status = block(page).locator('[data-key="draft_status"]');
+    const mine = changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']);
+    const theirs = VAULT[TIDES].replace('content="updraft"', 'content="published"').replace('The keepers write', 'The keepers sing');
+    await answers(app, { 'pages.edit': 'hold' });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await elsewhere(vault, theirs);
+    await answers(app, {});
+    await release(app);
+    await expect(saveWord(page)).toHaveText(/^Not saved: choose/);
+    const texts = page.locator(`${PAGE} .hoard-note-card .hoard-note-text`);
+    await expect(texts.first()).toHaveText('Draft status: revised\nThe keepers write the hours down.', { useInnerText: true });
+    await expect(texts.last()).toHaveText('Draft status: published\nThe keepers sing the hours down.', { useInnerText: true });
+
+    // nothing is set while the card is up, from the palette either
+    await expect(status).toContainText('revised');
+    await expect(field(page, 'draft status')).toHaveCount(0);
+    await run(page, 'Add a property');
+    await says(page, 'Choose which text to keep first. Then these can be changed.');
+    await expect(box(page)).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    expect(file(vault)).toBe(theirs);
+
+    await press(page, 'Use the file\'s text');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(theirs);
+
+    await press(page, 'Put back what I typed');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    await expect.poll(() => file(vault)).toBe(mine);
+    await press(page, 'Put back the file\'s text');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+    await expect.poll(() => file(vault)).toBe(theirs);
+
+    // a property set on the text chosen is a change like any other
+    await field(page, 'type').click();
+    await offer(page, 'writing').click();
+    await expect(saveWord(page)).toHaveText('Editing');
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(changed(theirs, [meta('type', 'lore'), meta('type', 'writing')]));
+  });
+});
+
+test('a value half typed as the file\'s own text is chosen is left out with the writer\'s words, and comes back with them', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const theirs = VAULT[TIDES].replace('twice a day.', 'twice a day? None.');
+    await answers(app, { 'pages.edit': 'hold' });
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('!');
+    await elsewhere(vault, theirs);
+    await field(page, 'setting').click();
+    await page.keyboard.type('Moor');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await release(app);
+    await press(page, 'Use the file\'s text');
+    await expect(page.locator(EDITOR)).toContainText('twice a day? None.');
+    // none of the writer's text is in the file, and the keyboard is where it was
+    await expect(field(page, 'type')).toBeVisible();
+    await expect(box(page)).toBeFocused();
+    await expect(page.locator(`${PAGE} .hoard-note-beside-words`)).toContainText('Setting: Moor');
+    await page.waitForTimeout(1000);
+    expect(file(vault)).toBe(theirs);
+    await press(page, 'Put back what I typed');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['a day.', 'a day!'], [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
+  });
+});
+
+/** Where each part of the block is, each value offered too, and whether a press in the middle of it, in sight, would hit it; its last line only shows days while a choice waits. */
+const placed = (page) => block(page).evaluate((el) => {
+  const { bottom: bar } = document.querySelector('#notes-page .hoard-col-bar').getBoundingClientRect();
+  return [...el.querySelectorAll('.hoard-prop, .hoard-props-offer, .hoard-props-foot')].map((part) => {
+    const { top, bottom, left, right, x, y } = part.getBoundingClientRect();
+    const middle = (top + bottom) / 2;
+    const isInSight = middle > bar && middle < innerHeight;
+    const name = part.dataset.key ?? (part.matches('.on') ? 'open' : part.matches('.hoard-props-foot') ? 'foot' : part.textContent.replace('✓', ''));
+    return { name, at: [x, y].map(Math.round), clear: !isInSight || name === 'foot' || part.contains(document.elementFromPoint((left + right) / 2, middle)) };
+  });
+});
+
+test('a writer who typed only words is shown only words to choose from, though the day of the change differs too', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await editAt(page, 'floods twice a day');
+    await elsewhere(vault, VAULT[TIDES].replace(meta('modified', '2026-11-14'), meta('modified', today())).replace('floods twice a day.', 'never floods.'));
+    await page.keyboard.type(' Twice.');
+    const both = page.locator(`${PAGE} .hoard-note-card .hoard-note-text`);
+    await expect(both).toHaveText(['The harbour floods twice a day. Twice.', 'The harbour never floods.']);
+    const beside = page.locator(`${PAGE} .hoard-note-beside-words`);
+    await press(page, 'Use the file\'s text');
+    await expect(beside).toHaveText('The harbour floods twice a day. Twice.');
+    await press(page, 'Put back what I typed');
+    await expect(beside).toHaveText('The harbour never floods.');
+  });
+});
+
+for (const width of [1440, 700]) {
+  for (const [comes, theirs] of [['a save refused', null], ['a choice of texts', 'content="published"']]) {
+    test(`${comes}, ${width} wide, moves no property and covers none, and a press on its way to a value makes no other change`, async () => {
+      await onNote(async (vault) => {
+        const { app, page } = vault;
+        await app.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0].setContentSize(w, 900); }, width);
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+        await answers(app, { 'pages.edit': theirs ? 'hold' : 'fail late' });
+        if (theirs) {
+          await field(page, 'draft status').click();
+          await offer(page, 'submitted').click();
+        } else {
+          await editAt(page, 'floods twice a day.');
+          await page.keyboard.type(' Bells.');
+        }
+        await expect.poll(() => holding(app)).toBeGreaterThan(0);
+        if (theirs) await elsewhere(vault, VAULT[TIDES].replace('content="updraft"', theirs));
+        await field(page, 'draft status').click();
+        await expect(offers(page)).toHaveCount(8);
+        const was = await placed(page);
+        expect(was.filter(({ clear }) => !clear)).toEqual([]);
+        const spot = await offer(page, 'revised').boundingBox();
+        await answers(app, {});
+        await page.mouse.move(spot.x + 30, spot.y + spot.height / 2);
+        await release(app);
+        const card = page.locator(`${PAGE} .hoard-note-card`);
+        await expect(card).toBeVisible();
+        await expect(card.getByRole('button', { name: theirs ? 'Use the file\'s text' : 'Save again' })).toBeInViewport({ ratio: 1 });
+        expect(await placed(page)).toEqual(was);
+        await expect(box(page)).toBeFocused();
+        await page.mouse.down();
+        await page.mouse.up();
+        if (theirs) {
+          await says(page, 'Choose which text to keep first. Then these can be changed.');
+          await expect(card).toBeVisible();
+          expect(await placed(page)).toEqual(was);
+          await press(page, 'Use the file\'s text');
+          await expect(box(page)).toHaveValue('published');
+          await offer(page, 'revised').click();
+        }
+        await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+        await answers(app, {});
+        await expect.poll(() => file(vault), { timeout: 10_000 }).toContain(meta('draft_status', 'revised'));
+        await expect(card).toBeHidden();
+      });
+    });
+  }
+}
+
+test('in a narrow window, a press that meets a choice of texts the moment it comes chooses nothing; one after that does, and a key does at once', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await app.evaluate(({ BrowserWindow }) => { const [w] = BrowserWindow.getAllWindows(); w.setMinimumSize(300, 300); w.setContentSize(420, 800); });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(420);
+    const card = page.locator(`${PAGE} .hoard-note-card`);
+    const theirs = card.getByRole('button', { name: 'Use the file\'s text' });
+    /** The choice comes while a property's list is open. */
+    const comes = async (picked, other) => {
+      await answers(app, { 'pages.edit': 'hold' });
+      await field(page, 'draft status').click();
+      await offer(page, picked).click();
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await elsewhere(vault, file(vault).replace(/(draft_status" content=")\w+/, `$1${other}`));
+      await field(page, 'draft status').click();
+      await expect(offers(page)).toHaveCount(8);
+      await answers(app, {});
+      await release(app);
+      await theirs.waitFor();
+    };
+    await comes('submitted', 'published');
+    const { x, y, width, height } = await theirs.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForTimeout(200);
+    await expect(theirs).toBeVisible();
+    await expect(card.locator('.hoard-note-text')).toHaveText([/submitted/, /published/]);
+    await press(page, 'Use the file\'s text');
+    await expect(theirs).toBeHidden();
+    await expect(field(page, 'draft status').or(box(page))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+
+    await comes('revised', 'downdraft');
+    await theirs.focus();
+    await page.keyboard.press('Enter');
+    await expect(theirs).toBeHidden({ timeout: 400 });
+    expect(file(vault)).toContain(meta('draft_status', 'downdraft'));
+  });
+});
+
+test('a choice of texts that comes with the keyboard on a property at rest leaves both where they are, though the card goes over the column', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'hold' });
+    await field(page, 'draft status').click();
+    await offer(page, 'submitted').click();
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await elsewhere(vault, VAULT[TIDES].replace('content="updraft"', 'content="published"'));
+    await expect(field(page, 'draft status')).toBeFocused();
+    const was = await placed(page);
+    await answers(app, {});
+    await release(app);
+    await expect(page.locator(`${PAGE} .hoard-note-card`)).toBeVisible();
+    // where the keyboard goes is seen a moment later
+    await page.waitForTimeout(200);
+    expect(await placed(page)).toEqual(was);
+    expect(await block(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.locator(EDITOR).getByText('Line 3 about').click();
+    await press(page, 'Keep what I typed');
+    await expect(page.locator(`${PAGE} .hoard-note-card`)).toBeHidden();
+    await expect.poll(() => file(vault)).toContain(meta('draft_status', 'submitted'));
+  });
+});
+
+test('a card that came while the text was typed in goes from over a property once that is pressed, and moves none', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'fail' });
+    await page.locator(EDITOR).getByText('Line 9 about').click();
+    // the block is under the card's place, but for its last rows
+    await block(page).evaluate((el) => { const column = el.closest('.hoard-col-scroll'); column.scrollTop += el.querySelector('[data-key="draft_status"]').getBoundingClientRect().top - 90; });
+    await page.keyboard.type(' Bells.');
+    const card = page.locator(`${PAGE} .hoard-note-card`);
+    await expect(card).toBeVisible();
+    const isCovered = () => placed(page).then((parts) => parts.filter(({ name, clear }) => name !== 'foot' && !clear).map(({ name }) => name));
+    expect(await isCovered()).toContain('draft_status');
+    const tops = async () => (await placed(page)).map(({ at }) => at[1]);
+    const was = await tops();
+    await field(page, 'tags').click({ position: { x: 200, y: 40 } });
+    await expect(box(page)).toBeFocused();
+    expect(await isCovered()).toEqual([]);
+    expect((await tops()).slice(0, 4)).toEqual(was.slice(0, 4));
+    await answers(app, {});
   });
 });
 
@@ -567,7 +840,7 @@ test('after the file\'s own text is chosen, Ctrl+Z leaves the head whole and the
       await expect.poll(() => holding(app)).toBeGreaterThan(0);
       await answers(app, {});
       await release(app);
-      await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+      await pressOnCard(page.getByRole('button', { name: 'Use the file\'s text' }));
       await expect(page.locator(EDITOR)).toContainText('twice a day. None.');
       if (saved) {
         // what is left of the words typed comes before it
