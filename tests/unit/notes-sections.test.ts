@@ -38,7 +38,7 @@ function screen() {
   const sections = startSections({
     notes,
     note: { asked: () => trail, onShown: (fn) => { drawn = fn; } },
-    sections: ['search', 'ripple'].map((id) => ({ id, read: async () => { read.push(id); } })),
+    sections: ['search', 'ripple'].map((id) => ({ id, keeps: id === 'ripple', read: async () => { read.push(id); } })),
   });
   const press = (selector: string) => {
     const button = document.querySelector<HTMLElement>(selector)!;
@@ -182,4 +182,31 @@ test('a section drawn again marks the row of the note shown, for the eye and for
   rows('other.html'); // its last suggestion was answered
   await new Promise((resolve) => { setTimeout(resolve); });
   assert.equal(s.document.querySelectorAll('#notes-section [aria-current]').length, 0);
+});
+
+test('a section that keeps its place is come back to where it was scrolled, from another, from the notes and from a book; one that does not starts at its top', () => {
+  const s = screen();
+  const place = s.document.getElementById('notes-section')!;
+  const scroll = (to: number) => {
+    place.scrollTop = to;
+    place.dispatchEvent(new (s.document.defaultView!).Event('scroll'));
+  };
+  const at = (id: string) => {
+    s.tab(id);
+    return [s.showing(), place.scrollTop];
+  };
+  assert.deepEqual(at('ripple'), ['ripple', 0]);
+  scroll(40);
+  assert.deepEqual(at('search'), ['search', 0]);
+  scroll(70);
+  assert.deepEqual(at('ripple'), ['ripple', 40]);
+  s.tab('');
+  assert.deepEqual(at('ripple'), ['ripple', 40]);
+  assert.deepEqual(at('search'), ['search', 0]);
+  s.tab('ripple');
+  s.notes.leave();
+  place.scrollTop = 0; // out of sight, a browser says so
+  s.notes.start(0);
+  (s.document.querySelector('#places [data-place="notes"]') as HTMLElement).click();
+  assert.deepEqual(at('ripple'), ['ripple', 40]);
 });

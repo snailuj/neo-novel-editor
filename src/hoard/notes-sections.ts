@@ -20,11 +20,15 @@
 //     in the note                                         where it was left
 //   F6                         to the other side, where   the same
 //                              it was left
-//   Esc in it                  as the list has it         closes nothing; in Search's field the
-//                                                         browser empties it, and the results go
+//   Esc in it                  as the list has it         closes nothing; in Search's field and in
+//                                                         Tags' the browser empties it, and what it
+//                                                         had found or left out goes or comes
 //   Back                       leaves, as before          Notes
 //   "Show in the list"         the list, on the row       Notes, on the row
 //   a book or the shelf shows  -                          back to the pane; Notes, when the screen returns
+//   a tag pressed, in Tags     Search, with that tag in   the same; from Tags, a note beside it
+//     (tags/window.ts) or      its field and the notes    stays, and Tags is come back to as it
+//     in a note                that have it               was left
 //   Go to, on a phone alone    "Go to a note or book" comes up over either (palette/go-to.ts)
 // On the shelf Search Library… chooses Notes first, and Run Ripple says what it did in a box of the
 // system's. With a book open each command shows its section beside it. Where the note hides the
@@ -41,6 +45,8 @@ export interface NotesScreen {
 
 export interface Section {
   id: string;
+  /** It is come back to where it was scrolled; one that does not starts at its top. */
+  keeps?: boolean;
   /** Its button in the bar was pressed. */
   read(): Promise<unknown>;
 }
@@ -57,6 +63,9 @@ export function startSections({ notes, note, sections }: { notes: NotesScreen; n
   const [list, place, bar, pane] = [by('notes-list'), by('notes-section'), by('notes-tabs'), by('side-pane')];
   /** The section lent to the screen. */
   let shown: { id: string; element: HTMLElement; next: Node | null } | null = null;
+  /** Where each section was scrolled, told as it goes: once out of sight it can't be asked. */
+  const scrolled = new Map<string, number>();
+  place.addEventListener('scroll', () => { if (shown) scrolled.set(shown.id, place.scrollTop); });
 
   // ---- what opened the note shown: marked as the list marks its row, for the eye and for Esc
   let page: string | null = null;
@@ -107,10 +116,11 @@ export function startSections({ notes, note, sections }: { notes: NotesScreen; n
     if (element) {
       shown = { id, element, next: element.nextSibling };
       place.append(element);
-      place.scrollTop = 0;
     }
     list.hidden = !!shown;
     place.hidden = !shown;
+    // once it is laid out, or there is nothing to scroll
+    place.scrollTop = (sections.find((s) => s.id === id)?.keeps && scrolled.get(id)) || 0;
     dress(id);
     mark();
     if (had && notes.isOpen()) notes.back();
