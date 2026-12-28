@@ -148,6 +148,14 @@ describe("shortcuts", () => {
     expect(typed("<p>|</p>", keys)).toBe(out);
   });
 
+  it.each([
+    ["- ", "<ul>\r\n<li>|</li>\r\n</ul>\r\n<p>b</p>", "<p>|</p>\r\n<p>b</p>"],
+    ["---", "<hr>\r\n<p>|</p>\r\n<p>b</p>", "<p>|</p>\r\n<p>b</p>"],
+    ["*", "<p><em>a\r\nb</em>|</p>", "<p>*a\r\nb|</p>"],
+  ])("keeps the line ends of a note from Windows (%j)", (keys, out, from) => {
+    expect(typed(from!, keys)).toBe(out);
+  });
+
   it("is taken back by one undo", () => {
     const editor = open("<p>|</p>");
     type(editor, "- ");
