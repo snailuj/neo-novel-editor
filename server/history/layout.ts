@@ -1,8 +1,8 @@
 // The gate's own layout of a library, for running lint's frontmatter rules over a page's
 // sidecar. It is not HOARD_LAYOUT (librarian/scheme.ts), the hoard vault CLI's layout, where
 // `sources/` is a zone of author bodies and marks: a rule about that zone must never reach
-// the library's `sources/` tree. Every tree of notes counts as librarian-kept, so every frontmatter
-// rule judges them; no other zone is named, so no body or mark rule runs.
+// the library's `sources/` tree. Every tree of notes counts as librarian-kept, so every
+// frontmatter rule judges them; no other zone is named, so no body or mark rule runs.
 import type { Layout } from '../../src/librarian/scheme.ts';
 import { READ_TREES } from '../../src/hoard/pages/identity.ts';
 

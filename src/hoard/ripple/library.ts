@@ -1,7 +1,7 @@
-// The pages ripple reads, on the main side: every page of the trees of notes from the page store,
-// each with its title, aliases, owner and words. A page of an author's tree (sources/,
-// say) is the author's always; any other is whoever its sidecar or its own properties
-// say, the author's when those do not read.
+// The pages ripple reads, on the main side: every page of the trees of notes from the
+// page store, each with its title, aliases, owner and words. A page of an author's tree
+// (sources/, say) is the author's always; any other is whoever its sidecar or its own
+// properties say, the author's when those do not read.
 // Reading never writes.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';

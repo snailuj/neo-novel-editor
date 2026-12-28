@@ -10,9 +10,9 @@
 // counted, as is a book.json that does not read.
 //
 // Pages (the HTML files under the trees, listed by the page store; not the blanks of
-// UNREAD_TREES) are kept the same way, one stamp each, so a search reads only the pages that changed. Pages keep
-// their folded text in memory as chapters do; a library of a hundred thousand words of
-// pages costs about what a book of that length does.
+// UNREAD_TREES) are kept the same way, one stamp each, so a search reads only the pages
+// that changed. Pages keep their folded text in memory as chapters do; a library of a
+// hundred thousand words of pages costs about what a book of that length does.
 //
 // The open book is left out: the window searches its paragraphs as they stand, which
 // can be ahead of its files.
