@@ -153,7 +153,8 @@ test('a note moved elsewhere keeps its text here, and Save as a new note makes a
   await expect(card(page)).toBeHidden();
   await expect.poll(() => { try { return onDisk(library, 'lore/Coast/Tide tables 2.html'); } catch { return ''; } }).toContain('floods twice a day. Bells ring.</p>');
   expect(onDisk(library, 'lore/Tide tables.html')).toBe(NOTES[TIDES]);
-  expect((await typedLine(page)).top).toBe(top);
+  // the column scrolls by whole pixels, so by less than one it may be off
+  expect(Math.abs((await typedLine(page)).top - top)).toBeLessThanOrEqual(1);
 }));
 
 test('far down a long note the word is in the toolbar, and a card leaves the last line where it is and in sight', () => onVault(async (vault) => {

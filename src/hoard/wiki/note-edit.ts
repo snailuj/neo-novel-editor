@@ -683,9 +683,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       putBack.textContent = session?.choice?.mine ? t('Put back the file\'s text') : t('Put back what I typed');
       if (other) asideWords.textContent = words ?? '';
       if (other || !remove.hidden) removing(false);
+      // it has a line more while the writer is to choose
+      properties.refresh();
     });
     if (follow && other && words) inView();
-    properties.refresh();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -1427,12 +1428,19 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return none && !!file;
   }
 
+  /** The two texts as they are to be chosen from now; false where there is no choice to make. What is half typed is the writer's text too, in a property as in a line. */
+  async function readyToChoose(at: Session, useMine: boolean, none: boolean): Promise<boolean> {
+    if (!useMine && !await isThere(at, none)) return false;
+    if (!none) properties.settle();
+    cutShort(at);
+    return true;
+  }
+
   /** `none`: nothing was typed, so nothing is left out. */
   async function choose(useMine: boolean, none = false) {
     const at = session;
     if (!at || at.conflict === null) return;
-    if (!useMine && !await isThere(at, none)) return;
-    cutShort(at);
+    if (!await readyToChoose(at, useMine, none)) return;
     const [typed, theirs] = [at.editor.getDoc(), at.conflict];
     const lines = none ? [] : bothOf(at)[useMine ? 1 : 0]!;
     card.still(() => { bringIn(at.editor, useMine ? typed : theirs); });

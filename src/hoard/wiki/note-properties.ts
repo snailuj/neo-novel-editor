@@ -718,6 +718,8 @@ export function noteProperties(o: PropertiesOptions) {
     refresh,
     /** The writer goes from the note: what is typed in a field goes into it. */
     leave: () => { leave(true); },
+    /** What is typed in a field goes into the note, and the keyboard stays there. */
+    settle: () => { if (open && open.key !== null) take(); },
     toggle,
     /** Whether an undo or redo just made leaves the note where it is scrolled. */
     still: () => still,

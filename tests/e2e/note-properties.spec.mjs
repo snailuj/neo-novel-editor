@@ -523,7 +523,7 @@ test('of a property set here and elsewhere, the block shows the text that is cho
   });
 });
 
-test('a value half typed as the file\'s own text is chosen stays in its box, and goes into that text', async () => {
+test('a value half typed as the file\'s own text is chosen is left out with the writer\'s words, and comes back with them', async () => {
   await onNote(async (vault) => {
     const { app, page } = vault;
     const theirs = VAULT[TIDES].replace('twice a day.', 'twice a day? None.');
@@ -539,10 +539,14 @@ test('a value half typed as the file\'s own text is chosen stays in its box, and
     await release(app);
     await press(page, 'Use the file\'s text');
     await expect(page.locator(EDITOR)).toContainText('twice a day? None.');
-    await expect(box(page)).toHaveValue('Moor');
+    // none of the writer's text is in the file, and the keyboard is where it was
+    await expect(field(page, 'type')).toBeVisible();
+    await expect(box(page)).toBeFocused();
+    await expect(page.locator(`${PAGE} .hoard-note-beside-words`)).toContainText(meta('setting', 'Moor'));
+    await page.waitForTimeout(1000);
     expect(file(vault)).toBe(theirs);
-    await box(page).press('Enter');
-    await expect.poll(() => file(vault)).toBe(changed(theirs, [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
+    await press(page, 'Put back what I typed');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['a day.', 'a day!'], [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
   });
 });
 
