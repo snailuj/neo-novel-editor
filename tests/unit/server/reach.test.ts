@@ -514,7 +514,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'pages.list': { good: null, got: servedAlone },
   'pages.names': { good: {}, got: (r, w) => servedAlone(r.rows, w) },
   'pages.backlinks': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.ok(Array.isArray(r)) },
-  'pages.dead-names': { good: null, got: (r) => assert.ok(Array.isArray(r)) },
+  'pages.dead-names': { good: {}, got: (r) => assert.ok(Array.isArray(r.names)) },
   'pages.typed': { good: null, got: (r) => assert.ok(r.some((n: { id: string }) => n.id === 'lore/Tide.html')) },
   'pages.read': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.equal(r.html, OPEN) },
   'pages.write': { aim: (p) => [{ id: p, before: TRUTH, after: '<p>x</p>' }], good: { id: 'lore/Written.html', before: OPEN, after: CHANGED }, got: (r) => assert.deepEqual(r, { ok: true }) },

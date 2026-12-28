@@ -19,32 +19,44 @@ function numbersIn(letters: readonly string[]): string {
 /** How many letters may differ, by how many there are. */
 const allowed = (letters: number): number => (letters < 5 ? 0 : letters < 8 ? 1 : 2);
 
-/** How many letters are added, dropped, changed or swapped with a neighbour, or more than `most`. */
+/** How many letters are added, dropped, changed or swapped with a neighbour, or Infinity past `most`. Only pairs of places no further apart than that are looked at. */
 function apart(a: readonly string[], b: readonly string[], most: number): number {
   let [last, row]: [number[], number[]] = [[], b.map((_, j) => j).concat(b.length)];
   for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const swapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? last[j - 2]! + 1 : Infinity;
-      next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1), swapped));
+    const next: number[] = [i];
+    let least = i;
+    for (let j = Math.max(1, i - most); j <= Math.min(b.length, i + most); j++) {
+      const swapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? last[j - 2] ?? Infinity : Infinity;
+      const kept = (row[j - 1] ?? Infinity) - (a[i - 1] === b[j - 1] ? 1 : 0);
+      next[j] = 1 + Math.min(row[j] ?? Infinity, next[j - 1] ?? Infinity, kept, swapped);
+      least = Math.min(least, next[j]!);
     }
-    if (Math.min(...next) > most) return Infinity;
+    if (least > most) return Infinity;
     [last, row] = [row, next];
   }
-  return row[b.length]!;
+  return row[b.length] ?? Infinity;
 }
 
-/** Which letters there are, a bit for each of 32 kinds. A letter changed sets or clears two bits at the most. */
-const kindsOf = (letters: readonly string[]): number => letters.reduce((bits, letter) => bits | (1 << (letter.codePointAt(0)! & 31)), 0);
+/** Which letters there are, and which more than once, a bit for each of 32 kinds. One letter that differs sets or clears two bits of each at the most. */
+function kindsOf(letters: readonly string[]): [some: number, more: number] {
+  let [some, more] = [0, 0];
+  for (const letter of letters) {
+    const bit = 1 << (letter.codePointAt(0)! & 31);
+    more |= some & bit;
+    some |= bit;
+  }
+  return [some, more];
+}
+/** How many bits are set, added up side by side: it is asked for every pair of names. */
 function bitsIn(n: number): number {
-  let bits = 0;
-  for (let left = n; left; left &= left - 1) bits++;
-  return bits;
+  const twos = n - ((n >>> 1) & 0x55555555);
+  const fours = (twos & 0x33333333) + ((twos >>> 2) & 0x33333333);
+  return Math.imul((fours + (fours >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
 /** Given a name that leads nowhere, the note it is probably a slip of: none, one, or each of those equally near. */
 export function slipsAmong(notes: Iterable<Note>): (name: string) => Near[] {
-  const byLength: { letters: string[]; kinds: number; n: number; note: Near }[][] = [];
+  const byLength: { letters: string[]; kinds: [number, number]; n: number; note: Near }[][] = [];
   let n = 0;
   for (const { id, title, aliases } of notes) {
     n++;
@@ -54,13 +66,13 @@ export function slipsAmong(notes: Iterable<Note>): (name: string) => Near[] {
   }
   return (name) => {
     const letters = lettersOf(name);
-    const kinds = kindsOf(letters);
+    const [some, more] = kindsOf(letters);
     const numbers = numbersIn(letters);
     const found = new Map<string, { near: number; n: number; note: Near }>();
     for (let length = Math.max(0, letters.length - 2); length <= letters.length + 2; length++) {
       const most = allowed(Math.min(length, letters.length));
       for (const other of Math.abs(length - letters.length) > most ? [] : byLength[length] ?? []) {
-        if (bitsIn(kinds ^ other.kinds) > 2 * most) continue;
+        if (bitsIn(some ^ other.kinds[0]) > 2 * most || bitsIn(more ^ other.kinds[1]) > 2 * most) continue;
         const near = apart(letters, other.letters, most);
         if (near > most || near >= (found.get(other.note.id)?.near ?? Infinity) || numbersIn(other.letters) !== numbers) continue;
         found.set(other.note.id, { near, n: other.n, note: other.note });

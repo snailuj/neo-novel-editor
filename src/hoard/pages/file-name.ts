@@ -1,7 +1,7 @@
 // The name of a note's file, made from words typed for it: a [[link]]'s, a heading's, or the first
 // line of a Quick note in the phone's browser (src/web/capture-page.ts). Pure, and one rule for all
 // of them, as server/paths.ts holds them all to the same.
-import { UNLINKABLE } from './identity.ts';
+import { titleOf, UNLINKABLE, VAULT_TREES, type Tree } from './identity.ts';
 
 const LONGEST = 60;
 /** What a disk takes in one name is 255 bytes; this leaves room for a number and .html. */
@@ -38,6 +38,13 @@ export const linkedName = (words: string): string => fileWords(
   words.replace(/\s+/g, ' ').replace(new RegExp(UNLINKABLE, 'gu'), ''),
   (text) => (new TextEncoder().encode(text).length <= ROOM ? text : clip(text)),
 );
+
+/** The folder that a note asked for at an address begins in; null where none begun there would answer the address. */
+export function folderFor(id: string): string | null {
+  const folder = id.slice(0, id.lastIndexOf('/'));
+  const steps = folder.split('/');
+  return VAULT_TREES.has(steps[0] as Tree) && id.endsWith('.html') && [...steps, titleOf(id)].every((step) => linkedName(step) === step) ? folder : null;
+}
 
 const two = (n: number) => String(n).padStart(2, '0');
 export const isoDay = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;

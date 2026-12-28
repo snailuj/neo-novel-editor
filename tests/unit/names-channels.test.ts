@@ -53,7 +53,12 @@ test('the three channels answer from the index, and a write through the channels
   assert.deepEqual(words(await h.call('pages.names')), [['sources/Log.html', 4], ['wiki/Tide.html', 1]]);
   assert.deepEqual(await h.call('pages.backlinks', { id: 'wiki/Tide.html' }),
     [{ id: 'sources/Log.html', title: 'Log', folder: 'sources', topic: false, sentences: [{ text: 'At Tide see Kelp.', at: [3, 7] }] }]);
-  assert.deepEqual(await h.call('pages.dead-names'), [{ name: 'Kelp', count: 1, notes: ['sources/Log.html'], file: false }]);
+  const { revision, names } = await h.call('pages.dead-names');
+  assert.deepEqual(names, [{
+    name: 'Kelp', count: 1, notes: ['sources/Log.html'], file: false, near: [], start: { title: 'Kelp' },
+    used: { id: 'sources/Log.html', title: 'Log', words: { text: 'At Tide see Kelp.', at: [12, 16] } },
+  }]);
+  assert.deepEqual(await h.call('pages.dead-names', { since: revision }), { revision });
 
   assert.deepEqual(await h.call('pages.write', { id: 'wiki/Tide.html', before: '<p>one</p>', after: '<p>[[Log]] two</p>' }), { ok: true });
   assert.deepEqual(words(await h.call('pages.names')), [['sources/Log.html', 4], ['wiki/Tide.html', 2]]);
@@ -136,7 +141,7 @@ test('on the server the three channels are reads: a key sent with one is not kep
   }
   await ops.run('pages.create', { tree: 'wiki', path: 'Kelp.html', html: '<p>weed</p>' }, undefined, 'make-1');
   const again = await ops.run('pages.dead-names', null, undefined, 'read-pages.dead-names');
-  assert.deepEqual(again, { result: [], seq: again.seq }, 'asked again with its key, it answers as the library is now');
+  assert.deepEqual((again as { result: { names: unknown } }).result.names, [], 'asked again with its key, it answers as the library is now');
   const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
   assert.ok(!kept.includes('read-') && kept.includes('make-1'), kept);
 });

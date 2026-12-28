@@ -1,6 +1,8 @@
 // The shapes the note finder passes about. Kept apart from the code that fills them, so
 // the window half can name them without taking in anything that reads the disk.
 
+import type { Near } from './slips.ts';
+
 export type LinkKind = 'href' | 'typed' | 'topic';
 
 /** One link as its own note states it, before asking whether anything is there. A note has one entry per link, a repeated one included. */
@@ -88,4 +90,16 @@ export interface DeadName {
   notes: string[];
   /** It reads as an image, a PDF, a sound or a film, which is a file to add and no note to write. */
   file: boolean;
+  /** The first note whose words use it, with as much of the sentence as a row holds; no words where it is a topic alone. */
+  used: Used;
+  /** The notes it is probably a slip of: more than one where they are equally near. */
+  near: Near[];
+  /** What a note for it is begun with: an address that waits for one names its folder too. */
+  start: { title: string; folder?: string };
 }
+
+export interface Used { id: string; title: string; words: { text: string; at: [number, number] } | null }
+
+/** What pages.dead-names answers: no names when `since` names the revision that still holds. */
+export interface DeadNames { revision: number; names: DeadName[] }
+export type DeadNamesAnswer = DeadNames | { revision: number; names?: undefined };

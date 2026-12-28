@@ -69,8 +69,8 @@ import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
-import { linkedName, namesFile } from '../pages/file-name.ts';
-import { parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
+import { folderFor, namesFile } from '../pages/file-name.ts';
+import { parseId, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -703,14 +703,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   function startAt(id: string, title: string) {
-    const folder = id.slice(0, id.lastIndexOf('/'));
+    const folder = folderFor(id);
     const twin = resolverOf(pages).get(title);
     const other = aliasIndex(names).get(key(title));
-    const fits = VAULT_TREES.has(folder.split('/')[0] as Tree) && id.endsWith('.html') && [...folder.split('/'), title].every((step) => linkedName(step) === step);
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
     else if (other === null) o.tell(shared());
-    else if (fits) pane.go(id, () => { pane.start({ title, folder }); });
+    else if (folder) pane.go(id, () => { pane.start({ title, folder }); });
     else o.tell(noNote());
   }
 
