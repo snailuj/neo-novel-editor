@@ -339,3 +339,21 @@ describe('a note that leaves its last block open', () => {
     expect(editor.getDoc()).toBe(source);
   });
 });
+
+describe('the line ends of a template', () => {
+  it('are the note\'s, in its words and its properties, and undo gives back every byte', () => {
+    const lf = note('<p>a|</p>\n<p>z</p>');
+    const given = template('<h2>x</h2>\n<p>one\ntwo</p>\n<pre>a\nb</pre>', '<meta name="tags"\ncontent="t">');
+    const want = note('<p>a</p>\n<h2>x</h2>\n<p>one\ntwo</p>\n<pre>a\nb|</pre>\n<p>z</p>', '<meta charset="utf-8">\n<title>Trip</title>\n<meta name="tags"\ncontent="t">');
+    const crlf = (text: string) => text.replaceAll('\n', '\r\n');
+    for (const [to, from] of [[lf, given], [crlf(lf), given], [lf, { body: crlf(given.body), props: given.props.map((p) => ({ ...p, tag: crlf(p.tag) })) }]] as const) {
+      const { source, from: at } = marked(to);
+      const editor = mount(source);
+      editor.view.dispatch({ selection: { anchor: at } });
+      expect(editor.insertTemplate(from)).toBe(null);
+      expect(withCursor(editor.getDoc(), editor.view.state.selection.main.head)).toBe(to === lf ? want : crlf(want));
+      undo(editor.view);
+      expect(editor.getDoc()).toBe(source);
+    }
+  });
+});

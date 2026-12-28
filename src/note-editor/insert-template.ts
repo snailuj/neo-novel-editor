@@ -1,6 +1,6 @@
 // Putting a template into a note: its properties into the head and its body at a place in the text,
-// as one step, so one undo takes all of it out. The template's bytes go in as they are: not
-// through the paste sanitiser, which drops tick boxes and comments.
+// as one step, so one undo takes all of it out. The template's bytes go in as they are, but for its
+// line ends, which are the note's: not through the paste sanitiser, which drops tick boxes and comments.
 //
 // Rules:
 // - Nothing-Is-Swallowed: what the template leaves open is closed before it goes in, and so is what
@@ -136,10 +136,11 @@ function headChange(source: string, props: readonly TemplateProperty[], eol: str
   return { from: at, to: at, insert: lead + adds.map((p) => p.tag).join(eol) + trail };
 }
 
-/** A template with all of its body closed. Null where it cannot be. */
-function whole({ body, props }: Template): Template | null {
+/** A template with its line ends the note's, and all of its body closed. Null where it cannot be. */
+function whole({ body, props }: Template, eol: string): Template | null {
   const ends = endTagsFor(body);
-  return ends === null ? null : { body: body + ends, props };
+  const inEol = (text: string) => text.replace(/\r\n|\n/g, eol);
+  return ends === null ? null : { body: inEol(body) + ends, props: props.map((p) => ({ ...p, tag: inEol(p.tag) })) };
 }
 
 /** Whether no end tag closes what a template leaves open, so that it goes in no note. */
@@ -165,7 +166,7 @@ export function templateSpec(state: EditorState, template: Template): Transactio
   const { source } = state.field(modelField);
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const at = state.selection.main;
-  const written = whole(template);
+  const written = whole(template, eol);
   if (written === null) return 'open';
   const edit = bodyEdit(state, at, written.body);
   if (typeof edit === 'string') return edit;
