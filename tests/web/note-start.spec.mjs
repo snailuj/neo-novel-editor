@@ -197,3 +197,17 @@ for (const [how, body] of [
     expect(errors).toEqual([]);
   });
 }
+
+test('in a note that is read, a tap on the last word of a link to a web page, which the arrow follows, opens it', async () => {
+  const { page, errors } = await served();
+  v.write(QUAY, note('Quay', '<p>The boats keep <a href="https://example.com/tides">the tide tables</a> by heart.</p>'));
+  // the page opens an empty tab and sends it on, so the address is where the tab is sent
+  await page.evaluate(() => { window.opened = []; window.open = () => { const tab = { location: {} }; window.opened.push(tab); return tab; }; });
+  await row(page, 'lore').tap();
+  await row(page, QUAY).tap();
+  await reads(page, 'the note');
+  await page.locator('.hoard-note-editor .hne-link-web .hne-link-arrow', { hasText: 'tables' }).tap();
+  await expect.poll(() => page.evaluate(() => window.opened.map((tab) => tab.location.href))).toEqual(['https://example.com/tides']);
+  await reads(page, 'the link opened');
+  expect(errors).toEqual([]);
+});
