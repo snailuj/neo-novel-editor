@@ -131,10 +131,14 @@ test('with keys alone: to the list, down it, a tag, and back to where the list w
     await page.keyboard.press('End');
     await expect(rows(page).last()).toBeFocused();
     await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
-    // a row the arrows come to is never behind the filter
-    for (let n = 0; n < 30; n++) await page.keyboard.press('ArrowUp');
-    const [row, head] = [await page.evaluate(() => document.activeElement.getBoundingClientRect().top), await place(page).locator('.hoard-tags-top').evaluate((el) => el.getBoundingClientRect().bottom)];
-    expect(row).toBeGreaterThanOrEqual(head - 1);
+    // a row the arrows come to is never behind the filter, at any step: some come to rest in the middle of the list
+    const head = await place(page).locator('.hoard-tags-top').evaluate((el) => el.getBoundingClientRect().bottom);
+    const tops = [];
+    for (let n = 0; n < 30; n++) {
+      await page.keyboard.press('ArrowUp');
+      tops.push(await page.evaluate(() => document.activeElement.getBoundingClientRect().top));
+    }
+    expect(tops.filter((at) => at < head - 1)).toEqual([]);
     const name = await page.evaluate(() => document.activeElement.getAttribute('aria-label'));
     await page.keyboard.press('Enter');
     await expect(search(page)).toBeFocused();
