@@ -159,7 +159,7 @@ test('a value typed in full is not offered by itself, and is with a longer one',
 /** What may stand around a piece, and pieces with the caret in each place of them. */
 const BEFORE = ['', 'dusk ', '"a tags:b" ', '[deadline] ', '-tags:"a b" the  ', '12" '];
 const AFTER = ['', ' wall', '  -tags:"a b"', ' "tags:c d"', ' [deadline]'];
-const PIECES = ['draft_status:revising', '-[draft_status:revising]', '[draft_status: ]', 'tags:"a b"', '[tags:"a b"]', 'tags:', '-tags:"a', '[', '[ta', '[word goal:x]', 'draft_', 'pipeline.state'];
+const PIECES = ['draft_status:revising', '-[draft_status:revising]', '[draft_status: ]', 'tags:"a b"', '[tags:"a b"]', 'tags:', '-tags:"a', '[', '[ta', '[tags:', '[tags:a', '[word goal:x]', 'draft_', 'pipeline.state'];
 
 test('taking an offer changes the piece at the caret and nothing before or after it, wherever in the piece the caret is', async (t) => {
   const { known, finds } = await library(t, [{ draft_status: 'revising', tags: ['a b', 'a b c', 'fox'], 'word goal': 'x', 'pipeline.state': 'sent' }]);

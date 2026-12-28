@@ -302,6 +302,13 @@ test('words that begin as a name does open no list, and Down and Enter do what t
     await expect.poll(() => found(page)).toEqual(['Lamp Harbour']);
     await expect(page.locator('.hoard-search-hint')).toHaveCount(0);
     expect(await page.evaluate(() => globalThis.__lists)).toBe(0);
+    // nor does a list that is open take Enter while none of its rows is lit
+    await searched(page).fill('');
+    await page.keyboard.type('tags:slow');
+    await expect.poll(() => offered(page)).toEqual(['slow tide 1 note']);
+    await page.keyboard.press('Enter');
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Dusk');
+    await expect(offers(page)).toBeHidden();
   });
 });
 
@@ -520,9 +527,17 @@ for (const [name, { library, size = [1280, 800], rtl }] of Object.entries(LOOKS)
       await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, size);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size[0]);
       if (rtl) await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
-      if (shots) await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 2, mobile: false });
+      const cdp = shots && await page.context().newCDPSession(page);
+      if (shots) {
+        await mkdir(shots, { recursive: true });
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 2, mobile: false });
+      }
       let taken = 0;
-      const shot = async () => { if (shots) await page.screenshot({ path: path.join(shots, `${name}-${taken += 1}.png`.replaceAll(/[ ,]+/g, '-')) }); };
+      const shot = async () => {
+        if (!shots) return;
+        const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        await writeFile(path.join(shots, `${name}-${taken += 1}.png`.replaceAll(/[ ,]+/g, '-')), Buffer.from(data, 'base64'));
+      };
       const look = async (rows) => {
         await shot();
         const { faint, seen } = await contrast(page, '.hoard-search-form');
