@@ -18,6 +18,10 @@ const FILES = {
   'templates/Bare.html': note('Bare', ''),
 };
 
+// jsdom has neither, and a writer back in a note is known by the second
+document.queryCommandEnabled = () => false;
+Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get(this: HTMLElement) { return !!this.closest('[contenteditable="true"]'); } });
+
 let library: Library;
 let neo: NeoWindow;
 let picking: Choosing;
