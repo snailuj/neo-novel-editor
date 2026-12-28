@@ -4,7 +4,7 @@
 // stand (which can be ahead of its file), and every page and other book through the main
 // half's worker, from their files. Results come in groups: one for each tree of pages (Wiki,
 // Lore, Projects and so on, as TREES orders them), then the open book, then the other books
-// by title, titles that hold the phrase first in each. With no book open, on a phone's Notes
+// by title, titles that hold the phrase first in each. With no book open, on the Notes
 // screen, there is none to choose.
 //
 // A key and a value, such as draft_status:revising, asks about a page's properties
@@ -16,7 +16,7 @@
 //
 // Nothing here runs while the writer types in the manuscript.
 import { fold, type Folded } from './fold.ts';
-import { parseQuery, saying, type Query } from './query.ts';
+import { filterFor, parseQuery, saying, type Query } from './query.ts';
 import { searchChapters, type ChapterText, type Hit } from './scan.ts';
 import type { BookGroup, Group, LibraryFound } from './library.ts';
 
@@ -308,16 +308,19 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const sel = getSelection();
     if (!sel?.rangeCount || !document.getElementById('notes-page')?.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
     const words = sel.toString().trim();
-    return words.includes('\n') ? '' : words.slice(0, 80);
+    return words.includes('\n') ? '' : asWords(words.slice(0, 80));
   };
 
-  neo.addCommand('search-library', () => {
-    const words = selectedWords() || selectedInNote();
+  // The section with this typed in it, from wherever the writer is.
+  const show = (words: string) => {
     if (open(words)) return;
     // on the shelf neither place shows: the switch beside NEO's name leads to the notes, unless a dialog asks something first
     if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) document.querySelector<HTMLButtonElement>('#places [data-place="notes"]')?.click();
     if (!open(words)) neo.status('Open a book to search.');
-  });
+  };
+  neo.addCommand('search-library', () => { show(selectedWords() || selectedInNote()); });
+  /** The notes whose property has this whole value, such as those with one tag. */
+  const openFilter = (filter: { property: string; value: string }) => { show(filterFor(filter)); };
 
-  return { open, run, field, scope };
+  return { open, openFilter, run, field, scope };
 }

@@ -4,7 +4,7 @@
 // last part; a value is found at the start of a property's value or of a word in it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bind, foldProperties, holds, parseQuery, saying, showing } from '../../src/hoard/search/query.ts';
+import { bind, filterFor, foldProperties, holds, parseQuery, saying, showing } from '../../src/hoard/search/query.ts';
 
 // [the key as typed, the value looked for, quoted, turned round]
 const filters = (text: string) => parseQuery(text).filters.map((f) => [f.name, f.value, f.whole, f.not]);
@@ -123,4 +123,24 @@ test('the value shown for a filter is the first that matched, as the note has it
   assert.deepEqual(shown('setting:"Tilted Earth"'), { key: 'setting', text: 'tilted-earth', off: 0, len: 12 });
   // nothing to show for a filter that only asks that a property is there, or is not
   assert.equal(shown('[setting] -tag:calm'), null);
+});
+
+test('a filter written for a property and a value finds that whole value and no longer one', () => {
+  const found = (note: Record<string, string[]>, property: string, value: string) => {
+    const kept = foldProperties(note);
+    const { filters: asked, words: left } = parseQuery(filterFor({ property, value }));
+    assert.deepEqual([asked.length, left], [1, '']);
+    return holds(kept, bind(asked, new Set(kept.map((p) => p.name))));
+  };
+  assert.equal(found({ tags: ['ai'] }, 'tags', 'ai'), true);
+  assert.equal(found({ tags: ['ai-agents'] }, 'tags', 'ai'), false);
+  assert.equal(found({ setting: ['tnb/tilted earth'] }, 'setting', 'tnb/tilted earth'), true);
+  assert.equal(found({ venue: ['The "Tide" Review'] }, 'venue', 'The "Tide" Review'), true);
+});
+
+test('a topic typed with words of its own is found by its name', () => {
+  const kept = foldProperties({ topics: ['Tide Tables|the tables'] });
+  const known = new Set(['topics']);
+  assert.equal(holds(kept, bind(parseQuery('topic:"Tide Tables"').filters, known)), true);
+  assert.equal(holds(kept, bind(parseQuery('topic:"the tables"').filters, known)), false);
 });

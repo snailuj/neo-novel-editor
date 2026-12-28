@@ -145,13 +145,20 @@ export function parseQuery(text: string): Query {
 /** The filters as typed, for a message. */
 export const saying = (filters: readonly Filter[]) => filters.map((f) => f.typed).join(' ');
 
+/** The filter for a property's whole value, as it would be typed. */
+export function filterFor({ property, value }: { property: string; value: string }): string {
+  // a value with quotes of its own can't be put in quotes: brackets hold it, and find longer ones too
+  return /["“”]/.test(value) ? `[${property}:${value}]` : `${property}:"${value}"`;
+}
+
 /** A note's properties as search keeps them, each value folded once. */
 export function foldProperties(values: Record<string, string[]>): Property[] {
   return Object.entries(values).map(([key, list]) => ({
     key,
     name: keyOf(key),
     spoken: !BOOKKEEPING.has(key) && (!key.startsWith('provenance.') || SHOWN_PROVENANCE.has(key)),
-    values: list.map((text) => {
+    values: list.map((written) => {
+      const text = key === 'topics' ? written.split('|')[0]! : written; // a topic is the page it names, not the words shown for it
       const folded = fold(text);
       return { text, folded, loose: loosen(folded.text) };
     }),
