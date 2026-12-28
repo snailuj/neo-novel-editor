@@ -1,5 +1,6 @@
 // The properties of the note shown, over its words: each a name over its value, changed where it
-// stands. What a field shows and offers is worked out in property-rows.ts. A change goes into the
+// stands. What a field shows and offers is worked out in property-rows.ts, and the box and the
+// tray it opens are choice-tray.ts's. A change goes into the
 // note's own editor as one step of its history, so it is saved, kept, merged and undone as typed
 // words are; this file writes nothing itself.
 //
@@ -27,12 +28,12 @@ import { noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { notesChanged, type NoteHost } from '../../note-editor/host.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import { leaveDraft } from '../../note-editor/leaving.ts';
-import { onPress } from '../../note-editor/press.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { t, why } from '../say.ts';
+import { button, drawTray, el, enterTray, heldBy, hide, keepsKeyboard, light, mark, setWords, sign, texts, trayFor, walks, type Tray } from './choice-tray.ts';
 import { asksUndo } from './page-undo.ts';
 import { propertyChange, propertySteps, type Taken } from './property-undo.ts';
-import { addable, edited, footOf, headOf, labelOf, nameTyped, offersFor, offList, own, rowsOf, settled, step, summaryOf, withField, type Change, type LeadsTo, type Offer, type Row, type RowValue } from './property-rows.ts';
+import { addable, edited, footOf, headOf, labelOf, nameTyped, offersFor, own, rowsOf, settled, summaryOf, withField, type Change, type LeadsTo, type Offer, type Row, type RowValue } from './property-rows.ts';
 
 export interface PropertiesOptions {
   /** The note in the editor, or null; `waits` while the writer is to choose which text of it to keep. */
@@ -53,25 +54,10 @@ export interface PropertiesOptions {
 export interface BookFacts { title: string; goal: number }
 
 /** The field that is open; `key` is null while the name of a new property is chosen. */
-interface Open {
+interface Open extends Tray {
   key: string | null;
   cell: HTMLElement;
-  tray: HTMLElement;
-  input: HTMLInputElement;
   chips: HTMLElement;
-  list: HTMLElement;
-  note: HTMLElement;
-  offers: Offer[];
-  /** What is typed, null for nothing. */
-  typed: string | null;
-  /** What the property held as the typing began. */
-  was: string;
-  /** The row lit, -1 for none. */
-  lit: number;
-  /** Why what was typed was not taken. */
-  refused: string;
-  /** The box itself was pressed, to type in it. */
-  pressed: boolean;
 }
 
 const FOLD = 'hoard-note-properties';
@@ -81,34 +67,6 @@ const WIDE: ReadonlySet<string | null> = new Set(['tags', 'topics', 'aliases']);
 const SLOW = 5000;
 /** What the head ends at, `<body`: a tag put in before it can share its first letters, and seems to begin inside it. */
 const BODY = 5;
-const TOUCHED = '(pointer: coarse)';
-
-function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className = '', ...inside: (Node | string)[]): HTMLElementTagNameMap[Tag] {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  made.append(...inside);
-  return made;
-}
-
-function button(className: string, words: string, press: () => void): HTMLButtonElement {
-  const made = el('button', className, words);
-  made.type = 'button';
-  onPress(made, press);
-  return made;
-}
-
-/** A sign that is seen and not read out. */
-function sign(className: string, text: string): HTMLElement {
-  const made = el('span', className, text);
-  made.setAttribute('aria-hidden', 'true');
-  return made;
-}
-
-// what is drawn as it was is not touched, or a page reader would say it again
-const setWords = (at: HTMLElement, words: string) => { if (at.textContent !== words) at.textContent = words; };
-const mark = (at: HTMLElement, name: string, value: string) => { if (at.getAttribute(name) !== value) at.setAttribute(name, value); };
-
-const hide = (at: HTMLElement, on: boolean) => { if (at.hidden !== on) at.hidden = on; };
 
 /** Makes these the children, moving none that is in its place already: a box that is moved loses the keyboard. */
 function arrange(parent: HTMLElement, children: readonly HTMLElement[]) {
@@ -117,7 +75,7 @@ function arrange(parent: HTMLElement, children: readonly HTMLElement[]) {
 }
 
 /** Today by the writer's own clock. */
-function today(): string {
+export function today(): string {
   const now = new Date();
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
@@ -154,18 +112,6 @@ function keepFold(folded: boolean) {
   }
 }
 
-/** Some words with letters of them underlined. */
-function underlined(words: string, ranges: Offer['ranges']): (Node | string)[] {
-  let at = 0;
-  const out = ranges.flatMap(([from, to]) => {
-    const piece = [words.slice(at, from), el('u', '', words.slice(from, to))];
-    at = to;
-    return piece;
-  });
-  return [...out, words.slice(at)];
-}
-
-const texts = (row: Row) => row.values.map(({ text }) => text).join(', ');
 const offTheList = () => el('span', 'hoard-prop-odd', t('not on the list'));
 
 export function noteProperties(o: PropertiesOptions) {
@@ -277,20 +223,10 @@ export function noteProperties(o: PropertiesOptions) {
 
   function openField(row: Row | null): Open {
     const label = row ? row.label : t('Add which property?');
-    const input = el('input', 'hoard-prop-input');
-    const list = el('ul', 'hoard-props-offers');
-    const note = el('p', 'hoard-props-note');
+    const tray = trayFor({ id: 'hoard-prop', label, typed: () => { draw(); }, pick: (offer) => { enter(offer); }, holds: () => heldBy(rowOpen(made)) });
+    const { input } = tray;
     const name = el('label', 'hoard-prop-name', label);
-    [input.id, list.id, note.id] = ['hoard-prop-input', 'hoard-prop-offers', 'hoard-prop-note'];
     name.htmlFor = input.id;
-    note.setAttribute('role', 'status');
-    list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', label);
-    for (const [name, value] of Object.entries({
-      role: 'combobox', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
-      'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-describedby': note.id,
-    })) input.setAttribute(name, value);
-    input.addEventListener('pointerdown', () => { made.pressed = true; input.inputMode = ''; });
     const box = el('span', 'hoard-prop-box', input);
     if (row && !row.many) {
       // by keys, an emptied box does the same
@@ -301,21 +237,10 @@ export function noteProperties(o: PropertiesOptions) {
       box.append(off);
     }
     const chips = el('span', 'hoard-prop-value');
-    const made: Open = { key: row?.key ?? null, cell: el('div', 'hoard-prop on', name, chips, box), tray: el('div', 'hoard-props-tray', note, list), input, chips, list, note, offers: [], typed: null, was: '', lit: -1, refused: '', pressed: false };
-    input.addEventListener('input', () => { typedIn(made); });
-    // a press on the list, or on a button beside the box, leaves the keyboard in the box
-    for (const part of [made.cell, made.tray]) part.addEventListener('mousedown', (e) => { if (e.target !== input) e.preventDefault(); });
+    // the same object, for the tray keeps in it what is typed
+    const made: Open = Object.assign(tray, { key: row?.key ?? null, cell: el('div', 'hoard-prop on', name, chips, box), chips });
+    keepsKeyboard(made.cell, input);
     return made;
-  }
-
-  function typedIn(at: Open) {
-    const row = rowOpen(at);
-    const holds = row && !row.many ? texts(row) : '';
-    // back to what the note holds is nothing typed, and the next Ctrl+Z is the note's
-    const typed = at.input.value === holds ? null : at.input.value;
-    if (at.typed === null) at.was = holds;
-    Object.assign(at, { typed, lit: -1, refused: '' });
-    draw();
   }
 
   /** The property the open field is of; null while its name is chosen. */
@@ -323,20 +248,6 @@ export function noteProperties(o: PropertiesOptions) {
 
   const offersOf = ({ typed }: Open, row: Row | null): Offer[] =>
     (row ? offersFor(row, typed, known, (query) => o.host.suggestNotes(query)) : addable(rows, typed, known));
-
-  /** What the open field says under its box. */
-  function noteOn({ typed, was, refused, offers }: Open, row: Row | null): string {
-    if (refused || !row) return refused || (offers.length ? '' : t('Type a name, then press Enter.'));
-    const word = (typed ?? '').trim();
-    const now = texts(row);
-    if (typed !== null && !row.many && now !== was) {
-      return now ? t('The note now says “{value}”. Enter puts your word in its place.', { value: now }) : t('The note no longer has this property. Enter puts it back with your word.');
-    }
-    if (offList(word, own(known?.fixed, row.key))) return t('“{word}” is not on the list. Enter keeps it as you typed it.', { word });
-    if (offers.length) return '';
-    if (row.key === 'topics' && word) return t('No other note has that name. Enter keeps it, for a note you can write later.');
-    return row.many ? t('Type one, then press Enter.') : t('Type a value, then press Enter.');
-  }
 
   function drawChips({ chips, input }: Open, row: Row | null) {
     const as = row?.many ? JSON.stringify(row.values) : '';
@@ -351,52 +262,13 @@ export function noteProperties(o: PropertiesOptions) {
     if (held !== -1) (chips.querySelectorAll('button')[held] ?? input).focus();
   }
 
-  function drawOffers(at: Open) {
-    const { list, offers, input, lit } = at;
-    const as = JSON.stringify(offers);
-    if (list.dataset['as'] !== as) {
-      list.dataset['as'] = as;
-      list.replaceChildren(...offers.map((offer, i) => {
-        // in one piece, or its underlined letters would be read out as words of their own
-        const one = el('li', 'hoard-props-offer', el('span', '', ...underlined(offer.value, offer.ranges)));
-        if (offer.detail) one.append(el('small', '', offer.detail));
-        one.id = `hoard-prop-offer-${i}`;
-        one.setAttribute('role', 'option');
-        one.setAttribute('aria-selected', String(offer.now));
-        onPress(one, () => { enter(offer); });
-        return one;
-      }));
-    }
-    hide(list, !offers.length);
-    mark(input, 'aria-expanded', String(offers.length > 0));
-    [...list.children].forEach((one, i) => { one.classList.toggle('lit', i === lit); });
-    if (lit === -1) input.removeAttribute('aria-activedescendant');
-    else {
-      mark(input, 'aria-activedescendant', `hoard-prop-offer-${lit}`);
-      list.children[lit]!.scrollIntoView({ block: 'nearest' });
-    }
-  }
-
   function drawOpen(at: Open, waits: boolean): HTMLElement[] {
     const row = rowOpen(at);
-    const { cell, tray, input, note } = at;
-    const lit = at.offers[at.lit];
-    at.offers = waits ? [] : offersOf(at, row);
-    // what is lit stays so wherever it now is, or Enter would write another
-    at.lit = lit ? at.offers.findIndex((one) => one.value === lit.value && one.key === lit.key && one.href === lit.href) : -1;
-    cell.classList.toggle('two', WIDE.has(at.key));
-    cell.classList.toggle('whole', !row);
-    const holds = row && !row.many ? texts(row) : '';
-    if (at.typed === null && input.value !== holds) input.value = holds;
-    input.readOnly = waits;
-    // the list is what a finger wants first, and the keys on the screen would cover it: they come at a press on the box
-    if (!at.pressed && row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) input.inputMode = 'none';
-    mark(input, 'aria-invalid', String(!!at.refused));
+    at.cell.classList.toggle('two', WIDE.has(at.key));
+    at.cell.classList.toggle('whole', !row);
     drawChips(at, row);
-    drawOffers(at);
-    setWords(note, waits ? '' : noteOn(at, row));
-    hide(tray, !at.offers.length && !note.textContent);
-    return [cell, tray];
+    drawTray(at, row, known, () => offersOf(at, row), waits);
+    return [at.cell, at.tray];
   }
 
   // ---- the block ----------------------------------------------------------------------
@@ -555,11 +427,7 @@ export function noteProperties(o: PropertiesOptions) {
     if (!leave()) return;
     open = openField(key === null ? null : withField(rows, key, known).find((row) => row.key === key)!);
     draw();
-    const { input, cell, tray } = open;
-    input.focus({ preventScroll: true });
-    input.select();
-    tray.scrollIntoView({ block: 'nearest' });
-    cell.scrollIntoView({ block: 'nearest' });
+    enterTray(open, open.cell);
     load();
   }
 
@@ -604,18 +472,9 @@ export function noteProperties(o: PropertiesOptions) {
 
   // ---- keys and presses ---------------------------------------------------------------
 
-  function light(at: Open, way: string) {
-    const columns = getComputedStyle(at.list).gridTemplateColumns.split(' ').length;
-    const flipped = way === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
-    const sideways = way === 'ArrowLeft' || way === 'ArrowRight';
-    at.lit = step(at.lit, sideways && getComputedStyle(at.list).direction === 'rtl' ? flipped : way, at.offers.length, columns);
-    draw();
-  }
-
   /** What a key does in the box of the open field, or null for the box's own. */
   function keyIn(at: Open, { key, shiftKey, repeat }: KeyboardEvent): (() => void) | null {
-    if (key === 'ArrowDown' || key === 'ArrowUp') return () => { light(at, key); };
-    if ((key === 'ArrowLeft' || key === 'ArrowRight') && at.lit !== -1) return () => { light(at, key); };
+    if (walks(at, key)) return () => { light(at, key); draw(); };
     if (key === 'Enter') return () => { enter(at.offers[at.lit]); };
     // back from the box of a list are the buttons of what is in it
     if (key === 'Tab' && !(shiftKey && at.chips.firstChild)) return () => { onward(shiftKey); };
