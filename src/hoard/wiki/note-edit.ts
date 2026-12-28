@@ -934,7 +934,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       stand(at, html);
       return;
     }
-    if (now !== typed) bringIn(at.editor, now);
+    if (now !== typed) card.still(() => { bringIn(at.editor, now); });
     at.base = html;
     // what was typed since `sent` is in no file yet
     keep(at);
@@ -999,7 +999,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.sent = undefined;
     pane.named(at.id, `${at.id.slice(0, at.id.lastIndexOf('/'))}/${to.title}.html`);
     at.title = to.title;
-    at.editor.view.dispatch({ effects: titled.of(at.title) });
+    // the heading shows once it is not the title
+    card.still(() => { at.editor.view.dispatch({ effects: titled.of(at.title) }); });
     return true;
   }
 
@@ -1310,7 +1311,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const had = document.activeElement;
     const composing = had instanceof HTMLElement && box.contains(had) && editorAtCaret(at.editor.view).compositionStarted;
     if (composing) had.blur();
-    bringIn(at.editor, to);
+    card.still(() => { bringIn(at.editor, to); });
     if (composing) at.editor.focus();
   }
 

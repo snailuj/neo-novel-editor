@@ -13,6 +13,8 @@ import type { SaveState } from './save-line.ts';
 const el = (tag: string, className: string, words = '') => Object.assign(document.createElement(tag), { className, textContent: words });
 /** Pixels of the page's side that its toolbar covers. */
 const BAR = 44;
+/** Pixels to spare at the end: the editor keeps a column that is at its very end there, whatever changes. */
+const END = 8;
 
 const WORDS: Partial<Record<SaveState, () => string>> = {
   editing: () => t('Editing'),
@@ -91,24 +93,33 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     const column = scroller();
     if (!column) return 0;
     const from = column.scrollTop;
-    if (by > 0) inner().style.minBlockSize = `${Math.ceil(column.clientHeight + from + by)}px`;
+    if (by > 0) inner().style.minBlockSize = `${Math.ceil(column.clientHeight + from + by) + END}px`;
     column.scrollTop = from + by;
     return column.scrollTop - from;
   }
 
-  /** What changes above the text, with the text left where it is while the keyboard is in it. */
-  function still(draw: () => void) {
-    const top = () => box.getBoundingClientRect().top;
-    const was = typing() ? top() : null;
-    draw();
-    if (was === null) return;
-    const by = (top() - was) / zoom();
-    if (!by) return;
+  /** The text brought back up or down by so much. */
+  function bringBack(by: number) {
     const had = room.offsetHeight;
     // down: the room left by what went is filled first. Up: what cannot be scrolled back leaves its room
     const fills = Math.min(had, Math.max(0, by));
     const left = by - fills - scroll(by - fills);
     if (fills || left < 0) room.style.blockSize = `${had - fills - Math.min(0, left)}px`;
+  }
+
+  const boxTop = () => box.getBoundingClientRect().top;
+  /** What changes in the text or above it, with the line being typed left where it is while the keyboard is in it. */
+  function still(draw: () => void) {
+    if (!typing()) {
+      draw();
+      return;
+    }
+    const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
+    const top = line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
+    const was = top();
+    draw();
+    // again, as room put between two margins parts them
+    for (let n = 0; n < 2 && Math.abs(top() - was) >= 0.5; n++) bringBack((top() - was) / zoom());
   }
 
   const part = (name: string, lines: readonly string[]) => {
