@@ -91,14 +91,3 @@ export function headingsIn(body: HTMLElement): Heading[] {
   });
   return nested(found);
 }
-
-/** The last of `count` headings, in order down the page, whose top is at or above `line`; -1 when none is. */
-export function headingAt(count: number, topOf: (i: number) => number, line: number): number {
-  let [from, to] = [0, count];
-  while (from < to) {
-    const mid = (from + to) >> 1;
-    if (topOf(mid) <= line) from = mid + 1;
-    else to = mid;
-  }
-  return from - 1;
-}

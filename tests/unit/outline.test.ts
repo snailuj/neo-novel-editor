@@ -1,13 +1,12 @@
 // The outline of a note (src/hoard/wiki/outline.ts). Rules:
 // - it lists each heading the reader sees on the page, by the words shown there, and nothing
 //   else; and it is the same in the raw HTML as on the page;
-// - after any edit it is what it would be had the note been opened so;
-// - the heading being read is the last one at or above the top of the reading area.
+// - after any edit it is what it would be had the note been opened so.
 import { afterEach, describe, expect, it } from './note-editor/kit.ts';
 import { mount, select, type } from './note-editor/mount.ts';
 import { bigNote } from './note-editor/notes.ts';
 import { noteSigns } from '../../src/hoard/marks/note-signs.ts';
-import { headingAt, headingsIn, outlineOf, type Heading } from '../../src/hoard/wiki/outline.ts';
+import { headingsIn, outlineOf, type Heading } from '../../src/hoard/wiki/outline.ts';
 
 afterEach(() => { document.body.textContent = ''; });
 
@@ -89,25 +88,5 @@ describe("the outline of one of NEO's own pages", () => {
     const headings = headingsIn(body);
     expect(lines(headings)).toEqual(['One and', '..Two']);
     expect(headings.map(({ line }) => line)).toEqual([body.children[0], body.children[2]]);
-  });
-});
-
-describe('the heading being read', () => {
-  const at = (tops: readonly number[], line: number) => headingAt(tops.length, (i) => tops[i]!, line);
-
-  it('is the last one at or above the line', () => {
-    const tops = [40, 90, 90, 300, 520];
-    for (let line = 0; line < 600; line += 10) expect(at(tops, line)).toBe(tops.findLastIndex((top) => top <= line));
-  });
-
-  it('is none above the first, or in a note without any', () => {
-    expect(at([40], 39)).toBe(-1);
-    expect(at([], 1000)).toBe(-1);
-  });
-
-  it('is found without asking where most of the headings are', () => {
-    let asked = 0;
-    expect(headingAt(1000, (i) => { asked++; return i * 10; }, 7005)).toBe(700);
-    expect(asked).toBeLessThan(12);
   });
 });
