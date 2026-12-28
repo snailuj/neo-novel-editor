@@ -60,7 +60,7 @@ import { trusted } from '../../note-editor/state.ts';
 import { CHOOSING, statusCells, type StatusLook } from '../../note-editor/status-cell.ts';
 import { toButton } from '../../note-editor/table-widget.ts';
 import type { KnownProperties } from '../names/types.ts';
-import { titleOf } from '../pages/identity.ts';
+import { isUnread, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { pressOn, stayed } from '../stayed.ts';
 import { button, drawTray, el, enterTray, light, trayFor, walks, whenLeft, type Tray } from './choice-tray.ts';
@@ -191,7 +191,9 @@ export function startStatusCells(o: StatusCellsOptions) {
     const to = href ? o.host.noteAt(href) : typed ? o.host.noteNamed(typed) : null;
     // the notes there are to open have no Markdown files among them
     const file = noteHref(to?.href ?? href ?? '')?.file ?? '';
-    return { id: to || MARKDOWN.test(file) ? pathFrom(o.from() ?? '', file) : '', title: typed ?? title };
+    const id = to || MARKDOWN.test(file) ? pathFrom(o.from() ?? '', file) : '';
+    // a template is no note, and has no status
+    return { id: isUnread(id) ? '' : id, title: typed ?? title };
   }
 
   function whyFixed(id: string, title: string): string {

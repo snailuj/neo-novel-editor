@@ -1,6 +1,6 @@
 // Rule, Blanks-Are-Not-Notes: a template (a page of templates/) is in the folder tree and in
 // pages.names, and no reader of notes returns it: not search, by words or by properties, Ctrl+O,
-// the "[" list, the notes changed lately, a note's backlinks, the Ripple, the librarian's checks
+// the "[" list, the list a book's hub is chosen from, the notes changed lately, a note's backlinks, the Ripple, the librarian's checks
 // or hub tables. It is still a page to what keeps a page's
 // marks and history. One note is put in each tree, and each reader is asked which it returns.
 import './note-editor/kit.ts';
@@ -19,12 +19,14 @@ import { reconcile, type ReconcileInput } from '../../src/hoard/ripple/reconcile
 import { fold } from '../../src/hoard/ripple/rulings.ts';
 import { librarianInTree } from '../../src/hoard/review/edit.ts';
 import { ownerOf } from '../../src/hoard/review/owner.ts';
+import { chooseHub } from '../../src/hoard/book/choose-hub.ts';
 import { LibraryIndex } from '../../src/hoard/search/library.ts';
 import { noteLinks } from '../../src/hoard/wiki/note-edit.ts';
 import { buildTree, madeHtml, rowName, visibleRows } from '../../src/hoard/wiki/tree.ts';
 import { HOARD_LAYOUT } from '../../src/librarian/scheme.ts';
 import { candidatesOf } from '../../src/librarian/tables/query.ts';
 import { readVault } from '../../src/librarian/vault-fs.ts';
+import { choicesFor, type Choices } from '../../src/palette/choose-list.ts';
 import { all } from '../../src/palette/go-list.ts';
 import { Gate } from '../../server/history/gate.ts';
 import { LIBRARY_LAYOUT } from '../../server/history/layout.ts';
@@ -49,6 +51,16 @@ const noteOf = (tree: string) => ['<!doctype html>', '<meta charset="utf-8">', `
 const treesOf = (found: readonly string[]) => [...new Set(found.flatMap((it) =>
   Object.keys(NOTES).filter((tree) => it === idOf(tree) || it === NOTES[tree as Tree])))].sort();
 
+/** What the writer is asked as they choose the hub of a book with this title. */
+async function hubAsked({ store, names }: ReturnType<typeof fixture>, title: string): Promise<Choices> {
+  let asked: Choices | undefined;
+  Object.assign(window, { NeoPalette: { chooseNote: (choice: Choices) => { asked = choice; return Promise.resolve(null); } } });
+  const invoke = async (channel: string) => (channel === 'pages.list' ? store.list() : names.names());
+  await chooseHub({ invoke, book: () => ({ id: 'book-a', title }) } as never, {} as never)(() => {});
+  Reflect.deleteProperty(window, 'NeoPalette');
+  return asked!;
+}
+
 function fixture(t: { after(fn: () => void): void }) {
   const lib = pagesLibrary(t);
   for (const tree of Object.keys(NOTES)) lib.put(idOf(tree), noteOf(tree));
@@ -60,7 +72,8 @@ function fixture(t: { after(fn: () => void): void }) {
 }
 
 test('which readers return a note of each tree', async (t) => {
-  const { library, store, names, log } = fixture(t);
+  const lib = fixture(t);
+  const { library, store, names, log } = lib;
   const pages = await store.list();
   const rows = (await names.names()).rows!;
   const returned: Record<string, string[]> = {};
@@ -85,6 +98,15 @@ test('which readers return a note of each tree', async (t) => {
   const go = all(rows, [], [], (name) => name.toLowerCase());
   returned['Ctrl+O rows'] = treesOf(go.rows.map((row) => row.id));
   returned['Ctrl+O owners'] = treesOf(Object.values(NOTES).filter((title) => go.owner!(title)));
+
+  // the list a hub is chosen from, and the names a new one cannot have
+  const makes = new Map<string, string>();
+  for (const [tree, title] of Object.entries(NOTES)) {
+    const asked = await hubAsked(lib, title);
+    makes.set(tree, asked.make.words);
+    returned['hubs to choose from'] = treesOf(choicesFor(asked, '').map(({ id }) => id));
+  }
+  returned['names no new hub has'] = [...makes].filter(([tree, words]) => !words.includes(`“${NOTES[tree as Tree]}”`)).map(([tree]) => tree).sort();
 
   const links = noteLinks({ from: () => ANCHOR, pages: () => pages, names: () => rows, recent: () => [], open() {}, missing() {}, outside() {} });
   returned['[ list'] = treesOf(links.suggestNotes('').map((hit) => hit.title));
@@ -142,6 +164,8 @@ test('which readers return a note of each tree', async (t) => {
     'changed lately, by the history': READ,
     'Ctrl+O rows': READ,
     'Ctrl+O owners': READ,
+    'hubs to choose from': ['projects'],
+    'names no new hub has': READ,
     '[ list': READ,
     'Ripple pages': READ,
     // inbox/ is not yet filed, so a commit there is no job
