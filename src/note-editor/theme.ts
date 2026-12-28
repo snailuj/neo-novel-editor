@@ -87,6 +87,11 @@ const table = {
   ".hne-table-foot": { boxSizing: "border-box", minHeight: room(0.8), margin: "0", padding: "8px 6px", fontSize: "0.8em", lineHeight: "1.5", color: muted, borderBlockStart: `1px solid ${border}` },
   ".hne-table-foot:empty": { display: "none" },
   ".hne-table:focus-within > .hne-table-foot": { visibility: "hidden" },
+  // on a status the strip has nothing to offer, and what the foot says is what is asked
+  ".hne-table:has(.hne-choice:focus, .hne-choosing :focus)": {
+    "& > .hne-table-foot": { visibility: "visible" },
+    "& .hne-table-strip": { opacity: "0", pointerEvents: "none" },
+  },
   // only read: a thinner, broken line, and no caret
   ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
   "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },

@@ -193,7 +193,7 @@ test('a book that does not save keeps the hub it had, says why, and Try again sa
 const block = (page) => page.locator('#split-column').getByRole('region', { name: 'Properties' });
 /** The fields of the note shown as they read, the book's own and the note's. */
 const fields = (page) => block(page).locator('.hoard-prop').evaluateAll((all) => all.map((one) => one.innerText.replace(/[\s▾]+/g, ' ').trim()));
-const OF_BOOK = ['Book from the book Low Water', 'Word goal from the book 80,000'];
+const OF_BOOK = ['Book Low Water from the book', 'Word goal 80,000 from the book'];
 
 test('the hub shows its book\'s title and word goal first, to read alone, and they follow the book as it is typed in', async () => {
   await withBook(async ({ page, library, bookOnDisk }) => {

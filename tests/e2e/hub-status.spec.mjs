@@ -57,6 +57,9 @@ test('a status picked with the pointer is written in the piece and then in its r
     await expect(box(page)).toHaveCount(0);
     await expect(said(page)).toContainText('Twelve iron rings is revised now.');
     await expect(status(page, 'Twelve iron rings')).toBeFocused();
+    // what a status does is said under the table still, and not a strip of buttons that do nothing here
+    await expect(table(page).locator('.hne-table-foot')).toBeVisible();
+    await expect(table(page).locator('.hne-table-strip')).toHaveCSS('opacity', '0');
     await at(vault, 'Twelve iron rings', RINGS, 'revised');
     expect(file(RINGS)).toBe(notes[RINGS].replace('"revising"', '"revised"').replace('2026-11-30', today()));
     // the row's day follows its note, and every other byte of the hub is as it was

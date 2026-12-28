@@ -210,7 +210,7 @@ export function noteProperties(o: PropertiesOptions) {
     const as = JSON.stringify(facts);
     if (as === ofBook.as) return ofBook.cells;
     const one = (label: string, value: string | HTMLElement) =>
-      el('div', 'hoard-prop of-book', el('span', 'hoard-prop-name', label, ' ', el('span', 'hoard-prop-odd', t('from the book'))), el('span', 'hoard-prop-value', value));
+      el('div', 'hoard-prop of-book', el('span', 'hoard-prop-name', label), ' ', el('span', 'hoard-prop-value', value), ' ', el('span', 'hoard-prop-odd', t('from the book')));
     const cells = facts ? [
       one(t('Book'), facts.title || t('Untitled')),
       one(t('Word goal'), facts.goal > 0 ? facts.goal.toLocaleString() : el('span', 'hoard-prop-odd', t('none set'))),
