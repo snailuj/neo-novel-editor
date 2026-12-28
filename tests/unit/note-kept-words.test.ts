@@ -121,6 +121,19 @@ it('two windows with one store each keep and drop their own words alone', () => 
   expect(stored()).toEqual({ d: '5' });
 });
 
+it('words let go in one window leave the store with them, but not what another has kept there since, nor ever its own', () => {
+  const [one, two] = [keptWords<{ typed: string }>('words', 'v'), keptWords<{ typed: string }>('words', 'v')];
+  const stored = () => JSON.parse(localStorage.getItem('words v') ?? '{}') as Record<string, { typed: string }>;
+  one.keep('a', { typed: 'first' });
+  one.keep('b', { typed: 'mine' });
+  two.keep('a', { typed: 'first and more' });
+  one.letGo('a');
+  one.letGo('b');
+  expect([one.ids(), stored()]).toEqual([[], { a: { typed: 'first and more' } }]);
+  one.keep('c', { typed: 'c' });
+  expect(stored()).toEqual({ a: { typed: 'first and more' }, c: { typed: 'c' } });
+});
+
 it('words the store had no room for are written with the next it takes', () => {
   const words = keptWords<string>('words', 'v');
   const { setItem } = Storage.prototype;

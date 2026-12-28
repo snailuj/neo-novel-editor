@@ -9,6 +9,7 @@ import { expect, test } from '@playwright/test';
 import { note, vault } from './support.mjs';
 
 const HARBOUR = 'lore/Lamp Harbour.html';
+const BELL = 'lore/Bell.html';
 const TEXT = note('Lamp Harbour', '<p>A harbour of nine lamps.</p>\n<h2>Lamps</h2>\n<p>The last line.</p>');
 const KEYBOARD = 300;
 let v;
@@ -363,4 +364,102 @@ test('gone to the names not written yet, Back is in the toolbar again, and a not
   await offer.getByRole('button', { name: 'Open it' }).tap();
   await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
   expect(errors).toEqual([]);
+});
+
+const offer = (page) => page.locator('.hoard-unmade-note');
+const allNotes = (page) => page.getByRole('button', { name: 'All notes', exact: true }).tap();
+const refuse = (page) => page.route('**/v1/ops/pages.edit', (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'refused', message: 'the disk is full' }) }));
+
+for (const [what, spoil, mend] of [
+  ['a save refused', refuse, null],
+  ['a choice to make', () => { change('The last line. Bells.', 'The last line is gone.'); }, 'Keep what I typed'],
+]) {
+  test(`with ${what}, the list says that the note is not saved, though it is the one last shown; and says it no more once it is`, async () => {
+    const { page } = await typing();
+    await page.keyboard.type(' Bells.');
+    await expect(word(page)).toHaveText(/^Saved/);
+    await allNotes(page);
+    await expect(row(page, 'lore')).toBeVisible();
+    await expect(offer(page)).toHaveCount(0);
+    await row(page, HARBOUR).tap();
+    await editor(page).getByText('The last line. Bells.').tap();
+    await page.keyboard.press('End');
+    await spoil(page);
+    await page.keyboard.type(' Twice.');
+    await expect(card(page)).toBeVisible();
+    await allNotes(page);
+    await expect(offer(page)).toBeVisible();
+    await expect(offer(page)).toHaveText(/^Lamp Harbour is not saved\. What you typed is kept\./);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await offer(page).getByRole('button', { name: 'Open it' }).tap();
+    // opened again, one that was refused is sent by itself
+    if (mend) await button(page, mend).tap();
+    await expect.poll(() => v.read(HARBOUR)).toContain('The last line. Bells. Twice.');
+    await allNotes(page);
+    await expect(offer(page)).toHaveCount(0);
+  });
+}
+
+/** Typed with the save refused, and the list gone back to from another note. */
+async function leftUnsaved() {
+  v.write(BELL, note('Bell', '<p>A bell in the harbour of one.</p>'));
+  const { page, context } = await typing();
+  await refuse(page);
+  await page.keyboard.type(' Tenth.');
+  await expect(card(page)).toBeVisible();
+  await allNotes(page);
+  await row(page, BELL).tap();
+  await expect(editor(page)).toContainText('A bell in');
+  await allNotes(page);
+  await expect(offer(page)).toHaveText(/^Lamp Harbour is not saved\./);
+  return { page, context };
+}
+
+test('a note left unsaved is said to be each time the page is begun again, also once no note is left in the library', async () => {
+  test.setTimeout(90_000);
+  const { page } = await leftUnsaved();
+  const said = [];
+  for (let n = 0; n < 6; n++) {
+    await page.reload();
+    await expect(row(page, 'lore')).toBeVisible();
+    await page.waitForTimeout(1200);
+    said.push(await offer(page).allInnerTexts());
+  }
+  expect(said.map((rows) => rows.map((words) => /^Lamp Harbour is not saved\. What you typed is kept\./.test(words)))).toEqual(Array(6).fill([true]));
+  // nor does going where no note is shown take it away, before any is opened
+  await page.locator('#notes-list').getByRole('button', { name: /^Not written yet/ }).tap();
+  await expect(page.locator('#notes-page .hoard-unwritten')).toBeVisible();
+  await allNotes(page);
+  await expect(offer(page)).toHaveText(/^Lamp Harbour is not saved\./);
+  for (const id of [HARBOUR, BELL]) v.remove(id);
+  await page.reload();
+  await expect(offer(page)).toHaveText(/^Lamp Harbour was deleted or moved somewhere else\. What you typed is kept\./);
+  await page.waitForTimeout(1200);
+  await expect(offer(page)).toHaveCount(1);
+  await offer(page).getByRole('button', { name: 'Open it' }).tap();
+  await expect(editor(page)).toContainText('The last line. Tenth.');
+  await button(page, 'Save as a new note').tap();
+  await expect.poll(() => { try { return v.read(HARBOUR); } catch { return ''; } }).toContain('The last line. Tenth.');
+  await expect(offer(page)).toHaveCount(0);
+});
+
+test('words not saved in one tab and saved by another are let go in the first, which does not put them back once they are taken out', async () => {
+  const { page: one, context } = await leftUnsaved();
+  const { page: two } = await v.phone({ context });
+  await open(two);
+  await expect.poll(() => v.read(HARBOUR)).toContain('The last line. Tenth.');
+  await expect(offer(one)).toHaveCount(0);
+  await expect.poll(() => two.evaluate(() => localStorage.getItem('hoard-note-drafts server'))).toBe(null);
+  await button(two, 'Edit').tap();
+  await editor(two).getByText('The last line. Tenth.').tap();
+  await two.keyboard.press('End');
+  for (let n = 0; n < ' Tenth.'.length; n++) await two.keyboard.press('Backspace');
+  await expect.poll(() => v.read(HARBOUR)).toBe(TEXT);
+  await one.unrouteAll({ behavior: 'ignoreErrors' });
+  await one.bringToFront();
+  await row(one, HARBOUR).tap();
+  await expect(editor(one)).toContainText('The last line.');
+  await one.waitForTimeout(1500);
+  await expect(editor(one)).not.toContainText('Tenth');
+  expect(v.read(HARBOUR)).toBe(TEXT);
 });

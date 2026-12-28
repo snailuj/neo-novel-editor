@@ -11,7 +11,7 @@
 //   Going to another page, by whatever way, is going on elsewhere from the press on (letGo).
 //
 //   What was typed and is in no note shown goes in a file of its own, and they are told which. One that
-//   cannot be made is kept with the other words that have no file (note-edit.ts), and offered there.
+//   cannot be made is kept with the other words that have no file (note-edit.ts), and offered there at once.
 //   The same asked for again while the writer waits is the same note.
 //   (1) with nothing typed there is none; that is said where they had been told to wait.
 import { EditorView } from '@codemirror/view';
@@ -20,7 +20,6 @@ import { escapeHtml } from '../../librarian/html-note.ts';
 import { parseId } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
-import { keptWords } from './note-edit.ts';
 import { namedBy, startOf, type Unmade } from './note-start.ts';
 import { typeAhead, type Ahead, type Around } from './typed-ahead.ts';
 
@@ -36,8 +35,8 @@ interface Host extends Around {
   taken(title: string): boolean;
   /** There is a new file. */
   made(id: string): void;
-  /** The library's name, which words are kept under (vault.ts). */
-  vault: string;
+  /** Words that have no file kept and offered; whether a restart finds them. */
+  keep(id: string, draft: { base: string; typed: string; unmade: Unmade }): boolean;
   root: HTMLElement;
 }
 
@@ -103,8 +102,9 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
         : t('What you typed is in a new note, “{title}”, in {folder}.', { title, folder: id.split('/').slice(0, -1).join(' / ') }));
     } catch (err) {
       console.warn('hoard: new note: what was typed for one that did not show was not put in a file', err);
-      keptWords<{ base: string; typed: string; unmade: Unmade }>('hoard-note-drafts', host.vault).keep(id, { base, typed: html, unmade: { name: '' } });
-      tell(t('The new note, “{title}”, was not made: {why}. What you typed is kept, and is offered when NEO next opens.', { title, why: why(err) }));
+      const isKept = host.keep(id, { base, typed: html, unmade: { name: '' } });
+      tell(isKept ? t('The new note, “{title}”, was not made: {why}. What you typed is kept. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) })
+        : t('The new note, “{title}”, was not made: {why}. What you typed is only in this window, so keep it open. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) }));
     }
   }
 

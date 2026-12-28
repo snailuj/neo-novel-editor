@@ -243,7 +243,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     unread: (reason) => at.words.unread(reason),
     none: () => at.words.none,
     unwritten: unwritten.row,
-    listed: () => { unwritten.read(); },
+    listed: () => {
+      unwritten.read();
+      noteView?.listed();
+    },
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
@@ -776,7 +779,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
    * from now on is for the note, and a writer who goes elsewhere meanwhile is left there (new-note.ts).
    */
   const { start, letGo } = newNotes(neo, {
-    root, vault: o.vault ?? 'unnamed', taken: isTaken,
+    root, taken: isTaken,
+    keep: (id, draft) => noteView!.keep(id, draft),
     focus: () => { noteView?.focus(); },
     rest() {
       const heading = front.up() ? front.heading : title;

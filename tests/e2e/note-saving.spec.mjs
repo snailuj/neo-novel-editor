@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { goTo } from '../support/go-to.mjs';
-import { answers, editAt, EDITOR, LAMPS, launchVault, LONG, onDisk, openNote, PAGE, TIDES, VAULT } from '../support/notes-vault.mjs';
+import { answers, editAt, EDITOR, LAMPS, launchVault, LONG, onDisk, openNote, PAGE, release, TIDES, VAULT } from '../support/notes-vault.mjs';
 
 // What the app tells the writer of a note's saving (wiki/save-line.ts, save-card.ts), with real keys.
 // Rules, for each thing that can come of a save:
@@ -409,3 +409,56 @@ for (const [place, { go, there }] of Object.entries(AWAY)) {
     await expect(offer(page)).toHaveCount(0);
   }, OUT));
 }
+
+const comeBack = (page) => page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+const drafts = (page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('hoard-note-drafts')).map((key) => localStorage.getItem(key)).join());
+
+for (const [seen, look] of [['once the window is come back to', comeBack], ['once another note is opened', (page) => goTo(page, 'The old wall')]]) {
+  test(`words not saved that another hand has put in the file are let go ${seen}, but not while the file has one line too few of them`, () => onVault(async (vault) => {
+    const { app, page, library } = vault;
+    const LINE = '<p>The harbour floods twice a day.</p>';
+    await tides(vault);
+    await answers(app, { 'pages.edit': 'fail' });
+    // the line that is there already, typed once more
+    await page.keyboard.type('\nThe harbour floods twice a day.');
+    await goTo(page, 'Lamp keepers');
+    await expect(offer(page)).toHaveText(/^Tide tables is not saved\. What you typed is kept\./);
+    const kept = await drafts(page);
+    expect(kept.split('floods twice').length).toBeGreaterThan(2);
+
+    change(library, TIDES, 'the hours down.', 'the hours down, twice.');
+    await comeBack(page);
+    await goTo(page, 'A thought about ropes');
+    await page.waitForTimeout(700);
+    await expect(offer(page)).toHaveText(/^Tide tables is not saved\. What you typed is kept\./);
+    expect(await drafts(page)).toBe(kept);
+
+    change(library, TIDES, LINE, `${LINE}\n${LINE}`);
+    await look(page);
+    await expect(offer(page)).toHaveCount(0);
+    expect(await drafts(page)).toBe('');
+  }));
+}
+
+test('the text of a note stays where it is when it is known late that it is not the librarian\'s', () => onVault(async (vault) => {
+  const { app, page } = vault;
+  await answers(app, { 'review.owners': 'hold' });
+  // with enough words in it that nothing else is said there
+  await openNote(page, 'Long note', 'Lore');
+  await editAt(page, 'Line 3 of');
+  const mode = page.locator(`${PAGE} .hoard-note-mode`);
+  const was = await typedLine(page);
+  await expect(mode.locator('p:visible')).toHaveText(['']);
+  const room = await mode.evaluate((el) => el.getBoundingClientRect().height);
+  // the note is the writer's own: the room for the line stays
+  await answers(app, {});
+  await release(app);
+  await page.waitForTimeout(400);
+  expect(await typedLine(page)).toEqual(was);
+  expect(room).toBeGreaterThan(10);
+  await expect(mode).toBeVisible();
+  // the next, with whose it is known at once, has no such room
+  await goTo(page, 'The old wall');
+  await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The old wall');
+  await expect(mode.locator('[data-room]')).toHaveCount(0);
+}));

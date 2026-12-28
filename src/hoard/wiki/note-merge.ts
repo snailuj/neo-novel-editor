@@ -110,7 +110,7 @@ export function standing(base: string, sent: string, file: string): Standing {
 }
 
 /** Whether each line the change added is in `file`, and each it took out is not. */
-function linesHold(base: string, sent: string, file: string): boolean {
+export function linesHold(base: string, sent: string, file: string): boolean {
   if (file === sent) return true;
   const was = countLines(base);
   const put = countLines(sent);

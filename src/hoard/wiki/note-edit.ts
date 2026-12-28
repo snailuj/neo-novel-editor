@@ -49,6 +49,9 @@
 //   file or have been and gone since. Found there they are done with. Gone, they are put back
 //   only if the writer says so. Where that cannot be told, or both changes cannot be had, the
 //   note stays as its file has it and the words stand beside it until the writer removes them;
+// - Let-Go-When-Found: the words of a note gone from are looked for in its file as the window is come
+//   back to, as another window saves, and as the list is read. They are let go only when every line
+//   they changed is there as they have it, counted, by whatever hand;
 // - Half-A-Link-Is-Not-Saved: while a link is being typed, the file has the note as it would be
 //   were that left now (getSettled), and the editor keeps it as it is typed (getDoc);
 // - Found-Or-Offered: a line typed in one of NEO's own pages is let go only when that very line is
@@ -80,7 +83,7 @@ import { onLeaving } from './leaving.ts';
 import { resolverOf } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
-import { merge, pickUp, standing } from './note-merge.ts';
+import { linesHold, merge, pickUp } from './note-merge.ts';
 import { noteProperties } from './note-properties.ts';
 import { namedBy, startLine, startOf, typedOver, wordsOver, type Unmade } from './note-start.ts';
 import { asksUndo, showChange } from './page-undo.ts';
@@ -106,6 +109,10 @@ export interface NoteView {
   starts(): { id: string; name: string; typed: boolean }[];
   /** Whether a note goes by this name besides its title. */
   isOtherName(name: string): boolean;
+  /** Words with no file kept as those of a note gone from, and offered. Whether a restart finds them. */
+  keep(id: string, draft: Draft): boolean;
+  /** The list of the notes was read again. */
+  listed(): void;
   focus(): void;
 }
 
@@ -195,6 +202,8 @@ const NOT_MADE: Record<Refused, () => string> = {
   title: () => t('That would change the heading that says this note\'s title, which is not shown here. Show the note\'s raw HTML to change it.'),
 };
 
+/** What typed words are kept under. */
+const DRAFTS = 'hoard-note-drafts';
 const SAVE_AFTER = 800;
 /** How long a save is out before it is worth a word. */
 const SLOW_SAVE = 300;
@@ -308,6 +317,12 @@ export function keptWords<T>(name: string, vault: string) {
     },
     keep(id: string, draft: T) { drafts.set(id, draft); due.add(id); write(); },
     drop(id: string) { if (drafts.delete(id)) { due.add(id); write(); } },
+    /** Let go in this window, and in the store too unless another window has put other words there for the note since. */
+    letGo(id: string) {
+      const there = new Map(read(own)).get(id);
+      if (due.has(id) || JSON.stringify(there) === JSON.stringify(drafts.get(id))) this.drop(id);
+      else drafts.delete(id);
+    },
   };
 }
 
@@ -412,14 +427,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   let session: Session | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
-  let pages: readonly Listed[] = [];
-  let drawnBy: readonly Listed[] = pages;
+  // the pane's list is empty until it first reads one, which tells nothing
+  let drawnBy = pane.library();
+  let pages = drawnBy;
+  let isListed = false;
   let names: readonly NameRow[] = [];
   let revision: number | undefined;
   let again: ReturnType<typeof setTimeout> | undefined;
   /** The notes shown in the pane, the last first. */
   let recent: string[] = [];
-  const kept = keptWords<Draft>('hoard-note-drafts', o.vault);
+  const kept = keptWords<Draft>(DRAFTS, o.vault);
   /** Lines typed that a note may lack, as they read. */
   const beside = keptWords<TypedLine[] | string>('hoard-note-beside', o.vault);
   /** What was typed in one of NEO's own pages since it was drawn, and is not known to be saved. */
@@ -529,6 +546,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The notes there are, offered by title until their other names are read. */
   function know(list: readonly Listed[]) {
     pages = list;
+    isListed = true;
     if (revision === undefined) names = byTitle(pages);
   }
 
@@ -655,7 +673,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function drawOffers() {
     const none = kept.ids().filter((id) => {
       const { unmade, sent } = kept.get(id)!;
-      return unmade ? sent !== undefined || !inPages(id) : pages.length > 0 && (!inPages(id) || isLeft(id));
+      return unmade ? sent !== undefined || !inPages(id) : isListed && (!inPages(id) || isLeft(id));
     });
     const notes = none.map((id) => ({ id, shown: session?.id === id, words: `${fateOf(id)} ${kept.stored(id) ? t('What you typed is kept.') : ONLY_HERE()}` }));
     if (offered === JSON.stringify(notes)) return;
@@ -1322,21 +1340,44 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       // the page may have been shown meanwhile, and typed in
       if (file && typedIn.get(id) === typed) settle({ id, html: file.html });
     }
-    if (kept.ids().length) await readPages();
-    for (const id of kept.ids()) {
+    await letGoOfSaved();
+  }
+
+  const leftIds = () => kept.ids().filter((id) => id !== session?.id);
+  /** The words of notes gone from whose every line is in their files by now, by whatever hand, let go; the rest are offered. */
+  async function letGoOfSaved() {
+    if (leftIds().length) await readPages();
+    for (const id of leftIds()) {
       const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
       const draft = kept.get(id);
-      if (!file || !draft || session?.id === id) continue;
-      const { base, sent, typed } = draft;
-      if (typed === file.html || (sent === typed && standing(base, sent, file.html) === 'in')) kept.drop(id);
+      if (file && draft && session?.id !== id && (draft.typed === file.html || linesHold(draft.base, draft.typed, file.html))) kept.letGo(id);
     }
   }
-  dropSaved().catch((err: unknown) => {
-    console.warn('hoard: page column: the words kept from before were not checked against their notes', err);
-  }).finally(() => {
+
+  let isLooking = true;
+  let isToLook = false;
+  /** Looks for them now, and once more if asked meanwhile: a file read before that may have changed since. */
+  async function lookInFiles(look = letGoOfSaved) {
+    isLooking = true;
+    isToLook = false;
+    try {
+      await look();
+    } catch (err) {
+      console.warn('hoard: page column: the words kept were not checked against their notes', err);
+    }
     isChecked = true;
+    isLooking = false;
     drawOffers();
-  });
+    if (isToLook) lookInFiles();
+  }
+  function lookForLeft() {
+    if (isLooking) isToLook = true;
+    else if (leftIds().length) lookInFiles();
+  }
+  lookInFiles(dropSaved);
+  window.addEventListener('focus', lookForLeft);
+  // another window has saved some of them, or kept its own
+  window.addEventListener('storage', ({ key }) => { if (key === null || key === `${DRAFTS} ${o.vault}`) lookForLeft(); });
 
   // the caret's line is kept above a card that stands over the foot of the column
   const clearOfCard = EditorView.scrollMargins.of(() => {
@@ -1541,6 +1582,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       ...kept.ids().filter((id) => id !== session?.id).map((id) => ({ id, draft: kept.get(id)!, typed: true })),
     ].flatMap(({ id, draft, typed }) => calledBy(id, draft).map((name) => ({ id, name, typed }))),
     isOtherName: (name) => isOtherName(name),
+    keep(id, draft) {
+      kept.keep(id, draft);
+      drawState();
+      return kept.stored(id);
+    },
+    listed: lookForLeft,
     focus: () => { session?.editor.focus(); },
   });
   const chosen = (useMine: boolean, none = false) => () => (
@@ -1656,7 +1703,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (page && recent[0] !== page.id) recent = [page.id, ...recent.filter((id) => id !== page.id)].slice(0, RECENT);
     refused = false;
     // one read since for the writer is newer
-    if (pane.library() !== drawnBy) know(drawnBy = pane.library());
+    if (pane.library() !== drawnBy) {
+      know(drawnBy = pane.library());
+      lookForLeft();
+    }
     if (page) settle(page);
     if (session) words.find(session.editor.view, null);
     if (session && page?.id === session.id) shownAgain(session, page);
