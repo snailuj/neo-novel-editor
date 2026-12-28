@@ -19,7 +19,7 @@ import { librarianInTree } from '../../src/hoard/review/edit.ts';
 import { ownerOf } from '../../src/hoard/review/owner.ts';
 import { LibraryIndex } from '../../src/hoard/search/library.ts';
 import { noteLinks } from '../../src/hoard/wiki/note-edit.ts';
-import { buildTree, rowName, visibleRows } from '../../src/hoard/wiki/tree.ts';
+import { buildTree, madeHtml, rowName, visibleRows } from '../../src/hoard/wiki/tree.ts';
 import { HOARD_LAYOUT } from '../../src/librarian/scheme.ts';
 import { candidatesOf } from '../../src/librarian/tables/query.ts';
 import { readVault } from '../../src/librarian/vault-fs.ts';
@@ -144,17 +144,20 @@ test('which readers return a note of each tree', async (t) => {
 });
 
 test('the librarian reads nothing into a template that the writer leaves, and writes none', async (t) => {
-  const { library, store, log } = fixture(t);
+  const { library, store, log, put } = fixture(t);
   const marks = new MarkStore({ library: () => library, log });
   const companion = new Companion({ library: () => library, marks, pages: store, log });
   const leave = (page: string) => companion.read({ page, before: '', after: '<p>Kelp grows.</p>' });
   assert.deepEqual(await leave(idOf('templates')), { added: 0 });
   assert.deepEqual(await leave(idOf('writing')), { added: 1 });
-  assert.equal(await ownerOf(library, idOf('templates')), 'author');
+  // by its properties a note of this kind would be the librarian's: its tree says otherwise
+  for (const id of ['templates/Card.html', 'lore/Card.html']) put(id, '<!doctype html>\n<title>Card</title>\n<meta name="type" content="lore">\n<body>\n<p>x</p>\n</body>\n');
+  assert.deepEqual([await ownerOf(library, 'templates/Card.html'), await ownerOf(library, 'lore/Card.html')], ['author', 'librarian']);
   assert.deepEqual(await librarianInTree(library, 'templates', log), []);
 });
 
-test('a template keeps its marks and history as any page does', () => {
+test('a template is made, and keeps its marks and history, as any note does', () => {
+  assert.match(madeHtml('templates', 'Sorrel'), /<title>Sorrel<\/title>[\s\S]*<h1>Sorrel<\/h1>/, 'an ordinary HTML note under its title');
   assert.equal(marksPathFor('templates/Deep/Sorrel.html'), '.neo/marks/templates/Deep/Sorrel.html.json');
   assert.ok(ATTRIBUTE_LINES.includes('templates/**/*.html diff=neochapter merge=neochapter -text'));
 });

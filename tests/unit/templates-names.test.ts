@@ -15,7 +15,7 @@ let neo: NeoWindow;
 beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 24, 22, 47).getTime() });
   library = new Library({
-    [HOME]: note('Quay', '<p><a href="../lore/Sorrel.html">sorrel</a> <a href="../lore/Tollen.html">the fair</a></p>'),
+    [HOME]: note('Quay', '<p><a href="../lore/Sorrel.html">sorrel</a> <a href="../lore/Tollen.html">the fair</a> <a href="../lore/Dock.html">dock</a></p>'),
     'sources/Tollen.html': note('Tollen', '<p>A fair.</p>'),
     [BLANK]: BLANKS_TEXT,
   });
@@ -61,9 +61,27 @@ it('a heading typed in a note with no name takes a template\'s name as it is', a
   expect(neo.shown).toBe('inbox/Sorrel.html');
 });
 
+it('a template still being made, with no file yet, takes no name from a note either', async () => {
+  library.way = 'away';
+  await neo.pane.start({ title: 'Moss', folder: 'templates' });
+  await turns();
+  neo.typeAtEnd('A blank of moss');
+  await after(1600);
+  await neo.pane.back();
+  await turns();
+  await neo.pane.start({ title: 'Moss' });
+  await turns();
+  expect(neo.shown).toBe('inbox/Moss.html');
+});
+
 it('an address with no note there starts it, whatever template has its name; a note\'s name still stands in the way', async () => {
   await neo.follow('<a href="../lore/Tollen.html">');
   expect([neo.shown, neo.status]).toEqual([HOME, 'There is no note at that link. A note with that name is in sources.']);
   await neo.follow('<a href="../lore/Sorrel.html">');
   expect(neo.shown).toBe('lore/Sorrel.html');
+  // nor does another name the template has
+  await neo.pane.back();
+  await turns();
+  await neo.follow('<a href="../lore/Dock.html">');
+  expect(neo.shown).toBe('lore/Dock.html');
 });
