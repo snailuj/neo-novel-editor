@@ -171,6 +171,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     dialogs.disconnect();
     part.gone?.();
     open = null;
+    quiet.held = null;
     keepHeld();
     untellPage();
     box.remove();
@@ -189,7 +190,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
       to.addEventListener('close', () => { if (focused() === document.body) here.back(); }, { once: true });
     } else close();
     // the letters on their way to the field say nothing of who the Enter after them is for
-    hush(['Enter', ' '], true);
+    hush(['Enter', ' '], { whatever: true });
     if (at instanceof HTMLElement && to.contains(at)) at.focus({ preventScroll: true });
     else to.querySelector<HTMLElement>(FIRST_STOP)?.focus({ preventScroll: true });
   }
@@ -225,10 +226,10 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
   const ACTS: Record<string, (e: KeyboardEvent) => void> = { Tab: tab, Escape: close, Enter: (e) => { if (!e.repeat) part.enter(e); } };
 
   function key(e: KeyboardEvent) {
-    if (isButtons(e)) { hush(['Enter', e.key]); return; }
+    if (isButtons(e)) { hush(['Enter', e.key], { as: e }); return; }
     const inner = part.inner?.();
     if (inner && !isTab(e)) {
-      if (e.key === 'Enter') hush(['Enter']);
+      if (e.key === 'Enter') hush(['Enter'], { as: e });
       inner.key(e);
       return;
     }
@@ -265,13 +266,22 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
 // ---- the keys -------------------------------------------------------------------------------
 /** How soon after a dialog closed a key is still the one that closed it, pressed twice, or was meant for it. */
 const QUICK = 300;
-/** The keys that do nothing until then, whatever is held with them. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
-let quiet: { until: number; keys: readonly string[]; whatever: boolean } = { until: 0, keys: [], whatever: false };
-export const hush = (keys: readonly string[], whatever = false) => { quiet = { until: performance.now() + QUICK, keys, whatever }; };
+/**
+ * The keys that do nothing until then. In a dialog that stays open that is the same press again, with what is `held` the
+ * same: Ctrl+Enter after an Enter there is another thing asked for. Once it has closed it is any (null), for none is the
+ * text's. Any other key or a press of the mouse ends it, for the writer has gone on, but where `whatever` is said.
+ */
+let quiet: { until: number; keys: readonly string[]; held: string | null; whatever: boolean } = { until: 0, keys: [], held: null, whatever: false };
+const heldWith = (e: KeyboardEvent) => [e.ctrlKey, e.metaKey, e.altKey, e.shiftKey].join();
+/** `as`: the press that a second one would repeat, in a dialog that stays open. */
+export const hush = (keys: readonly string[], { as, whatever = false }: { as?: KeyboardEvent; whatever?: boolean } = {}) => {
+  quiet = { until: performance.now() + QUICK, keys, held: as ? heldWith(as) : null, whatever };
+};
+const goneOn = () => { if (!quiet.whatever) quiet.until = 0; };
 function isQuiet(e: KeyboardEvent): boolean {
   if (e.timeStamp >= quiet.until) return false;
-  if (quiet.keys.includes(e.key)) return true;
-  if (!quiet.whatever) quiet.until = 0;
+  if (quiet.keys.includes(e.key) && (quiet.held ?? heldWith(e)) === heldWith(e)) return true;
+  goneOn();
   return false;
 }
 /** The keys that are down, and those of them that were as a dialog closed. A key the code presses is neither. */
@@ -324,6 +334,7 @@ window.addEventListener('keyup', (e) => {
   down.delete(codeOf(e));
   if (held.delete(codeOf(e))) stop(e);
 }, true);
+window.addEventListener('mousedown', goneOn, true);
 // let go in another window, a key is not heard of here
 window.addEventListener('blur', (e) => {
   if (e.target !== window) return;

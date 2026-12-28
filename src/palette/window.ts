@@ -203,8 +203,8 @@ function commandList({ box, field, list, spot, chosen, choose, hint, say, readLa
     enter(e: KeyboardEvent) {
       if (plain(e)) run(rows[chosen()]);
       else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
-        hush(['Enter']); // or a second quick one is the key that is set
         record(rows[chosen()]?.command);
+        if (recording) hush(['Enter'], { as: e }); // or a second quick one is the key that is set
       }
     },
     stops: () => (recording ? [recording.input, ...recording.el.querySelectorAll('button')] : [field, ...list.querySelectorAll<HTMLElement>('[aria-selected="true"] button')]),
