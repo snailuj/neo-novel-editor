@@ -10,9 +10,9 @@ import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { NoteIndex } from '../names/note-index.ts';
-import { Lately } from './lately.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { libraryScheme, SCHEME_FILE } from '../scheme-file.ts';
+import { Lately } from './lately.ts';
 import { PageStore } from './store.ts';
 import { typedNotes } from './typed.ts';
 

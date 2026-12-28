@@ -15,6 +15,7 @@
 //
 // How it stands over the page, and goes away again, is over.ts.
 import { t } from '../hoard/say.ts';
+import { chooseNote } from './choose.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { GO_KEY, goTo, takeNotes, type Notes, type Went } from './go-to.ts';
 import { answer, fixed, plain, pressed as namesOf, same, type Keyed } from './keys.ts';
@@ -299,9 +300,10 @@ export interface NeoPalette {
   goTo(): void;
   /** For words that name a command's key. */
   keyOf: typeof keyOf;
+  chooseNote: typeof chooseNote;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf, notes: takeNotes, goTo: () => { ask(switcher); } };
+const api: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf, notes: takeNotes, goTo: () => { ask(switcher); }, chooseNote };
 window.NeoPalette = Object.freeze(api);

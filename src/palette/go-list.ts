@@ -51,25 +51,27 @@ export function all(notes: readonly NameRow[] | null, books: readonly Book[] | n
 }
 
 /** "Lore / Coast", with the name of the part of the notes as their tree has it. */
-const folderWords = (folder: string) => (folder.charAt(0).toUpperCase() + folder.slice(1)).replaceAll('/', ' / ');
+export const folderWords = (folder: string) => (folder.charAt(0).toUpperCase() + folder.slice(1)).replaceAll('/', ' / ');
 
-function itemOf({ row, alias, ranges }: Match): Item {
+/** The row for what was found. `hub`: the note that is the open book's hub, if any. */
+export function itemOf({ row, alias, ranges }: Match, hub: string | null): Item {
   const book = row.id.startsWith(BOOK);
+  const folder = folderWords(row.folder);
   const bookPlace = row.folder ? t('Book, on {shelf}', { shelf: row.folder }) : t('Book');
   return {
     kind: book ? 'book' : 'note', id: row.id, name: alias ?? row.title, ranges,
-    under: alias === null ? '' : t('Old name, in {title}', { title: row.title }), place: book ? bookPlace : folderWords(row.folder),
+    under: alias === null ? '' : t('Old name, in {title}', { title: row.title }), place: book ? bookPlace : row.id === hub ? t('The book’s hub, in {folder}', { folder }) : folder,
   };
 }
 
-/** The rows for what is typed. `here` is what the writer is in already, to which there is no going, but by its name. */
-export function listed({ rows, owner }: All, typed: string, recent: readonly string[], here: readonly string[]): Item[] {
+/** The rows for what is typed. `here` is what the writer is in already, to which there is no going, but by its name; `hub`, the note that is the open book's hub. */
+export function listed({ rows, owner }: All, typed: string, recent: readonly string[], here: readonly string[], hub: string | null = null): Item[] {
   const name = typed.trim();
   if (!name) {
     const others = rows.filter(({ id }) => !here.includes(id));
-    return match(others.length ? others : rows, '', { recent, limit: LATELY }).map(itemOf);
+    return match(others.length ? others : rows, '', { recent, limit: LATELY }).map((one) => itemOf(one, hub));
   }
-  const found = match(rows, name, { recent, limit: SHOWN }).map(itemOf);
+  const found = match(rows, name, { recent, limit: SHOWN }).map((one) => itemOf(one, hub));
   if (!owner || owner(name)) return found;
   return [...found, { kind: 'make', id: 'make', name: t('Make a new note called “{name}”', { name }), ranges: [], under: '', place: t('In Inbox') }];
 }

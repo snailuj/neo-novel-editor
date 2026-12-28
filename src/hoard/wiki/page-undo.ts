@@ -23,6 +23,7 @@
 // NEO's undo of moves and cuts (app/undo.js) hears the same keys on the document. It does not hear
 // them from the notes' other parts, nor from the page's side where they are not typing.
 import { EditorView } from '@codemirror/view';
+import type { HtmlEditor } from '../../note-editor/index.ts';
 import type { NotesParts } from './notes-parts.ts';
 import type { Place } from './places.ts';
 
@@ -57,6 +58,14 @@ function inWindow(element: Element): boolean {
 
 /** Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, by the letter, as NEO reads them. */
 export const asksUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase());
+
+/** A note's own undo or redo, which a note that is only read makes too when it is asked for beside its text. */
+export function noteHistory(editor: HtmlEditor, command: 'undo' | 'redo') {
+  const { readOnly } = editor.view.state;
+  if (readOnly) editor.setReadOnly(false);
+  editor.run(command);
+  if (readOnly) editor.setReadOnly(true);
+}
 
 /** Taken out of the document and put back as it stood, which drops what the engine could undo in it. */
 export function lift(element: HTMLElement) {

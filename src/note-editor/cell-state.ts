@@ -4,10 +4,11 @@
 
 import { EditorState, Facet, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { keymap, type EditorView, type KeyBinding } from '@codemirror/view';
-import { filledIn, lockOf, type Lock } from './filled.ts';
+import { filledIn, lockOf, type Filled, type Lock } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
 import type { Elem, Model, Range } from './model.ts';
 import { modelField, showsSource } from './state.ts';
+import { statusCells } from './status-cell.ts';
 
 export interface Place {
   table: Elem;
@@ -17,8 +18,8 @@ export interface Place {
   from: number;
   to: number;
   lock: Lock | null;
-  /** The librarian fills this table in from other notes. */
-  filled: boolean;
+  /** How the librarian fills this table in from other notes, or null where it does not. */
+  filled: Filled | null;
 }
 
 export const gridOf = (model: Model, table: Elem): Grid | null => readGrid(model.source.slice(table.from, table.to));
@@ -38,7 +39,7 @@ export function placeOf(state: EditorState, from: number, to: number): Place | n
   const cell = grid?.cells.find((c) => table!.from + c.from <= from && to <= table!.from + c.to);
   if (!table || !grid || !cell) return null;
   const filled = filledIn(model, table);
-  return { table, grid, cell, from: table.from + cell.from, to: table.from + cell.to, lock: lockOf(cell, filled), filled: filled !== null };
+  return { table, grid, cell, from: table.from + cell.from, to: table.from + cell.to, lock: lockOf(cell, filled, grid, state.facet(statusCells) !== null), filled };
 }
 
 /** True while a cell has the caret, so the note's own keys stand aside. */
