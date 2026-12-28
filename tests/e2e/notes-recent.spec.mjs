@@ -123,7 +123,7 @@ test('what is typed in a note, and a rename, are on it at once', async () => {
 test('drawn again it takes no focus, keeps the row that has it, and moves nothing while it is pressed', async () => {
   await onVault(async ({ page, library }) => {
     await expect.poll(() => titles(page)).toEqual(TEN);
-    const filter = page.getByLabel('Filter');
+    const filter = page.locator('#notes-list').getByLabel('Filter');
     await filter.click();
     await commitNote(library, 'inbox/One.html', minutesAgo(3));
     await comeBack(page);
