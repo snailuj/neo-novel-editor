@@ -3,7 +3,7 @@
 // else is true of it; and the time it gives reads true on any later day.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lostLines, savedAt, saveState, stillOut, type Facts } from '../../src/hoard/wiki/save-line.ts';
+import { lostLines, savedAt, saveState, shownAs, stillOut, type Facts } from '../../src/hoard/wiki/save-line.ts';
 
 const REST: Facts = { conflict: false, gone: false, begun: false, waits: false, same: true, failed: false, offline: false, slow: false, saved: true };
 
@@ -70,4 +70,18 @@ test('a line that reads the same but differs in its HTML is left out as its HTML
     assert.deepEqual(stillOut(twice, lostLines(plain, twice)), []);
   }
   assert.deepEqual(lostLines('<p>Low.</p>', '<p>Low <b>tide</b>.</p>'), [{ text: 'Low tide.', of: 1, out: true }], 'where the words differ they are what is said');
+});
+
+test('a property left out is said in plain words, and the day the app keeps itself is never among the lines', () => {
+  const note = (head: string, words = 'Low tide.') => `<title>Quay</title>\n${head}\n<body>\n<p>${words}</p>\n</body>\n`;
+  const shown = (won: string, lost: string) => lostLines(won, lost).map(shownAs);
+  const day = (value: string) => `<meta name="modified" content="${value}">`;
+  assert.deepEqual(shown(note(day('2031-03-14')), note(day('2031-03-15'), 'High tide.')), ['High tide.']);
+  assert.deepEqual(shown(note(''), note("<META content='2031-03-15' name='modified'>")), [], 'however it is written');
+  const head = ['<meta name="draft_status" content="revised">', '<link rel="topic" href="The%20old%20wall.html">', '<meta name="topics" content="[[Bell signals|the bells]]">', '<meta name="wreck_depth" content="4 &lt; 5">', day('2031-03-15')];
+  assert.deepEqual(shown(note(''), note(head.join('\n'))), ['Draft status: revised', 'Topics: The old wall', 'Topics: the bells', 'Wreck depth: 4 < 5']);
+  assert.deepEqual(shown(note(''), note('<meta name="created" content="2031-03-14">')), ['<meta name="created" content="2031-03-14">'], 'what has no field is shown as it is written');
+  // each is looked for as the tag it is
+  const lines = lostLines(note(''), note(head.join('\n')));
+  assert.deepEqual(stillOut(note(head[0]!), lines).map(shownAs), ['Topics: The old wall', 'Topics: the bells', 'Wreck depth: 4 < 5']);
 });

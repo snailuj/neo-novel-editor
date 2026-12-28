@@ -907,7 +907,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** Kept beside the note, each once. */
   function leaveOut(at: Session, lines: LostLine[]) {
     const beside = linesBeside(at.id);
-    keepBeside(at.id, [...beside, ...lines.filter((line) => !beside.some((had) => had.out && shownAs(had) === shownAs(line) && had.of === line.of))]);
+    keepBeside(at.id, [...beside, ...lines.filter((line) => !beside.some((had) => had.out && had.text === line.text && had.html === line.html && had.of === line.of))]);
   }
 
   const CHANGED = () => t('This note was changed somewhere else, in the same place you were typing. Nothing has been written over. Choose which text to keep.');

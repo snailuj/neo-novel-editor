@@ -46,7 +46,7 @@
 // - Left-Out-Is-Kept: the lines of a text not chosen stand beside the note, past a restart, and each
 //   goes only when that very line is found in the file, counted, or the writer removes it. A line
 //   whose words the other text has too differs in formatting, a link or a tag: it is shown and
-//   looked for as its HTML;
+//   looked for as its HTML. The day the app writes when a property is set is not one of them;
 // - Text-Stands-Still: nothing said here moves the text while the keyboard is in it, but for a card
 //   with no room on the screen beside the line being typed (save-card.ts);
 // - Composed-Word-First: a change made elsewhere comes into the text once a word being composed is
@@ -56,6 +56,7 @@
 import { textOf } from '../../librarian/html-note.ts';
 import { t } from '../say.ts';
 import { linesAdded, noteLines } from './note-merge.ts';
+import { footOf, rowsOf } from './property-rows.ts';
 
 declare const NeoI18n: { getLocale?(): string } | undefined;
 
@@ -113,8 +114,10 @@ export function savedAt(at: number, now: number, locale = clockOf()): string {
 // ---- the text that was not chosen ---------------------------------------------------------
 /** A line of a text not chosen, as it reads, and how many like it the file has once it has this one. `html`: only that tells it from a line the other text has. */
 export interface LostLine { text: string; html?: string; of: number; out: true }
+/** A property's tag as its field reads. One that has no field is shown as it is written. */
+const tagInWords = (tag: string) => rowsOf(tag, null).map(({ label, values }) => `${label}: ${values.map(({ text }) => text).join(', ')}`).join('\n') || tag;
 /** A line as the writer is shown it. */
-export const shownAs = ({ text, html }: { text: string; html?: string }) => html ?? text;
+export const shownAs = ({ text, html }: { text: string; html?: string }) => html ?? (/^<(?:meta|link)\b/i.test(text) ? tagInWords(text) : text);
 export const SAME_WORDS = () => t('Where HTML is shown, the words are the same: only the formatting, a link or a tag differs.');
 
 const SHOWS = /<(?:img|hr|input|audio|video|object|embed|iframe|svg|meta|link)\b/i;
@@ -130,13 +133,15 @@ function counted(html: string, as: (line: string) => string): Map<string, number
 }
 
 type Counts = Record<'won' | 'lost', Map<string, number>>;
+/** The day the note was last changed, which the app keeps and nobody typed. */
+const isDayKept = (line: string) => /^\s*<meta\b/i.test(line) && !!footOf(line).modified;
 /** The lines of `lost` that `won` has not, or has fewer of. */
 export function lostLines(won: string, lost: string): LostLine[] {
   const [read, written] = [asRead, asWritten].map((as) => ({ won: counted(won, as), lost: counted(lost, as) })) as [Counts, Counts];
   const has = ({ won, lost }: Counts, line: string) => (won.get(line) ?? 0) >= lost.get(line)!;
   return linesAdded(won, lost).flatMap((line): LostLine[] => {
     const [text, html] = [asRead(line), asWritten(line)];
-    if (!text || has(written, html)) return [];
+    if (!text || has(written, html) || isDayKept(line)) return [];
     return [has(read, text) ? { text, html, of: written.lost.get(html)!, out: true } : { text, of: read.lost.get(text)!, out: true }];
   });
 }

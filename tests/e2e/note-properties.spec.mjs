@@ -490,8 +490,8 @@ test('of a property set here and elsewhere, the block shows the text that is cho
     await release(app);
     await expect(saveWord(page)).toHaveText(/^Not saved: choose/);
     const texts = page.locator(`${PAGE} .hoard-note-card .hoard-note-text`);
-    await expect(texts.first()).toContainText(meta('draft_status', 'revised'));
-    await expect(texts.last()).toContainText(meta('draft_status', 'published'));
+    await expect(texts.first()).toHaveText('Draft status: revised\nThe keepers write the hours down.', { useInnerText: true });
+    await expect(texts.last()).toHaveText('Draft status: published\nThe keepers sing the hours down.', { useInnerText: true });
 
     // nothing is set while the card is up, from the palette either
     await expect(status).toContainText('revised');
@@ -542,7 +542,7 @@ test('a value half typed as the file\'s own text is chosen is left out with the 
     // none of the writer's text is in the file, and the keyboard is where it was
     await expect(field(page, 'type')).toBeVisible();
     await expect(box(page)).toBeFocused();
-    await expect(page.locator(`${PAGE} .hoard-note-beside-words`)).toContainText(meta('setting', 'Moor'));
+    await expect(page.locator(`${PAGE} .hoard-note-beside-words`)).toContainText('Setting: Moor');
     await page.waitForTimeout(1000);
     expect(file(vault)).toBe(theirs);
     await press(page, 'Put back what I typed');
@@ -559,6 +559,22 @@ const placed = (page) => block(page).evaluate((el) => {
     const isInSight = middle > bar && middle < innerHeight;
     const name = part.dataset.key ?? (part.matches('.on') ? 'open' : part.matches('.hoard-props-foot') ? 'foot' : part.textContent.replace('✓', ''));
     return { name, at: [x, y].map(Math.round), clear: !isInSight || name === 'foot' || part.contains(document.elementFromPoint((left + right) / 2, middle)) };
+  });
+});
+
+test('a writer who typed only words is shown only words to choose from, though the day of the change differs too', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await editAt(page, 'floods twice a day');
+    await elsewhere(vault, VAULT[TIDES].replace(meta('modified', '2026-11-14'), meta('modified', today())).replace('floods twice a day.', 'never floods.'));
+    await page.keyboard.type(' Twice.');
+    const both = page.locator(`${PAGE} .hoard-note-card .hoard-note-text`);
+    await expect(both).toHaveText(['The harbour floods twice a day. Twice.', 'The harbour never floods.']);
+    const beside = page.locator(`${PAGE} .hoard-note-beside-words`);
+    await press(page, 'Use the file\'s text');
+    await expect(beside).toHaveText('The harbour floods twice a day. Twice.');
+    await press(page, 'Put back what I typed');
+    await expect(beside).toHaveText('The harbour never floods.');
   });
 });
 
