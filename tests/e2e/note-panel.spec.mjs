@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
 import { ADA, EDITOR, PAGE, answers, editAt, holding, launchVault, note, openNote, placeButton, release, row, showing } from '../support/notes-vault.mjs';
-import { FIELD, openPalette, rows as commands, run } from '../support/palette.mjs';
+import { FIELD, PALETTE, openPalette, rows as commands, run } from '../support/palette.mjs';
 
 // The panel beside a note (src/hoard/wiki/note-panel.ts). Rules:
 // - its outline is the note's headings as the writer has them now, and marks the one being read;
@@ -610,3 +610,47 @@ test('on the page and on a page of NEO\'s own, a heading picked before the next 
   expect(await atCaret(page)).toEqual(['', 'Its oil']);
   expect(await outline(page)).toEqual(['By Her lamp', '.Its oil']);
 }));
+
+test('the palette hides the panel that lies over the page, and leaves it as it was when nothing is run', () => onVault(async ({ page }) => {
+  const WORDS = 'Show or hide outline and backlinks';
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await editAt(page, 'Opening, line 1.');
+  await expect(panel(page)).toBeHidden();
+  await openPalette(page);
+  await page.keyboard.press('Escape');
+  await expect(panel(page), 'nor does it show by itself').toBeHidden();
+  await expect(page.locator(EDITOR)).toBeFocused();
+
+  for (let i = 0; i < 2; i++) {
+    await run(page, WORDS);
+    await expect(panel(page)).toBeVisible();
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true');
+    await focusIn(page, `${PANEL} .hoard-outline-row`);
+    // left alone, by its key and by a press outside it
+    await openPalette(page);
+    await page.keyboard.press('Escape');
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+    await expect(panel(page)).toBeVisible();
+    await focusIn(page, `${PANEL} .hoard-outline-row`);
+    // and where nothing had the focus, though the caret is still in the note
+    await page.evaluate(() => document.activeElement.blur());
+    await openPalette(page);
+    await page.mouse.click(5, 5);
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+    await expect(panel(page)).toBeVisible();
+    await focusIn(page, PANEL);
+
+    if (i === 0) await run(page, WORDS);
+    else {
+      await openPalette(page);
+      await page.locator(FIELD).fill(WORDS);
+      await page.locator(`${PALETTE} .palette-row`).first().click();
+    }
+    await expect(panel(page)).toBeHidden();
+    await expect(page.locator(EDITOR), 'back to where it was asked for').toBeFocused();
+  }
+  // the page's own taking of the focus still puts it away
+  await run(page, WORDS);
+  await page.locator(EDITOR).focus();
+  await expect(panel(page)).toBeHidden();
+}, { width: 1024 }));

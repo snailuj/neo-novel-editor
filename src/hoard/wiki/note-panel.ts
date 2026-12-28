@@ -25,6 +25,9 @@
 // the side widened            -               -                  Hidden or Shown   Shown
 // the side narrowed           Put away        Put away (3)       -                 -
 //
+// The palette opened over the page and closed again changes none of it, and leaves the focus in the
+// panel where it was.
+//
 // (1) the focus stays on the button. (2) the focus goes in, to the heading being read. (3) the
 // focus, if it was in the panel, goes back to what opened it, or to the button. (4) the focus goes
 // to Backlinks. A second press of any of them does what the table says of the state it finds.
@@ -512,10 +515,21 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
   toggle.addEventListener('click', () => { flip(toggle); });
   closeButton.addEventListener('click', hide);
 
-  const isOutside = (at: EventTarget | null) => at instanceof Node && ![panel, toggle, links.countButton].some((own) => own.contains(at));
+  /** The command palette is as another window over both: a press on it is none on the page. */
+  const PALETTE = '#command-palette';
+  const isOutside = (at: EventTarget | null) => at instanceof Element && ![panel, toggle, links.countButton].some((own) => own.contains(at)) && !at.closest(PALETTE);
+  // Closed, it puts back the caret that the page had under the panel, and the focus goes along: in
+  // the same task, so what it did to the document is still to be told of here.
+  const windows = new MutationObserver(() => {});
+  windows.observe(document.body, { childList: true });
+  const byPalette = () => windows.takeRecords().some(({ removedNodes }) => [...removedNodes].some((node) => node instanceof Element && node.matches(PALETTE)));
   document.addEventListener('pointerdown', (e) => { if (over && isOutside(e.target)) hide(); }, true);
   // what the panel lies over is not to have the focus unseen
-  scroller.addEventListener('focusin', (e) => { if (over && isOutside(e.target)) hide(); });
+  scroller.addEventListener('focusin', ({ target, relatedTarget: from }) => {
+    if (!over || !isOutside(target)) return;
+    if (byPalette()) (from instanceof HTMLElement && !isOutside(from) ? from : panel).focus({ preventScroll: true });
+    else hide();
+  });
   // before the page's own Esc, which goes back to the book or the list
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !over || e.isComposing || e.defaultPrevented) return;
