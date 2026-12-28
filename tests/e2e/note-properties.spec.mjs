@@ -48,8 +48,8 @@ const offer = (page, name) => block(page).getByRole('option', { name, exact: tru
 const title = (page) => page.locator(`${PAGE} .hoard-wiki-title`);
 const says = (page, words) => expect(page.locator(PAGE)).toContainText(words);
 
-async function onNote(use, open = ['Tide tables', 'Lore', 'Coast'], first = async () => {}) {
-  const vault = await launchVault({ notes: VAULT });
+async function onNote(use, open = ['Tide tables', 'Lore', 'Coast'], first = async () => {}, notes = VAULT) {
+  const vault = await launchVault({ notes });
   try {
     await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
     await first(vault);
@@ -622,6 +622,35 @@ test('Backspace held down empties the box and stops there, and the next press ta
     await page.keyboard.up('Backspace');
     await expect(tags).toHaveText(['tide×']);
   });
+});
+
+test('a row that is lit is the one Enter writes, also when the lists come in anew under it', async () => {
+  const moody = (name, mood) => [`lore/${name}.html`, note(name, [meta('mood', mood)], '<p>Rain.</p>')];
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await field(page, 'mood').click();
+    await expect(offers(page)).toHaveText(['calm', 'low', 'wild']);
+    // the lists are read again as another note is shown and as its field is opened, and held until a row of the old ones is lit
+    await answers(app, { 'pages.properties': 'hold' });
+    await box(page).fill('low');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => file(vault, 'lore/Ten.html')).toContain('"low"');
+    await row(page, 'Three').click();
+    await expect(title(page)).toHaveText('Three');
+    await field(page, 'mood').click();
+    await expect(offers(page)).toHaveText(['calm', 'low', 'wild']);
+    await page.keyboard.press('ArrowDown');
+    const lit = block(page).locator('.hoard-props-offer.lit');
+    await expect(lit).toHaveText('calm');
+    await answers(app, {});
+    await release(app);
+    await expect(offers(page)).toHaveText(['low', 'calm']);
+    await expect(lit).toHaveText('calm');
+    await page.keyboard.press('ArrowUp');
+    await expect(lit).toHaveText('low');
+    await page.keyboard.press('Enter');
+    await expect(field(page, 'mood')).toHaveAttribute('aria-label', 'Change Mood, now low');
+  }, ['Ten', 'Lore'], undefined, Object.fromEntries([['One', 'calm'], ['Two', 'calm'], ['Three', 'calm'], ['Eight', 'low'], ['Nine', 'low'], ['Six', 'low'], ['Ten', 'wild']].map((one) => moody(...one))));
 });
 
 test('everything in the block can be read, at rest and open, in each of NEO\'s looks', async () => {

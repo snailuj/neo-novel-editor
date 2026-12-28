@@ -356,8 +356,10 @@ export function noteProperties(o: PropertiesOptions) {
   function drawOpen(at: Open, waits: boolean): HTMLElement[] {
     const row = rowOpen(at);
     const { cell, tray, input, note } = at;
+    const lit = at.offers[at.lit];
     at.offers = waits ? [] : offersOf(at, row);
-    if (at.lit >= at.offers.length) at.lit = -1;
+    // what is lit stays so wherever it now is, or Enter would write another
+    at.lit = lit ? at.offers.findIndex((one) => one.value === lit.value && one.key === lit.key && one.href === lit.href) : -1;
     cell.classList.toggle('two', WIDE.has(at.key));
     cell.classList.toggle('whole', !row);
     const holds = row && !row.many ? texts(row) : '';
