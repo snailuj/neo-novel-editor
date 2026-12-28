@@ -6,7 +6,7 @@ import path from 'node:path';
 import { ask, Unavailable } from './claude.ts';
 import { ProgramError } from './exec.ts';
 import { Failure, LastFailure, logText, TRIES } from './failure.ts';
-import { cutPage, fourTurns, isLayout, SHEET, shrink, upright, type Layout, type Turn } from './pictures.ts';
+import { cutPage, fourTurns, isPages, isTurn, SHEET, shrink, upright, type Box, type Layout, type Turn } from './pictures.ts';
 import type { Answered, Context, Kept, Reader } from './reader.ts';
 import { BLANK, composePhoto } from './result.ts';
 import { discard, shortId } from './store.ts';
@@ -51,19 +51,28 @@ the writing
 const WHOLE: Layout = { turn: 0, pages: [{ left: 0, top: 0, right: 1, bottom: 1 }] };
 /** Twice found and twice checked. */
 const MOST_LOOKS = 4;
+const UNSURE = 'Claude could not tell which way up the photo is. Turn it upright and send it again.';
 
-/** The layout in an answer, or null when there is none to go by. */
-export function layoutIn(answer: string): Layout | null {
-  let found: unknown;
+interface Found {
+  /** How much further it must be turned, or null when the answer does not say. */
+  turn: Turn | null;
+  /** Null when there is none to go by. */
+  pages: Box[] | null;
+}
+
+/** What an answer says of the turn and of the pages. Each stands without the other: a doubt about the turn counts though the boxes are no good. */
+export function layoutIn(answer: string): Found {
+  let found: Partial<Layout> | null = null;
   try {
-    found = JSON.parse(/\{[\s\S]*\}/.exec(answer)?.[0] ?? 'null');
+    found = JSON.parse(/\{[\s\S]*\}/.exec(answer)?.[0] ?? 'null') as Partial<Layout> | null;
   } catch {
     // the parser's message quotes the answer, so the caller logs only that there was no layout
-    return null;
   }
-  if (!isLayout(found)) return null;
-  const { turn, pages } = found;
-  return { turn, pages: pages.map(({ left, top, right, bottom }) => ({ left, top, right, bottom })) };
+  const { turn, pages } = found ?? {};
+  return {
+    turn: isTurn(turn) ? turn : null,
+    pages: isPages(pages) ? pages.map(({ left, top, right, bottom }) => ({ left, top, right, bottom })) : null,
+  };
 }
 
 /** The lines between the first `<page>` and the last `</page>`, since the writing itself may hold either; or null. */
@@ -141,10 +150,14 @@ async function findTurn(job: Job, looks: number): Promise<Photo> {
   const started = Date.now();
   await fourTurns(config.ffmpeg, source, sheet, run);
   const turn = turnIn(await question(job, sheet, SHEET_PROMPT));
-  if (turn === null) log('warn', 'photo.turn-unusable', { id: shortId(item.sha256) });
-  const photo: Photo = { ...WHOLE, turn: turn ?? 0, read: [], looks: looks + 1 };
+  if (turn === null) {
+    log('warn', 'photo.turn-unusable', { id: shortId(item.sha256) });
+    if (looks + 2 >= MOST_LOOKS) throw new LastFailure(UNSURE, TRIES);
+  }
+  // with no turn there is nothing to check, so it is found again
+  const photo: Photo = { ...WHOLE, turn: turn ?? 0, read: [], looks: looks + (turn === null ? 2 : 1) };
   await bank(answered(photo));
-  log('info', 'photo.turned', { id: shortId(item.sha256), turn: photo.turn, ms: Date.now() - started });
+  if (turn !== null) log('info', 'photo.turned', { id: shortId(item.sha256), turn: photo.turn, ms: Date.now() - started });
   return photo;
 }
 
@@ -155,11 +168,13 @@ async function layOut(job: Job, { turn, looks = 0 }: Photo): Promise<Photo> {
   const started = Date.now();
   await shrink(config.ffmpeg, source, turn, small, run);
   const found = layoutIn(await question(job, small, LAYOUT_PROMPT));
-  if (!found) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
-  const { turn: more, pages } = found ?? WHOLE;
+  if (found.turn === null || !found.pages) log('warn', 'photo.layout-unusable', { id: shortId(item.sha256) });
+  // an answer that says nothing of the turn leaves it as the sheet gave it, and its boxes may be of a picture turned otherwise
+  const more = found.turn ?? 0;
+  const pages = (found.turn === null ? null : found.pages) ?? WHOLE.pages;
   if (more !== 0) {
     log('warn', 'photo.turn-doubted', { id: shortId(item.sha256), turn, more });
-    if (looks + 1 >= MOST_LOOKS) throw new LastFailure('Claude could not tell which way up the photo is. Turn it upright and send it again.', TRIES);
+    if (looks + 1 >= MOST_LOOKS) throw new LastFailure(UNSURE, TRIES);
   }
   const photo: Photo = { turn, pages, read: [], ...(more === 0 ? {} : { looks: looks + 1 }) };
   await bank(answered(photo));

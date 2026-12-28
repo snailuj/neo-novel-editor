@@ -146,21 +146,21 @@ const WHOLE = 'crop=w=iw*1.0000:h=ih*1.0000:x=iw*0.0000:y=ih*0.0000';
 const whole = box(0, 0, 1, 1);
 const good = box(0.1, 0.1, 0.9, 0.9);
 
-test('a layout that is no good means the whole picture unturned, as one page, and that is logged', async () => {
+test('boxes that are no good mean the whole picture, as one page, and that is logged', async () => {
   const bad: Record<string, string> = {
     'not JSON': 'It is sideways.',
     'broken JSON': '{"turn": 90, "pages": [',
     'no turn': JSON.stringify({ pages: [good] }),
     'a turn that is no quarter': JSON.stringify({ turn: 45, pages: [good] }),
-    'no pages': JSON.stringify({ turn: 90, pages: [] }),
-    'pages that are no list': JSON.stringify({ turn: 90, pages: good }),
-    'seven pages': JSON.stringify({ turn: 90, pages: Array(7).fill(good) }),
-    'a box under 5%': JSON.stringify({ turn: 90, pages: [good, box(0.1, 0.1, 0.3, 0.3)] }),
-    'a box past the edge': JSON.stringify({ turn: 90, pages: [box(0.1, 0.1, 1.2, 0.9)] }),
-    'a box before the edge': JSON.stringify({ turn: 90, pages: [box(-0.1, 0.1, 0.9, 0.9)] }),
-    'a box inside out both ways': JSON.stringify({ turn: 90, pages: [box(0.9, 0.9, 0.1, 0.1)] }),
-    'a box in words': JSON.stringify({ turn: 90, pages: [{ ...good, left: '0.1' }] }),
-    'a box that is nothing': JSON.stringify({ turn: 90, pages: [null] }),
+    'no pages': JSON.stringify({ turn: 0, pages: [] }),
+    'pages that are no list': JSON.stringify({ turn: 0, pages: good }),
+    'seven pages': JSON.stringify({ turn: 0, pages: Array(7).fill(good) }),
+    'a box under 5%': JSON.stringify({ turn: 0, pages: [good, box(0.1, 0.1, 0.3, 0.3)] }),
+    'a box past the edge': JSON.stringify({ turn: 0, pages: [box(0.1, 0.1, 1.2, 0.9)] }),
+    'a box before the edge': JSON.stringify({ turn: 0, pages: [box(-0.1, 0.1, 0.9, 0.9)] }),
+    'a box inside out both ways': JSON.stringify({ turn: 0, pages: [box(0.9, 0.9, 0.1, 0.1)] }),
+    'a box in words': JSON.stringify({ turn: 0, pages: [{ ...good, left: '0.1' }] }),
+    'a box that is nothing': JSON.stringify({ turn: 0, pages: [null] }),
     'an empty answer': '',
   };
   for (const [i, [what, answer]] of Object.entries(bad).entries()) {
@@ -206,12 +206,21 @@ test('a photo is turned as the sheet says, and its pages are found on the turned
 
 test('where the two answers differ the turn is found afresh', async () => {
   scripted = true;
-  for (const [name, first] of Object.entries({ wrong: upright('bottom right'), 'no corner': { answer: 'None of them.' }, 'two corners': { answer: 'top left or top right' } })) {
+  const doubts: Record<string, object[]> = {
+    'a doubt': [upright('bottom right'), layout(180, good)],
+    'a doubt with a tiny box': [upright('bottom right'), layout(180, good, box(0.1, 0.1, 0.2, 0.2))],
+    'a doubt with no pages': [upright('bottom right'), layout(180)],
+    'no corner': [{ answer: 'None of them.' }],
+    'two corners': [{ answer: 'top left or top right' }],
+  };
+  for (const [name, first] of Object.entries(doubts)) {
+    log = logged();
     await put(`${name}.jpg`, name);
     await rm(`${steps}.calls`, { force: true });
-    await script(steps, [first, layout(180, good), upright('top right'), layout(0, whole), written('words')]);
+    await script(steps, [...first, upright('top right'), layout(0, whole), written('words')]);
     assert.equal(await runOnce(), 0, name);
-    assert.deepEqual((await calls()).map((call) => call.split(' > upright > ')[1]), ['sheet', name === 'wrong' ? 'turned 270 small' : 'small', 'sheet', 'turned 90 small', `turned 90 ${WHOLE}`], name);
+    assert.deepEqual((await calls()).map((call) => call.split(' > upright > ')[1]), ['sheet', ...(first.length === 2 ? ['turned 270 small'] : []), 'sheet', 'turned 90 small', `turned 90 ${WHOLE}`], name);
+    for (const line of log.lines) assert.doesNotMatch(line, /None of them|top left/);
   }
 });
 
@@ -229,6 +238,30 @@ test('a photo whose turn stays in doubt is not read, and its note says to turn i
   assert.equal(await runOnce(), 0);
   assert.deepEqual((await calls()).map((call) => call.split(' a spinner')[0]), ['turn', 'lay out', 'read']);
   assert.equal(words(await read('page.jpg.txt')), 'words');
+});
+
+test('a photo that no sheet gives a turn for is not read', async () => {
+  scripted = true;
+  await put('page.jpg', 'a blur');
+  await script(steps, [{ answer: 'None of them.' }]);
+  assert.equal(await runOnce(), 1);
+  assert.equal((await calls()).length, 2);
+  assert.match(await read('page.jpg.failed.txt'), /could not tell which way up/);
+});
+
+test('a doubt stands over a stop, and so does the count of them', async () => {
+  scripted = true;
+  await put('page.jpg', 'a spinner');
+  const stop = { error: 'rate_limit', status: 429 };
+  await script(steps, [upright('top left'), layout(90, whole), stop]);
+  await runOnce();
+  await rm(`${steps}.calls`);
+  await script(steps, [upright('top left'), stop]);
+  await runOnce();
+  await rm(`${steps}.calls`);
+  await script(steps, [layout(90, whole), written('made up')]);
+  assert.equal(await runOnce(), 1);
+  assert.deepEqual(await calls(), ['lay out a spinner > upright > small'], 'the fourth answer is the last');
 });
 
 test('a turn that was found is not paid for again after a stop', async () => {

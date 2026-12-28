@@ -23,11 +23,15 @@ function isBox(value: unknown): value is Box {
     && box.right > box.left && box.bottom > box.top && (box.right - box.left) * (box.bottom - box.top) >= SMALLEST_BOX;
 }
 
-/** Whether a turn and its boxes can be gone by: not inside out, past an edge, tiny or too many. */
+export const isTurn = (value: unknown): value is Turn => [0, 90, 180, 270].includes(value as number);
+
+/** Whether boxes can be gone by: not inside out, past an edge, tiny or too many. */
+export const isPages = (value: unknown): value is Box[] =>
+  Array.isArray(value) && value.length >= 1 && value.length <= MOST_PAGES && value.every(isBox);
+
 export function isLayout(value: unknown): value is Layout {
   const { turn, pages } = (value ?? {}) as Partial<Layout>;
-  if (![0, 90, 180, 270].includes(turn as number) || !Array.isArray(pages)) return false;
-  return pages.length >= 1 && pages.length <= MOST_PAGES && pages.every(isBox);
+  return isTurn(turn) && isPages(pages);
 }
 
 /** The longest edge of the upright picture and of a page, and of the copy the pages are found on. */

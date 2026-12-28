@@ -9,6 +9,7 @@ import { decode } from '../../../src/scribe/audio.ts';
 import { parseConfig } from '../../../src/scribe/config.ts';
 import { runProgram } from '../../../src/scribe/exec.ts';
 import { photoReader } from '../../../src/scribe/photo.ts';
+import { fourTurns } from '../../../src/scribe/pictures.ts';
 import { audioReader } from '../../../src/scribe/reader.ts';
 import { watch } from '../../../src/scribe/run.ts';
 import { askedOf, callsOf, cornersOf, FAKE_WHISPER, fakeClaude, ffmpeg, folder, hasFfmpeg, logged, quadrants, script, sha, turnedJpeg } from './support.ts';
@@ -133,6 +134,20 @@ test('real ffmpeg: claude is shown the photo upright, and each page turned and c
     assert.deepEqual(shown.filter((picture) => picture.includes('Exif')), []);
     assert.match(await readFile(path.join(dirs.drop, 'page.jpg.txt'), 'utf8'), /^one\n\ntwo\n\nthree\n/);
     assert.deepEqual(await readFile(photo), taken);
+  } finally {
+    await dirs.remove();
+  }
+});
+
+test('real ffmpeg: a sheet can be made of a photo larger than its tiles, tall or wide', { skip: missing && 'ffmpeg is not installed here' }, async () => {
+  const dirs = await folder();
+  try {
+    for (const [width, height] of [[2400, 1800], [1800, 2400], [2576, 300]]) {
+      const [photo, sheet] = [path.join(dirs.root, 'large.jpg'), path.join(dirs.root, 'sheet.jpg')];
+      quadrants(photo, width, height);
+      await fourTurns({ program: 'ffmpeg', lead: [] }, photo, sheet, runProgram);
+      assert.match(cornersOf(await readFile(sheet)), /^1620x1620 /, `${width}x${height}`);
+    }
   } finally {
     await dirs.remove();
   }
