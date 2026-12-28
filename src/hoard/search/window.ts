@@ -327,8 +327,11 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     if (!open(words)) neo.status('Open a book to search.');
   };
   neo.addCommand('search-library', () => { show(selectedWords() || selectedInNote()); });
-  /** The notes whose property has this whole value, such as those with one tag. */
-  const openFilter = (filter: { property: string; value: string }) => { show(filterFor(filter)); };
+  /** The notes whose property has this whole value, such as those with one tag. Only pages have properties, so the search is of Pages. */
+  const openFilter = (filter: { property: string; value: string }) => {
+    scope.value = 'pages';
+    show(filterFor(filter));
+  };
 
   return { open, openFilter, run, field, scope };
 }

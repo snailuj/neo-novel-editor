@@ -136,6 +136,30 @@ test('a filter written for a property and a value finds that whole value and no 
   assert.equal(found({ tags: ['ai-agents'] }, 'tags', 'ai'), false);
   assert.equal(found({ setting: ['tnb/tilted earth'] }, 'setting', 'tnb/tilted earth'), true);
   assert.equal(found({ venue: ['The "Tide" Review'] }, 'venue', 'The "Tide" Review'), true);
+  assert.equal(found({ 'word goal': ['ai-agents'] }, 'word goal', 'ai'), false);
+});
+
+test('a filter is written as it can be typed: brackets for a name with spaces, and for a value with a double quote what comes before it', () => {
+  const written = ([property, value]: string[]) => filterFor({ property: property!, value: value! });
+  assert.deepEqual([['tags', 'ai'], ['word goal', 'two words'], ['venue', 'The "Tide" Review'], ['venue', 'see] "Tide"'], ['word goal', 'the “old” one'], ['venue', '"Tide" Review']].map(written),
+    ['tags:"ai"', '[word goal:"two words"]', '[venue:The]', '[venue:see]', '[word goal:the]', '[venue]']);
+});
+
+test('the filter written for any property and value is one filter and no words, and holds for a note that has them', () => {
+  const names = ['tags', 'draft_status', 'wg-word-goal', 'pipeline.state', 'word goal', 'Écrit le', 'x'];
+  const values = [
+    'ai', 'tnb/tilted earth', 'two  spaces', ' padded ', 'tag:sea', 'https://example.org/a', ':colon', '/slash', '-dash', '#sea', "[[Novin'a]]", 'a] b', 'see [1]', '] first',
+    'The "Tide" Review', '"Tide"', '12"', 'it’s “here”', 'see] "x"', '[[Tide]] "x"', '#sea "x"', 'a, b (c)',
+  ];
+  for (const name of names) {
+    for (const value of values) {
+      const typed = filterFor({ property: name, value });
+      const { filters: asked, words: left } = parseQuery(typed);
+      assert.deepEqual([asked.length, left], [1, ''], typed);
+      const kept = foldProperties({ [name]: [value] });
+      assert.equal(holds(kept, bind(asked, new Set(kept.map((p) => p.name)))), true, `${typed} for ${name}: ${value}`);
+    }
+  }
 });
 
 test('a topic typed with words of its own is found by its name', () => {

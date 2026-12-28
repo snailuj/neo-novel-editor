@@ -110,3 +110,13 @@ test('words selected on the page are searched as words, even where they look lik
   assert.equal(asWords('note:this'), '"note:this"');
   assert.equal(asWords('the harbour'), 'the harbour');
 });
+
+test('a search opened on a property\'s value is of Pages, though This Book was chosen before', async () => {
+  const s = section(['Set tags:"sea" on it.']);
+  await s.typed('book', 'on it');
+  s.search.openFilter({ property: 'tags', value: 'sea' });
+  await new Promise(setImmediate);
+  assert.equal(s.search.scope.value, 'pages');
+  assert.deepEqual(s.sent, [{ text: 'tags:"sea"', scope: 'pages', open: 'book-a', limit: 200, cap: 1000 }]);
+  assert.deepEqual(s.shown(), { said: 'No note matches tags:"sea".', hits: [] });
+});
