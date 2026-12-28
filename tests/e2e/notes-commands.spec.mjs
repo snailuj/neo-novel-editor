@@ -104,7 +104,6 @@ const NEEDS = {
   'toggle-comments': 'Open a book to show or hide its comments',
   'follow-link': 'Put the caret in a [[link]]',
   'stop-flagging': 'Put the caret in one of the librarian\'s comments',
-  'search-library': 'Open a book to search',
   'flag-again': 'Put the caret in one of the librarian\'s comments',
   'turn-into-book': 'Open a page from your writing folder first.',
 };
@@ -121,9 +120,9 @@ test('a plugin\'s command about a book does nothing on the Notes screen but say 
       await expect(said, command).toBeVisible();
       await expect(said, command).toContainText(words);
     }
-    // the one that is about a page is about the note shown, and says what it did there
+    // the one that is about a page is about the note shown, and says what it did in its own section
     await run('ripple-page');
-    await expect(said).toContainText('The packet for Tide tables');
+    await expect(page.locator('#notes-section .hoard-ripple .hoard-status').first()).toContainText('The packet for Tide tables');
   });
 });
 

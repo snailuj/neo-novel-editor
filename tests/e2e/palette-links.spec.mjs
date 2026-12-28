@@ -190,7 +190,8 @@ test('a link with no note opened by name begins the note, where what needs a fil
     await run(page, 'Turn Page into Book…');
     await expect(page.locator('#notes-status .plugin-status')).toHaveText('Open a page from your writing folder first.');
     await run(page, 'Ripple This Page');
-    await expect(page.locator('#notes-status .plugin-status')).toContainText('No page is open.');
+    // said in Ripple's own section, which the command brings over the list
+    await expect(page.locator('#notes-section .hoard-ripple .hoard-alert')).toContainText('No page is open.');
     await page.locator(EDITOR).focus();
     for (const words of ['Show raw HTML', 'Show live preview']) await run(page, words);
     await page.waitForTimeout(1200);
