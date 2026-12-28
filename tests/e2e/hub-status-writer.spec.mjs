@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { COLUMN, HUB } from '../support/hub-book.mjs';
+import { COLUMN, HUB, columnTitle, meta, openHub } from '../support/hub-book.mjs';
 import { GO, openGo } from '../support/go-to.mjs';
-import { act, at, box, offer, onHub, pick, said, status, text } from '../support/hub-status.mjs';
+import { act, at, box, offer, onHub, pick, pressAfter, said, status, text } from '../support/hub-status.mjs';
 import { RINGS, clean, statusIn } from '../support/hub-tables.mjs';
+import { rowOf } from '../support/library-pages.mjs';
 import { answers, holding, release } from '../support/notes-vault.mjs';
 
 // The writer goes on while a status is saved from a hub's table (wiki/status-cells.ts), with a real
@@ -15,36 +16,38 @@ const RING = 'Twelve iron rings';
 const LINE = 'The bells come later.';
 const chapterWords = (page) => page.evaluate(() => document.getElementById('chapters').textContent);
 
-/** Where the writer goes on: the text they are in there, and the words they go to the end of. */
+const HARBOUR = 'lore/Harbour.html';
+const EDITOR = `${COLUMN} .hoard-note-editor`;
+const properties = (page) => page.getByRole('region', { name: 'Properties' });
+/**
+ * Where the writer goes on: the text they are in there, and the words they go to the end of. In a place that is not in
+ * sight from the hub: `go`, to the end of all typed there; `done`, once the sentence is; `disk`, where the file has it.
+ * A box with no line of its own is empty each time.
+ */
 const PLACES = {
-  'a line of the hub': { root: `${COLUMN} .hoard-note-editor`, read: text, line: LINE },
+  'a line of the hub': { root: EDITOR, read: text, line: LINE },
   'the chapter beside it': { root: '#chapters', read: chapterWords, line: 'Ness reached the harbour wall as the light went.' },
+  'a property box of the hub': {
+    line: '', disk: (typed) => [HUB, meta('setting', typed.trim())],
+    go: (page) => properties(page).getByRole('button', { name: /^Change setting, now /i }).click(),
+    read: (page) => properties(page).getByRole('combobox').inputValue(),
+    async done(page) {
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+    },
+  },
+  'another note': {
+    line: 'Two boats share one rope.', read: text, disk: (typed) => [HARBOUR, `<p>${typed}</p>`],
+    async go(page, typed) {
+      const row = rowOf(page.locator('#nav-pane .hoard-tree'));
+      if (!await row('Harbour').isVisible()) await row('Lore').click();
+      await row('Harbour').click();
+      await expect(columnTitle(page)).toHaveText('Harbour');
+      await pressAfter(page, EDITOR, typed.slice(-20));
+    },
+    done: (page) => openHub(page),
+  },
 };
-/** A press at the end of some words, wherever they are drawn once what is said over them has come. */
-async function pressAfter(page, root, words) {
-  const endOf = () => page.evaluate(([root, words]) => {
-    const texts = document.createTreeWalker(document.querySelector(root), NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) {
-      const { data } = texts.currentNode;
-      if (!data.includes(words)) continue;
-      texts.currentNode.parentElement.scrollIntoView({ block: 'center' });
-      const range = document.createRange();
-      const end = data.lastIndexOf(words) + words.length;
-      range.setStart(texts.currentNode, end - 1);
-      range.setEnd(texts.currentNode, end);
-      const { right, top, height } = range.getBoundingClientRect();
-      return { x: right, y: top + height / 2 };
-    }
-    return null;
-  }, [root, words]);
-  let at = null;
-  await expect.poll(async () => {
-    const was = at;
-    at = await endOf();
-    return !!was && JSON.stringify(was) === JSON.stringify(at);
-  }, words).toBe(true);
-  await page.mouse.click(at.x, at.y);
-}
 /** The saves held are made, or fail, and all that comes of them is done. */
 async function answered({ app, page }) {
   await answers(app, {});
@@ -99,10 +102,11 @@ const ASKS = {
 
 for (const [what, { ready, how = 'hold', ask, to }] of Object.entries(ASKS)) {
   test(`${what}, and the writer goes on elsewhere as it is saved: each sentence is whole there, and the piece has only the status chosen`, async () => {
+    test.setTimeout(90_000);
     await onHub(async (vault) => {
       const { app, page, file, library, notes } = vault;
       const [typed, n] = [{}, { is: 0 }];
-      for (const [where, { root, read, line }] of Object.entries(PLACES)) {
+      for (const [where, { root, read, line, go, done, disk }] of Object.entries(PLACES)) {
         typed[where] = line;
         for (const pauses of [true, false]) {
           const told = `${where}, ${pauses ? 'after a pause' : 'at once'}`;
@@ -110,10 +114,14 @@ for (const [what, { ready, how = 'hold', ask, to }] of Object.entries(ASKS)) {
           await answers(app, { 'pages.edit': how, only: 'writing/' });
           await ask(page);
           await expect.poll(() => holding(app)).toBe(1);
-          await pressAfter(page, root, typed[where].slice(-20));
+          if (!line) typed[where] = '';
+          if (go) await go(page, typed[where]);
+          else await pressAfter(page, root, typed[where].slice(-20));
           typed[where] += await sentence(vault, ++n.is, pauses);
           expect(await read(page), told).toContain(typed[where]);
           await expect(box(page), told).toHaveCount(0);
+          await done?.(page);
+          if (disk) await expect.poll(() => file(disk(typed[where])[0]), told).toContain(disk(typed[where])[1]);
           await at(vault, RING, RINGS, to);
         }
       }

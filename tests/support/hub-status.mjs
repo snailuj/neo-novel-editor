@@ -49,3 +49,28 @@ export async function typeAfter(page, line, words) {
   await page.keyboard.press('End');
   await page.keyboard.type(words);
 }
+/** A press at the end of some words, wherever they are drawn once what is said over them has come. */
+export async function pressAfter(page, root, words) {
+  const endOf = () => page.evaluate(([root, words]) => {
+    const texts = document.createTreeWalker(document.querySelector(root), NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const { data } = texts.currentNode;
+      if (!data.includes(words)) continue;
+      texts.currentNode.parentElement.scrollIntoView({ block: 'center' });
+      const range = document.createRange();
+      const end = data.lastIndexOf(words) + words.length;
+      range.setStart(texts.currentNode, end - 1);
+      range.setEnd(texts.currentNode, end);
+      const { right, top, height } = range.getBoundingClientRect();
+      return { x: right, y: top + height / 2 };
+    }
+    return null;
+  }, [root, words]);
+  let at = null;
+  await expect.poll(async () => {
+    const was = at;
+    at = await endOf();
+    return !!was && JSON.stringify(was) === JSON.stringify(at);
+  }, words).toBe(true);
+  await page.mouse.click(at.x, at.y);
+}

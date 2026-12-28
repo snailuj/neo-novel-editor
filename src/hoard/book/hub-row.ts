@@ -33,6 +33,8 @@
 //   (3) and the hub's id is then the book's. A note begun and left with nothing in it never is one.
 //   (4) a writer who has gone on in other words by then keeps the keyboard: no list comes up over them,
 //       and the row says that it can be pressed again (stayed.ts).
+//   A hub on its way is not shown over a note the writer has gone on in since: chosen, it is the book's
+//   all the same. Beside one who writes in the book it is shown.
 //
 // Repeats: opening the hub that is shown changes nothing; the list of hubs is one dialog, so a second
 // press cannot reach the row, and one made while its notes are still read is not heard; a second
@@ -43,6 +45,7 @@
 import type { Source } from '../../palette/sources.ts';
 import { t, why } from '../say.ts';
 import { titleOf } from '../pages/identity.ts';
+import { leftAlone } from '../stayed.ts';
 import { notesMenu } from '../wiki/notes-parts.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Listed } from '../wiki/tree.ts';
@@ -53,7 +56,10 @@ import { log } from './made.ts';
 export interface HubPane {
   currentPage(): string | null;
   shown(): ShownPage | null;
-  open(id: string): Promise<void>;
+  /** Shown, unless it is no longer `wanted` by the time it is read. */
+  open(id: string, words: undefined, wanted: () => boolean): Promise<void>;
+  /** What the page shown stands in, and what is beside it. */
+  readonly frame: Element;
   /** Whether a note begun under this id still has no file. */
   isBegun(id: string): boolean;
   onShown(fn: (page: ShownPage | null) => void): void;
@@ -224,7 +230,7 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
   };
 
   const open = async (id: string) => {
-    await pane.open(id);
+    await pane.open(id, undefined, leftAlone(pane.frame));
     // it may have gone since the list was read: the list says so
     if (pane.shown()?.id !== id) await pane.tree.refresh(true);
   };

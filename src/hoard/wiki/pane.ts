@@ -720,13 +720,14 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     await (id === FRONT || id === NOT_WRITTEN ? showOwn(id, hadFocus, still) : showNote(id, words, hadFocus, still));
   };
 
-  /** A stored page shown, and with at the words there marked and scrolled to. */
-  const open = (id: string, words?: Spot, wanted?: () => boolean) => {
+  /** A stored page shown, and with at the words there marked and scrolled to. One no longer `wanted` as it is read is not. */
+  const open = async (id: string, words?: Spot, wanted?: () => boolean) => {
     showAt = words ?? null;
     moves++;
     at.trail.visit(id);
     at.openPage();
-    return showCurrent(wanted);
+    await showCurrent(wanted);
+    if (wanted && !wanted() && stored?.id !== id) letGoOf(id);
   };
   /** Whether a note there is, or one begun, goes by this name. */
   const isTaken = (title: string) => resolverOf(library).get(title) !== undefined || noteView!.isOtherName(title) || noteView!.starts().some((s) => key(titleOf(s.id)) === key(title));
@@ -752,7 +753,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     starting = startOf(ask, isTaken);
     return starting.id;
   };
-  /** A note asked for that the writer went from before it showed: it is no stop, and nothing is said of it. */
+  /** A page asked for that the writer went from before it showed: it is no stop, and nothing is said of it. */
   const letGoOf = (id: string) => {
     if (at.trail.current !== id) return;
     at.trail.forget(id);

@@ -29,3 +29,6 @@ export function stayed(mine: Stand['mine'] = () => false): () => boolean {
   for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, moved, true);
   return () => stand.here;
 }
+
+/** From now on, whether the writer has gone on in nothing in a part of the page, wherever else they are by now. */
+export const leftAlone = (part: Element) => stayed(({ target }) => !(target instanceof Node && part.contains(target)));

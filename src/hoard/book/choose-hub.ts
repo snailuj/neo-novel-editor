@@ -3,7 +3,7 @@
 // pages makes of the answer is hub-row.ts's.
 import type { NameRow, Names } from '../names/types.ts';
 import { t, why } from '../say.ts';
-import { stayed } from '../stayed.ts';
+import { leftAlone, stayed } from '../stayed.ts';
 import type { StartAsk } from '../wiki/note-start.ts';
 import type { Listed } from '../wiki/tree.ts';
 import { guessOf, hubName } from './hub.ts';
@@ -11,7 +11,10 @@ import type { Picked } from './hub-row.ts';
 import { log } from './made.ts';
 
 export interface ChoosePane {
-  open(id: string): Promise<void>;
+  open(id: string, words: undefined, wanted: () => boolean): Promise<void>;
+  readonly frame: Element;
+  /** Counts the pages the writer has gone to. */
+  moves(): number;
   /** Begins a note, and gives its id; null where the writer went elsewhere before it showed. */
   begin(ask: StartAsk): Promise<string | null>;
   isBegun(id: string): boolean;
@@ -38,13 +41,14 @@ async function hasGone(neo: NeoApiV9, id: string): Promise<boolean> {
   }
 }
 
-/** The note picked, shown; null where the writer went to another book as it was looked for. */
+/** The note picked, shown, but over no note the writer has gone on in since; null where the writer went to another book as it was looked for. */
 async function showPicked(neo: NeoApiV9, pane: ChoosePane, id: string): Promise<Picked | null> {
   const bookId = neo.book()?.id;
+  const [wanted, moves] = [leftAlone(pane.frame), pane.moves()];
   const gone = await hasGone(neo, id);
   if (neo.book()?.id !== bookId) return null;
   if (gone) return { id, gone };
-  await pane.open(id);
+  if (wanted() && pane.moves() === moves) await pane.open(id, undefined, wanted);
   return { id, begun: false };
 }
 
