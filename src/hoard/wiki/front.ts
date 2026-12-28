@@ -51,7 +51,7 @@ export function whenOf(at: number, now: Date, within = false): string {
   const day = new Date(at);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   if (day.toDateString() === now.toDateString()) {
-    const time = day.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const time = day.toLocaleTimeString(undefined, { timeStyle: 'short' });
     return within ? t('today {time}', { time }) : t('Today {time}', { time });
   }
   if (day.toDateString() === yesterday.toDateString()) return within ? t('yesterday') : t('Yesterday');
@@ -65,7 +65,7 @@ export interface FrontHost {
   show(): void;
   /** What it stands after on the page's side. */
   after: HTMLElement;
-  tree: Pick<ReturnType<typeof startPagesTree>, 'element' | 'filter' | 'head' | 'list' | 'toFirst'>;
+  tree: Pick<ReturnType<typeof startPagesTree>, 'again' | 'element' | 'filter' | 'head' | 'list' | 'toFirst'>;
 }
 
 export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, tree }: FrontHost) {
@@ -204,6 +204,8 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
     problem = '';
     reads.again();
   });
+  // on the phone the list says for both that they did not read (web/web.css)
+  tree.again.addEventListener('click', read);
   setInterval(once, EVERY);
   window.addEventListener('focus', read);
 

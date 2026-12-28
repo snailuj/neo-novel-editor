@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATED, commitNote, datedProfile, titleOf } from '../support/dated-vault.mjs';
 import { seedBook } from '../support/electron-profile.mjs';
+import { contrast, small } from '../support/looks.mjs';
 import { EDITOR, LINES, PAGE, answers, editAt, holding, launchVault, onDisk, placeButton, release, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
 
 // The Notes screen with nothing picked (wiki/front.ts), with a real pointer and real keys. Rules:
@@ -11,7 +12,8 @@ import { EDITOR, LINES, PAGE, answers, editAt, holding, launchVault, onDisk, pla
 // - it follows the notes as they change, takes no focus for that, and leaves what is being pressed
 //   where it is;
 // - what is slow or failed is told, with Try again; a library with no notes says how to start;
-// - New-Notes-In-Inbox: "+ New note" asks nothing and makes no file until a word is typed.
+// - New-Notes-In-Inbox: "+ New note" asks nothing and makes no file until a word is typed;
+// - its words can be read and its rows and buttons hit in every look NEO has, and nothing runs off it.
 
 const FRONT = `${PAGE} .hoard-front`;
 const rows = (page) => page.locator(`${FRONT} .hoard-front-row`);
@@ -263,3 +265,49 @@ test('a device left on Books whose library has no books opens on Notes, on the f
   }
 });
 const rowsGone = (page) => expect(page.locator(FRONT)).toBeHidden();
+
+const LONG = 'The long account of the night the harbour chain went up and would not come down again';
+const UNBROKEN = 'Quay'.repeat(20);
+const LOOKS = {
+  dark: () => {},
+  light: () => { document.body.classList.replace('night', 'light'); },
+  'white paper in the dark': () => { document.body.classList.remove('night'); },
+  'twice the size': () => { document.documentElement.style.setProperty('--ui-zoom', 2); },
+  'right to left': () => { document.documentElement.dir = 'rtl'; },
+};
+for (const [name, ready] of Object.entries(LOOKS)) {
+  test(`its words can be read, its rows and buttons hit, and nothing runs off it: ${name}`, async () => {
+    const shots = process.env.RECENT_SHOTS;
+    const long = () => datedProfile([...DATED.slice(0, 5), [`lore/The far coast/${LONG}.html`, 5.5, 'librarian'], [`writing/${UNBROKEN}.html`, 5.6], ...DATED.slice(5)]);
+    await onVault(async ({ app, page }) => {
+      await page.evaluate(ready);
+      if (shots) mkdirSync(shots, { recursive: true });
+      const look = async (state) => {
+        const what = `${name}, ${state}`;
+        const { faint, seen } = await contrast(page, `${FRONT}, #notes-list .hoard-tree-top`);
+        expect(faint, what).toEqual([]);
+        expect(seen, what).toBeGreaterThan(20);
+        expect(await small(page, `${FRONT}, #notes-list .hoard-tree-top`), what).toEqual([]);
+        const off = await page.evaluate((front) => {
+          const box = document.querySelector(front).getBoundingClientRect();
+          return [...document.querySelectorAll(`${front} *`)].filter((el) => el.checkVisibility())
+            .filter((el) => { const b = el.getBoundingClientRect(); return b.left < box.left - 1 || b.right > box.right + 1 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline'; }).map((el) => el.textContent);
+        }, FRONT);
+        expect(off, what).toEqual([]);
+        if (!shots) return;
+        const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
+        const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(path.join(shots, `front-${state}-${name}.png`.replaceAll(' ', '-')), data, 'base64');
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+      };
+      await expect.poll(() => titles(page)).toContain(LONG);
+      await look('listed');
+      await answers(app, { 'pages.lately': 'fail' });
+      await comeBack(page);
+      await expect(again(page)).toBeVisible();
+      await look('failed');
+    }, long);
+  });
+}

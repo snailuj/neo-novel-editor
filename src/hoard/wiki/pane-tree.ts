@@ -620,6 +620,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
 
   return {
     element,
+    again: againButton,
     filter: filterLabel,
     head,
     list,
