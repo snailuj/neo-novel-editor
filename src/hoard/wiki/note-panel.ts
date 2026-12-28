@@ -352,7 +352,7 @@ function backlinkRow(link: Backlink): HTMLElement {
 function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; counted(from: HTMLElement): void }) {
   const named = part(t('Backlinks'));
   const { heading, list } = named;
-  const numbers = [el('b'), el('b')] as const;
+  const numbers = [el('b'), el('span')] as const;
   heading.append(' ', numbers[0]);
   named.tab.append(' ', numbers[1]);
   const said = el('p', 'hoard-panel-line');
