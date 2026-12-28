@@ -91,13 +91,13 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
    strip, 28px, lies over the top of both. */
 #notes-view {
   position: absolute; inset: 0; display: grid; grid-template-columns: var(--notes-list, 344px) minmax(0, 1fr);
-  background: var(--paper); color: var(--ink);
+  background: var(--paper);
 }
 #notes-left {
   /* where NEO's name and all under it start: 60px, less in a list a large Interface size leaves narrow */
   --notes-indent: clamp(26px, var(--notes-list, 344px) - 240px, 60px);
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  padding-top: 28px; background: var(--pane); color: var(--text); border-inline-end: 1px solid var(--notes-line);
+  padding-top: 28px; background: var(--pane); border-inline-end: 1px solid var(--notes-line);
 }
 #notes-top {
   display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; flex: none; min-height: 72px;
@@ -106,12 +106,31 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
 #notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
 #notes-list { flex: 1; min-height: 0; }
+/* a plugin's section, in the list's place while the bar at the foot has it chosen (src/hoard/notes-sections.ts) */
+:is(#notes-list, #notes-section, #notes-tabs)[hidden] { display: none; }
+#notes-section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 20px; }
 /* the status line with the sync mark at its end */
 #notes-foot { display: flex; flex: none; align-items: center; }
 #notes-status { flex: 1 1 auto; min-inline-size: 0; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
 #notes-status .plugin-status { padding-block: 8px; }
-#notes-page { min-width: 0; min-height: 0; overflow: hidden; }
-:is(#notes-list, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+/* what is over the foot: the notes or a section. The words start under NEO's name, and the last button
+   stops short of the 11px the edge lies over. Two rows where the letters are too large for one. */
+#notes-tabs {
+  display: flex; flex: none; flex-wrap: wrap; border-block-start: 1px solid var(--notes-line);
+  --tab-pad: clamp(8px, var(--notes-indent) / 4, 14px); padding-inline: calc(var(--notes-indent) - var(--tab-pad)) 11px;
+}
+#notes-tabs button {
+  position: relative; min-block-size: 44px; min-inline-size: 44px; padding: 0 var(--tab-pad); background: none; border: 0;
+  color: var(--places-ink); font: inherit; font-size: 13px;
+}
+#notes-tabs button:hover { color: var(--places-ink-hi); }
+#notes-tabs button[aria-current] { color: var(--places-ink-hi); font-weight: 600; cursor: default; }
+#notes-tabs button[aria-current]::before {
+  content: ''; position: absolute; inset-block-start: -1px; inset-inline: var(--tab-pad); block-size: 2px; background: var(--accent);
+}
+#notes-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notes-page { min-width: 0; min-height: 0; overflow: hidden; color: var(--ink); }
+:is(#notes-list, #notes-section, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
 /* 44px to take hold of, 11 of them over the list and the rest over the note's margin */
 #notes-edge {
   position: absolute; z-index: 5; top: 28px; bottom: 0; inset-inline-end: -33px; width: 44px;
