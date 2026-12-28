@@ -85,7 +85,8 @@ export class Lately {
 
   /** Looks at the files and the history again; one look at a time. */
   look(): Promise<void> {
-    return this.#looking ??= this.#look().finally(() => { this.#looking = null; });
+    this.#looking ??= this.#look().finally(() => { this.#looking = null; });
+    return this.#looking;
   }
 
   async #look(): Promise<void> {
@@ -120,7 +121,8 @@ export class Lately {
 
   /** Every note that has a place, newest first. */
   #order(): readonly LatelyNote[] {
-    return this.#placed ??= (this.#history && this.#byHistory(this.#history) || [...this.#files].map(([id, at]) => ({ id, at, by: null }))).sort(newestFirst);
+    this.#placed ??= (this.#history && this.#byHistory(this.#history) || [...this.#files].map(([id, at]) => ({ id, at, by: null }))).sort(newestFirst);
+    return this.#placed;
   }
 
   /** Null when the history knows none of the notes, as where git is told to leave them out. */

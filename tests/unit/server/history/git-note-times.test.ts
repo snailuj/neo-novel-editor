@@ -162,10 +162,8 @@ test('where the librarian made the newest commits it reads further back, and no 
 });
 
 test('a look further back that fails leaves what the first one found', async (t) => {
-  const { write, commit } = repo(t);
   const seen: string[] = [];
   const top = tempDir(t);
-  void write; void commit;
   const git: Git = {
     async run(_cwd, args) {
       if (args.includes('rev-parse')) return { stdout: 'abc\n', stderr: '' };
