@@ -141,8 +141,8 @@ body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb
 /* a phone's Edit and Done (wiki/note-edit.ts) */
 .hoard-note-toggle { padding-inline: 4px; font-size: 14px; color: var(--pc-accent, var(--accent)); }
 .hoard-note-toggle[hidden] { display: none; }
-/* the smallest phones have no room left for where the page is, and a clipped word of it says nothing */
-@media (max-width: 359.98px) { .hoard-col-bar:has(.hoard-note-toggle:not([hidden])) .hoard-crumbs { display: none; } }
+/* smaller phones have no room left for where the page is, and a clipped word of it says nothing */
+@media (max-width: 389.98px) { .hoard-col-bar:has(.hoard-note-toggle:not([hidden])) .hoard-crumbs { display: none; } }
 /* the folders of the page; where they do not fit, the first ones go */
 .hoard-crumbs { flex: 0 1 auto; min-inline-size: 0; display: flex; justify-content: flex-end; overflow: hidden; }
 .hoard-crumbs ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
@@ -686,6 +686,8 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
   inset-inline: max(20px, (100% - var(--panel-side) - 599px) / 2) calc(var(--panel-side) + max(20px, (100% - var(--panel-side) - 599px) / 2));
 }
 
+/* a phone draws the flash of a tap over everything, and so over the panel that the tap has just opened */
+.hoard-panel-toggle, .hoard-note-count { -webkit-tap-highlight-color: transparent; }
 .hoard-panel-scroll { position: relative; block-size: 100%; overflow-y: auto; padding-inline-end: 12px; padding-block-end: 32px; scroll-padding-block-start: 48px; }
 /* Close stays in its corner, over the name of the part that is scrolled to */
 .hoard-panel-close { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 12px; }

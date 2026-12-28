@@ -64,6 +64,11 @@
   #notes-page .hoard-col-scroll { padding-inline: 18px 14px; }
   #notes-page .hoard-col-bar { padding-inline-start: 90px; }
 }
+/* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
+@media (max-width: 343.98px) {
+  #notes-view[data-side="note"] #notes-all { inline-size: 94px; }
+  #notes-page .hoard-col-bar { padding-inline-start: 78px; }
+}
 
 #web-net, #web-down {
   color: #d6d2c6;

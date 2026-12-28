@@ -138,7 +138,7 @@ test('Edit makes a note ready to type in, with the keyboard in its text, and Don
   await expect.poll(() => v.read(HARBOUR)).toMatch(/the ferry<\/a>\. Still here\.<\/p>[\s\S]*<input type="checkbox" checked>/);
 
   // by keyboard: the button is a stop of its own, and Enter on it does what a tap does
-  await page.locator('#notes-page .hoard-col-actions').focus();
+  await page.locator('#notes-page .hoard-panel-toggle').focus();
   await page.keyboard.press('Shift+Tab');
   await expect(edit(page)).toBeFocused();
   await page.keyboard.press('Enter');
