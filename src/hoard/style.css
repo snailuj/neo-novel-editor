@@ -476,6 +476,12 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-left .hoard-unmade { flex: none; max-block-size: 40%; overflow-y: auto; }
 #notes-left .hoard-unmade-note { color: #eee; margin-inline: var(--notes-indent) 8px; margin-block-start: 12px; }
 body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
+/* on a phone the two buttons go under the words, side by side, with their own words in line with those */
+.hoard-wish-acts { display: flex; gap: 0 12px; margin-inline-start: -8px; }
+.hoard-wishes .hoard-unmade-note p { flex-basis: 16em; }
+/* asked for again, and out: pressed again it does nothing */
+.hoard-unmade-open[aria-disabled=true] { text-decoration: none; cursor: default; }
+.hoard-unmade-open[hidden] { display: none; }
 /* the note itself says it, where it is in sight */
 .hoard-unmade-note.shown { display: none; }
 /* Words typed that the note or page may lack, shown with it until they are removed. */

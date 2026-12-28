@@ -93,6 +93,7 @@ import type { ShownPage } from './pane.ts';
 import { startSaveCard } from './save-card.ts';
 import { lostLines, SAME_WORDS, savedAt, saveState, shownAs, stillOut, type LostLine } from './save-line.ts';
 import { startStatusCells } from './status-cells.ts';
+import type { KeptWish } from './status-wishes.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, that there is no file any more, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { gone: true } | { why: string };
@@ -132,6 +133,8 @@ interface Pane {
   start(ask: { title?: string; folder?: string }): Promise<void>;
   named(from: string, to: string): void;
   offer(notes: readonly { id: string; words: string; shown: boolean }[]): void;
+  /** Rows of another kind put beside those. */
+  alsoOver(rows: HTMLElement): void;
   /** The list the page shown was drawn against. */
   library(): readonly Listed[];
   noteView(view: NoteView): void;
@@ -321,10 +324,15 @@ export function keptWords<T>(name: string, vault: string) {
     },
     keep(id: string, draft: T) { drafts.set(id, draft); due.add(id); write(); },
     drop(id: string) { if (drafts.delete(id)) { due.add(id); write(); } },
+    /** What the store has for the note now, by whatever window, is this window's from here on. Its own stays where the store did not take that, or has nothing. */
+    take(id: string) {
+      const there = due.has(id) ? undefined : new Map(read(own)).get(id);
+      if (there) drafts.set(id, there);
+      return drafts.get(id);
+    },
     /** Let go in this window, and in the store too unless another window has put other words there for the note since. */
     letGo(id: string) {
-      const there = new Map(read(own)).get(id);
-      if (due.has(id) || JSON.stringify(there) === JSON.stringify(drafts.get(id))) this.drop(id);
+      if (due.has(id) || JSON.stringify(new Map(read(own)).get(id)) === JSON.stringify(drafts.get(id))) this.drop(id);
       else drafts.delete(id);
     },
   };
@@ -910,8 +918,11 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     box,
     from: () => session?.id ?? o.page()?.id ?? null,
     note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
-    host, known: properties.known, load: properties.load, read: readFile, save: saveOther, settle: saveKept, tell: o.tell,
+    host, known: properties.known, load: properties.load, read: readFile, save: saveOther, settle: saveKept, tell: o.tell, still: card.still,
+    // apart from the words typed, which no trouble with these may touch
+    wishes: keptWords<KeptWish>('hoard-status-wishes', o.vault),
   });
+  pane.alsoOver(statuses.over);
 
   // ---- saving -------------------------------------------------------------------------
   /** What was typed in a note that is not shown, and is not in its file, put there. Why that could not be, or null. */
@@ -990,6 +1001,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     if (joined) remark(at, t('A change made elsewhere was added.'));
     drawState();
     dated();
+    statuses.look(at.id);
   }
 
   /** The lines of each text that the other has not: what was typed, and what the file says. */
@@ -1434,13 +1446,18 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     if (isToLook) lookInFiles();
   }
   function lookForLeft() {
+    statuses.look();
     if (isLooking) isToLook = true;
     else if (leftIds().length) lookInFiles();
   }
   lookInFiles(dropSaved);
+  statuses.look();
   window.addEventListener('focus', lookForLeft);
   // another window has saved some of them, or kept its own
-  window.addEventListener('storage', ({ key }) => { if (key === null || key === `${DRAFTS} ${o.vault}`) lookForLeft(); });
+  window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === `${DRAFTS} ${o.vault}`) lookForLeft();
+    else statuses.follow();
+  });
 
   // the caret's line is kept above a card that stands over the foot of the column
   const clearOfCard = EditorView.scrollMargins.of(() => {
