@@ -261,6 +261,29 @@ test('letters no note has leave the row that makes one and say so, and a press o
   });
 });
 
+test('"Go to a note or book" says which note is the open book\'s hub, as soon as it is, and on the shelf says it of none', async () => {
+  await withBook(async ({ page, bookOnDisk }) => {
+    const notes = async (typed) => {
+      await openGo(page, typed);
+      await expect(page.locator(`${GO} .go-tell p`)).toBeHidden();
+      const found = (await goRows(page)).filter((row) => !/ \| (?:Book|In Inbox)/.test(row));
+      await page.keyboard.press('Escape');
+      await goClosed(page);
+      return found;
+    };
+    expect(await notes('low water')).toEqual(['Low Water | The book’s hub, in Projects']);
+    await hubRow(page).click({ button: 'right' });
+    await hubMenu(page).filter({ hasText: 'Choose another hub' }).click();
+    await page.keyboard.type('ferry');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => bookOnDisk().hub).toBe('projects/Boats/Ferry timetable.html');
+    expect(await notes('low water')).toEqual(['Low Water | Projects']);
+    expect(await notes('boat ti')).toEqual(['Boat times | Old name, in Ferry timetable | The book’s hub, in Projects / Boats']);
+    await page.evaluate(() => backToShelf());
+    expect(await notes('boat ti')).toEqual(['Boat times | Old name, in Ferry timetable | Projects / Boats']);
+  }, { book: {} });
+});
+
 for (const [typed, made] of [['', false], ['Where the terns nest.', true]]) {
   test(`a new hub gone from before it shows, ${made ? 'with words typed for it, is the note those are in' : 'with nothing typed, is none: nor is the note that shows the hub'}`, async () => {
     await withBook(async ({ app, page, library, bookOnDisk, there }) => {
