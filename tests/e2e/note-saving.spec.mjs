@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { answers, editAt, EDITOR, launchVault, LONG, note, onDisk, openNote, PAGE, TIDES, VAULT } from '../support/notes-vault.mjs';
+import { answers, editAt, EDITOR, launchVault, LONG, onDisk, openNote, PAGE, TIDES, VAULT } from '../support/notes-vault.mjs';
 
 // What the app tells the writer of a note's saving (wiki/save-line.ts, save-card.ts), with real keys.
 // Rules, for each thing that can come of a save:

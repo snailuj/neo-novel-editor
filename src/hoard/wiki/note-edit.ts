@@ -161,6 +161,8 @@ interface Session {
   conflict: string | null;
   /** What was last sent to be saved, until it is known whether the file took it. */
   sent?: string;
+  /** It was sent with no connection, and there has been none since: it is in no file. */
+  stuck?: boolean;
   /** The writer had words put back that were gone from the file, and that save is not made yet. */
   putBack?: boolean;
   /** It has no file. */
@@ -789,7 +791,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // words taken out again after their save failed are not kept from then
   function keep(at: Session) {
     if (nothingToSave(at)) kept.drop(at.id);
-    else kept.keep(at.id, { base: at.base, typed: at.editor.getSettled(), sent: at.sent, unmade: at.unmade });
+    else kept.keep(at.id, { base: at.base, typed: at.editor.getSettled(), sent: at.stuck ? undefined : at.sent, unmade: at.unmade });
   }
   // NEO is closing: each save's words are kept before it goes, as its answer may never come
   /** How many saves sent on leaving have no answer yet. */
@@ -799,10 +801,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   const onServer = o.vault === 'server';
   /** The phone's page has no way to its server. */
   let offline = false;
-  if (onServer) for (const way of ['online', 'offline']) window.addEventListener(way, () => { drawState(); });
+  const cutOff = () => onServer && !navigator.onLine;
+  if (onServer) for (const way of ['online', 'offline']) window.addEventListener(way, () => {
+    if (session?.stuck) session.stuck = cutOff();
+    drawState();
+  });
   const factsOf = (at: Session) => ({
     conflict: at.conflict !== null, gone: !!at.unmade?.gone, begun: isBegun(at), waits: !nothingToSave(at), same: at.editor.getDoc() === at.base,
-    failed: !!at.failed, offline: onServer && (offline || !navigator.onLine), slow: !!at.slow, saved: at.savedAt !== undefined,
+    failed: !!at.failed, offline: offline || cutOff(), slow: !!at.slow, saved: at.savedAt !== undefined,
   });
   const hear = (words: string) => { heard.replaceChildren(words); };
   /** Said beside the word for a while. */
@@ -1129,6 +1135,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** What was sent is asked to be saved, and what came of it is taken in. */
   async function send(at: Session, sent: string) {
     at.sent = sent;
+    at.stuck = cutOff();
     if (leaving) keep(at);
     const saved = await sayingWhenSlow(o.save(at.id, at.base, sent), () => { at.slow = true; drawSaved(); }, SLOW_SAVE).finally(() => { at.slow = false; });
     if ('conflict' in saved && at.putBack) {

@@ -247,6 +247,38 @@ test('on a phone with no way to the server the word is Offline, and the words go
   assert.match(word(), /^Saved/);
 });
 
+const online = (is: boolean) => {
+  Object.defineProperty(navigator, 'onLine', { value: is, configurable: true });
+  window.dispatchEvent(new Event(is ? 'online' : 'offline'));
+};
+for (const [what, during, asks] of [
+  ['with no connection', () => {}, false],
+  ['with a connection for a moment', () => { online(true); online(false); }, true],
+  ['on a page that had a connection as it was sent', null, true],
+] as const) {
+  test(`a page closed over a save sent ${what} ${asks ? 'asks before words that may have been and gone go back' : 'sends the words by itself when it is opened again'}`, async (t) => {
+    t.after(() => { online(true); });
+    const { neo, library } = await open(undefined, 'server');
+    if (during) online(false);
+    library.hold('pages.edit');
+    neo.typeAtEnd(' Twice.');
+    await after(800);
+    if (during) during();
+    else online(false);
+    windows.delete(neo);
+    await neo.close(false);
+    // that save is never heard of, and those of the next page are
+    await library.hold('pages.edit')();
+    assert.equal(inFile(library), HTML);
+    online(true);
+    const again = await open(library, 'server');
+    assert.ok(again.neo.lines.includes('Bells ring. Twice.'));
+    await after(800);
+    assert.match(word(), asks ? /^Not saved: choose/ : /^Saved/);
+    assert.equal(inFile(library).includes('Twice.'), !asks);
+  });
+}
+
 test('a server that answers all but this save is not called offline', async () => {
   const { neo, library } = await open(undefined, 'server');
   library.broken.add('pages.edit');

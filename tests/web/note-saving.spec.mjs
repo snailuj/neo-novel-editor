@@ -1,0 +1,199 @@
+// What the phone's page tells the writer of a note's saving, with taps and keys, and the on-screen
+// keyboard over the lower part of the page. Rules, for each thing that can come of a save:
+// - it is said beside the note, in sight above the keyboard, and the file is as it says;
+// - the line being typed stays where it is on the screen, and nothing lies over it;
+// - every button is big enough for a thumb, and leaves the keyboard up;
+// - of two texts that cannot both be had, neither is lost.
+import { expect, test } from '@playwright/test';
+import { note, vault } from './support.mjs';
+
+const HARBOUR = 'lore/Lamp Harbour.html';
+const TEXT = note('Lamp Harbour', '<p>A harbour of nine lamps.</p>\n<h2>Lamps</h2>\n<p>The last line.</p>');
+const KEYBOARD = 300;
+let v;
+test.beforeEach(async () => { v = await vault({ [HARBOUR]: TEXT }); });
+test.afterEach(async () => { await v?.close(); });
+
+const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
+const editor = (page) => page.locator('#notes-page .hoard-note-editor');
+const word = (page) => page.locator('#notes-page .hoard-note-save');
+const card = (page) => page.locator('#notes-page .hoard-note-card');
+const top = (page) => page.locator('#web-net');
+const button = (page, name) => page.locator('#notes-page').getByRole('button', { name, exact: true });
+const change = (from, to) => {
+  expect(v.read(HARBOUR)).toContain(from);
+  v.write(HARBOUR, v.read(HARBOUR).replace(from, to));
+};
+
+async function open(page) {
+  await expect(row(page, 'lore')).toBeVisible();
+  if (!await row(page, HARBOUR).isVisible()) await row(page, 'lore').tap();
+  await row(page, HARBOUR).tap();
+  await expect(editor(page)).toContainText('harbour of');
+}
+/** The note open and typed in at the end of `line`, with the keyboard over the page. */
+async function typing(line = 'The last line.') {
+  const { page, context, errors } = await v.phone();
+  await page.addInitScript(() => {
+    const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: view });
+  });
+  await page.reload();
+  await open(page);
+  await button(page, 'Edit').tap();
+  await editor(page).getByText(line).tap();
+  await page.evaluate((covered) => { visualViewport.height = innerHeight - covered; visualViewport.dispatchEvent(new Event('resize')); }, KEYBOARD);
+  await page.keyboard.press('End');
+  await expect(word(page)).toBeAttached();
+  return { page, context, errors, before: await typed(page) };
+}
+/** The line the caret is in: where it is, whether a press there hits it, and whether it is above the keyboard. */
+const typed = (page) => page.evaluate((covered) => {
+  const at = getSelection().focusNode;
+  const line = (at instanceof Element ? at : at.parentElement).closest('.cm-line');
+  const { top: from, bottom, left } = line.getBoundingClientRect();
+  const hit = document.elementFromPoint(left + 4, (from + bottom) / 2);
+  return { from, clear: line.contains(hit), above: bottom <= innerHeight - covered, typing: !!document.activeElement.closest('.hoard-note-editor') };
+}, KEYBOARD);
+/** That line is where it was, to the part of a pixel that a phone rounds a scroll by. */
+async function stands(page, { from, ...was }) {
+  const { from: now, ...is } = await typed(page);
+  expect(is).toEqual(was);
+  expect(Math.abs(now - from)).toBeLessThan(1);
+}
+/** `part` is all on the screen above the keyboard, and each of its buttons is big enough. */
+async function inSight(page, part) {
+  const seen = await part.evaluate((el, covered) => {
+    const { top: from, bottom, left, right } = el.getBoundingClientRect();
+    const small = [...el.querySelectorAll('button')].filter((b) => b.checkVisibility()).map((b) => ({ name: b.textContent, ...b.getBoundingClientRect().toJSON() })).filter(({ width, height }) => width < 44 || height < 44).map(({ name }) => name);
+    return { inside: from >= 0 && left >= 0 && right <= innerWidth && bottom <= innerHeight - covered, small };
+  }, KEYBOARD);
+  expect(seen).toEqual({ inside: true, small: [] });
+}
+
+test('Saved, with its time, is in the toolbar while the note is typed in', async () => {
+  const { page, errors, before } = await typing();
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('Editing');
+  await expect(word(page)).toHaveText(/^Saved \d{1,2}[:.]\d\d/);
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+  await inSight(page, word(page));
+  await stands(page, before);
+  await expect(top(page)).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('a save refused says why, with Save again, and the words are there after the page is opened again', async () => {
+  const { page, before } = await typing();
+  await page.route('**/v1/ops/pages.edit', (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'refused', message: 'the disk is full' }) }));
+  await page.keyboard.type(' And a tenth.');
+  await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk is full. Your words are kept on this phone.');
+  await expect(word(page)).toHaveText('Not saved');
+  await inSight(page, card(page));
+  await stands(page, before);
+  await button(page, 'Save again').tap();
+  await expect(word(page)).toHaveText('Not saved');
+  await stands(page, before);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await button(page, 'Save again').tap();
+  await expect(word(page)).toHaveText(/^Saved/);
+  await expect(card(page)).toBeHidden();
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+  await stands(page, before);
+
+  await page.route('**/v1/ops/pages.edit', (route) => route.abort('connectionrefused'));
+  await page.keyboard.type(' An eleventh.');
+  await expect(word(page)).toHaveText(/^(Not saved|Offline)$/, { timeout: 15_000 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.goto('about:blank');
+  await page.goBack();
+  await open(page);
+  await expect(editor(page)).toContainText('And a tenth. An eleventh.');
+  await expect.poll(() => v.read(HARBOUR)).toContain('The last line. And a tenth. An eleventh.');
+});
+
+test('a change made on another device in another place is joined in, and said', async () => {
+  const { page, before } = await typing();
+  change('nine lamps.', 'ten lamps.</p>\n<p>One is out.');
+  await page.keyboard.type(' And a tenth.');
+  await expect(card(page).locator('.hoard-note-remark')).toHaveText('A change made elsewhere was added.');
+  await expect(card(page).getByRole('button')).toHaveCount(0);
+  await expect(word(page)).toHaveText(/^Saved/);
+  expect(v.read(HARBOUR)).toMatch(/ten lamps\.<\/p>\n<p>One is out\.[^]*The last line\. And a tenth\./);
+  await expect(editor(page)).toContainText('One is out.');
+  await inSight(page, card(page));
+  await stands(page, before);
+});
+
+for (const [chosen, back, inIt, out] of [
+  ['Keep what I typed', 'Put back the file\'s text', 'The last line. And a tenth.', 'No line is the last.'],
+  ['Use the file\'s text', 'Put back what I typed', 'No line is the last.', 'The last line. And a tenth.'],
+]) {
+  test(`a change in the same place shows both texts, and after ${chosen} the other can be put back`, async () => {
+    const { page, before } = await typing();
+    change('The last line.', 'No line is the last.');
+    await page.keyboard.type(' And a tenth.');
+    await expect(word(page)).toHaveText(/^Not saved/);
+    await expect(card(page).locator('.hoard-note-text')).toHaveText(['The last line. And a tenth.', 'No line is the last.']);
+    await inSight(page, card(page));
+    await stands(page, before);
+    await button(page, chosen).tap();
+    await expect.poll(() => v.read(HARBOUR)).toContain(`<p>${inIt}</p>`);
+    await expect(page.locator('#notes-page .hoard-note-beside-words')).toHaveText(out);
+    await stands(page, before);
+    await button(page, back).tap();
+    await expect.poll(() => v.read(HARBOUR)).toContain(`<p>${out}</p>`);
+    await expect(page.locator('#notes-page .hoard-note-beside-words')).toHaveText(inIt);
+  });
+}
+
+test('a note removed elsewhere keeps its text on the page, and Save as a new note writes it', async () => {
+  const { page, before } = await typing();
+  v.remove(HARBOUR);
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('No longer in your vault');
+  await expect(card(page)).toContainText('This is the last text NEO read, with anything you typed since.');
+  await inSight(page, card(page));
+  await stands(page, before);
+  await button(page, 'Save as a new note').tap();
+  await expect(card(page)).toBeHidden();
+  await expect.poll(() => { try { return v.read(HARBOUR); } catch { return ''; } }).toContain('The last line. And a tenth.');
+  expect(v.read(HARBOUR)).toContain('A harbour of nine lamps.');
+  await stands(page, before);
+});
+
+test('offline, the note says so and the page says what becomes of the words, which are saved when it is back', async () => {
+  const { page, context } = await typing();
+  await context.setOffline(true);
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('Offline');
+  await expect(top(page)).toHaveText('Offline. Your words are kept on this phone and saved when it is back online with the note open.');
+  await expect(card(page)).toBeHidden();
+  const { clear, above, typing: up } = await typed(page);
+  expect({ clear, above, up }).toEqual({ clear: true, above: true, up: true });
+  await page.keyboard.type(' An eleventh.');
+  await page.waitForTimeout(7000); // the save has given up by now, and it is told once
+  await expect(word(page)).toHaveText('Offline');
+  await expect(card(page)).toBeHidden();
+  expect(v.read(HARBOUR)).toBe(TEXT);
+  await context.setOffline(false);
+  await expect(word(page)).toHaveText(/^Saved/, { timeout: 20_000 });
+  await expect(top(page)).toBeHidden();
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth. An eleventh.'));
+});
+
+test('words left offline as the page was closed are saved when the note is next opened', async () => {
+  const { page, context } = await typing();
+  await context.setOffline(true);
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('Offline');
+  await page.waitForTimeout(1200); // its save is under way
+  await page.goto('about:blank');
+  await context.setOffline(false);
+  const { page: next } = await v.phone({ context });
+  expect(v.read(HARBOUR)).toBe(TEXT);
+  await open(next);
+  await expect(editor(next)).toContainText('The last line. And a tenth.');
+  await expect(word(next)).toHaveText(/^Saved/, { timeout: 20_000 });
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+});
