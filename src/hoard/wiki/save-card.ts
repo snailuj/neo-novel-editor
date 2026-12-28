@@ -243,7 +243,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   // a moment later, by when it is known where the keyboard went
   inner().addEventListener('focusout', () => { setTimeout(settle); });
   // a card that came while the text was typed in may lie over the property gone to
-  inner().addEventListener('focusin', () => { setTimeout(() => { if (isOver() && inBlock()) dodge(); }); });
+  inner().addEventListener('focusin', () => { if (isOver() && inBlock()) dodge(); });
 
   return {
     /** Goes above all that is to stand still. */

@@ -635,6 +635,28 @@ test('a choice of texts that comes with the keyboard on a property at rest leave
   });
 });
 
+test('a card that came while the text was typed in goes from over a property once that is pressed, and moves none', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'fail' });
+    await page.locator(EDITOR).getByText('Line 9 about').click();
+    // the block is under the card's place, but for its last rows
+    await block(page).evaluate((el) => { const column = el.closest('.hoard-col-scroll'); column.scrollTop += el.querySelector('[data-key="draft_status"]').getBoundingClientRect().top - 90; });
+    await page.keyboard.type(' Bells.');
+    const card = page.locator(`${PAGE} .hoard-note-card`);
+    await expect(card).toBeVisible();
+    const isCovered = () => placed(page).then((parts) => parts.filter(({ name, clear }) => name !== 'foot' && !clear).map(({ name }) => name));
+    expect(await isCovered()).toContain('draft_status');
+    const tops = async () => (await placed(page)).map(({ at }) => at[1]);
+    const was = await tops();
+    await field(page, 'tags').click({ position: { x: 200, y: 40 } });
+    await expect(box(page)).toBeFocused();
+    expect(await isCovered()).toEqual([]);
+    expect((await tops()).slice(0, 4)).toEqual(was.slice(0, 4));
+    await answers(app, {});
+  });
+});
+
 test('the palette folds the block and adds a property, and the fold is kept', async () => {
   await onNote(async (vault) => {
     const { page } = vault;
