@@ -18,7 +18,8 @@
 // So `Chapter: one`, `deadline:`, `10:30`, `https://x` and `a::b` are all words. What is left
 // once the filters are out is one phrase; quotes round the whole of it are not looked for.
 //
-// Every filter must hold, and a '-' turns one round. A key means the property of that whole
+// Every filter must hold, and a '-' turns one round. A filter with no value, such as [deadline],
+// asks for a value that isn't blank. A key means the property of that whole
 // name if any note has one, and otherwise each whose name, or last part after '.' or '_',
 // is the key or its plural; '-', '_' and space are the same in a key. A value is found at
 // the start of a property's value or of any word in it, folded as words are (fold.ts) with
@@ -211,9 +212,13 @@ function firstFor(properties: readonly Property[], filter: Bound): Shown | null 
   return null;
 }
 
+// Whether one of the properties a key means has a value that isn't blank, which is what [key] asks.
+const filled = (properties: readonly Property[], { names }: Bound) =>
+  properties.some((p) => names.has(p.name) && p.values.some((v) => v.text.trim() !== ''));
+
 /** Whether a note with these properties satisfies every filter. */
 export function holds(properties: readonly Property[], filters: readonly Bound[]): boolean {
-  return filters.every((f) => f.not !== (f.value === null ? properties.some((p) => f.names.has(p.name)) : !!firstFor(properties, f)));
+  return filters.every((f) => f.not !== (f.value === null ? filled(properties, f) : !!firstFor(properties, f)));
 }
 
 /** What to show of a note the filters hold for: the value the first of them matched; null when none looks for one. */

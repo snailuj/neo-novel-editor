@@ -239,6 +239,20 @@ test('words found only in a property value are found with a filter too, turned r
   assert.deepEqual(listed(await asked(root, 'quay -tag:sea')), ['lore/Mole.html property aliases Quay']);
 });
 
+test('[key] asks for a value that is not blank, so a note with an empty one is found by -[key]', async (t) => {
+  const { root, page } = library(t);
+  page('lore/Due.html', note(meta('deadline', '2027-01-02')));
+  page('lore/Empty.html', note(meta('deadline', '')));
+  page('lore/Spaces.html', note(meta('deadline', '   ')));
+  page('lore/Later.html', note([meta('deadline', ''), meta('deadline', 'Easter')].join('\n')));
+  page('lore/None.html', note(''));
+  const found = async (text: string) => (await asked(root, text)).groups.flatMap((g) => g.hits.map((h) => 'page' in h && h.page));
+  assert.deepEqual(await found('[deadline]'), ['lore/Due.html', 'lore/Later.html']);
+  assert.deepEqual(await found('-[deadline]'), ['lore/Empty.html', 'lore/None.html', 'lore/Spaces.html']);
+  // the empty ones have the key, so it is not one no note has
+  assert.deepEqual((await asked(root, '[deadline]')).unknown, []);
+});
+
 test('a filter key no note has is named, and a key some note has is not', async (t) => {
   const { root } = noted(t);
   assert.deepEqual((await asked(root, 'drat_status:x')).unknown, ['drat_status']);
