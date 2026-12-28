@@ -54,7 +54,7 @@ function placeForNew(html: string): number {
 }
 
 /** The key a tag holds a value of, `pipeline.state` for a nested one. */
-const keyOf = ({ name, sub }: PropertyTag) => (sub ? `${name}.${sub}` : name);
+export const keyOf = ({ name, sub }: PropertyTag) => (sub ? `${name}.${sub}` : name);
 const held = (html: string, key: string) => [...propertyTags(html)].filter((t) => keyOf(t) === key);
 const lineEnd = (html: string) => (html.includes('\r\n') ? '\r\n' : '\n');
 
