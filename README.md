@@ -89,7 +89,7 @@ This is a separate program that you set up yourself, and [its guide](docs/guides
 ### And the rest
 
 - **Follow a link.** Ctrl+click a `[[link]]` in a chapter and its page opens beside the book. Rename a page and the links to it follow.
-- **Search everything.** One box looks through every book and every page. Properties work too: `status:revising` finds the notes you are revising, and `tag:sea` the ones with that tag.
+- **Search everything.** One box looks through every book and every page. Properties work too: `status:revising` finds the notes you are revising, and `tag:sea` the ones with that tag. Type a property's name and a colon, and a list offers its values, with how many notes have each.
 - **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
 - **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
 - **Turn a page into a book.** A long page in your `writing` folder can be copied into a new book. You choose which headings start a chapter, and the page stays as it is.
