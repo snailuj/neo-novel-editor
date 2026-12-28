@@ -11,7 +11,9 @@ import { FIELD, openPalette, rows as commands, run } from '../support/palette.mj
 //   known, and trouble is said in words, with a way to ask again;
 // - the text keeps its measure: the panel stands beside it where there is room, and else lies over
 //   it, asked for each time, until Esc, a press outside or something picked in it;
-// - the keyboard is never left with nothing.
+// - the keyboard is never left with nothing;
+// - a heading picked straight after a change to the note is gone to where it stands after the change;
+// - the palette's own coming and going, and the page column's, leave no panel that nobody asked for.
 
 const BELLS = 'lore/Coast/Harbour bells.html';
 const lines = (about, n) => Array.from({ length: n }, (_, i) => `<p>${about}, line ${i + 1}. The keeper writes the hour in the book and hangs the lamp again, whatever the weather does.</p>`).join('\n');
@@ -25,6 +27,8 @@ const NOTES = {
   // a block the editor draws whole, below the first screen
   'lore/Boxes.html': note('Boxes', `<h2>Loose</h2>\n${lines('Loose', 30)}\n<div class="aside">\n<h3>In a box</h3>\n<p>Kept dry.</p>\n<h3>At its foot</h3>\n<table><tbody><tr><td><h3>In a table</h3></td></tr></tbody></table>\n</div>\n${lines('After', 30)}\n<h2>Last</h2>\n${lines('Last', 20)}`),
   'lore/Long almanac.html': note('Long almanac', Array.from({ length: SECTIONS }, (_, i) => `<h2>Day ${i + 1}</h2>\n${lines(`Day ${i + 1}`, 10 + (i % 7) * 4)}`).join('\n')),
+  'lore/Marked up.html': note('Marked up', `<h2>Ropes &lt;i&gt;&amp; knots</h2>\n<p>The splice.</p>`),
+  'lore/A <b>.html': note('Ends &lt;b&gt;bold&lt;/b&gt;', '<p>Use &lt;u&gt;care&lt;/u&gt; with the <a href="Marked%20up.html">marked &lt;s&gt; page</a> here.</p>'),
   [ADA]: `<p data-block="b1">Ada keeps the harbour lamp.</p><p class="wiki-h2" data-block="b2">Her <b>lamp</b></p>${Array.from({ length: 40 }, (_, i) => `<p data-block="c${i}">Lamp line ${i + 1}, about the harbour.</p>`).join('')}<p class="wiki-h3" data-block="b3">Its oil</p>${Array.from({ length: 40 }, (_, i) => `<p data-block="d${i}">Oil line ${i + 1}, about the harbour.</p>`).join('')}`,
 };
 const PANEL = '.hoard-note-panel';
@@ -497,4 +501,112 @@ test('every control has a name and room for a finger, and the text no less room 
     expect(shown, `shown at some width at zoom ${zoom}`).toBeGreaterThan(0);
     expect(shown, `hidden at some width at zoom ${zoom}`).toBeLessThan(16);
   }
+}));
+
+/** What stands on the line of the caret, before it and after. */
+const atCaret = (page) => page.evaluate(() => {
+  const { anchorNode, anchorOffset } = getSelection();
+  const line = (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement).closest('.cm-line, .hoard-wiki-page > p');
+  const before = document.createRange();
+  before.selectNodeContents(line);
+  before.setEnd(anchorNode, anchorOffset);
+  return [before.toString(), line.textContent.slice(before.toString().length)];
+});
+/** The note changed and a heading picked in one task, before any frame and any timer. Answers with the outline it was picked from. */
+const changeThenPick = (page, selector, [command, value], words) => page.evaluate(([selector, panel, command, value, words]) => {
+  document.querySelector(selector).focus();
+  document.execCommand(command, false, value);
+  // once the editor has heard of it
+  return new Promise((resolve) => {
+    queueMicrotask(() => {
+      const rows = [...document.querySelectorAll(`${panel} .hoard-outline-row`)];
+      const all = rows.map((el) => el.textContent);
+      const row = rows[all.indexOf(words)];
+      row.focus();
+      row.click();
+      resolve(all);
+    });
+  });
+}, [selector, PANEL, command, value, words]);
+async function inRaw(page, words) {
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await expect.poll(() => outline(page)).toEqual(OUTLINE);
+  await editAt(page, words);
+  await page.keyboard.press('Control+Shift+H');
+  await expect(page.locator(EDITOR)).toContainText('<h2>This week</h2>');
+  await editAt(page, words);
+}
+const SPRING = ['<h3>', 'Spring <em>tides</em></h3>'];
+
+for (const [after, act] of Object.entries({
+  Enter: (page) => page.keyboard.press('Enter'),
+  'more pasted lines': (page) => page.evaluate((selector) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '\n<p>One.</p>\n<p>Two.</p>\n<p>Three.</p>');
+    document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, EDITOR),
+  'a turn of the wheel': async (page) => { await page.locator(EDITOR).hover(); await page.mouse.wheel(0, 90); },
+})) {
+  test(`raw HTML: a heading typed is listed though ${after} came straight after it, and a later one is gone to`, () => onVault(async ({ page }) => {
+    await inRaw(page, 'Opening, line 1.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('<h2>Q</h2>');
+    await act(page);
+    await expect.poll(() => outline(page)).toEqual(['Q', ...OUTLINE]);
+    await heading(page, 'Spring tides').click();
+    await expect.poll(() => atCaret(page)).toEqual(SPRING);
+  }));
+}
+
+test('raw HTML: a heading picked before the list is read again is gone to where it now stands', () => onVault(async ({ page }) => {
+  const names = OUTLINE.map((name) => name.replace('.', ''));
+  await inRaw(page, 'Opening, line 1.');
+  await page.keyboard.press('Enter');
+  const picked = await changeThenPick(page, EDITOR, ['insertText', '<h2>Longer than any</h2><p>words before it</p>'], 'Spring tides');
+  expect(picked, 'not read again yet').toEqual(names);
+  expect(await atCaret(page)).toEqual(SPRING);
+  expect(await outline(page)).toEqual(['Longer than any', ...OUTLINE]);
+  await expect.poll(() => current(page)).toBe('Spring tides');
+
+  // and one that has gone is not gone to
+  await page.keyboard.press('Control+Home');
+  await editAt(page, 'Longer than any');
+  await page.keyboard.press('Control+Shift+End');
+  const said = [];
+  page.on('console', (message) => { if (/note panel/.test(message.text())) said.push(message.text()); });
+  expect(await changeThenPick(page, EDITOR, ['delete'], 'Spring tides')).toEqual(['Longer than any', ...names]);
+  await focusIn(page, PANEL);
+  expect(await outline(page)).toEqual(['Longer than any']);
+  expect(await atCaret(page)).toEqual([expect.stringMatching(/words before it<\/p>$/), '']);
+  expect(said).toEqual([]);
+}));
+
+test('a heading under a press stays under it, though the list was to be read again meanwhile', () => onVault(async ({ page }) => {
+  await inRaw(page, 'Opening, line 1.');
+  const { x, y, width, height } = await heading(page, 'Spring tides').boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('<h2>Q</h2>');
+  await page.mouse.down();
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  await expect.poll(() => atCaret(page)).toEqual(SPRING);
+  expect(await outline(page)).toEqual(['Q', ...OUTLINE]);
+}));
+
+test('on the page and on a page of NEO\'s own, a heading picked before the next frame is gone to where it now stands', () => onVault(async ({ page }) => {
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await expect.poll(() => outline(page)).toEqual(OUTLINE);
+  await editAt(page, 'Opening, line 1.');
+  await changeThenPick(page, EDITOR, ['insertText', ' And a good deal more is said here than was.'], 'Reading them');
+  await expect(page.locator(EDITOR)).toContainText('a good deal more');
+  expect(await atCaret(page)).toEqual(['', 'Reading them']);
+  await inSight(page, 'Reading them');
+
+  await openNote(page, 'Ada Vell', 'Wiki');
+  await expect.poll(() => outline(page)).toEqual(['Her lamp', '.Its oil']);
+  await heading(page, 'Her lamp').click();
+  expect(await changeThenPick(page, `${PAGE} .hoard-wiki-page`, ['insertText', 'By '], 'Its oil')).toEqual(['Her lamp', 'Its oil']);
+  expect(await atCaret(page)).toEqual(['', 'Its oil']);
+  expect(await outline(page)).toEqual(['By Her lamp', '.Its oil']);
 }));

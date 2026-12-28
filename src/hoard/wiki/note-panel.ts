@@ -30,15 +30,18 @@
 // to Backlinks. A second press of any of them does what the table says of the state it finds.
 //
 // The outline is read again a frame after each change to the note, and only while it shows; in
-// the raw HTML, which is read whole for it, once typing has stopped. The heading being read is
-// the last one that has come up to the toolbar; one just picked is it until the page scrolls.
+// the raw HTML, which is read whole for it, once typing has stopped: a newer edit alone puts that
+// off. One picked before then has the outline read first, and is gone to where it stands now; where
+// it has gone, the list is put right and nothing else is done. A row that is pressed keeps its
+// heading until it is let go. The heading being read is the last one that has come up to the
+// toolbar; one just picked is it until the page scrolls.
 //
 // The backlinks: Unknown -> Known by an answer; -> Slow after 3 s, -> Failed by an error, each
 // said with Try again, and neither of them ever as none. Asked for again (a second later, as the
 // main half looks at the disk only once it has answered; when the window is come back to; when the
 // note is shown again) a list stays as it is until the answer differs. An answer to an earlier
 // question is dropped. Unmade: a note with no file yet has none to ask for.
-import { StateEffect } from '@codemirror/state';
+import { MapMode, StateEffect } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import { COMMANDS } from '../../note-editor/keymap.ts';
@@ -126,6 +129,7 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
   const none = el('p', 'hoard-panel-line');
   element.append(none);
   const bar = pane.root.firstElementChild as HTMLElement;
+  /** As the rows say them; the places of those of an editor go along with what is typed. */
   let headings: readonly Heading[] = [];
   const rows: HTMLButtonElement[] = [];
   let current = -1;
@@ -153,6 +157,9 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     ? t('No headings yet. Press {keys} on a line to make it one.', { keys: headingKey() }) : t('No headings yet.'));
   /** The rows made to say what the headings do, each in place, so that the one with the focus keeps it. */
   function draw() {
+    clearTimeout(soon);
+    soon = undefined;
+    stale = false;
     headings = read();
     const less = rows.splice(headings.length);
     if (less.some((row) => row === document.activeElement)) heading.focus({ preventScroll: true });
@@ -189,18 +196,28 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     due ||= requestAnimationFrame(() => {
       due = 0;
       if (!o.shows()) return;
+      if (list.matches(':active')) { later(false); return; }
       if (stale) draw();
-      stale = false;
       mark();
     });
   }
 
-  function hear({ docChanged, geometryChanged, transactions }: ViewUpdate) {
+  function hear({ docChanged, geometryChanged, transactions, changes }: ViewUpdate) {
+    if (!o.shows()) return;
+    // one whose words are deleted is nowhere from then on: NaN is at no place, and before and after none
+    if (docChanged) headings = headings.map((h) => (Number.isNaN(h.at) ? h : { ...h, at: changes.mapPos(h.at, -1, MapMode.TrackDel) ?? NaN }));
     const turned = transactions.some((tr) => tr.reconfigured);
-    if (!o.shows() || !(docChanged || geometryChanged || turned)) return;
-    clearTimeout(soon);
-    if (docChanged && !turned && !live()) soon = setTimeout(later, RAW_AFTER, true);
-    else later(docChanged || turned);
+    if (docChanged && !turned && !live()) {
+      clearTimeout(soon);
+      soon = setTimeout(later, RAW_AFTER, true);
+    } else if (docChanged || geometryChanged || turned) later(docChanged || turned);
+  }
+  /** Which heading the one of a row is now; -1 once it has gone. The outline is read again for it where that is due. */
+  function asNow(row: number): number {
+    const was = headings[row];
+    if (!was || !(stale || soon !== undefined)) return was ? row : -1;
+    draw();
+    return headings.findIndex((h) => (was.line ? h.line === was.line : h.at === was.at));
   }
   const heard = new WeakSet<EditorView>();
   pane.scroller.addEventListener('scroll', () => { later(false); }, { passive: true });
@@ -221,9 +238,10 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     if (!drawn) view.dispatch({ ...(typed ? { selection: { anchor: to.at } } : {}), effects: EditorView.scrollIntoView(to.at, { y: 'start', yMargin: under() }) });
     if (typed) editor.focus();
   }
-  async function go(i: number) {
+  async function go(row: number) {
+    const i = asNow(row);
     const to = headings[i];
-    if (!to) return;
+    if (!to) { mark(); return; }
     o.picked();
     const mine = gone = { to: i, of: headings.length, top: null as number | null };
     land(to, o.editor());
@@ -251,7 +269,6 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     first: () => rows[Math.max(current, 0)] ?? heading,
     /** Drawn at once, as the panel shows or another note does. */
     now() {
-      stale = false;
       draw();
       mark();
     },
