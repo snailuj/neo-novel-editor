@@ -624,6 +624,21 @@ test('Backspace held down empties the box and stops there, and the next press ta
   });
 });
 
+test('Shift+Tab from the first field, open, goes to the button above it, and from the next one to the first', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'type').click();
+    await page.keyboard.press('Shift+Tab');
+    await expect(block(page).getByRole('button', { name: /^Properties/ })).toBeFocused();
+    await expect(box(page)).toHaveCount(0);
+    await field(page, 'setting').click();
+    // back over the buttons of the values it holds
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(field(page, 'type')).toBeFocused();
+  });
+});
+
 test('a row that is lit is the one Enter writes, also when the lists come in anew under it', async () => {
   const moody = (name, mood) => [`lore/${name}.html`, note(name, [meta('mood', mood)], '<p>Rain.</p>')];
   await onNote(async (vault) => {

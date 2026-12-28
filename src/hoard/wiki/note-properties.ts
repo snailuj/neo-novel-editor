@@ -561,9 +561,12 @@ export function noteProperties(o: PropertiesOptions) {
     }
     if (key !== null && !take(offers[lit])) return;
     // found before the field goes, as it may with its value
-    const all = [...grid.children].map((cell) => (cell as HTMLElement).dataset['key'] ?? (cell === open!.cell ? key : undefined)).filter((one) => one !== undefined);
-    const next = all[all.indexOf(key) + (back ? -1 : 1)] ?? null;
-    shut(next);
+    const all = [...grid.children].flatMap((cell) => (cell === open!.cell ? [key] : cell.querySelector('.hoard-prop-press') ? [(cell as HTMLElement).dataset['key']!] : []));
+    const at = all.indexOf(key) + (back ? -1 : 1);
+    if (at < 0) {
+      shut();
+      fold.focus();
+    } else shut(all[at] ?? null);
   }
 
   /** The note's own undo or redo, which a note that is only read makes too when it is asked for here. */
