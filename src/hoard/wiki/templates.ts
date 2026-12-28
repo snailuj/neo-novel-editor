@@ -17,7 +17,7 @@ import { isoDay } from '../pages/file-name.ts';
 import { isUnread } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { ToSay } from './new-note.ts';
-import { typedOver } from './note-start.ts';
+import { headingOf, typedOver } from './note-start.ts';
 import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
 
@@ -78,7 +78,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       tell(t('Put the caret outside the suggestion first. Nothing went in.'));
       return;
     }
-    const refused = at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title: page.title, now: new Date() }));
+    const refused = at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title: headingOf(at.getDoc()) || page.title, now: new Date() }));
     if (refused) tell(REFUSED[refused]());
     else drop();
   }

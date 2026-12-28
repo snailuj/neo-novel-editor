@@ -134,3 +134,23 @@ it('one that no end tag closes goes in no note, and begins none', async () => {
   expect(neo.text).toBe(LOG);
   expect(told).toEqual([why, why]);
 });
+
+it('{{title}} is the heading as the writer typed it, and the name of the note where there is none', async () => {
+  library.files.set('templates/Bags.html', note('Bags', '<h2>Bags for {{title}}</h2>'));
+  const HEADED = 'Night & "boat": out/back?';
+  await neo.pane.start();
+  await turns();
+  neo.type(HEADED);
+  expect(neo.pane.shown()!.title).toBe('New note'); // it is not named yet
+  neo.view.dispatch({ selection: { anchor: neo.text!.lastIndexOf('</p>') } });
+  await pick('Bags');
+  expect(neo.text).toContain('<h1>Night &amp; "boat": out/back?</h1>\n<h2>Bags for Night &amp; "boat": out/back?</h2>');
+
+  library.files.set('inbox/Bare head.html', note('Bare head', '<p>x</p>').replace('<h1>Bare head</h1>', '<h1> </h1>'));
+  await neo.pane.open('inbox/Bare head.html');
+  await turns();
+  caretAfter('<p>x');
+  await pick('Bags');
+  expect(neo.text).toContain('<h2>Bags for Bare head</h2>');
+  expect(told).toEqual([]);
+});

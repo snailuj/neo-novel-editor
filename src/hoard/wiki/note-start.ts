@@ -46,9 +46,12 @@ export function startOf({ title: asked = '', folder = 'inbox' }: { title?: strin
   return { id: `${folder}/${title}.html`, title, html: newNote(name, [['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
 }
 
+/** The first heading of a note, as it shows; '' with no words in it. */
+export const headingOf = (html: string): string => textOf(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+
 /** What a note with no name yet is to be called, by the heading typed in it since, and its text with that in the head. */
 export function namedBy(html: string, taken: Taken, now = new Date()): { title: string; html: string } {
-  const name = textOf(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+  const name = headingOf(html);
   const title = free(linkedName(name) || datedName(now), taken);
   // a name another note has is not this one's as well
   const old = !name || reached(title, name) || taken(name) ? '' : `\n<meta name="aliases" content="${escapeAttr(name)}">`;
