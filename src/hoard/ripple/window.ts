@@ -201,7 +201,7 @@ export function startRipple(neo: NeoApiV4, o: {
     try {
       const said = await rippleThisPage(neo, o.currentPage);
       say(said.text, said.bad);
-      // on the Notes screen this section is out of sight, so the foot of the list says it
+      // out of sight beside a book, as on the Outline tab, it is said in NEO's own line
       if (!shown) foot(said.text);
     } finally {
       hold(false);

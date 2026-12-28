@@ -279,8 +279,8 @@ body.light .hoard-tree-input[aria-invalid='true'] { border-color: var(--red); }
 .hoard-tree-input[aria-busy='true'] { opacity: 0.6; }
 .hoard-tree-hint, .hoard-tree-error { margin-block: 4px 0; font-size: 12px; }
 .hoard-tree-hint { color: var(--muted); }
-.hoard-tree-error { color: color-mix(in srgb, var(--red) 70%, var(--paper)); }
-body.light .hoard-tree-error { color: var(--red); }
+:is(.hoard-tree-error, #notes-section .hoard-alert) { color: color-mix(in srgb, var(--red) 70%, var(--paper)); }
+body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--red); }
 .hoard-tree-error:empty { display: none; }
 .hoard-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .hoard-tree .hoard-tree-submit { color: var(--accent); font-weight: 600; }
@@ -314,6 +314,33 @@ body.light .hoard-tree-error { color: var(--red); }
 #notes-list .hoard-tree-refresh { display: none; }
 #notes-list .hoard-tree-new { flex: 1; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
 #notes-list .hoard-tree-new:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* Search and Ripple over that list (notes-sections.ts), lined up with it. They are something to go
+   through rather than the margin of a page, so their type is the list's, which a phone makes larger
+   (web/web.css), and what can be done to a card shows without hovering. What was pressed to open the
+   note shown is marked as the note's own row is. */
+#notes-section .plugin-side { margin: 0; padding-block-start: 14px; padding-inline: var(--notes-indent) var(--notes-out, 5px); }
+#notes-section .plugin-side-title { margin-inline: 0; }
+#notes-section .plugin-side-body, #notes-section .plugin-side-body :is(.hoard-status, .hoard-alert, .sticky) { margin-inline: 0; }
+#notes-section .plugin-side-body :is(p, li, h4, button, blockquote, ins, del, .hoard-who) { font-size: var(--notes-letters, 13px); line-height: 1.45; }
+#notes-section :is(.hoard-label, .hoard-search-label, .hoard-search-where, .hoard-typed-note-count) { font-size: 12px; }
+#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-ripple-head button) {
+  min-block-size: 44px; min-inline-size: 0; border: 1px solid var(--muted); border-radius: 6px; background: transparent; color: inherit;
+}
+#notes-section .hoard-search-field { padding-inline: 10px; }
+#notes-section .hoard-search-scope { padding-inline: 6px; background: var(--pane); }
+#notes-section .hoard-search .hoard-status { margin-block: 10px; }
+#notes-section .hoard-ripple-head button { padding-inline: 14px; }
+#notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
+#notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
+#notes-section .hoard-ripple-card .s-actions { display: flex; gap: 8px; margin-inline: -8px; }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: var(--text); }
+#notes-section .hoard-ripple-card .s-actions button:hover { color: var(--accent); }
+#notes-section [aria-current='page'] { position: relative; font-weight: 600; }
+#notes-section [aria-current='page'] .hoard-search-words { font-weight: normal; }
+#notes-section [aria-current='page']::before {
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -10px; inline-size: 3px; border-radius: 2px; background: var(--accent);
+}
 
 /* Editing in the column (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
    do, with no outline of its own; an empty line keeps a line's height so the caret can
@@ -549,6 +576,7 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
 .hoard-ripple-card .s-actions { opacity: 0; }
 .hoard-ripple-card:hover .s-actions, .hoard-ripple-card:focus-within .s-actions { opacity: 1; }
+.hoard-ripple button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .hoard-ripple button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The window that turns a page into a book (book/window.ts), in NEO's .modal, .fr-choice,
