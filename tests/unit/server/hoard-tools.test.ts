@@ -20,7 +20,7 @@ const test = (name: string, fn: (t: TestContext) => Promise<void>) => plainTest(
 const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo }).toString();
 const blob = (repo: string, text: string) => execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: repo, input: text }).toString().trim();
 
-test('projects: only top-level regular .md files are listed, read byte-exact by exact name, and nothing is written', async (t) => {
+test('projects: only top-level regular pages are listed, read byte-exact by exact name, and nothing is written', async (t) => {
   const h = tempHoard(t);
   const fake = fakeUv(t);
   const projects = path.join(h.repo, 'projects');
@@ -59,6 +59,29 @@ test('projects: only top-level regular .md files are listed, read byte-exact by 
 
   assert.equal(git(h.repo, 'count-objects', '-v'), objects, 'the object store is untouched');
   assert.equal(git(h.repo, 'status', '--porcelain'), status);
+});
+
+test('projects: a hub is listed once and read by its kind, a web page before the Markdown it came from', async (t) => {
+  const h = tempHoard(t);
+  const projects = path.join(h.repo, 'projects');
+  mkdirSync(path.join(projects, 'sub.html'), { recursive: true }); // a folder named like a page
+  const page = '<!doctype html>\r\n<h1>Low Water é</h1>\n';
+  writeFileSync(path.join(projects, 'Low Water.html'), page);
+  writeFileSync(path.join(projects, 'Low Water.md'), '# the Markdown it was made from');
+  writeFileSync(path.join(projects, 'Harbour.md'), '# Harbour\n');
+  writeFileSync(path.join(projects, 'notes.htm'), 'not a page');
+  const { client } = await startServer(t, h, { hoardTools: { uv: fakeUv(t).uv } });
+
+  assert.deepEqual((await client.call('GET', '/v1/hoard/projects')).json, { projects: [{ name: 'Harbour' }, { name: 'Low Water' }] });
+  const read = async (name: string) => {
+    const got = await client.call('GET', `/v1/hoard/projects/${encodeURIComponent(name)}`);
+    return [got.status, got.headers['content-type'], got.headers.etag, got.body.toString()];
+  };
+  assert.deepEqual(await read('Low Water'), [200, 'text/html; charset=utf-8', `"${blob(h.repo, page)}"`, page]);
+  assert.deepEqual(await read('Harbour'), [200, 'text/markdown; charset=utf-8', `"${blob(h.repo, '# Harbour\n')}"`, '# Harbour\n']);
+  assert.equal((await client.call('GET', '/v1/hoard/projects/sub')).status, 404);
+  const { headers } = await client.call('GET', '/v1/hoard/projects/Low%20Water');
+  assert.equal(headers['content-security-policy'], 'sandbox', 'a script in a hub does not run on the server\'s own address');
 });
 
 test('a missing projects folder lists nothing and logs a warning', async (t) => {

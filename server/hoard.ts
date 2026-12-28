@@ -57,6 +57,13 @@ interface Job {
 
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
 
+type Kind = { ends: string; headers: Record<string, string> };
+/** The kinds of page a hub can be, the one that wins first. The sandbox keeps a script in a page from running if a browser opens it here. */
+const KINDS: readonly Kind[] = [
+  { ends: '.html', headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': 'sandbox' } },
+  { ends: '.md', headers: { 'Content-Type': 'text/markdown; charset=utf-8' } },
+];
+
 /** NFC, non-empty, no separators, no leading dot, no NUL. */
 function projectName(encoded: string): string {
   let name: string;
@@ -77,8 +84,11 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
 
   const notServed = () => new ApiError('not_served', 403, 'the server does not serve projects/: list it with --folders (NEO_SERVER_FOLDERS), as a plain folder and not a link');
 
-  /** The served `.md` files directly in projects/, by real file name. */
-  async function pages(): Promise<{ name: string; file: string }[]> {
+  /**
+   * The served pages directly in projects/, by real file name. A hub kept both ways is the web
+   * page: the Markdown beside it is what it was made from.
+   */
+  async function pages(): Promise<{ name: string; file: string; kind: Kind }[]> {
     let entries;
     try {
       entries = await readdir(projectsDir, { withFileTypes: true });
@@ -87,9 +97,15 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
       log('warn', 'hoard.projects.missing', { dir: projectsDir });
       return [];
     }
-    return entries.filter((d) => d.isFile() && d.name.endsWith('.md') && serves(`projects/${d.name}`))
-      .map((d) => ({ name: d.name.slice(0, -'.md'.length).normalize('NFC'), file: d.name }))
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const found = new Map<string, { name: string; file: string; kind: Kind }>();
+    for (const kind of KINDS) {
+      for (const d of entries) {
+        if (!d.isFile() || !d.name.endsWith(kind.ends) || !serves(`projects/${d.name}`)) continue;
+        const name = d.name.slice(0, -kind.ends.length).normalize('NFC');
+        if (!found.has(name)) found.set(name, { name, file: d.name, kind });
+      }
+    }
+    return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   async function projects(method: string, rest: string): Promise<HoardReply> {
@@ -109,7 +125,7 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
     // a link that took its place meanwhile may be what was read
     if (!serves(`projects/${page.file}`)) throw notServed();
     log('info', 'hoard.project.read', { name, bytes: bytes.length });
-    return { status: 200, bytes, headers: { 'Content-Type': 'text/markdown; charset=utf-8', ETag: `"${await git.blobId(bytes)}"` } };
+    return { status: 200, bytes, headers: { ...page.kind.headers, ETag: `"${await git.blobId(bytes)}"` } };
   }
 
   // Why uv cannot run, or null. Probed at start and again on a request while it is down,
