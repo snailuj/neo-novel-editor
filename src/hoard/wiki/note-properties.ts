@@ -30,8 +30,8 @@ import type { HtmlEditor } from '../../note-editor/index.ts';
 import { leaveDraft } from '../../note-editor/leaving.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { t, why } from '../say.ts';
-import { button, drawTray, el, enterTray, heldBy, hide, keepsKeyboard, light, mark, setWords, sign, texts, trayFor, walks, type Tray } from './choice-tray.ts';
-import { asksUndo } from './page-undo.ts';
+import { button, drawTray, el, enterTray, heldBy, hide, keepsKeyboard, light, mark, setWords, sign, texts, trayFor, walks, whenLeft, type Tray } from './choice-tray.ts';
+import { asksUndo, noteHistory } from './page-undo.ts';
 import { propertyChange, propertySteps, type Taken } from './property-undo.ts';
 import { addable, edited, footOf, headOf, labelOf, nameTyped, offersFor, own, rowsOf, settled, summaryOf, withField, type Change, type LeadsTo, type Offer, type Row, type RowValue } from './property-rows.ts';
 
@@ -48,6 +48,8 @@ export interface PropertiesOptions {
   openTag?(name: string): void;
   /** What the open book says of itself, where the note is its hub. */
   book?(id: string): BookFacts | null;
+  /** The library's lists were read. */
+  listed?(): void;
 }
 
 /** The two facts of a book that its hub shows and never keeps. */
@@ -130,8 +132,6 @@ export function noteProperties(o: PropertiesOptions) {
   /** The book's own, over the note's, and what they were drawn from. */
   let ofBook: { as: string; cells: HTMLElement[] } = { as: '', cells: [] };
   let drawing = false;
-  /** The pointer is down, and the keyboard has left the open field for where it was pressed. */
-  let [pressing, left] = [false, false];
   /** The last change was one to a property, or in the head while that is not shown, taken back or put back: the note is not scrolled for it. */
   let still = false;
 
@@ -331,9 +331,11 @@ export function noteProperties(o: PropertiesOptions) {
     try {
       const answer = await o.known();
       if (mine !== asked) return;
+      const other = JSON.stringify(known) !== JSON.stringify(answer);
       [known, failed] = [answer, false];
       rows = rowsOf(head, known);
       draw();
+      if (other) o.listed?.();
     } catch (err) {
       console.warn('hoard: page column: what properties may hold was not read', err);
       missing();
@@ -405,7 +407,8 @@ export function noteProperties(o: PropertiesOptions) {
 
   /** The open field closed, with nothing more written; the keyboard goes to it at rest where `to` is given. */
   function shut(to?: string | null) {
-    [open, left] = [null, false];
+    open = null;
+    closed();
     draw();
     if (to !== undefined) focusOn(to);
   }
@@ -461,14 +464,7 @@ export function noteProperties(o: PropertiesOptions) {
     } else shut(all[at] ?? null);
   }
 
-  /** The note's own undo or redo, which a note that is only read makes too when it is asked for here. */
-  function history(command: 'undo' | 'redo') {
-    const { editor } = o.note()!;
-    const { readOnly } = editor.view.state;
-    if (readOnly) editor.setReadOnly(false);
-    editor.run(command);
-    if (readOnly) editor.setReadOnly(true);
-  }
+  const history = (command: 'undo' | 'redo') => { noteHistory(o.note()!.editor, command); };
 
   // ---- keys and presses ---------------------------------------------------------------
 
@@ -504,22 +500,7 @@ export function noteProperties(o: PropertiesOptions) {
     answer();
   }, true);
 
-  // A press elsewhere takes the keyboard before it is done. The field closes after it, or what was
-  // pressed would move from under the pointer.
-  window.addEventListener('mousedown', () => { pressing = true; }, true);
-  const lifted = () => {
-    pressing = false;
-    if (left) setTimeout(() => { if (left) leave(); });
-  };
-  window.addEventListener('mouseup', lifted, true);
-  window.addEventListener('dragend', lifted, true);
-  element.addEventListener('focusin', (e) => { if (inField(e.target)) left = false; });
-  element.addEventListener('focusout', (e) => {
-    // the window itself losing the keyboard leaves it in the box
-    if (!open || drawing || inField(e.relatedTarget) || !inField(e.target) || document.activeElement === e.target) return;
-    if (pressing) left = true;
-    else leave();
-  });
+  const closed = whenLeft(element, (at) => !drawing && inField(at), () => { leave(); });
   said.addEventListener('mousedown', (e) => { if (open) e.preventDefault(); });
 
   // ---- the note -----------------------------------------------------------------------
@@ -575,7 +556,8 @@ export function noteProperties(o: PropertiesOptions) {
     const editor = o.note()?.editor ?? null;
     if (editor !== shown) {
       shown = editor;
-      [open, gone, left] = [null, '', false];
+      [open, gone] = [null, ''];
+      closed();
       if (editor) {
         folded = keptFold() ?? o.folded();
         read(editor.view.state.sliceDoc());
@@ -602,6 +584,9 @@ export function noteProperties(o: PropertiesOptions) {
     /** The writer goes from the note: what is typed in a field goes into it. */
     leave: () => { leave(true); },
     toggle,
+    /** What the library's notes may carry, as last read, and the asking for it again. */
+    known: () => known,
+    load,
     /** Whether an undo or redo just made leaves the note where it is scrolled. */
     still: () => still,
     /** A new property, from the palette. */

@@ -322,7 +322,7 @@ function enter(view: EditorView, { table }: Drawn, cell: Cell): void {
 /** A press puts the caret in the cell where it landed. One on a link waits, and follows it unless it drags. */
 function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   const target = event.target as Element;
-  if (typingIn(box, target) || event.button > 2) return;
+  if (typingIn(box, target) || event.button > 2 || target.closest(`.${CHOOSING}`)) return;
   if (linkAt(target) && event.button < 2) {
     event.preventDefault();
     if (!event.button) onDrag(view, event, () => goTo(view, box, event));

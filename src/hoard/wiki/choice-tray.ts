@@ -189,3 +189,27 @@ export function light(at: Tray, way: string) {
   const sideways = way === 'ArrowLeft' || way === 'ArrowRight';
   at.lit = step(at.lit, sideways && direction === 'rtl' ? flipped : way, at.offers.length, gridTemplateColumns.split(' ').length);
 }
+
+/**
+ * Answers when the keyboard goes from a field that is open. A press elsewhere takes it before that
+ * press is done, and what was pressed would move from under the pointer as the field closes, so
+ * that waits for the pointer to come up. The window itself losing the keyboard leaves it in the
+ * box. Gives what to call once the field has closed.
+ */
+export function whenLeft(root: HTMLElement, isIn: (at: unknown) => boolean, leave: () => void): () => void {
+  let [pressing, left] = [false, false];
+  const lifted = () => {
+    pressing = false;
+    if (left) setTimeout(() => { if (left) leave(); });
+  };
+  window.addEventListener('mousedown', () => { pressing = true; }, true);
+  window.addEventListener('mouseup', lifted, true);
+  window.addEventListener('dragend', lifted, true);
+  root.addEventListener('focusin', ({ target }) => { if (isIn(target)) left = false; });
+  root.addEventListener('focusout', ({ target, relatedTarget }) => {
+    if (isIn(relatedTarget) || !isIn(target) || document.activeElement === target) return;
+    if (pressing) left = true;
+    else leave();
+  });
+  return () => { left = false; };
+}
