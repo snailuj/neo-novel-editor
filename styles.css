@@ -720,7 +720,7 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-why:empty, .palette-why:not(:empty) + .palette-hints { display: none; }
 .palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
 .palette-hints span { display: inline-block; margin-inline-end: 12px; }
-/* what is typed while a new note is on its way (src/palette/typed-ahead.ts) */
+/* what is typed while a new note is on its way (src/hoard/wiki/typed-ahead.ts) */
 .typed-ahead { position: fixed; inset: 40% auto auto 50%; width: 1px; height: 1px; padding: 0; border: none; opacity: 0; pointer-events: none; resize: none; font-size: 16px; }
 .palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* "Go to a note or book" (src/palette/go-to.ts): the name, whose it is where it is an old one, and the place at the end */

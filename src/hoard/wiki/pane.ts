@@ -45,6 +45,7 @@ import type { Spot } from './edit.ts';
 import { FRONT, startFront } from './front.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
+import { newNotes, type Ask } from './new-note.ts';
 import { startOf, type Unmade } from './note-start.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
@@ -120,7 +121,7 @@ function pageBlocks(page: string): { paragraph: HTMLElement; sources: Sources }[
   return paragraphs.map((paragraph, i) => ({ paragraph, sources: alike ? sourcesIn(paragraph, inner[i]!) : null }));
 }
 
-export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
+export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: string }) {
   const column = neo.column();
   const pagesTab = neo.addPane({ id: 'pages', title: t('Pages'), nav: true });
   const notes = neo.notes();
@@ -623,8 +624,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     else if (hadFocus) focusTitle();
   };
 
-  // Shows the trail's current page, once it has read; a later request wins.
-  const showCurrent = async () => {
+  // Whether what is asked for now is still wanted later: a later request wins, and so does a writer who
+  // has gone elsewhere.
+  const asking = (wanted = () => true) => {
+    const mine = ++asked;
+    return () => mine === asked && wanted();
+  };
+
+  // Shows the trail's current page, once it has read and while it is wanted.
+  const showCurrent = async (wanted?: () => boolean) => {
     const id = at.trail.current;
     const words = showAt;
     showAt = null;
@@ -639,8 +647,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       await showFront(hadFocus);
       return;
     }
-    const mine = ++asked;
-    const got = await readSaying(id, () => mine === asked);
+    const got = await readSaying(id, asking(wanted));
     if (!got) return;
     const { page } = got;
     const was = drawingOver(id);
@@ -672,39 +679,72 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   /** A stored page shown, and with at the words there marked and scrolled to. */
-  const open = (id: string, words?: Spot) => {
+  const open = (id: string, words?: Spot, wanted?: () => boolean) => {
     showAt = words ?? null;
     moves++;
     at.trail.visit(id);
     at.openPage();
-    return showCurrent();
+    return showCurrent(wanted);
+  };
+  /** Whether a note there is, or one begun, goes by this name. */
+  const isTaken = (title: string) => resolverOf(library).get(title) !== undefined || noteView!.isOtherName(title) || noteView!.starts().some((s) => key(titleOf(s.id)) === key(title));
+  /** The list read for a new note, and the note shown saved, for until then the writer may go back to it; false when they have. */
+  const readyToStart = async (waiting: () => boolean): Promise<boolean> => {
+    if (listedFor !== moves) {
+      const mine = ++moves;
+      library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
+      if (mine !== moves) return false;
+    }
+    const before = moves;
+    await beforeLeaving();
+    return before === moves && waiting();
+  };
+  /** The note that goes by the name asked for, or one begun now. */
+  const noteFor = (ask: Ask): string => {
+    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
+    const starts = noteView?.starts() ?? [];
+    const name = ask.title?.trim() ?? '';
+    const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
+    const there = (name && resolverOf(library).get(name)) || same?.id;
+    if (there) return there;
+    starting = startOf(ask, isTaken);
+    return starting.id;
+  };
+  /** A note asked for that the writer went from before it showed: it is no stop, and nothing is said of it. */
+  const letGoOf = (id: string) => {
+    if (at.trail.current !== id) return;
+    at.trail.forget(id);
+    status.textContent = '';
+    againButton.hidden = true;
+    refreshNav();
   };
   /**
    * A note that has no file, shown with the caret in it. Its file is made once something is typed in
    * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
    * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
    * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
-   * well as a tree. A name that a note has already, or one being started, opens that one. `shown` is
-   * waited for once the note shows, before it takes the keyboard.
+   * well as a tree. A name that a note has already, or one being started, opens that one. What is typed
+   * from now on is for the note, and a writer who goes elsewhere meanwhile is left there (new-note.ts).
    */
-  const start = async (ask: { title?: string; folder?: string; shown?: () => Promise<void> } = {}): Promise<void> => {
-    if (listedFor !== moves) {
-      const mine = ++moves;
-      library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
-      if (mine !== moves) return;
-    }
-    const pages = resolverOf(library);
-    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
-    const starts = noteView?.starts() ?? [];
-    const name = ask.title?.trim() ?? '';
-    const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
-    const there = (name && pages.get(name)) || same?.id;
-    if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || noteView!.isOtherName(title) || starts.some((s) => key(titleOf(s.id)) === key(title)));
-    const id = there ?? starting!.id;
-    await open(id);
-    if (stored?.id === id) await ask.shown?.();
-    if (stored?.id === id) noteView?.focus();
-  };
+  const start = newNotes(neo, {
+    root, vault: o.vault ?? 'unnamed', taken: isTaken,
+    focus: () => { noteView?.focus(); },
+    made() {
+      tree.refresh(true).catch(warn('the list did not take in a note just made'));
+      front.read();
+      o.changed();
+    },
+    async show(ask, ahead) {
+      if (!await readyToStart(ahead.waiting)) return false;
+      const id = noteFor(ask);
+      await open(id, undefined, ahead.waiting);
+      if (stored?.id === id) await ahead.settled();
+      if (stored?.id === id) return true;
+      if (at.trail.current === id && ahead.waiting()) throw new Error(status.textContent || t('the note did not show'));
+      letGoOf(id);
+      return false;
+    },
+  });
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
     moves++;

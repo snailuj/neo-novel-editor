@@ -111,6 +111,44 @@ test('New note at the foot starts one in the inbox, and what is typed is at the 
   expect(errors).toEqual([]);
 });
 
+test('typed from the tap on, every letter is in the new note though the list is slow, which is said; and one who goes on elsewhere stays there', async () => {
+  const { page, errors } = await dated(plans(30));
+  await expect(rows(page)).toHaveCount(4);
+  let answer = () => {};
+  const slow = async () => {
+    const waits = new Promise((resolve) => { answer = resolve; });
+    await page.route('**/v1/ops/pages.list', async (route) => { await waits; await route.continue(); });
+  };
+  const hint = page.locator('#hint:not([hidden])');
+  await slow();
+  await button(page, 'New note').tap();
+  await page.keyboard.type('Rope', { delay: 40 });
+  await expect(hint).toHaveText('The note is taking a while to show. What you type goes in it.', { timeout: 4500 });
+  await page.keyboard.type(' and tar', { delay: 40 });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Two', { delay: 40 });
+  answer();
+  await expect(page.locator('#notes-page .cm-content')).toBeFocused();
+  await page.keyboard.type(' coils.', { delay: 40 });
+  await expect.poll(() => { try { return v.read('inbox/Rope and tar.html'); } catch { return ''; } }).toContain('<h1>Rope and tar</h1>\n<p>Two coils.</p>');
+  await button(page, 'All notes').tap();
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.waitForTimeout(1500);
+  await slow();
+  await button(page, 'New note').tap();
+  await page.keyboard.type('Bell', { delay: 40 });
+  const filter = page.locator('#notes-list').getByLabel('Filter');
+  await filter.tap();
+  await page.keyboard.type('har', { delay: 40 });
+  answer();
+  await page.keyboard.type('bour', { delay: 40 });
+  await expect(hint).toHaveText('What you typed is in a new note, “Bell”, in inbox.');
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue('harbour');
+  expect(v.read('inbox/Bell.html')).toContain('<h1>Bell</h1>');
+  expect(errors).toEqual([]);
+});
+
 test('what the server cannot answer is told there with Try again, and the rows it had stay', async () => {
   const { page } = await dated();
   await expect(rows(page)).toHaveCount(4);

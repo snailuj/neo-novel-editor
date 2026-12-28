@@ -15,14 +15,15 @@
 //   up while it is open closes it, with nothing done, and has the keyboard.
 import { t, why } from '../hoard/say.ts';
 import { withKeys } from './commands.ts';
-import { plain, type Here as KeyPlace } from './keys.ts';
+import { focused, hereNow } from './here.ts';
+import { plain } from './keys.ts';
 import { make } from './make.ts';
 import { MAC, type Spot } from './sources.ts';
+import { typeIn } from './type-in.ts';
 
 const app = window as unknown as {
   neo?: { logError?(text: string): void };
   popMenu?: { close?: (() => void) | null };
-  NeoSplit?: { contains(node: Node | null): boolean };
   toast?(text: string, ms: number): void;
 };
 const SAY_AFTER = 400;
@@ -30,94 +31,12 @@ const TELL_FOR = 8000;
 
 export const toast = (text: string) => { app.toast?.(text, TELL_FOR); };
 
-// ---- where the writer is, and back there ----------------------------------------------------
-const activeNow = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get!;
-/** What has the keyboard, whatever the page is told of it. */
-const focused = () => activeNow.call(document) as Element | null;
-
+// ---- what the page is told of the focus -------------------------------------------------------
 /** While a dialog of ours is open, the page is told that the writer is still in `element`. */
 const tellPage = (element: Element | null) => {
   Object.defineProperty(document, 'activeElement', { configurable: true, get: () => (element?.isConnected ? element : document.body) });
 };
 const untellPage = () => { Reflect.deleteProperty(document, 'activeElement'); };
-
-const isField = (el: Element | null): el is HTMLInputElement | HTMLTextAreaElement =>
-  el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.selectionStart !== null);
-
-const IDS = ['data-id', 'data-shelf-id', 'data-book-id'];
-/** An element, or the one drawn in its place since: the same part of the same book, chapter or shelf. */
-function asDrawnNow(el: HTMLElement): HTMLElement | null {
-  if (el.isConnected) return el;
-  for (const name of IDS) {
-    const whole = el.closest(`[${name}]`);
-    if (!whole) continue;
-    const same = `[${name}="${CSS.escape(whole.getAttribute(name)!)}"]`;
-    const found = document.querySelector<HTMLElement>(whole === el ? same : `${same} ${[el.localName, ...el.classList].map((part) => CSS.escape(part)).join('.')}`);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** How many letters of `el` stand before a place in it. */
-function lettersTo(el: HTMLElement, node: Node, offset: number): number {
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  range.setEnd(node, offset);
-  return range.toString().length;
-}
-function atLetter(el: HTMLElement, letters: number): [Node, number] {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let last: Node = el;
-  for (let text = walk.nextNode(); text; text = walk.nextNode()) {
-    const { length } = text as Text;
-    if (letters <= length) return [text, letters];
-    letters -= length;
-    last = text;
-  }
-  return [last, last === el ? 0 : (last as Text).length];
-}
-
-export function placeOf(node: Node | null): KeyPlace {
-  const element = node instanceof Element ? node : node?.parentElement ?? null;
-  if (element?.closest('#chapters .chapter-body')) return 'words';
-  return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
-}
-
-export function spotNow(): Spot {
-  const active = focused();
-  const element = active instanceof HTMLElement && active !== document.body ? active : null;
-  const field = isField(element);
-  return {
-    element,
-    typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
-    chosen: field ? element.selectionStart !== element.selectionEnd : !getSelection()!.isCollapsed,
-    inChapter: placeOf(getSelection()!.anchorNode) === 'words',
-    styled: !!element?.isContentEditable && document.queryCommandEnabled('bold'),
-  };
-}
-
-interface Here { spot: Spot; back(): void }
-function hereNow(): Here {
-  const spot = spotNow();
-  const { element } = spot;
-  const field = isField(element);
-  const selection = getSelection()!;
-  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-  const inside = !field && element?.isContentEditable && element.contains(anchorNode) && element.contains(focusNode);
-  const letters = inside ? [lettersTo(element, anchorNode!, anchorOffset), lettersTo(element, focusNode!, focusOffset)] as const : null;
-  return {
-    spot,
-    back() {
-      const to = element && asDrawnNow(element);
-      to?.focus({ preventScroll: true });
-      if (field) return; // it keeps its own caret
-      if (to === element && anchorNode?.isConnected && focusNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-      // drawn again, or its words put in anew as they were saved
-      else if (to && letters) selection.setBaseAndExtent(...atLetter(to, letters[0]), ...atLetter(to, letters[1]));
-      else selection.removeAllRanges();
-    },
-  };
-}
 
 /** What went wrong goes in the log, and the writer is told. */
 export function failed(what: string, command: string, err: unknown, who = 'palette') {
@@ -126,32 +45,6 @@ export function failed(what: string, command: string, err: unknown, who = 'palet
 }
 
 // ---- the dialog -----------------------------------------------------------------------------
-const LAST_WORD = /\S*\s*$/;
-const NEXT_WORD = /^\s*\S*/;
-/** What each kind of delete takes from before the caret, and from after it. */
-const DELETES: Partial<Record<string, (before: string, after: string) => [string, string]>> = {
-  deleteByCut: () => ['', ''],
-  deleteContentBackward: (before) => [Array.from(before).at(-1) ?? '', ''],
-  deleteContentForward: (_before, after) => ['', Array.from(after)[0] ?? ''],
-  deleteWordBackward: (before) => [LAST_WORD.exec(before)![0], ''],
-  deleteWordForward: (_before, after) => ['', NEXT_WORD.exec(after)![0]],
-  deleteSoftLineBackward: (before) => [before, ''],
-  deleteHardLineBackward: (before) => [before, ''],
-};
-
-/** Types in a field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text the writer was in. False for what is the browser's to do. */
-export function typeIn(field: HTMLInputElement | HTMLTextAreaElement, e: InputEvent): boolean {
-  const [from, to] = [field.selectionStart!, field.selectionEnd!];
-  const taken = DELETES[e.inputType];
-  if (e.isComposing || (!taken && !e.inputType.startsWith('insert'))) return false;
-  e.preventDefault();
-  const typed = taken ? '' : e.data ?? '';
-  const words = field instanceof HTMLTextAreaElement ? typed || (/^insert(?:LineBreak|Paragraph)$/.test(e.inputType) ? '\n' : '') : typed.replace(/\s+/g, ' ');
-  const [before, after] = from === to && taken ? taken(field.value.slice(0, from), field.value.slice(to)) : ['', ''];
-  field.setRangeText(words, from - before.length, to + after.length, 'end');
-  return true;
-}
-
 const isTab = (e: KeyboardEvent) => e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey;
 /** A button with the keyboard has these two to itself. */
 const isButtons = (e: KeyboardEvent) => e.target instanceof HTMLButtonElement && plain(e) && (e.key === 'Enter' || e.key === ' ');
@@ -209,8 +102,6 @@ export interface Frame {
   keepHeld(): void;
   /** Closes it, and puts the writer back. */
   close(): void;
-  /** Puts the writer back once more, after it has closed. */
-  back(): void;
 }
 
 interface Open extends Pick<Frame, 'box' | 'close'> { look: Look; inner(): Inner | null; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void }
@@ -356,7 +247,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     else if (e.target === field && part.inner?.()) part.leaveInner?.();
   }
 
-  const part = make_({ box, field, list, spot, chosen: () => chosen, choose, hint, say, readLater, readNow, keepHeld, close, back: () => { here.back(); } });
+  const part = make_({ box, field, list, spot, chosen: () => chosen, choose, hint, say, readLater, readNow, keepHeld, close });
   leave.addEventListener('click', close);
   document.body.append(box);
   try {

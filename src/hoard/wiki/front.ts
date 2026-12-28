@@ -210,7 +210,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   // ---- what is pressed ----
   const hold = () => { held = true; };
   // the click comes after the pointer is up, and is of what it went down on
-  const letGo = () => { setTimeout(() => { held = false; if (due) draw(); }); };
+  const letGo = () => { setTimeout(() => { held = false; if (due) draw(); }, 0); };
   window.addEventListener('pointerdown', hold, true);
   element.addEventListener('keydown', hold);
   for (const over of ['pointerup', 'pointercancel', 'keyup']) window.addEventListener(over, letGo, true);
