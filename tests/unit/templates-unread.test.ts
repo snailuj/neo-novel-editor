@@ -1,0 +1,158 @@
+// Rule, Blanks-Are-Not-Notes: a template (a page of templates/) is in the folder tree and in
+// pages.names, and no reader of notes returns it: not search, Ctrl+O, the "[" list, the
+// Ripple, the librarian's checks or hub tables. It is still a page to what keeps a page's
+// marks and history. One note is put in each tree, and each reader is asked which it returns.
+import './note-editor/kit.ts';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Companion } from '../../src/hoard/companion/store.ts';
+import { MarkStore } from '../../src/hoard/marks/store.ts';
+import { NoteIndex } from '../../src/hoard/names/note-index.ts';
+import type { Tree } from '../../src/hoard/pages/identity.ts';
+import { typedNotes } from '../../src/hoard/pages/typed.ts';
+import { readLibrary } from '../../src/hoard/ripple/library.ts';
+import { reconcile, type ReconcileInput } from '../../src/hoard/ripple/reconcile.ts';
+import { fold } from '../../src/hoard/ripple/rulings.ts';
+import { librarianInTree } from '../../src/hoard/review/edit.ts';
+import { ownerOf } from '../../src/hoard/review/owner.ts';
+import { LibraryIndex } from '../../src/hoard/search/library.ts';
+import { noteLinks } from '../../src/hoard/wiki/note-edit.ts';
+import { buildTree, rowName, visibleRows } from '../../src/hoard/wiki/tree.ts';
+import { HOARD_LAYOUT } from '../../src/librarian/scheme.ts';
+import { candidatesOf } from '../../src/librarian/tables/query.ts';
+import { readVault } from '../../src/librarian/vault-fs.ts';
+import { all } from '../../src/palette/go-list.ts';
+import { Gate } from '../../server/history/gate.ts';
+import { LIBRARY_LAYOUT } from '../../server/history/layout.ts';
+import { ATTRIBUTE_LINES } from '../../server/history/start.ts';
+import { marksPathFor } from '../../server/merge/marks.ts';
+import { pagesLibrary } from './pages-support.ts';
+
+// written out here, so a tree taken out of the lists in identity.ts fails
+const NOTES: Record<Tree, string> = { wiki: 'Kelp', lore: 'Dulse', projects: 'Laver', sources: 'Wrack', writing: 'Samphire', inbox: 'Thrift', templates: 'Sorrel' };
+const EVERY = ['inbox', 'lore', 'projects', 'sources', 'templates', 'wiki', 'writing'];
+const READ = ['inbox', 'lore', 'projects', 'sources', 'wiki', 'writing'];
+const ANCHOR = 'lore/Anchorage.html';
+
+const idOf = (tree: string) => `${tree}/${NOTES[tree as Tree]}.html`;
+/** A note with a word, a project, a link, a typed suggestion, and one thing for each of the gate's rules. */
+const noteOf = (tree: string) => ['<!doctype html>', '<meta charset="utf-8">', `<title>${NOTES[tree as Tree]}</title>`,
+  '<meta name="project" content="tide">', '<meta name="mystery" content="x">', '<body>', `<h1>${NOTES[tree as Tree]}</h1>`,
+  `<p data-block="b-${tree}">quern-${tree} {++more++} at <a href="../lore/Anchorage.html">Anchorage</a> [[Nowhere#^x]]</p>`,
+  '<p data-block="no!">x</p>', '</body>', ''].join('\n');
+
+/** The trees of the notes among these page ids or titles. */
+const treesOf = (found: readonly string[]) => [...new Set(found.flatMap((it) =>
+  Object.keys(NOTES).filter((tree) => it === idOf(tree) || it === NOTES[tree as Tree])))].sort();
+
+function fixture(t: { after(fn: () => void): void }) {
+  const lib = pagesLibrary(t);
+  for (const tree of Object.keys(NOTES)) lib.put(idOf(tree), noteOf(tree));
+  lib.put(ANCHOR, '<!doctype html>\n<title>Anchorage</title>\n<body>\n<p>Deep water.</p>\n</body>\n');
+  lib.put('.neo/scheme.json', '{}');
+  const log = lib.log as never;
+  const names = new NoteIndex(lib.store, log);
+  return { ...lib, log, names };
+}
+
+test('which readers return a note of each tree', async (t) => {
+  const { library, store, names, log } = fixture(t);
+  const pages = await store.list();
+  const rows = (await names.names()).rows!;
+  const returned: Record<string, string[]> = {};
+
+  returned['folder tree'] = treesOf(visibleRows(buildTree(pages), new Set(EVERY)).map((row) => row.name));
+  returned['pages.names'] = treesOf(rows.map((row) => row.id));
+  returned['backlinks'] = treesOf((await names.backlinks(ANCHOR)).map((b) => b.id));
+
+  const found = await new LibraryIndex().search(library, { text: 'quern', scope: 'pages', open: null, limit: 100, cap: 1000 });
+  returned['search'] = treesOf(found.groups.flatMap((g) => ('tree' in g ? g.hits.map((h) => h.page) : [])));
+
+  const go = all(rows, [], [], (name) => name.toLowerCase());
+  returned['Ctrl+O rows'] = treesOf(go.rows.map((row) => row.id));
+  returned['Ctrl+O owners'] = treesOf(Object.values(NOTES).filter((title) => go.owner!(title)));
+
+  const links = noteLinks({ from: () => ANCHOR, pages: () => pages, names: () => rows, recent: () => [], open() {}, missing() {}, outside() {} });
+  returned['[ list'] = treesOf(links.suggestNotes('').map((hit) => hit.title));
+
+  const ripple = await readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page), log });
+  returned['Ripple pages'] = treesOf(ripple.pages.map((p) => p.id));
+
+  const at = '2026-12-28T00:00:00.000Z';
+  const [before, head] = ['a'.repeat(40), 'b'.repeat(40)];
+  const input = (more: Partial<ReconcileInput>): ReconcileInput => ({
+    state: fold(JSON.stringify({ version: 1, type: 'cursor', id: 'cursor', at, commit: before, changes: 0 })), pages, head: before, changes: [],
+    changed: async () => [], show: async () => null, read: async (id) => (await store.read(id))?.html ?? null, at, log() {}, ...more,
+  });
+  // every page is handed in, so only reconcile's own choice of trees keeps one out
+  const committed = await reconcile(input({
+    head,
+    changed: async (_from, _to, under) => pages.filter((p) => p.id.startsWith(under)).map((p) => ({ rel: p.id, byAuthor: true })),
+    // the record of renames, which show() is asked for too, is not there
+    show: async (commit, rel) => (commit === head && rel.endsWith('.html') ? (await store.read(rel))?.html ?? null : null),
+  }));
+  returned['Ripple jobs from commits'] = treesOf(committed.made.map((job) => job.source.page));
+  const changes = Object.keys(NOTES).map((tree) => ({ kind: 'page-updated', page: idOf(tree) }));
+  const logged = await reconcile(input({ pages: ripple.pages, changes }));
+  returned['Ripple jobs from the change log'] = treesOf(logged.made.map((job) => job.source.page));
+
+  returned['suggestions list'] = treesOf((await typedNotes(store, log)()).map((n) => n.id));
+
+  const marks = new MarkStore({ library: () => library, log });
+  const companion = new Companion({ library: () => library, marks, pages: store, log });
+  await companion.read({ bookId: 'book-a', chId: 'c1', before: '', after: `<p>${Object.values(NOTES).join(', ')}.</p>` });
+  returned['companion names'] = treesOf((await marks.chapter('book-a', 'c1')).map((m) => /^\[\[(\w+)\]\]/.exec(m.thread[0]!.body)![1]!));
+
+  const gate = new Gate({ library: () => library, log: () => {} });
+  const citing = { path: 'wiki/Mill.html', text: `<p data-block="m1">${Object.keys(NOTES).map((tree) => `[[${NOTES[tree as Tree]}#^b-${tree}]]`).join(' ')}</p>` };
+  const refused = gate.check([citing]).map((f) => f.message);
+  returned['citable pages'] = treesOf(Object.values(NOTES).filter((title) => !refused.some((m) => m.startsWith(`[[${title}#`))));
+  // the notes staged, as a commit of them all is judged: a staged page counts as listed
+  const judged = gate.check([citing, ...Object.keys(NOTES).map((tree) => ({ path: idOf(tree), text: noteOf(tree) }))]);
+  returned['judged by the gate'] = treesOf(judged.map((f) => f.path));
+  returned['citable when staged'] = treesOf(Object.values(NOTES).filter((title) => !judged.some((f) => f.path === citing.path && f.message.startsWith(`[[${title}#`))));
+
+  const candidates = candidatesOf(readVault(library, HOARD_LAYOUT).notes, HOARD_LAYOUT);
+  returned['hub tables'] = treesOf(candidates.filter(([, fm]) => fm['project'] === 'tide').map(([rel]) => rel));
+  returned['library layout'] = LIBRARY_LAYOUT.librarianDirs.map((dir) => dir.slice(0, -1)).sort();
+
+  assert.deepEqual(returned, {
+    'folder tree': EVERY,
+    'pages.names': EVERY,
+    // a link that a template holds is a link: backlinks were not among the readers to leave it out of
+    'backlinks': EVERY,
+    'search': READ,
+    'Ctrl+O rows': READ,
+    'Ctrl+O owners': READ,
+    '[ list': READ,
+    'Ripple pages': READ,
+    // inbox/ is not yet filed, so a commit there is no job
+    'Ripple jobs from commits': ['lore', 'projects', 'sources', 'wiki', 'writing'],
+    'Ripple jobs from the change log': READ,
+    'suggestions list': READ,
+    'companion names': READ,
+    'citable pages': READ,
+    'judged by the gate': READ,
+    'citable when staged': READ,
+    // the librarian's command line keeps no notes in wiki/, and captures in inbox/
+    'hub tables': ['lore', 'projects', 'sources', 'writing'],
+    'library layout': READ,
+  });
+  assert.equal(rowName(visibleRows(buildTree(pages), new Set()).at(-1)!), 'Templates', 'the last folder of the tree, by its name');
+});
+
+test('the librarian reads nothing into a template that the writer leaves, and writes none', async (t) => {
+  const { library, store, log } = fixture(t);
+  const marks = new MarkStore({ library: () => library, log });
+  const companion = new Companion({ library: () => library, marks, pages: store, log });
+  const leave = (page: string) => companion.read({ page, before: '', after: '<p>Kelp grows.</p>' });
+  assert.deepEqual(await leave(idOf('templates')), { added: 0 });
+  assert.deepEqual(await leave(idOf('writing')), { added: 1 });
+  assert.equal(await ownerOf(library, idOf('templates')), 'author');
+  assert.deepEqual(await librarianInTree(library, 'templates', log), []);
+});
+
+test('a template keeps its marks and history as any page does', () => {
+  assert.equal(marksPathFor('templates/Deep/Sorrel.html'), '.neo/marks/templates/Deep/Sorrel.html.json');
+  assert.ok(ATTRIBUTE_LINES.includes('templates/**/*.html diff=neochapter merge=neochapter -text'));
+});

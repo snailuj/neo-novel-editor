@@ -70,7 +70,7 @@ import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { linkedName, namesFile } from '../pages/file-name.ts';
-import { parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
+import { isUnread, parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -358,7 +358,7 @@ export function noteLinks(o: {
       else o.missing({ name });
     },
     suggestNotes: (query) => {
-      const rows = o.names().filter((row) => row.id !== o.from());
+      const rows = o.names().filter((row) => row.id !== o.from() && !isUnread(row.id));
       return match(rows, query, { recent: o.recent() })
         .map(({ row, alias, ranges }) => ({ ...refTo(row.id), ...(alias !== null && { alias }), ...(ranges.length > 0 && { ranges }) }));
     },
