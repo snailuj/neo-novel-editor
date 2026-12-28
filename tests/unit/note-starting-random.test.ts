@@ -6,6 +6,8 @@
 // - No-Word-Doubled: it is in one file at most, and once in it, and once on the page;
 // - Nothing-Written-Over: a file somebody else made stays as they made it until the writer chooses;
 // - No-Trace-Unstarted: no file is asked for with nothing typed, but one the writer has made again;
+// - A-New-Name-Takes-No-Alias: with an answer, no file is made by a name another note goes by;
+// - A-Deleted-Note-Stays-Deleted: no file is made again but by the button that says so;
 // - No-Other-File: the files the writer only passed through are never written.
 // Each word is one of its own, so it can be counted wherever it is. Steps are picked by a seeded
 // generator, so a failure names the run that made it, with its steps.
@@ -20,9 +22,11 @@ const STEPS = 30;
 const HOME = 'inbox/Quay.html';
 const PASSED = 'sources/Tollen.html';
 const LINKS = ['[[Night Ferry]]', '[[Who holds the lamp?]]', '<a href="../lore/Moon%20Pull.html">'];
+const MOON = 'lore/Moon goddess.html';
+const MOONS = ['Night Ferry', 'Who holds the lamp', 'Who holds the lamp?', 'Moon Pull'];
 const IDS = ['inbox/Night Ferry.html', 'inbox/Who holds the lamp.html', 'lore/Moon Pull.html'];
 
-const seen = { made: 0, lost: 0, failed: 0, twin: 0, gone: 0, offered: 0, untouched: 0, unnamed: 0, chose: 0, cleared: 0 };
+const seen = { made: 0, lost: 0, failed: 0, twin: 0, gone: 0, offered: 0, untouched: 0, unnamed: 0, chose: 0, cleared: 0, numbered: 0, waited: 0 };
 const times = (text: string, word: string) => text.split(new RegExp(`\\b${word}\\b`)).length - 1;
 
 async function run(seed: number) {
@@ -38,6 +42,9 @@ async function run(seed: number) {
   await turns();
 
   const steps: string[] = [];
+  /** The text of each file somebody deleted that the writer's window knew was there, until it is made again as it says; and how many changes had been asked for as a window last closed, which has no time to read the names. */
+  const deleted = new Map<string, string>();
+  let [checked, unread] = [0, 0];
   /** The writer's words, less those they took out or gave up; and somebody else's, less those the writer chose against. */
   const live = new Set<string>();
   const theirs = new Map<string, string>();
@@ -62,12 +69,23 @@ async function run(seed: number) {
     for (const { channel, id, html } of library.asked) check(channel !== 'pages.create' || /\bw\d+\b/.test(html) || steps.includes('Make it again'), `${id} was made with nothing typed`);
   }
 
+  function made() {
+    for (const [i, { channel, id, html, made: is, way, other }] of library.asked.entries()) {
+      if (i < checked || channel !== 'pages.create' || !is) continue;
+      check(!(html.match(/\bw\d+\b/g) ?? []).some((word) => times(deleted.get(id) ?? '', word)), `${id} was deleted, and is made again unasked`);
+      check(!other || way !== 'through' || i < unread, `${id} takes a name of ${other}`);
+      seen.numbered += Number(/ 2\.html$/.test(id));
+    }
+    checked = library.asked.length;
+  }
+
   const start = async () => {
     if (neo.shown !== HOME) { await neo.pane.open(HOME); await turns(); }
     if (neo.shown === HOME) await neo.follow(pick(LINKS));
   };
   const reopen = async (lands: boolean) => {
     await neo.close(lands);
+    unread = library.asked.length;
     neo = new NeoWindow(library);
     await neo.start();
     if (neo.shown === null) await neo.pane.open(HOME);
@@ -81,6 +99,7 @@ async function run(seed: number) {
     if (!button.length) return;
     const words = pick(button);
     steps.push(words);
+    if (words === 'Make it again') deleted.delete(neo.shown!);
     if (words === 'Use the file\'s text') forget(onPage());
     if (words === 'Keep what I typed') for (const [word, id] of theirs) if (id === neo.shown) theirs.delete(word);
     seen.chose += Number(/^(?:Keep|Use) /.test(words));
@@ -119,6 +138,7 @@ async function run(seed: number) {
       if (library.files.has(id)) return;
       const word = `t${++words}`;
       steps.push(`${id} ${word}`);
+      deleted.delete(id);
       theirs.set(word, id);
       library.files.set(id, note('Theirs', `<p>${word}</p>`));
     }],
@@ -127,12 +147,34 @@ async function run(seed: number) {
       const html = library.files.get(id);
       if (html === undefined) return;
       steps.push(id);
+      if (library.asked.some((a) => a.id === id && a.made && a.way === 'through')) deleted.set(id, html);
       library.files.delete(id);
       // what was in it goes with it; what of it is on the page or kept may be written again
       forget(html);
       for (const [word, at] of theirs) if (at === id) theirs.delete(word);
       // the writer finds out as the next words are saved
       if (id === neo.shown && r() < 0.7) await type();
+    }],
+    [2, 'other names', async () => {
+      const names = MOONS.filter(() => r() < 0.4);
+      steps.push(names.join());
+      const html = note('Moon goddess', '<p>The moon.</p>').replace('<body>', `${names.map((name) => `<meta name="aliases" content="${name}">\n`).join('')}<body>`);
+      library.files.set(MOON, html);
+      first.set(MOON, html);
+    }],
+    // a link clicked, or a note's first save, while the names have no answer, and something more before they come
+    [3, 'the names wait', async () => {
+      const clicks = neo.shown === HOME;
+      const release = library.hold('pages.names');
+      if (clicks) await neo.follow(pick(LINKS));
+      else await after(800);
+      const names = clicks ? ['a moment', 'the window is come to'] : ['typed', 'taken out', 'made elsewhere', 'deleted elsewhere'];
+      for (const name of [pick(names), pick(names)]) {
+        steps.push(name);
+        await does.find(([, at]) => at === name)![2]();
+      }
+      seen.waited++;
+      await release();
     }],
     [2, 'back', async () => { await neo.pane.back(); await turns(); }],
     [1, 'forward', async () => { await neo.pane.forward(); await turns(); }],
@@ -143,13 +185,16 @@ async function run(seed: number) {
     [3, 'a button', choose],
     [4, 'an offer', async () => { if (neo.button('Open it')) { seen.offered++; await neo.press('Open it'); } }],
   ];
-  const all = does.flatMap(([weight, ...step]) => Array.from({ length: weight }, () => step));
+  // in some runs nobody types a word
+  const quiet = seed % 10 === 0;
+  const all = does.filter(([, name]) => !quiet || !['typed', 'made elsewhere', 'the names wait'].includes(name)).flatMap(([weight, ...step]) => Array.from({ length: weight }, () => step));
 
   hold();
   for (let i = 0; i < STEPS; i++) {
     const [name, step] = pick(all);
     steps.push(name);
     await step();
+    made();
     seen.lost += Number(library.way === 'lost' && library.asked.at(-1)?.made === true);
     seen.failed += Number(!!neo.alert);
     seen.twin += Number(!!neo.button('Keep what I typed'));
@@ -182,6 +227,7 @@ async function run(seed: number) {
   }
   await neo.pane.open(HOME);
   await turns();
+  made();
   check(!neo.offers.length, 'words are still offered with nothing in their way');
   hold();
   const beside = Object.keys(localStorage).filter((name) => !name.includes('drafts')).map((name) => localStorage.getItem(name)).join('\n');

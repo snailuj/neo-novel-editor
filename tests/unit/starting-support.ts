@@ -35,10 +35,13 @@ export type Way = 'through' | 'away' | 'lost';
 export class Library {
   files = new Map<string, string>();
   way: Way = 'through';
+  /** Calls that fail by themselves, and those with no answer until they are let go. */
+  broken = new Set<string>();
+  private held = new Map<string, Promise<void>>();
   /** Folders the server does not share. */
   unshared = new Set<string>();
-  /** Each change asked for, in order, and whether it was made. */
-  asked: { channel: string; id: string; html: string; made: boolean }[] = [];
+  /** Each change asked for, in order, whether it was made, and the note that went by the file's name then, besides its title. */
+  asked: { channel: string; id: string; html: string; made: boolean; way: Way; other?: string }[] = [];
   private revision = 1;
   private named = '';
 
@@ -48,7 +51,8 @@ export class Library {
 
   private change(channel: string, id: string, html: string, refused: () => string | null) {
     const why = refused();
-    this.asked.push({ channel, id, html, made: !why });
+    const other = [...this.files].find(([at, text]) => at !== id && readNote(at, text).aliases.some((name) => key(name) === key(titleOf(id))))?.[0];
+    this.asked.push({ channel, id, html, made: !why, way: this.way, other });
     if (!why) this.files.set(id, html);
     return why;
   }
@@ -80,9 +84,17 @@ export class Library {
     'review.owners': () => ({ librarian: [] }),
   };
 
+  /** No answer to a call from now until what this gives is run. */
+  hold(channel: string): () => Promise<void> {
+    let go = () => {};
+    this.held.set(channel, new Promise((resolve) => { go = resolve; }));
+    return async () => { this.held.delete(channel); go(); await turns(); };
+  }
+
   async answer(channel: string, ask: never): Promise<unknown> {
+    await this.held.get(channel);
     const { way } = this;
-    if (way === 'away') throw new Error('the server does not answer');
+    if (way === 'away' || this.broken.has(channel)) throw new Error('the server does not answer');
     const got = structuredClone(this.answers[channel]!(ask ?? {} as never));
     if (way === 'lost') throw new Error('the server does not answer');
     return got;
@@ -145,6 +157,9 @@ export class NeoWindow {
     mock.timers.reset();
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
   }
+
+  /** NEO asks for what is not saved before the open book closes, and waits for it. */
+  async bookClosed() { await Promise.all((this.on.get('book-close') ?? []).map((fn) => fn())); }
 
   /** From the Notes screen to beside a book, or back. */
   async move(toNotes: boolean) {

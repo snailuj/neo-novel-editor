@@ -12,17 +12,18 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
+import type { HoardMarksV1, Mark } from '../../generated/hoard-marks-v1.js';
 import type { HoardRenameV1 } from '../../generated/hoard-rename-v1.js';
 import { isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
-import { movedNote, readdress, rewordLinks, type Reword } from '../../librarian/note-address.ts';
+import { movedNote, type Reword } from '../../librarian/note-address.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer, Paired } from '../../../server/history/layer.ts';
+import { isGuess } from '../companion/finding.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
-import { plainName } from '../../note-editor/names.ts';
-import { editsFor, rewriteHtml, type Retarget, type Rewritten, type WindowEdit } from './rewrite.ts';
+import { editsFor, relink, retargeting, rewording, sparing, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -128,34 +129,6 @@ function isElsewhere(rel: string): boolean {
   const top = steps[0]!;
   return steps.every((s) => s !== '' && !s.startsWith('.') && !s.includes('\\')) && !(TREES as readonly string[]).includes(top)
     && !top.startsWith('book-') && !LEFT_AS_THEY_ARE.has(top);
-}
-
-/**
- * The words of links under a rename from the title `was` to `is`: the title becomes the new
- * one, its short name the new short name. A title that is its own short name is read as the
- * short name, which is what the [ list shows.
- */
-function rewording(was: string, is: string): Reword {
-  const nfc = (s: string) => s.normalize('NFC');
-  return (words) => {
-    const shown = nfc(words);
-    const now = shown === nfc(plainName(was)) ? plainName(is) : shown === nfc(was) ? is : null;
-    return now === null || nfc(now) === shown ? null : now;
-  };
-}
-
-/** How a plan's rename rewords links; null where it keeps their words. */
-const rewordOf = (plan: HoardRenameV1): Reword | null => (plan.words ? rewording(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path)) : null);
-
-/** One file's links to a renamed page changed: a note's words and addresses for it, then the [[links]] `retarget` answers for. */
-function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null; reword: Reword | null }): Rewritten {
-  const note = isHtmlNote(html);
-  // the renamed note's links to itself lead to its new place already, since the move readdressed them
-  const worded = note && r.reword ? rewordLinks(rel, html, rel === r.newId ? r.newId : r.id, r.reword) : { html, changed: 0 };
-  const byAddress = note ? readdress(rel, worded.html, r.id, r.newId) : worded;
-  const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget, r.reword) : { html: byAddress.html, rewritten: 0, skipped: 0 };
-  // a reworded link is one of those readdressed, the renamed note's own apart
-  return { ...out, rewritten: out.rewritten + Math.max(byAddress.changed, worded.changed) };
 }
 
 /** Whether a rename met a page that is gone or a place that is taken, which running it again would only meet again. */
@@ -579,10 +552,10 @@ export class PageStore {
     // Links reach the page only if it is the one their title resolves to.
     const holder = index.resolve(oldTitle)?.id;
     if (newTitle !== oldTitle && holder !== id) this.o.log('info', 'pages.rename: another page holds this title, so no link is rewritten', { id, holder });
-    const retarget = newTitle !== oldTitle && holder === id ? this.#retarget(oldTitle, newTitle) : null;
+    const retarget = newTitle !== oldTitle && holder === id ? retargeting(oldTitle, newTitle) : null;
     plan.titles = retarget !== null;
     plan.words = who === 'author';
-    const files = await this.#filesToRewrite({ id, newId, retarget, reword: rewordOf(plan) });
+    const files = await this.#filesToRewrite({ id, newId, retarget, reword: this.#rewordFor(plan) });
     plan.files = files.map((rel) => (rel === id ? newId : rel)).sort();
     return plan;
   }
@@ -603,9 +576,26 @@ export class PageStore {
     return files;
   }
 
-  #retarget(oldTitle: string, newTitle: string): Retarget {
-    const wanted = key(oldTitle);
-    return (target) => (key(target) === wanted ? newTitle : null);
+  /** The words that the open comments on a page or a chapter quote. A guess at a name that no one answered holds none: the librarian leaves one on most of them. */
+  #quotesOn(rel: string): string[] {
+    const chapter = CHAPTER.exec(rel);
+    if (!chapter && !(TREES as readonly string[]).includes(rel.split('/')[0]!)) return [];
+    const file = chapter ? `.neo/${chapter[1]}/chapters/${chapter[2]}.json` : marksOf(rel);
+    const text = readNow(path.join(this.o.library(), ...file.split('/')));
+    if (text === null) return [];
+    try {
+      const { marks } = JSON.parse(text) as HoardMarksV1;
+      const holds = (mark: Mark) => (mark.state === 'open' || mark.state === 'flagged') && mark.anchor.exact && !(isGuess(mark) && mark.thread.length === 1);
+      return marks.filter(holds).map(({ anchor }) => anchor.exact);
+    } catch (err) {
+      this.o.log('warn', `pages.rename: ${file} does not read, so a comment on words that are renamed may lose its place`, String(err));
+      return [];
+    }
+  }
+
+  /** How a plan's rename rewords the links of a file, which goes by any of the names `at`; null where it keeps their words. */
+  #rewordFor({ from, to, words }: HoardRenameV1, ...at: string[]): Reword | null {
+    return words ? sparing(rewording(titleOf(from), titleOf(to)), at.flatMap((rel) => this.#quotesOn(rel))) : null;
   }
 
   // Ordinary HTML notes the library keeps outside the trees (an index at its root, a folder
@@ -692,7 +682,7 @@ export class PageStore {
       if (html !== null && isHtmlNote(html) && changesFolder && !(existsSync(to) && sameFile(from, to))) {
         this.#contained(tree, from);
         this.#contained(tree, to);
-        const next = movedNote(html, plan.from, plan.to);
+        const next = movedNote(html, plan.from, plan.to, this.#rewordFor(plan, plan.from, plan.to));
         const there = readNow(to);
         if (there !== null && there !== next && there !== made) throw this.#takenAt(from, to);
         if (there !== next) await this.#writer.write(to, next, there);
@@ -703,7 +693,7 @@ export class PageStore {
       await this.#moveFile(from, to, tree);
       const now = readNow(to);
       if (now === null || changesFolder || !isHtmlNote(now)) return;
-      const next = movedNote(now, plan.from, plan.to);
+      const next = movedNote(now, plan.from, plan.to, this.#rewordFor(plan, plan.from, plan.to));
       if (next !== now) await this.#writer.write(to, next, now);
     };
     await this.#untilFresh(plan, step);
@@ -875,9 +865,8 @@ export class PageStore {
       await this.#moveCompanion(plan, marksOf(plan.from), marksOf(plan.to), '.neo/marks');
     }
     result.headingLeft = this.#headingLeft(plan);
-    const byTitle = this.#retarget(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));
-    const reword = rewordOf(plan);
-    const links = { id: plan.from, newId: plan.to, retarget: plan.titles === false ? null : byTitle, reword };
+    const byTitle = retargeting(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));
+    const links = { id: plan.from, newId: plan.to, retarget: plan.titles === false ? null : byTitle };
     for (const rel of plan.files) {
       const html = await readFile(abs(rel), 'utf8').catch(() => null);
       if (html === null) {
@@ -885,12 +874,13 @@ export class PageStore {
         continue;
       }
       const chapter = CHAPTER.exec(rel);
+      const reword = this.#rewordFor(plan, rel);
       if (chapter && chapter[1] === openBookId) {
         const edits = editsFor(html, byTitle, reword);
         if (edits.length) result.deferred.push({ bookId: chapter[1], chId: chapter[2]!, edits });
         continue;
       }
-      const out = relink(rel, html, links);
+      const out = relink(rel, html, { ...links, reword });
       result.skipped += out.skipped;
       if (out.html === html) continue;
       step?.('rewrite', rel);

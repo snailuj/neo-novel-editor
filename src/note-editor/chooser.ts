@@ -8,7 +8,7 @@ import { Decoration, EditorView, getTooltip, repositionTooltips, showTooltip, to
 import { outsideCells, placeField } from './cell-state.ts';
 import { currentLink, rowOf, whyNot } from './draft-edits.ts';
 import { describe, draftField, highlighted, leadsTo, readDraft, rowsOf, wordsFor, type Row } from './draft.ts';
-import { factsOf, noteHost, notesSeen, type NoteHit } from './host.ts';
+import { factsOf, isUnused, noteHost, notesSeen, type NoteHit, type NoteHost } from './host.ts';
 import { choose, openHere, removeHere, startLink } from './links.ts';
 import { held } from './mend.ts';
 import { PHONE } from './phone.ts';
@@ -154,9 +154,9 @@ function wordsView(view: EditorView): TooltipView {
 }
 
 /** What there is to say of where a link leads, besides its name. */
-function restOf(row: Row): string {
+function restOf(host: NoteHost, row: Row): string {
   if (row.kind === "note") return factsOf(row.note);
-  if (row.kind === "none") return "no note yet";
+  if (row.kind === "none") return isUnused(host) ? "no note yet" : "";
   return row.kind === "web" && /^https?:/i.test(row.href) ? "a web page" : "";
 }
 
@@ -187,7 +187,7 @@ function linkView(view: EditorView): TooltipView {
     const link = currentLink(state);
     if (!link) return;
     const row = rowOf(state, link);
-    const facts = restOf(row);
+    const facts = restOf(state.facet(noteHost), row);
     lead.replaceChildren();
     make(lead, "span", "hne-quiet", "Leads to ");
     lead.append(row.kind === "none" ? row.name : describe(row));
