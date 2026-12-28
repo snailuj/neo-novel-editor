@@ -28,15 +28,15 @@
 //   Made, a note has the keyboard, and what was typed since (typed-ahead.ts). One that does not show
 //   puts the writer back where they were, and says why.
 import type { NamesAnswer, NameRow } from '../hoard/names/types.ts';
-import { t, why } from '../hoard/say.ts';
-import { sayingWhenSlow } from '../hoard/slow.ts';
+import { t } from '../hoard/say.ts';
 import { withKeys } from './commands.ts';
 import { all, BOOK, listed, used, type All, type Book, type Item, type Shelf } from './go-list.ts';
 import { plain } from './keys.ts';
+import { asked, drawRow, startTyped, telling, type Asked } from './listing.ts';
 import { make } from './make.ts';
-import { failed, hush, openOver, toast, type Frame, type Opener } from './over.ts';
+import { failed, hush, openOver, type Frame, type Opener } from './over.ts';
 import { MAC } from './sources.ts';
-import { typeAhead, type Ahead } from './typed-ahead.ts';
+import type { Ahead } from './typed-ahead.ts';
 
 /** What the hoard does for the notes. */
 export interface Notes {
@@ -87,36 +87,9 @@ function went(id: string) {
 }
 
 // ---- the notes and the books, kept from one time to the next ----------------------------------
-interface Asked<T> {
-  /** What was read last, whatever has come of a later read. */
-  had: T | null;
-  state: 'reading' | 'slow' | 'failed' | 'known';
-  why: string;
-  read(): Promise<void>;
-}
 /** An open dialog, told that there is something new. */
 let changed = () => {};
-function asked<T>(what: string, ask: (had: T | null) => Promise<T>): Asked<T> {
-  let turn = 0;
-  const now: Asked<T> = {
-    had: null, state: 'reading', why: '',
-    async read() {
-      const mine = ++turn; // one that is out may never answer
-      now.state = 'reading';
-      try {
-        const got = await sayingWhenSlow(ask(now.had), () => { if (mine === turn) { now.state = 'slow'; changed(); } });
-        if (mine !== turn) return;
-        [now.had, now.state] = [got, 'known'];
-      } catch (err) {
-        if (mine !== turn) return;
-        [now.state, now.why] = ['failed', why(err)];
-        app.neo.logError?.(`go to: the ${what} did not load: ${err instanceof Error ? err.stack : String(err)}`);
-      }
-      changed();
-    },
-  };
-  return now;
-}
+const read = <T>(what: string, ask: (had: T | null) => Promise<T>): Asked<T> => asked('go to', what, () => changed(), ask);
 
 let hand: (notes: Notes) => void;
 const handed = new Promise<Notes>((resolve) => { hand = resolve; });
@@ -124,11 +97,11 @@ let source: Notes | null = null;
 /** Whether there are notes at all: the hoard is here, though it may be starting still. */
 const noted = () => !!source || !!app.neo.plugins?.some(({ id }) => id === 'hoard');
 
-const notes = asked<{ revision: number; rows: readonly NameRow[] }>('notes', async (had) => {
+const notes = read<{ revision: number; rows: readonly NameRow[] }>('notes', async (had) => {
   const { revision, rows = had?.rows ?? [] } = await (await handed).names(had?.revision);
   return { revision, rows };
 });
-const books = asked<Book[]>('books', async () => {
+const books = read<Book[]>('books', async () => {
   const got = await app.neo.listBooks();
   // NEO logs a library that can't be read, and answers with no books
   if (!got.length && shelves().some(({ bookIds }) => bookIds?.length)) throw new Error(t('the library could not be read'));
@@ -140,29 +113,6 @@ async function openBook(id: string) {
 }
 
 // ---- the dialog -----------------------------------------------------------------------------
-const svg = (path: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-const ICONS = {
-  note: svg('<path d="M9.5 1.8H4.2v12.4h7.6V4.1z"/><path d="M9.3 2v2.4h2.4"/>'),
-  book: svg('<path d="M12.8 11.2V1.8H4.6a1.4 1.4 0 0 0-1.4 1.4v9.6"/><path d="M12.8 11.2H4.6a1.5 1.5 0 0 0 0 3h8.2z"/>'),
-  make: svg('<path d="M8 3v10M3 8h10"/>'),
-};
-
-function drawItem({ kind, name, ranges, under, place }: Item, index: number): HTMLElement {
-  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `go-row-${index}`, role: 'option', 'aria-selected': 'false' });
-  const icon = make('span', 'go-icon');
-  icon.innerHTML = ICONS[kind];
-  const words = make('span', 'palette-words');
-  let at = 0;
-  for (const [from, to] of ranges) {
-    words.append(name.slice(at, from), make('b', '', name.slice(from, to)));
-    at = to;
-  }
-  words.append(name.slice(at));
-  if (under) words.append(' ', make('small', '', under));
-  el.append(icon, words, ' ', make('span', 'palette-place', place));
-  return el;
-}
-
 /** The rows by the head they stand under: with nothing typed, those used lately and then those only changed. */
 function groupsOf(items: readonly Item[], typed: boolean, recent: readonly string[]): [string, readonly Item[]][] {
   if (typed) return [['', items]];
@@ -173,7 +123,7 @@ function drawList(items: readonly Item[], typed: boolean, recent: readonly strin
   return groupsOf(items, typed, recent).filter(([, rows]) => rows.length).map(([name, rows]) => {
     const group = make('div', 'palette-group', '', { role: 'group', 'aria-label': name || t('Notes and books') });
     if (name) group.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
-    group.append(...rows.map((item) => drawItem(item, items.indexOf(item))));
+    group.append(...rows.map((item) => drawRow('go', item, items.indexOf(item))));
     return group;
   });
 }
@@ -203,11 +153,8 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close, back
   let waits: { for: 'open' | 'make'; at?: string } | null = null;
   let looksAgain: ReturnType<typeof setTimeout> | undefined;
 
-  const tell = make('div', 'go-tell');
-  const told = make('p', '', '', { role: 'status' });
-  const again = make('button', '', t('Try again'), { type: 'button' });
-  tell.append(told, again);
-  list.before(tell);
+  const told = telling(list, field);
+  const { again } = told;
 
   const parts = () => (noted() ? [notes, books] : [books]);
   const fresh = () => parts().every(({ state }) => state === 'known');
@@ -217,12 +164,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close, back
     const wrong = trouble();
     const some = ready() && items.some(({ kind }) => kind !== 'make');
     const text = wrong || (some ? '' : fresh() ? none(!!field.value.trim()) : t('Reading the notes and books…'));
-    if (again.matches(':focus') && !wrong) field.focus({ preventScroll: true }); // the button goes
-    again.hidden = !wrong;
-    tell.hidden = !text;
-    if (told.textContent === text) return;
-    told.setAttribute('role', parts().some(({ state }) => state === 'failed') ? 'alert' : 'status');
-    told.textContent = text;
+    told.say(text, { wrong: !!wrong, failed: parts().some(({ state }) => state === 'failed') });
   }
 
   /** `stay`: nothing was typed, so the same row stays chosen, and a list that is the same is left alone. */
@@ -277,20 +219,9 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close, back
     say(owner.by === 'book' ? t('There is a book called “{name}”. Enter opens it.', { name: owner.title }) : t('“{name}” is an old name of {title}. Enter opens it.', { name: title, title: owner.title }));
   }
   /** The keyboard leaves the text it was in before anything is waited for, and goes back there if no note shows. */
-  async function makeNote(title: string) {
+  function makeNote(title: string) {
     close();
-    hush(['Enter']);
-    const ahead = typeAhead(title || t('New note'));
-    try {
-      await sayingWhenSlow(source!.start(title, ahead), () => { toast(t('The note is taking a while to show. What you type goes in it.')); });
-    } catch (err) {
-      if (ahead.waiting()) back();
-      failed('a new note', t('Go to a note or book'), err, 'go to');
-      const words = ahead.text().trim();
-      if (words) toast(t('The note did not open: {why}. What you typed since is in no note: {words}', { why: why(err), words }));
-    } finally {
-      ahead.end();
-    }
+    startTyped({ command: t('Go to a note or book'), who: 'go to', title, start: (ahead) => source!.start(title, ahead), back });
   }
   function pick(item: Item | undefined) {
     if (!item) return;
