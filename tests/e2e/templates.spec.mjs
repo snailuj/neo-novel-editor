@@ -316,3 +316,25 @@ test('a template with only properties makes the file of a note that had none, as
     await fixture.close();
   }
 });
+
+test('a note gone from while its template is read gets nothing, and the writer is told', async () => {
+  const { page, app, library, fixture } = await launch();
+  try {
+    await openTrip(page);
+    await insert(page);
+    await page.keyboard.type('pack');
+    await answers(app, { 'pages.read': 'hold' });
+    await page.keyboard.press('Enter');
+    await expect(page.locator(PICKER)).toHaveCount(0);
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await openNote(page, 'Harbour', 'Lore');
+    await release(app);
+    await expect(page.locator('#hint')).toHaveText('The note changed, so “Packing list” did not go in.');
+    await page.waitForTimeout(1500);
+    expect(read(library, 'inbox/Trip.html')).toBe(TRIP);
+    expect(read(library, 'lore/Harbour.html')).toBe(NOTES['lore/Harbour.html']);
+  } finally {
+    await fixture.close();
+  }
+});
