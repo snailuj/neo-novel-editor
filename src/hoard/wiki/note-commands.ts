@@ -23,6 +23,8 @@ export interface NoteParts {
   /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */
   editor(): HtmlEditor | null;
   setRaw(on: boolean): void;
+  /** The block of its properties (note-properties.ts). */
+  properties: { toggle(): void; add(): void };
   comment: Act;
   suggest: Act;
 }
@@ -79,6 +81,8 @@ export const noteCommands = (note: NoteParts): Source => ({ element }) => {
       return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => did(alter(editor!.view, act)));
     }),
     make('raw-html', raw ? t('Show live preview') : t('Show raw HTML'), 'CmdOrCtrl+Shift+H', editor ? null : t('Open a note first.'), () => { note.setRaw(!raw); }),
+    make('properties', t('Show or hide properties'), null, editor ? null : t('Open a note first.'), () => { note.properties.toggle(); }),
+    make('add-property', t('Add a property'), null, editor ? null : t('Open a note first.'), () => { note.properties.add(); }),
     make('comment', t('Comment on selection'), null, note.comment.blocked(), () => { note.comment.run(); }),
     make('suggest', t('Suggest change'), null, note.suggest.blocked(), () => { note.suggest.run(); }),
   ];

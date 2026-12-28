@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { textOf } from '../../src/librarian/html-note.ts';
 import { key } from '../../src/librarian/links.ts';
 import { readNote, wordsIn } from '../../src/hoard/names/facts.ts';
+import { removeProperty, setProperty } from '../../src/librarian/note-props.ts';
 import { namedBy, startOf, startLine, typedOver } from '../../src/hoard/wiki/note-start.ts';
 
 const NOW = new Date(2026, 11, 24, 22, 47);
@@ -59,6 +60,16 @@ test('spaces, empty lines and emptied blocks are nothing typed, and any letter, 
   for (const blank of ['<p></p>', '<p> </p>', '<p>&nbsp;</p>', '<p></p>\n<p></p>', '<p><br></p>', '<h2></h2>', '<p><b></b></p>']) assert.ok(!typedOver(html, made(blank)), blank);
   for (const typed of ['<p>a</p>', '<p>-</p>', '<p>&amp;</p>', '<hr>', '<p><img src="a.png"></p>', '<!-- x -->']) assert.ok(typedOver(html, made(typed)), typed);
   assert.ok(typedOver(html, html.replace('<h1>Night Ferry</h1>', '<h1></h1>')), 'a heading taken out is a change');
+});
+
+test('a property set on a note with no file is something to save; one taken off again leaves nothing but the day', () => {
+  const { html } = startOf({ title: 'Night Ferry' }, () => false);
+  const options = { today: '2026-12-29', vocabulary: ['tags'], path: 'inbox/Night Ferry.html' };
+  const tagged = setProperty(html, 'tags', ['tide'], options).html;
+  assert.ok(typedOver(html, tagged));
+  const taken = removeProperty(tagged, 'tags', options).html;
+  assert.notEqual(taken, html, 'the baseline: the day it was changed stays');
+  assert.ok(!typedOver(html, taken));
 });
 
 test('each state has its own words, and only the line of a short note counts', () => {
