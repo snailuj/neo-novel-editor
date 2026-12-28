@@ -34,19 +34,13 @@ const SORT = 'hoard-tags-sort';
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { className, textContent: text });
 const say = (line: HTMLElement, words: string) => { if (line.textContent !== words) line.textContent = words; };
 
-function keptSort(): string {
+/** What is kept on the device, read or written; null where storage is off, and the order lasts until NEO closes. */
+function stored<T>(use: () => T): T | null {
   try {
-    return localStorage.getItem(SORT) === 'count' ? 'count' : 'name';
-  } catch (err) {
-    console.warn('hoard: tags: how the list is sorted could not be read', err);
-    return 'name';
-  }
-}
-function keepSort(by: string): void {
-  try {
-    localStorage.setItem(SORT, by);
+    return use();
   } catch (err) {
     console.warn('hoard: tags: how the list is sorted is kept only until NEO closes', err);
+    return null;
   }
 }
 
@@ -78,7 +72,7 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   top.append(labelled('hoard-tags-filter', t('Filter'), filter), status, alert, again);
   const sort = el('select', 'hoard-tags-sort');
   for (const [value, text] of [['name', t('By name')], ['count', t('By number of notes')]] as const) sort.append(Object.assign(el('option', '', text), { value }));
-  sort.value = keptSort();
+  sort.value = stored(() => localStorage.getItem(SORT)) === 'count' ? 'count' : 'name';
   const list = el('ul', 'hoard-tags-list');
   list.setAttribute('aria-label', t('Tags'));
   element.append(top, labelled('hoard-tags-order', t('Sort'), sort), list);
@@ -206,7 +200,7 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
     draw();
   };
   filter.addEventListener('input', fromTop);
-  sort.addEventListener('change', () => { keepSort(sort.value); fromTop(); });
+  sort.addEventListener('change', () => { stored(() => { localStorage.setItem(SORT, sort.value); }); fromTop(); });
   list.addEventListener('focusin', ({ target }) => { setActive((target as HTMLElement).dataset['tag']!); });
   list.addEventListener('click', ({ target }) => {
     const key = (target as Element).closest('button')?.dataset['tag'];
