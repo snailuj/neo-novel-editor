@@ -60,9 +60,9 @@
   #notes-list .hoard-front-where { display: block; margin-block-start: 2px; }
   /* room for what is on its way, so that the folders are where they will be */
   #notes-list .hoard-front.unread { min-block-size: 304px; }
-  #notes-list .hoard-front .hoard-alert { color: color-mix(in srgb, var(--red) 50%, var(--hoard-row-hi)); }
+  #notes-list .hoard-front .hoard-front-alert { color: color-mix(in srgb, var(--red) 50%, var(--hoard-row-hi)); }
   /* the list did not read, and nor did they: said once, by the list */
-  #notes-list .hoard-again:not([hidden]) ~ .hoard-front :is(.hoard-alert, .hoard-status, .hoard-again),
+  #notes-list .hoard-again:not([hidden]) ~ .hoard-front :is(.hoard-front-alert, .hoard-status, .hoard-again),
   #notes-list .hoard-again:not([hidden]) ~ .hoard-front:not(:has(.hoard-front-row)) > * { display: none; }
   /* New note at the foot, by the thumb */
   #notes-left #notes-list .hoard-tree-head { padding-block: 8px; padding-inline: var(--notes-indent) 16px; border-block: 1px solid var(--hoard-line); border-block-end: 0; }

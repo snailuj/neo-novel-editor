@@ -2,7 +2,8 @@
 // - Recent-From-History: a note stands where the history puts it, not its file's date, and an
 //   edit made through the app counts from the moment it is made;
 // - Librarian-Gets-Three: a note whose newest change is the librarian's takes one of three
-//   places; any other stands where the writer last changed it;
+//   places; any other stands where the writer last changed it; of those changed at one moment the
+//   same three have them, for no two disks list a folder in the same order;
 // - Renamed-Notes-Keep-Their-Place, and one that is gone or not served is not listed;
 // - From-Memory: only the first question waits for a look, which waits for the history to be ready; a
 //   change made while one runs is not forgotten; one that fails is told and tried again;
@@ -59,6 +60,17 @@ test('ten at most, and of a librarian run over every note three', async (t) => {
 test('the librarian\'s notes past three are left out where the writer never changed them, however short the list', async (t) => {
   const { ids } = lately(t, { ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`lore/S${n}.html`, { librarian: ago(n) }])), 'lore/Mine.html': { writer: ago(50) } });
   assert.deepEqual(await ids(), ['lore/S1.html', 'lore/S2.html', 'lore/S3.html', 'lore/Mine.html']);
+});
+
+test('of notes the librarian changed in one commit the same three have a place, in whatever order the disk lists them', async () => {
+  const names = ['Tide', 'Coast', 'Moss', 'Kelp', 'Reef'].map((n) => `lore/${n}.html`);
+  const listed = async (order: string[]) => {
+    const files = { has: () => true, onChange: () => {}, entries: async function* () { for (const id of order) yield { id, mtime: NOW }; } };
+    const history = async () => ({ times: new Map(names.map((id) => [id, { librarian: ago(5) }])), open: new Set<string>() });
+    return (await new Lately(files as never, history, Promise.resolve(), () => {}).list()).map((n) => n.id);
+  };
+  const first = ['lore/Coast.html', 'lore/Kelp.html', 'lore/Moss.html'];
+  assert.deepEqual([await listed(names), await listed([...names].reverse()), await listed([...names].sort())], [first, first, first]);
 });
 
 test('a file older than its commit was last changed at its own date, and one not committed at its own date too', async (t) => {

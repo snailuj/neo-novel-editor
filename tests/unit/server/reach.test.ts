@@ -253,9 +253,11 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   seedClone(other, base, mode);
   const links = linksFor(arrival, outside, path.join(other, 'wiki'));
   // before a pull, a real page or folder stands where each link will: the server knows its version
-  if (arrival === 'there at the start') link(links);
-  else if (arrival === 'brought by a pull') for (const p of Object.keys(links)) write(other, /\.\w+$/.test(p) ? `${base}${p}` : `${base}${p}/Old.html`, '<p>Old words.</p>');
+  if (arrival === 'brought by a pull') for (const p of Object.keys(links)) write(other, /\.\w+$/.test(p) ? `${base}${p}` : `${base}${p}/Old.html`, '<p>Old words.</p>');
   commitAndPush(LIBRARIAN);
+  if (arrival === 'there at the start') link(links);
+  write(other, `${base}lore/Recent.html`, OPEN);
+  commitAndPush({ name: 'Test', email: 'test@example.invalid' });
   clone(repo);
   if (arrival === 'made by hand in the clone') for (const [p, to] of Object.entries(links)) symlinkSync(to, path.join(repo, base, p), 'junction');
 
@@ -491,9 +493,9 @@ const MARKED = { page: 'lore/Marked.html' };
 const CHANGED = OPEN.replace('slow', 'quick');
 
 /** A list of pages has the served one and none that is a link or behind one. */
-const servedAlone = (pages: { id: string }[], { links }: World) => {
+const servedAlone = (pages: { id: string }[], { links }: World, served = 'lore/Tide.html') => {
   const ids = pages.map((p) => p.id);
-  assert.ok(ids.includes('lore/Tide.html'));
+  assert.ok(ids.includes(served), `${served} is in ${JSON.stringify(ids)}`);
   assert.deepEqual(ids.filter((id) => Object.keys(links).some((l) => id === l || id.startsWith(`${l}/`))), []);
 };
 
@@ -513,7 +515,8 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'review.owners': { aim: (p) => [{ pages: [p] }, { tree: inTree(p).tree }], good: { pages: ['lore/Tide.html'] }, got: (r) => assert.deepEqual(r, { librarian: ['lore/Tide.html'] }) },
   'pages.list': { good: null, got: servedAlone },
   'pages.names': { good: {}, got: (r, w) => servedAlone(r.rows, w) },
-  'pages.lately': { good: null, got: servedAlone },
+  // of the librarian's notes only three have a place; the writer's, and the links, which are the writer's too, all have one
+  'pages.lately': { good: null, got: (r, w) => servedAlone(r, w, 'lore/Recent.html') },
   'pages.backlinks': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.ok(Array.isArray(r)) },
   'pages.dead-names': { good: null, got: (r) => assert.ok(Array.isArray(r)) },
   'pages.properties': { good: null, got: (r) => assert.ok(r.keys.includes('type') && r.used) },
