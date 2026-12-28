@@ -5,6 +5,7 @@ import { note, vault } from './support.mjs';
 // - the button at the foot of the Notes list brings it up, and a tap on a row goes there;
 // - it stands in one column over the whole screen, above the keyboard, with nothing under 44 px, and
 //   tells of no keys;
+// - the phone's Back closes it, and nothing else;
 // - with a keyboard, Ctrl+O brings it up from the shelf and from a book, and the browser never opens a
 //   file for it.
 
@@ -78,6 +79,24 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('Back closes it, and the page is the writer\'s again', async () => {
+  const { page, errors } = await v.phone();
+  await notes(page);
+  const button = page.locator('#notes-tabs').getByRole('button', { name: 'Go to' });
+  for (let i = 0; i < 2; i++) {
+    await button.tap();
+    await expect(rows(page).first()).toBeVisible();
+    await page.keyboard.type('tide');
+    await page.goBack();
+    await expect(page.locator('#go-to')).toHaveCount(0);
+    expect(await page.evaluate(() => Object.hasOwn(document, 'activeElement')), 'nothing of it is left').toBe(false);
+  }
+  await page.locator('#notes-list').getByLabel('Filter').tap();
+  await page.keyboard.type('lamp');
+  await expect(page.locator('#notes-list').getByLabel('Filter')).toHaveValue('lamp');
+  expect(errors).toEqual([]);
+});
 
 test('with a keyboard, Ctrl+O brings it up from the shelf and from a book, and the browser hears nothing of it, over a dialog too', async () => {
   const { page, errors } = await v.phone();

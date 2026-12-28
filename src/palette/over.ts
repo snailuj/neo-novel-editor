@@ -286,7 +286,11 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     if (at instanceof HTMLElement && to.contains(at)) at.focus({ preventScroll: true });
     else to.querySelector<HTMLElement>(FIRST_STOP)?.focus({ preventScroll: true });
   }
-  const dialogs = new MutationObserver(() => { const to = open && asked(box); if (to) giveWay(to); });
+  const dialogs = new MutationObserver(() => {
+    const to = open && asked(box);
+    if (to) giveWay(to);
+    else if (box.hidden) close(); // as a phone's Back closes any dialog (pocket-bridge.js)
+  });
 
   const stops = () => part.stops?.() ?? [field];
   /** Something under the dialog took the focus, as what is drawn again does for what had it. It is where the writer goes back to, and the dialog goes on. */

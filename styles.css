@@ -736,9 +736,13 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .go-make:first-child { margin-top: 0; border-top: none; }
 .go-make .palette-words, .go-make .go-icon { color: var(--accent); }
 @media (max-width: 699.98px) {
-  .go-row { flex-wrap: wrap; }
+  .go-row { flex-wrap: wrap; align-content: center; row-gap: 2px; padding-block: 8px; }
   .go-row .palette-words { flex-basis: calc(100% - 28px); }
   .go-row .palette-place { max-width: none; margin-inline-start: 28px; text-align: start; }
+}
+/* with no keys to tell of, the foot is there only while it says something */
+@media (pointer: coarse), (max-width: 640px) {
+  #go-to .palette-foot:has(.palette-why:empty) { min-height: 0; padding-block: 0; border-top: none; }
 }
 @media (pointer: coarse) {
   #go-to .palette-top .m-cancel.btn-quiet { display: block; }

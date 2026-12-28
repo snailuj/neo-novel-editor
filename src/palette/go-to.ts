@@ -73,7 +73,10 @@ function keepUsed(ids: string[]) {
     console.warn('go to: what was used lately was not kept', err);
   }
 }
-const went = (id: string) => { keepUsed(used(readUsed(), id)); };
+function went(id: string) {
+  const had = readUsed();
+  if (had[0] !== id) keepUsed(used(had, id));
+}
 
 // ---- the notes and the books, kept from one time to the next ----------------------------------
 interface Asked<T> {

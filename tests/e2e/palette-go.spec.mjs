@@ -133,10 +133,17 @@ test('in a book: a note stands beside it and the writer types on in the book; an
     expect(await goRows(page)).not.toContain('Low Water | Book, on Synthetic shelf');
     await page.keyboard.press('Escape');
     await page.keyboard.type(' three');
+    // a note made from here stands beside it as well, with the caret in it
+    await openGo(page, 'Ebb');
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.locator(`${BESIDE} .hoard-wiki-title`)).toHaveText('Ebb');
+    await expect(page.locator(`${BESIDE} .cm-content`)).toBeFocused();
+    await page.keyboard.type('It runs out.');
     await goTo(page, 'harbour lights');
     await expect(page.locator('#chapters')).toContainText('Lamps along the wall.');
     expect(await bookOpen(page)).toBe(other);
     expect(chapter(library, first)).toContain('One two three');
+    await expect.poll(() => existsSync(path.join(library, 'inbox', 'Ebb.html')) && onDisk(library, 'inbox/Ebb.html')).toContain('It runs out.');
   } finally {
     await fixture.close();
   }
