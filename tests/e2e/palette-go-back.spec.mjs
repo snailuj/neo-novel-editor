@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { GO, GO_CHOSEN, GO_FIELD, goClosed, openGo } from '../support/go-to.mjs';
-import { EDITOR, note, PAGE } from '../support/notes-vault.mjs';
+import { EDITOR, PAGE } from '../support/notes-vault.mjs';
 import { choose, FIELD, launch, openPalette, PALETTE, run } from '../support/palette.mjs';
 
 // Rules for "Go to a note or book" (src/palette/go-to.ts) as another window over NEO's:
