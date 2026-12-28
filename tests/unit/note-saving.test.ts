@@ -553,3 +553,20 @@ test('a choice takes no focus from where it was', async () => {
   await neo.press('Keep what I typed');
   assert.ok(document.activeElement === row);
 });
+
+test('a note left unsaved is still said to be when the Notes screen first opens after the list was read, though it is slow to be read again', async () => {
+  const { neo, library } = await open();
+  library.broken.add('pages.edit');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  await shut(neo);
+  const again = new NeoWindow(library, 'v');
+  windows.add(again);
+  await again.move(false);
+  await again.start();
+  const said = ['Tide tables is not saved. What you typed is kept.'];
+  assert.deepEqual(again.offers, said);
+  library.hold('pages.list');
+  await again.move(true);
+  assert.deepEqual(again.offers, said);
+});
