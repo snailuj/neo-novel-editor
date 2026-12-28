@@ -1423,8 +1423,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       if (b.getAttribute('aria-disabled') === 'true') return;
       const byKey = document.activeElement === b;
       b.setAttribute('aria-disabled', 'true');
-      await act();
-      b.setAttribute('aria-disabled', 'false');
+      try { await act(); } finally { b.setAttribute('aria-disabled', 'false'); }
       if (byKey && b.closest('[hidden]')) session?.editor.focus();
     });
   }
