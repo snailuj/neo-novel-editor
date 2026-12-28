@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { GO, openGo } from '../support/go-to.mjs';
 import { contrast } from '../support/looks.mjs';
 import { EDITOR, PAGE, answers, editAt, holding, launchVault, onDisk, openNote, release, row, vaultOnDisk } from '../support/notes-vault.mjs';
 import { run } from '../support/palette.mjs';
@@ -684,5 +685,35 @@ test('everything in the block can be read, at rest and open, in each of NEO\'s l
       expect(seen).toBeGreaterThan(20);
       expect(faint, look).toEqual([]);
     }
+  });
+});
+
+/** A new note asked for by a name that a note has, whose read fails. */
+const asked = async ({ app, page }) => {
+  await answers(app, { 'pages.read': 'fail' });
+  await openGo(page, 'Harbour');
+  await expect(page.locator(`${GO} .go-tell p`)).not.toHaveText(/^Reading/);
+  await page.keyboard.press('Shift+Enter');
+};
+test('a new note that does not open gives the keyboard back to the property whose box was open', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    for (const [name, typed] of [['draft status', ''], ['tags', 'rope']]) {
+      await field(page, name).click();
+      await expect(box(page)).toBeFocused();
+      if (typed) await page.keyboard.type(typed);
+      await asked(vault);
+      await expect(page.locator('#hint:not([hidden])'), name).toContainText('The note did not open');
+      await expect(field(page, name), name).toBeFocused();
+      await answers(app, {});
+      await page.keyboard.press('Space');
+      await expect(box(page), name).toBeFocused();
+      await page.keyboard.press('Escape');
+    }
+    // where another is added has no row of its own
+    await block(page).getByRole('button', { name: '+ Add property' }).click();
+    await expect(box(page)).toBeFocused();
+    await asked(vault);
+    await expect(block(page).getByRole('button', { name: '+ Add property' })).toBeFocused();
   });
 });
