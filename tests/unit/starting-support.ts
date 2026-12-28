@@ -80,6 +80,7 @@ export class Library {
       this.named = now;
       return since === this.revision ? { revision: this.revision } : { revision: this.revision, rows };
     },
+    'pages.properties': () => ({ keys: [], fixed: {}, used: {} }),
     'marks.list': ({ page }: { page: string }) => { if (!this.files.has(page)) throw new Error(`${page} is not a page`); return []; },
     'review.owners': () => ({ librarian: [] }),
   };

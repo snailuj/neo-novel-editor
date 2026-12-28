@@ -15,6 +15,7 @@ import { afterEach, beforeEach } from 'node:test';
 import { expect, it, mock } from './note-editor/kit.ts';
 import { readNote } from '../../src/hoard/names/facts.ts';
 import { WRITTEN } from '../../src/hoard/names/types.ts';
+import { trusted } from '../../src/note-editor/state.ts';
 import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 
 const HOME = 'inbox/Quay.html';
@@ -865,6 +866,61 @@ it('a note begun with no name has the caret in its heading, which names the file
   await back();
   expect(linesOf([...library.files].at(-1)![1])).toEqual(['', 'No name']);
   expect([...library.files.keys()].at(-1)).toMatch(/^inbox\/Note 2026-12-24 22\.47\.html$/);
+});
+
+const tagged = (tag = '<meta name="tags" content="tide">\n') => {
+  const at = neo.view.state.sliceDoc().indexOf('<body>');
+  neo.view.dispatch({ changes: { from: at, insert: tag }, annotations: trusted.of(true) });
+};
+
+it('a property set on a note begun with no name waits for the heading, which names the file with the property in it', async () => {
+  await neo.pane.start({});
+  await turns();
+  // the properties have the keyboard, not the text
+  neo.view.contentDOM.blur();
+  tagged();
+  await after(5000);
+  expect([others().length, neo.line, kept()]).toEqual([1, EMPTY, ['inbox/New note.html']]);
+  // a heading typed and taken out again names nothing either
+  neo.view.focus();
+  neo.type('F');
+  neo.view.dispatch({ changes: { from: neo.view.state.selection.main.head - 1, to: neo.view.state.selection.main.head }, userEvent: 'delete.backward' });
+  neo.view.contentDOM.blur();
+  await after(5000);
+  expect([others().length, neo.line]).toEqual([1, EMPTY]);
+  neo.view.focus();
+  neo.type('Fog signals');
+  neo.typeAtEnd('Three blasts');
+  await after(800);
+  expect(linesOf(library.files.get('inbox/Fog signals.html')!)).toEqual(['Fog signals', 'Three blasts']);
+  expect(library.files.get('inbox/Fog signals.html')).toContain('content="tide"');
+});
+
+for (const [how, go] of [['leaving the note', () => back()], ['closing the window', () => neo.close(true)], ['closing the book', () => neo.bookClosed()]] as const) {
+  it(`a property alone on a note begun with no name is in its file after ${how}`, async () => {
+    await neo.pane.start({});
+    await turns();
+    tagged();
+    await go();
+    await turns();
+    const made = others().filter(([id]) => id.startsWith('inbox/'));
+    expect(made.map(([, html]) => html.includes('content="tide"'))).toEqual([true]);
+  });
+}
+
+it('a property alone on a note begun with a name makes its file, and one taken off again before leaving leaves nothing', async () => {
+  await begin();
+  tagged();
+  await after(800);
+  expect(file()).toContain('content="tide"');
+  await neo.pane.start({});
+  await turns();
+  const [files, before] = [library.files.size, neo.view.state.sliceDoc()];
+  tagged();
+  neo.view.dispatch({ changes: { from: 0, to: neo.view.state.doc.length, insert: before }, annotations: trusted.of(true) });
+  expect(kept()).toEqual([]);
+  await back();
+  expect(library.files.size).toBe(files);
 });
 
 it('one begun with no name is never the note another file is: it takes the next name, and writes over nothing', async () => {

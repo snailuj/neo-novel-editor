@@ -14,7 +14,7 @@ const log = getLogger('librarian.setkey');
 export function writeOptions({ root, layout, scheme }: Pick<Context, 'root' | 'layout' | 'scheme'>, rel: string, now = new Date()): WriteOptions {
   let finder: Find | null = null;
   return {
-    today: now.toISOString().slice(0, 10), vocabulary: scheme.vocabulary, path: rel,
+    today: now.toISOString().slice(0, 10), vocabulary: scheme.vocabulary, path: rel, topKeysOnly: true,
     find: (name) => {
       if (!finder) {
         const { notes, attachments } = readVault(root, layout);
