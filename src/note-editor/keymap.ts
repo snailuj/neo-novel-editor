@@ -1,8 +1,9 @@
 // Live mode's keys. Each makes the same pure edit the filter would, so keys and
 // the browser's own editing cannot disagree.
 
+import { selectLineBoundaryBackward, selectLineBoundaryForward, selectLineBoundaryLeft, selectLineBoundaryRight } from '@codemirror/commands';
 import { EditorSelection, Prec, Transaction, type EditorState, type Extension } from '@codemirror/state';
-import { EditorView, type KeyBinding } from '@codemirror/view';
+import { EditorView, type Command, type KeyBinding } from '@codemirror/view';
 import { outsideCells } from './cell-state.ts';
 import { runCommand } from './commands.ts';
 import type { CommandName } from './index.ts';
@@ -15,7 +16,7 @@ import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
 import { forErasing, forTyping } from './phone.ts';
 import { inSource, modelField, trusted } from './state.ts';
-import { runAt } from './units.ts';
+import { nextUnit, runAt } from './units.ts';
 
 export function apply(view: EditorView, edit: Edit, userEvent: string): boolean {
   if (view.state.readOnly) return false;
@@ -63,6 +64,23 @@ function arrow(view: EditorView, move: (model: Model, pos: number) => number, ex
   return true;
 }
 
+/**
+ * A selection made to a line's end or start begins no earlier than the first letter shown: hidden tags
+ * may open the line, and a cut would take them. A cursor alone is left to the rule for link edges.
+ */
+const byLine = (select: Command): Command => (view) => {
+  if (inSource(view.state) || !select(view)) return false;
+  const model = view.state.field(modelField);
+  const { from, to, anchor, head } = view.state.selection.main;
+  const run = runAt(model, from);
+  const first = run && nextUnit(model, run, run.from)?.from;
+  if (typeof first === "number" && from < first && first <= to) {
+    const past = (pos: number) => (pos === from ? first : pos);
+    view.dispatch({ selection: EditorSelection.single(past(anchor), past(head)), userEvent: "select" });
+  }
+  return true;
+};
+
 export const COMMANDS: readonly [string, CommandName][] = [
   ["Mod-b", "bold"],
   ["Mod-i", "italic"],
@@ -87,6 +105,10 @@ const bindings: KeyBinding[] = [
   { key: "Mod-Delete", mac: "Alt-Delete", run: (v) => erase(v, "delete.forward", (m, p) => deleteWord(m, p, 1)) },
   { key: "ArrowRight", run: (v) => arrow(v, moveRight, false), shift: (v) => arrow(v, moveRight, true) },
   { key: "ArrowLeft", run: (v) => arrow(v, moveLeft, false), shift: (v) => arrow(v, moveLeft, true) },
+  { key: "Home", shift: byLine(selectLineBoundaryBackward), preventDefault: true },
+  { key: "End", shift: byLine(selectLineBoundaryForward), preventDefault: true },
+  { mac: "Cmd-ArrowLeft", shift: byLine(selectLineBoundaryLeft), preventDefault: true },
+  { mac: "Cmd-ArrowRight", shift: byLine(selectLineBoundaryRight), preventDefault: true },
   ...COMMANDS.map(([key, command]): KeyBinding => ({ key, run: (v) => !inSource(v.state) && runCommand(v, command), preventDefault: true })),
 ];
 
@@ -95,18 +117,19 @@ const measures = (event: KeyboardEvent): boolean =>
   /^(?:Arrow|Home$|End$|Page)/.test(event.key) || (event.ctrlKey && /^[aenpv]$/.test(event.key));
 
 /**
- * Says which side of a paragraph's end the cursor is on. An edit leaves that
- * unsaid, CodeMirror then measures from the gap below, and Home, End and the up
- * and down arrows act on the next line.
+ * Puts the cursor, or the moving end of a selection, on the text's side of a paragraph's end. An
+ * edit leaves the side unsaid and End can leave it after, so CodeMirror then measures from the gap
+ * below, and Home, End and the up and down arrows act on the next line.
  */
 function takeSide(event: KeyboardEvent, view: EditorView): boolean {
-  const range = view.state.selection.main;
-  if (!measures(event) || range.assoc || !range.empty || event.isComposing) return false;
-  const run = runAt(view.state.field(modelField), range.head);
-  if (run && run.from < range.head && range.head === run.to) {
+  const { anchor, head, assoc } = view.state.selection.main;
+  if (!measures(event) || assoc < 0 || event.isComposing) return false;
+  const run = runAt(view.state.field(modelField), head);
+  if (run && run.from < head && head === run.to) {
     // A bare range would be read as two positions, dropping the side.
-    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(range.head, -1)]), annotations: Transaction.addToHistory.of(false) });
-    }
+    const range = EditorSelection.range(anchor, head, undefined, undefined, -1);
+    view.dispatch({ selection: EditorSelection.create([range]), annotations: Transaction.addToHistory.of(false) });
+  }
   return false;
 }
 

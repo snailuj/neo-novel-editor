@@ -265,3 +265,98 @@ test('Esc leaves the text however soon after a letter it is pressed, and closes 
     expect(await inText()).toBe(false);
   });
 });
+
+// Line ends: a line selected by its keys is the words shown, from the first letter to the last.
+const LINE_ENDS = [
+  ['Plain words stand here.', '<p>Plain words stand here.</p>'],
+  ['A heading here', '<h2>A heading here</h2>'],
+  ['A list item here', '<ul>\n<li>A list item here</li>\n</ul>'],
+  ['Bold starts this one.', '<p><strong>Bold</strong> starts this one.</p>'],
+  ['Linked starts this one.', '<p><a href="Wall.html">Linked</a> starts this one.</p>'],
+  ['Both of the ends', '<p><em><strong>Both</strong></em> of the <em>ends</em></p>'],
+  ['It ends in bold', '<p>It ends in <strong>bold</strong></p>'],
+  ['It ends in a link', '<p>It ends in <a href="Wall.html">a link</a></p>'],
+];
+const WRAPPED = `${'The shore road goes on past the lamps '.repeat(8)}to its last stone.`;
+const SUGGESTED = `${SWAP} is what it is made of.`;
+VAULT['lore/Line ends.html'] = note('Line ends', [...LINE_ENDS.map(([, html]) => html), `<p>${SUGGESTED}</p>`, `<p>${WRAPPED}</p>`, TABLE].join('\n'));
+
+test('a line selected with Home and End starts at its first shown letter, and takes no markup of another line', async () => {
+  await using('Line ends', async ({ page, file, copied }) => {
+    const view = await page.evaluateHandle((at) => document.querySelector(at).cmTile.view, EDITOR);
+    const selected = () => view.evaluate(({ state }) => {
+      const { from, to } = state.selection.main;
+      return { from, source: state.sliceDoc(from, to) };
+    });
+    const line = (words) => page.locator(EDITOR).locator('.cm-line', { hasText: words });
+    /** The writer's own click near the far end of a line, or of the last row of one that wraps, and then the keys. */
+    const keys = async (words, ...presses) => {
+      const box = await (typeof words === 'string' ? line(words) : words).boundingBox();
+      await page.mouse.click(box.x + box.width - 3, box.y + box.height - Math.min(box.height / 2, 12));
+      for (const key of presses) await page.keyboard.press(key);
+    };
+    const doc = await view.evaluate(({ state }) => state.sliceDoc());
+    const shown = ({ from, source }) => ({ from, words: source.replace(/<\/?(?:a|strong|em)\b[^>]*>/g, '') });
+    for (const [words, html] of LINE_ENDS) {
+      // the first letter is the one after the tags that open the line
+      const first = doc.indexOf(html) + html.indexOf(words.split(' ')[0]);
+      const whole = { from: first, words };
+      for (const presses of [['End', 'Shift+Home'], ['Home', 'Shift+End']]) {
+        await keys(words, ...presses);
+        expect(shown(await selected()), `${presses.join(' ')} on ${words}`).toEqual(whole);
+      }
+      await keys(words, 'Home', 'Shift+Home');
+      expect((await selected()).source, `Home then Shift+Home on ${words}`).toBe('');
+      await keys(words, 'Home', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Shift+Home');
+      expect(await selected(), `Shift+Home from the middle of ${words}`).toEqual({ from: first, source: words.slice(0, 3) });
+      // and back again from the far end of a selection, on the same line
+      await keys(words, 'Home', 'Shift+End', 'Shift+Home');
+      const back = await selected();
+      expect(back.source, `Shift+End then Shift+Home on ${words}`).toBe('');
+      expect(back.from > first - html.length && back.from <= first, `Shift+End then Shift+Home stays on ${words}`).toBe(true);
+    }
+    // a suggestion that opens a line is in it whole, a cell's words are its own, and a line that wraps gives the row the caret is in
+    const wrapped = line('The shore road');
+    const cell = page.locator(EDITOR).locator('td', { hasText: 'inland' });
+    const lastRow = () => page.evaluate(() => {
+      const range = getSelection().getRangeAt(0);
+      const { left } = range.startContainer.parentElement.closest('.cm-line').getBoundingClientRect();
+      const rows = [...range.getClientRects()].filter(({ width }) => width > 0);
+      return { rows: new Set(rows.map(({ top }) => Math.round(top))).size, fromLeft: Math.abs(rows[0].left - left) < 12, text: String(range) };
+    });
+    let row;
+    for (const presses of [['End', 'Shift+Home'], ['Home', 'Shift+End']]) {
+      const how = presses.join(' ');
+      await keys(line('is what it is made of.'), ...presses);
+      expect(await selected(), `${how} on a line begun by a suggestion`).toEqual({ from: doc.indexOf(SUGGESTED), source: SUGGESTED });
+      await keys(cell, ...presses);
+      expect(await selected(), `${how} in a table cell`).toEqual({ from: doc.indexOf('inland'), source: 'inland' });
+      await keys(wrapped, ...presses);
+      row = await selected();
+      const { source } = row;
+      expect(await lastRow(), `${how} on a line that wraps`).toEqual({ rows: 1, fromLeft: true, text: source });
+      expect(WRAPPED.endsWith(source) && source.length < WRAPPED.length / 2, `${how} on a line that wraps: ${source}`).toBe(true);
+    }
+    const cut = async (at, before, from, to) => {
+      const now = before.replace(from, to);
+      expect(now).not.toBe(before);
+      await keys(at, 'End', 'Shift+Home', 'Control+x');
+      await expect.poll(file, `cut: ${from}`).toBe(now);
+      await page.keyboard.press('Control+z');
+      await expect.poll(file, `put back: ${from}`).toBe(before);
+    };
+    const whole = VAULT['lore/Line ends.html'];
+    await cut(line('is what it is made of.'), whole, SUGGESTED, '');
+    await cut(cell, whole, '<td>inland</td>', '<td></td>');
+    await cut(wrapped, whole, WRAPPED, WRAPPED.slice(0, -row.source.length));
+    await keys('Plain words', 'End', 'Shift+Home', 'Control+x');
+    await expect.poll(async () => (await copied()).text).toBe('Plain words stand here.');
+    await expect.poll(file).toBe(VAULT['lore/Line ends.html'].replace('<p>Plain words stand here.</p>', '<p></p>'));
+    // the tags a line opens with go with all of their words, and leave none of themselves behind
+    const emptied = VAULT['lore/Line ends.html'].replace('<p>Plain words stand here.</p>', '<p></p>');
+    for (const [words, left] of [['Bold starts', emptied.replace('<strong>Bold</strong> starts this one.', '')], ['Linked starts', emptied.replace('<strong>Bold</strong> starts this one.', '').replace('<a href="Wall.html">Linked</a> starts this one.', '')]]) {
+      await keys(words, 'End', 'Shift+Home', 'Control+x');
+      await expect.poll(file, `${words}, cut`).toBe(left);
+    }
+  });
+});

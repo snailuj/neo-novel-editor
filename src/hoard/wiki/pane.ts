@@ -686,6 +686,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** The list read with the page shown. */
     library: () => library,
     noteView(view: NoteView) { noteView = view; },
+    /** A control of the note shown, in the toolbar before the page's menu. */
+    head(control: HTMLElement) { actionsButton.before(control); },
     back,
     forward,
     /** The stored page shown (wiki/... or sources/...); null while none is. */
