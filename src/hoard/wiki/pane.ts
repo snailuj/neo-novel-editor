@@ -219,7 +219,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   column.element.append(frame);
 
   // before the tree's own, which reads the list for the tab it then stands on
-  neo.on('book-open', () => { stand(beside); });
+  neo.on('book-open', () => { letGo(); stand(beside); });
 
   const tree = startPagesTree(neo, {
     open: (id) => open(id),
@@ -460,7 +460,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   // the writer has gone to another page meanwhile.
   const follow = async (target: string): Promise<'opened' | 'missing' | 'dropped'> => {
     // a page gone to since (Back, another link) stands over this one
-    const mine = ++moves;
+    const mine = goOn();
     try {
       library = await readList();
     } catch (err) {
@@ -720,12 +720,20 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     await (id === FRONT || id === NOT_WRITTEN ? showOwn(id, hadFocus, still) : showNote(id, words, hadFocus, still));
   };
 
-  /** A stored page shown, and with at the words there marked and scrolled to. One no longer `wanted` as it is read is not. */
-  const open = async (id: string, words?: Spot, wanted?: () => boolean) => {
-    showAt = words ?? null;
-    moves++;
+  /** The writer goes to another page, by any way there is: a note still awaited has no more of what they type. */
+  const goOn = () => {
+    letGo();
+    return ++moves;
+  };
+  const visit = (id: string, words: Spot | null = null) => {
+    showAt = words;
     at.trail.visit(id);
     at.openPage();
+  };
+  /** A stored page shown, and with at the words there marked and scrolled to. One no longer `wanted` as it is read is not. */
+  const open = async (id: string, words?: Spot, wanted?: () => boolean) => {
+    visit(id, words);
+    goOn(); // once the page is in view, to take the keyboard
     await showCurrent(wanted);
     if (wanted && !wanted() && stored?.id !== id) letGoOf(id);
   };
@@ -770,9 +778,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
    * being started, opens that one. What is typed from now on is for the note, and a writer who goes
    * elsewhere meanwhile is left there (new-note.ts).
    */
-  const begin = newNotes(neo, {
+  const { start: begin, letGo } = newNotes(neo, {
     root, vault: o.vault ?? 'unnamed', taken: isTaken,
     focus: () => { noteView?.focus(); },
+    rest() {
+      const heading = front.up() ? front.heading : title;
+      heading.focus({ preventScroll: true });
+      if (document.activeElement !== heading) at.page.focus({ preventScroll: true });
+    },
+    walk,
     made(id) {
       for (const fn of filedListeners) fn(id);
       tree.refresh(true).catch(warn('the list did not take in a note just made'));
@@ -782,7 +796,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     async show(ask, ahead) {
       if (!await readyToStart(ahead.waiting)) return null;
       const id = noteFor(ask);
-      await open(id, undefined, ahead.waiting);
+      visit(id);
+      moves++;
+      await showCurrent(ahead.waiting);
       if (stored?.id === id) await ahead.settled();
       if (stored?.id === id) return id;
       if (at.trail.current === id && ahead.waiting()) throw new Error(status.textContent || t('the note did not show'));
@@ -793,9 +809,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   const start = async (...ask: Parameters<typeof begin>): Promise<void> => { await begin(...ask); };
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
-    moves++;
     // where one side shows at a time, that is the list's
     if (to === FRONT) at.openList();
+    goOn();
     return showCurrent();
   };
   const openFromFront = async (id: string) => {
@@ -852,11 +868,16 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
       tree.edit('rename', currentPage()!).catch(warn('rename did not start'));
       return;
     }
+    walk(e);
+  };
+  /** Back and Forward, by key. */
+  function walk(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.isComposing) return;
     if (!e.altKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault();
     if (e.key === 'ArrowLeft') back();
     else forward();
-  };
+  }
   // What had the keyboard was drawn over, hidden or disabled, and nothing else took it: the page's
   // side takes it, so that its keys and Esc still answer there. A blur asked for stands.
   const takeKeys = (place: Place, had: HTMLElement) => {
@@ -899,6 +920,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     start,
     /** The same, giving the id of the note that came of it; null where the writer went elsewhere first. */
     begin,
+    /** The writer goes elsewhere: whether a note was awaited, which has no more of what they type. */
+    letGo,
     /** The list read with the page shown. */
     library: () => library,
     noteView(view: NoteView) { noteView = view; },

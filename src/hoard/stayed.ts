@@ -30,5 +30,8 @@ export function stayed(mine: Stand['mine'] = () => false): () => boolean {
   return () => stand.here;
 }
 
+/** A heading that only holds the keyboard, as one does once a note awaited is let go (rest, wiki/pane.ts): no letter goes anywhere there. */
+const isIdle = ({ target, type }: Event) => type === 'keydown' && target instanceof Element && target.matches(':is(h1, h2, h3)[tabindex="-1"]');
+
 /** From now on, whether the writer has gone on in nothing in a part of the page, wherever else they are by now. */
-export const leftAlone = (part: Element) => stayed(({ target }) => !(target instanceof Node && part.contains(target)));
+export const leftAlone = (part: Element) => stayed((e) => isIdle(e) || !(e.target instanceof Node && part.contains(e.target)));

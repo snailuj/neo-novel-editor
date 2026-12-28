@@ -48,6 +48,10 @@ test('four notes changed lately are over the folders, all ten when asked for, ea
   const [last, heading, first] = [await rows(page).nth(3).boundingBox(), await front(page).getByRole('heading', { name: 'Folders' }).boundingBox(), await folder(page, 'lore').boundingBox()];
   expect(last.y + last.height).toBeLessThanOrEqual(heading.y);
   expect(heading.y + heading.height).toBeLessThanOrEqual(first.y + 1);
+  // the names with no note have their row between the two
+  const names = await page.locator('#notes-list').getByRole('button', { name: /^Not written yet/ }).boundingBox();
+  expect(last.y + last.height).toBeLessThanOrEqual(names.y);
+  expect(names.y + names.height).toBeLessThanOrEqual(heading.y);
   await shot(page, 'four');
   await button(page, 'Show all ten').tap();
   await expect.poll(() => titles(page)).toEqual(TEN);

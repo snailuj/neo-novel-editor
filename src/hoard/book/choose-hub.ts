@@ -15,6 +15,8 @@ export interface ChoosePane {
   readonly frame: Element;
   /** Counts the pages the writer has gone to. */
   moves(): number;
+  /** The writer goes elsewhere: a note awaited has no more of what they type. */
+  letGo(): unknown;
   /** Begins a note, and gives its id; null where the writer went elsewhere before it showed. */
   begin(ask: StartAsk): Promise<string | null>;
   isBegun(id: string): boolean;
@@ -44,6 +46,7 @@ async function hasGone(neo: NeoApiV9, id: string): Promise<boolean> {
 /** The note picked, shown, but over no note the writer has gone on in since; null where the writer went to another book as it was looked for. */
 async function showPicked(neo: NeoApiV9, pane: ChoosePane, id: string): Promise<Picked | null> {
   const bookId = neo.book()?.id;
+  pane.letGo(); // from the choice on, and not once the hub is read
   const [wanted, moves] = [leftAlone(pane.frame), pane.moves()];
   const gone = await hasGone(neo, id);
   if (neo.book()?.id !== bookId) return null;

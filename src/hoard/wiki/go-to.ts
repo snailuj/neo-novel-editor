@@ -7,7 +7,7 @@ import { key } from '../../librarian/links.ts';
 import type { NamesAnswer } from '../names/types.ts';
 import type { startWikiPane } from './pane.ts';
 
-type Pane = Pick<ReturnType<typeof startWikiPane>, 'currentPage' | 'onRenamed' | 'onShown' | 'open' | 'place' | 'root' | 'seen' | 'shown' | 'start'>;
+type Pane = Pick<ReturnType<typeof startWikiPane>, 'currentPage' | 'letGo' | 'onRenamed' | 'onShown' | 'open' | 'place' | 'root' | 'seen' | 'shown' | 'start'>;
 
 export function startGoTo(neo: NeoApiV7, pane: Pane) {
   const shown = () => (pane.seen() ? pane.currentPage() : null);
@@ -22,7 +22,7 @@ export function startGoTo(neo: NeoApiV7, pane: Pane) {
     key,
     shown,
     async open(id) {
-      if (id === shown()) return; // the writer is back where they were
+      if (id === shown() && !pane.letGo()) return; // the writer is back where they were
       arrive();
       const { page, closePage } = pane.place;
       const opening = pane.open(id);
@@ -31,6 +31,7 @@ export function startGoTo(neo: NeoApiV7, pane: Pane) {
       await opening;
       if (onNotes && document.activeElement === page && pane.shown()) pane.root.querySelector<HTMLElement>('.hoard-wiki-title')!.focus();
     },
+    leave: (back) => { pane.letGo(back); },
     start(title, kept) {
       arrive();
       return pane.start({ title, folder: 'inbox' }, kept);

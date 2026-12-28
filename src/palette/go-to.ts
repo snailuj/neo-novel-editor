@@ -50,6 +50,8 @@ export interface Notes {
   /** The note in sight, if one is. */
   shown(): string | null;
   open(id: string): unknown;
+  /** The writer goes to a book: no letter from now on is for a note awaited. `back`: they are put back where they were before that, as the book is there. */
+  leave(back: boolean): void;
   /** Makes one, with what is typed from now on after what is `kept` for it, and tells the writer what comes of it. */
   start(title: string, kept: Kept): Promise<void>;
 }
@@ -139,6 +141,7 @@ const books = asked<Book[]>('books', async () => {
 });
 
 async function openBook(id: string) {
+  source?.leave(book?.id === id);
   if (!await openForPlugin(id) && !book) throw new Error(t('the book could not be read'));
 }
 
