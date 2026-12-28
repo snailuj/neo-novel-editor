@@ -76,12 +76,17 @@ export const asWords = (text: string) => (parseQuery(text).filters.length && !/[
 
 // What to say of a search that found nothing: what was asked, or the keys no note has.
 function nothing(s: Scope, { words, filters }: Query, unknown: readonly string[]): string {
-  if (unknown.length) return `No note has a property called ${unknown.map((key) => `“${key}”`).join(' or ')}. Put quotes round the words to look for them as typed.`;
+  const missing = unknown.filter((key) => filters.some((f) => !f.not && f.name === key));
+  if (missing.length) return `No note has a property called ${missing.map((key) => `“${key}”`).join(' or ')}. Put quotes round the words to look for them as typed.`;
   if (s === 'book' || !filters.length) {
     return `Nothing in ${whereIs(s)} has “${words}”.${filters.length ? ' Only notes have properties. Choose Pages or Everything to search them.' : ''}`;
   }
   return words ? `No note that matches ${saying(filters)} has “${words}”.` : `No note matches ${saying(filters)}.`;
 }
+
+// A turned filter whose key no note has holds for every note, which reads as if it had worked.
+const leftIn = ({ filters }: Query, unknown: readonly string[]) => filters.filter((f) => f.not && unknown.includes(f.name))
+  .map((f) => `No note has a property called “${f.name}”, so ${f.typed} left nothing out.`);
 
 // How many matches there are, and how many of them are shown.
 function counted(total: number, groups: readonly Group[], capped: boolean): string[] {
@@ -106,6 +111,7 @@ export function outcome(s: Scope, query: Query, groups: Group[], found: LibraryF
   if (total) lines.push(...counted(total, groups, !!found?.capped));
   else if (!failed) lines.push(nothing(s, query, found?.unknown ?? []));
   if (found) {
+    lines.push(...leftIn(query, found.unknown));
     if (s === 'all' && query.filters.length) lines.push('Books have no properties, so only notes were searched.');
     lines.push(...unread(found));
   }

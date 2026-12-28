@@ -33,11 +33,25 @@ test('nothing found with filters names them, and the words where there are some'
   assert.equal(outcome('pages', parseQuery('"note:this"'), [], none, ''), 'Nothing in your pages has “note:this”.');
 });
 
-test('a key no note has is said so in place of nothing found, and only when nothing was found', () => {
+test('a key no note has is said so in place of nothing found', () => {
   const unknown = { ...none, unknown: ['drat_status'] };
   assert.equal(outcome('pages', parseQuery('drat_status:x'), [], unknown, ''), 'No note has a property called “drat_status”. Put quotes round the words to look for them as typed.');
   assert.equal(outcome('pages', parseQuery('aa:x bb:y'), [], { ...none, unknown: ['aa', 'bb'] }, ''), 'No note has a property called “aa” or “bb”. Put quotes round the words to look for them as typed.');
-  assert.equal(outcome('pages', parseQuery('-drat_status:x'), two, unknown, ''), '2 matches in 1 group. The first 0 are shown.');
+});
+
+test('a turned filter whose key no note has is said to have left nothing out, whether or not there are matches', () => {
+  const unknown = (...keys: string[]) => ({ ...none, unknown: keys });
+  const left = 'No note has a property called “tgas”, so -tgas:marsh left nothing out.';
+  const some = '2 matches in 1 group. The first 0 are shown.';
+  assert.equal(outcome('pages', parseQuery('-tgas:marsh'), two, unknown('tgas'), ''), `${some} ${left}`);
+  assert.equal(outcome('pages', parseQuery('harbour -tgas:marsh'), [], unknown('tgas'), ''), `No note that matches -tgas:marsh has “harbour”. ${left}`);
+  assert.equal(outcome('pages', parseQuery('-[tgas]'), two, unknown('tgas'), ''), `${some} No note has a property called “tgas”, so -[tgas] left nothing out.`);
+  // beside a key that did keep every note out, each is said of its own filter
+  assert.equal(outcome('all', parseQuery('drat:x -tgas:marsh'), [], unknown('drat', 'tgas'), ''),
+    `No note has a property called “drat”. Put quotes round the words to look for them as typed. ${left} ${BOOKS}`);
+  // a turned filter whose key some note has says nothing more, nor does one that is not turned
+  assert.equal(outcome('pages', parseQuery('-tags:marsh tgas:x'), two, unknown('tgas'), ''), some);
+  assert.equal(outcome('pages', parseQuery('-tags:marsh'), two, none, ''), some);
 });
 
 test('a search of everything by filters says books were left out, and one without filters or of pages does not', () => {
