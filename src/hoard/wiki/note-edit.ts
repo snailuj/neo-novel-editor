@@ -761,13 +761,15 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   async function saveOther(id: string, before: string, after: string): Promise<NoteSaved> {
     const saved = await o.save(id, before, after);
     // after its own save, whose answer may be on its way: until that is here, words the file has would be taken for another's
-    if ('html' in saved && session?.id === id) saving = saving.then(() => takeFile(id)).catch((err: unknown) => { console.warn('hoard: page column: a note did not follow its file', { id }, err); });
+    if ('html' in saved && session?.id === id) saving = saving.then(async () => { await doneInTime(takeFile(id)); }).catch((err: unknown) => { console.warn('hoard: page column: a note did not follow its file', { id }, err); });
     return saved;
   }
   /** The note shown brought up to its file, which was written from beside it. */
   async function takeFile(id: string) {
+    const base = session?.base;
     const html = await readFile(id);
-    if (html !== null && session?.id === id && session.conflict === null && html !== session.base) take(session, session.base, html);
+    // the saves wait for this no longer than doneInTime, and one that comes after they have gone on is an old text
+    if (html !== null && session?.id === id && session.base === base && session.sent === undefined && session.conflict === null && html !== session.base) take(session, session.base, html);
   }
   const statuses = startStatusCells({
     box,

@@ -230,6 +230,31 @@ test('the status written from the hub is not taken for a stranger\'s while the p
   });
 });
 
+test('a note read again after its status was written, with no answer ever, does not hold up what is typed in it', async () => {
+  await onHub(async (vault) => {
+    const { app, page, file } = vault;
+    await answers(app, { 'pages.edit': 'hold' });
+    await pick(page, RING, 'revised');
+    await expect.poll(() => holding(app)).toBe(1);
+    await table(page).getByText(RING).click();
+    await expect(page.locator(`${COLUMN} .hoard-wiki-title`)).toHaveText(RING);
+    await answers(app, { 'pages.read': 'hold' });
+    await release(app);
+    await expect.poll(() => statusIn(file(RINGS))).toBe('revised');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await typeAfter(page, 'Salt on the rope.', ' And rust.');
+    await expect.poll(() => file(RINGS), { timeout: 10_000 }).toContain('Salt on the rope. And rust.');
+    expect(statusIn(file(RINGS))).toBe('revised');
+    // and its answer, come after all, takes nothing back
+    await release(app);
+    await page.keyboard.type(' And salt.');
+    await expect.poll(() => file(RINGS)).toContain('Salt on the rope. And rust. And salt.');
+    expect(await text(page)).toBe(file(RINGS));
+    await expect(page.getByRole('button', { name: 'Keep what I typed' })).toBeHidden();
+  });
+});
+
 /** Whole numbers from a seed, the same each run. */
 const dice = (seed) => (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
 
