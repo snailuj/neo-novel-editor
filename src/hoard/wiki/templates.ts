@@ -114,7 +114,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     }
   }
 
-  const changed = (row: NameRow) => { tell(t('The note changed, so “{name}” did not go in.', { name: row.title })); };
+  const changed = (row: NameRow) => t('The note changed, so “{name}” did not go in.', { name: row.title });
 
   function intoShown(row: NameRow, at: HtmlEditor): Promise<void> {
     const place = at.holdPlace();
@@ -134,7 +134,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       // a word being composed is let end: the writer went on typing, as they were told they could
       while (still() && place.left && editorAtCaret(at.view).compositionStarted) await new Promise((resolve) => { setTimeout(resolve, COMPOSING_MS); });
       if (!still()) {
-        changed(row);
+        tell(changed(row));
         return;
       }
       if (put(row, html, place) && told) tell(t('“{name}” is in the note.', { name: row.title }));
@@ -167,8 +167,9 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
         for (let n = 2; used.has(key(title)); n++) title = `${day} ${n}`;
         return {
           title,
+          unshown: told ? changed(row) : undefined,
           put() {
-            if (!untouched(pane.shown())) changed(row);
+            if (!untouched(pane.shown())) tell(changed(row));
             else if (put(row, html) && told) tell(t('“{name}” is in the note.', { name: row.title }));
           },
         };

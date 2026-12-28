@@ -313,6 +313,7 @@ it('a slow one goes in the note it was picked for when that has got its name and
 
 const COMING = '“Bags” is still on its way in. Pick again once it is in.';
 const LEFT = '“Bags” did not go in.';
+const closing = () => told.filter((words) => !words.startsWith('Reading') && words !== COMING);
 const rowOf = async (title: string) => { pickTemplate(); return (await picking.read()).find((r) => r.title === title)!; };
 
 it('a second one picked while one is on its way into the note goes nowhere, says so, and goes in once the first has', async () => {
@@ -379,4 +380,73 @@ it('one can be picked again after one that could not be read or was refused, and
   expect(neo.text).toBe(LOG.replace('plain', 'plainYours, the keeper'));
   expect(library.files.get('inbox/Harbour.html')).toBe(HARBOUR);
   expect(told).toEqual([`The note changed, so ${LEFT}`]);
+});
+
+/** A note begun with no name, a slow template picked for it that the writer was told of, and what they do then. */
+async function begunSlowly(ms: number, meanwhile: () => Promise<unknown>) {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  library.files.set('inbox/Harbour.html', HARBOUR);
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  await pick('Bags', async () => {
+    await after(ms);
+    await meanwhile();
+    await turns();
+    await go();
+  });
+}
+const CHANGED = `The note changed, so ${LEFT}`;
+const typeInOld = async () => {
+  neo.view.focus();
+  neo.type('Oars');
+};
+
+it('in a note begun for it, one the writer went on from says so, once, wherever they went and however long they waited', async () => {
+  for (const ms of [600, 4000]) {
+    await begunSlowly(ms, () => neo.pane.open('inbox/Log.html'));
+    expect(neo.text).toBe(LOG);
+    expect(closing().filter((words) => !words.startsWith('The note is taking a while'))).toEqual([CHANGED]);
+    told = [];
+    await begunSlowly(ms, typeInOld);
+    expect(neo.text).toContain('Oars');
+    expect(neo.text).not.toContain('Socks');
+    expect(closing().filter((words) => !words.startsWith('The note is taking a while'))).toEqual([CHANGED]);
+    told = [];
+    await neo.pane.open('inbox/Log.html');
+    await after(2000);
+  }
+  // one that took no time to speak of was not said to be on its way
+  await begunSlowly(100, () => neo.pane.open('inbox/Log.html'));
+  expect(told).toEqual([]);
+});
+
+it('and what was typed for it is in a note of its own, which the same words say', async () => {
+  await begunSlowly(600, async () => {
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = 'Oars';
+    await neo.pane.open('inbox/Log.html');
+  });
+  expect(closing()).toEqual([`${CHANGED} What you typed is in a new note, “Bags 2026-12-24”, in inbox.`]);
+  expect(linesOf(library.files.get('inbox/Bags 2026-12-24.html')!)).toEqual(['Bags 2026-12-24', 'Oars']);
+});
+
+it('a writer back in the empty note may pick again, and only the second goes in', async () => {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  let second: void | Promise<unknown>;
+  await pick('Bags', async () => {
+    await after(600);
+    await typeInOld();
+    second = picking.pick(await rowOf('Sign off')) as Promise<unknown>;
+    await turns();
+    (document.activeElement as HTMLElement).blur(); // the first must not take this for waiting
+    await go();
+  });
+  await second!;
+  await turns();
+  expect(neo.text).toContain('<h1>Oars</h1>\n<p>Yours, the keeper</p>');
+  expect(neo.text).not.toContain('Socks');
+  expect(closing()).toEqual([CHANGED]);
 });

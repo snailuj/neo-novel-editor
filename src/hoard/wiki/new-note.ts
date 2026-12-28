@@ -16,7 +16,8 @@
 //   (1) with nothing typed there is none; that is said where they had been told to wait.
 //
 //   One begun from a template (templates.ts) has that read first. Where it does not read, no note is
-//   begun, and what is said is why; the rest is as for one that does not open.
+//   begun, and what is said is why; the rest is as for one that does not open. Told that it is being
+//   read, the writer is told how that ended too, wherever they are by then.
 import { EditorView } from '@codemirror/view';
 import type { Kept, Step } from '../../palette/kept-words.ts';
 import { escapeHtml } from '../../librarian/html-note.ts';
@@ -31,8 +32,8 @@ import { typeAhead, type Ahead, type Around } from './typed-ahead.ts';
 export interface Ask {
   title?: string;
   folder?: string;
-  /** Read before anything is begun: the name the note gets, and what is put in it before what was typed. */
-  from?(): Promise<{ title: string; put(): void }>;
+  /** Read before anything is begun: the name the note gets, and what is put in it before what was typed. `unshown`: what is to be said where the writer goes elsewhere before the note shows. */
+  from?(): Promise<{ title: string; put(): void; unshown?: string | undefined }>;
 }
 
 /** Its message is all there is to say to the writer. */
@@ -140,7 +141,7 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
         const typed = !!ahead.text() && typeOn(host.root, ahead.steps());
         if (ahead.waiting()) host.focus();
         if (typed || !ahead.text()) return;
-      }
+      } else if (first?.unshown) failure = new ToSay(first.unshown);
     } catch (err) {
       console.warn('hoard: new note: it did not open', err);
       failure = err;
