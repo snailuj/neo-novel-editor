@@ -211,3 +211,48 @@ test('in a note that is read, a tap on the last word of a link to a web page, wh
   await reads(page, 'the link opened');
   expect(errors).toEqual([]);
 });
+
+// The Edit and Done button shares the toolbar with the way back, and the state line stands between it and the text.
+for (const width of [412, 320]) {
+  test(`at ${width} pixels, Edit and Done cover no other control nor the line above the note, and move no text`, async () => {
+    const { page, errors } = await served();
+    await page.setViewportSize({ width, height: 800 });
+    await row(page, 'lore').tap();
+    await row(page, QUAY).tap();
+    await expect(line(page)).toHaveText('In lore, only started: 10 of 40 words.');
+    const layout = () => page.evaluate(() => {
+      const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
+      const controls = [...document.querySelectorAll('#notes-all, #notes-page .hoard-col-bar button, #notes-page .hoard-crumbs')]
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }));
+      const covered = [];
+      for (const [i, a] of controls.entries()) {
+        for (const b of controls.slice(i + 1).filter((other) => !a.contains(other) && !other.contains(a))) {
+          const [p, q] = [box(a), box(b)];
+          if (p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) covered.push(`${a.className || a.id} over ${b.className || b.id}`);
+        }
+      }
+      return {
+        covered,
+        toggle: box(document.querySelector('#notes-page .hoard-note-toggle')),
+        state: box(document.querySelector('#notes-page .hoard-note-state')),
+        text: box(document.querySelector('#notes-page .hoard-note-editor .cm-line')),
+      };
+    });
+    const read = await layout();
+    for (const [press, what] of [['Edit', 'typed in'], ['Done', 'read again']]) {
+      // a second press soon after the first is taken for one double press
+      await page.waitForTimeout(700);
+      await button(page, press).tap();
+      await expect(content(page), what).toHaveAttribute('contenteditable', press === 'Edit' ? 'true' : 'false');
+      const now = await layout();
+      expect(now.covered, what).toEqual([]);
+      expect(now.toggle.right, what).toBeLessThanOrEqual(width);
+      expect(now.toggle.bottom, what).toBeLessThanOrEqual(now.state.top);
+      expect(now.state, what).toEqual(read.state);
+      expect(now.text, what).toEqual(read.text);
+    }
+    expect(read.covered).toEqual([]);
+    expect(read.toggle.bottom).toBeLessThanOrEqual(read.state.top);
+    expect(errors).toEqual([]);
+  });
+}
