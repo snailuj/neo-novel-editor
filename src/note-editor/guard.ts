@@ -14,6 +14,7 @@ import { Compartment, EditorState, MapMode, StateEffect, StateField, Transaction
 import { defects } from './balance.ts';
 import { tableAround } from './cell-state.ts';
 import { cellStarting, keepsToCell, readGrid, type CellInNote } from './grid.ts';
+import { unheld } from './held-undo.ts';
 import { follow, tablesIn, type Tables } from './keep-place.ts';
 import { parseModel, type Model, type Range } from './model.ts';
 import { madeNow, passed, wasPassed, written, writtenOver } from './outside.ts';
@@ -210,7 +211,8 @@ export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] 
   // a step elsewhere in the note is as if it had gone from the history, so the press does the next one
   const next: Transaction[] = [];
   if (!inTable) (last.isUserEvent("undo") ? undo : redo)({ state: past.state, dispatch: (tr) => { next.push(tr); } });
-  return [...trs.slice(0, -1), past, ...heldToCell(next)];
+  // which may be one that the page holds, as if it had been the first
+  return [...trs.slice(0, -1), past, ...heldToCell(unheld(next))];
 }
 
 /** In place of an undo or redo that is not to be done: the history alone goes on without it. */

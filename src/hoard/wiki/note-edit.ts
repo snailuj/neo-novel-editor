@@ -78,7 +78,6 @@ import { folderFor, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
-import { pressOn, stayed } from '../stayed.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -636,13 +635,19 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     }, KEEP_AGAIN);
   }
 
+  /** The button of the card pressed by a key, until what it asked for is done. */
+  let pressed: HTMLButtonElement | null = null;
+
   /** The word for how its saving stands, and the card. */
   function drawSaved() {
     const at = session;
     const says = at ? saveState(factsOf(at)) : '';
+    const isOnIt = !!pressed && document.activeElement === pressed;
     mine.hidden = theirs.hidden = says !== 'choose';
     saveAgain.hidden = says !== 'failed';
     saveNew.hidden = says !== 'gone';
+    // the button gone from under the keyboard, the writer goes on in the text, and at once: what they type while the save is out has nowhere else to go
+    if (isOnIt && pressed!.hidden) session?.editor.focus();
     problem.hidden = !problem.textContent || (says !== 'failed' && says !== 'choose');
     const isOnlyHere = !!at && (says === 'choose' || says === 'gone') && !kept.stored(at.id);
     unkept.hidden = !isOnlyHere;
@@ -1645,16 +1650,15 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
       problem.replaceChildren(t('The text you chose could not be shown: {why}. Nothing has been written over. Try again.', { why: why(err) }));
     })
   );
-  /** A press leaves the keyboard where it was. One made by a key goes on in the text when its button has gone. */
+  /** A press leaves the keyboard where it was. One made by a key goes on in the text when its button has gone (drawSaved). */
   function onAsked(b: HTMLButtonElement, act: () => unknown) {
     b.addEventListener('mousedown', (e) => { e.preventDefault(); });
     b.addEventListener('click', async () => {
       if (b.getAttribute('aria-disabled') === 'true') return;
-      const byKey = document.activeElement === b;
-      const here = stayed((e) => pressOn(b, e));
+      pressed = document.activeElement === b ? b : null;
       b.setAttribute('aria-disabled', 'true');
       try { await act(); } finally { b.setAttribute('aria-disabled', 'false'); }
-      if (byKey && here() && b.closest('[hidden]')) session?.editor.focus();
+      if (pressed === b) pressed = null;
     });
   }
   onAsked(saveAgain, () => {
