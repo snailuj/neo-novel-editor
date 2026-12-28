@@ -44,6 +44,10 @@ const ofLink = (tr: Transaction): boolean =>
 /** What the history keeps with a step of the writer's. */
 export const madeNow = (tr: Transaction): StateEffect<unknown>[] => (ofLink(tr) || tr.startState.facet(ownRule).some((is) => is(tr)) ? [] : [madeAfter.of(tr.startState.field(written).count)]);
 
+/** What the history keeps with a step passed over. It never changed the note, so there is no more to undo or redo of it. */
+export const passed: StateEffect<unknown> = madeAfter.of(-1);
+export const wasPassed = (tr: Transaction): boolean => tr.effects.some((e) => e.is(madeAfter) && e.value === -1);
+
 /** Whole tags that stand by themselves, as those of a note's properties do: words beside them never run into them. */
 const ALONE = /^(?:\s*<(?:meta|link)\b[^<>]*>)+\s*$/i;
 

@@ -87,6 +87,19 @@ describe("undo of the writer's typing beside that", () => {
     expect(editor.getDoc()).toBe(theirs.replace("keepers", "keepers now"));
   });
 
+  it("again and again: a step passed over once costs no press later", () => {
+    const editor = mount(NOTE);
+    typeAfter(editor, "None.", " Bells.");
+    typeAfter(editor, "keepers", " now");
+    const theirs = outside(editor, "None. Bells.", "Never at all.");
+    const undone = theirs.replace(" now", "");
+    // the second undo finds only the step that has no place, and passes over it
+    for (const [command, want] of [["undo", undone], ["undo", undone], ["redo", theirs], ["redo", theirs], ["undo", undone]] as const) {
+      editor.run(command);
+      expect(editor.getDoc()).toBe(want);
+    }
+  });
+
   it("in the same line, where another part of it changed", () => {
     const editor = mount(NOTE);
     typeAfter(editor, "None.", " Bells.");

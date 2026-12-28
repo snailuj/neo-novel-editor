@@ -174,6 +174,24 @@ it('keeps letters typed in a tag their place, where that tag is taken out and pu
   }
 });
 
+it('takes back a property and leaves words from outside whole, in one history, though each has its own rule', () => {
+  for (const mode of ['live', 'source'] as const) {
+    const { editor, said, set, type } = opened(note(HEAD), mode);
+    type('Nobody knows.', ' Kelp.');
+    set('draft_status', { set: 'published' });
+    type('The keepers', ' now');
+    const outside = swap(editor.getDoc(), ['Nobody knows. Kelp.', 'Never at all.'], ['2026-12-28', '2026-12-29'], [' now', ' once']);
+    editor.update(outside);
+    const back = swap(outside, ['published', 'updraft']);
+    // the words of the last step are gone, so the first press takes the property back
+    for (const [command, want, steps] of [['undo', back, 1], ['undo', back, 0], ['redo', outside, 1], ['redo', outside, 0]] as const) {
+      editor.run(command);
+      expect(editor.getDoc()).toBe(want);
+      expect(said.splice(0)).toEqual(steps ? [{ key: 'draft_status', kept: false }] : []);
+    }
+  }
+});
+
 it('puts letters taken out of the day back in its tag, where a property left as it is has changed the day', () => {
   const at = opened(note(HEAD), 'source');
   const { editor, set } = at;

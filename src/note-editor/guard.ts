@@ -16,7 +16,7 @@ import { tableAround } from './cell-state.ts';
 import { cellStarting, keepsToCell, readGrid, type CellInNote } from './grid.ts';
 import { follow, tablesIn, type Tables } from './keep-place.ts';
 import { parseModel, type Model, type Range } from './model.ts';
-import { madeNow, written, writtenOver } from './outside.ts';
+import { madeNow, passed, wasPassed, written, writtenOver } from './outside.ts';
 import { footing, LINE, oneLineApart } from './shape.ts';
 import { modelField, rawChanges, readable, reshape, throughCell, type Raw } from './state.ts';
 
@@ -152,7 +152,7 @@ const refused = new WeakSet<Transaction>();
 /** What the history keeps with an edit, so an undo can be held to the same cells. */
 function toUndo(tr: Transaction): StateEffect<unknown>[] {
   if (!tr.docChanged) return [];
-  if (refused.has(tr)) return [throughCell.of(-1)];
+  if (refused.has(tr)) return [ofTable(tr) ? throughCell.of(-1) : passed];
   const [was, now] = [tr.startState.field(typedCells), tr.state.field(typedCells)];
   const out = [...was.keys()].filter((name) => typeof was.get(name) === "number" && typeof now.get(name) !== "number");
   return [...madeNow(tr), ...(out.length ? [tookOut.of(out)] : []), ...stoodOn(tr, namesOf(now))];
@@ -205,7 +205,7 @@ export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] 
   const last = trs.at(-1);
   if (!last || !goesBack(last)) return trs;
   const inTable = ofTable(last);
-  if (!(inTable ? !last.docChanged || strays(last) : writtenOver(last) && !inRows(last))) return trs;
+  if (!(inTable ? !last.docChanged || strays(last) : wasPassed(last) || (writtenOver(last) && !inRows(last)))) return trs;
   const past = passedOver(last);
   // a step elsewhere in the note is as if it had gone from the history, so the press does the next one
   const next: Transaction[] = [];
