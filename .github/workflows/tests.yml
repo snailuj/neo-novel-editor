@@ -61,8 +61,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - tests: two windows and hubs
-            files: two-windows.spec hub-
+          - tests: two windows
+            files: two-windows.spec
           - tests: word loss and tables
             files: older-word-loss.spec quit-saves.spec table-cells.spec
           - tests: notes
@@ -72,7 +72,7 @@ jobs:
           - tests: side pane and palette
             files: /pane- /palette
           - tests: all others
-            files: --grep-invert "two-windows.spec|hub-[a-z-]+.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|pane-[a-z-]+.spec|palette[a-z-]*.spec|undo-places.spec|press.spec"
+            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|pane-[a-z-]+.spec|palette[a-z-]*.spec|undo-places.spec|press.spec"
     name: playwright (${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
