@@ -1,8 +1,9 @@
 // What the writer is told of a template picked (src/hoard/wiki/templates.ts): when none goes in, the
-// reason is the true one and the note is as it was.
+// reason is the true one and the note is as it was; and a template that cannot be read is said to be
+// that, whether it was to go in the note shown or in one begun for it.
 import { afterEach, beforeEach } from 'node:test';
 import { expect, it, mock } from './note-editor/kit.ts';
-import { after, Library, NeoWindow, note, turns } from './starting-support.ts';
+import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 import { pickTemplate, startTemplates } from '../../src/hoard/wiki/templates.ts';
 import { editorAtCaret } from '../../src/note-editor/cell-state.ts';
 import type { Choosing } from '../../src/palette/choose.ts';
@@ -38,10 +39,12 @@ afterEach(async () => {
 });
 
 /** Picks a template from the line over a new note, or by the command, as the dialog does once it has closed. */
-async function pick(title: string) {
+async function pick(title: string, meanwhile = async () => {}) {
   pickTemplate();
   const row = (await picking.read()).find((r) => r.title === title)!;
-  await picking.pick(row);
+  const picked = picking.pick(row);
+  await meanwhile();
+  await picked;
   await turns();
 }
 const caretAfter = (words: string) => { neo.view.dispatch({ selection: { anchor: neo.text!.indexOf(words) + words.length } }); };
@@ -71,4 +74,47 @@ it('one that goes in says nothing', async () => {
   await pick('Sign off');
   expect(told).toEqual([]);
   expect(neo.text).toContain('<td>plainYours, the keeper</td>');
+});
+
+it('one that cannot be read begins no note: the empty one stays, and the writer is told why', async () => {
+  await neo.pane.start();
+  await turns();
+  const [empty, was] = [neo.shown, neo.text];
+  library.broken.add('pages.read');
+  await pick('Sign off');
+  expect(told).toEqual(['“Sign off” could not be read, so nothing went in: the server does not answer.']);
+  expect([neo.shown, neo.text]).toEqual([empty, was]);
+  expect([...library.files.keys()]).toEqual(Object.keys(FILES));
+  expect(neo.view.hasFocus).toBe(true);
+
+  library.broken.clear();
+  await pick('Sign off');
+  expect(neo.shown).toBe('inbox/Sign off 2026-12-24.html');
+  expect(linesOf(neo.text!)).toEqual(['Sign off 2026-12-24', 'Yours, the keeper']);
+  expect(told.length).toBe(1);
+});
+
+it('nor is one read into the note shown, by the same words', async () => {
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  library.broken.add('pages.read');
+  await pick('Sign off');
+  expect(told).toEqual(['“Sign off” could not be read, so nothing went in: the server does not answer.']);
+  expect(neo.text).toBe(LOG);
+});
+
+it('what was typed while one that cannot be read was waited for is in a note of its own, not in the empty one', async () => {
+  await neo.pane.start();
+  await turns();
+  const [empty, was] = [neo.shown, neo.text];
+  const go = library.hold('pages.read');
+  await pick('Sign off', async () => {
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = 'Oars';
+    library.broken.add('pages.read');
+    await go();
+  });
+  expect(told).toEqual(['“Sign off” could not be read, so nothing went in: the server does not answer. What you typed is in a new note, “Sign off 2026-12-24”, in inbox.']);
+  expect([neo.shown, neo.text]).toEqual([empty, was]);
+  expect(linesOf(library.files.get('inbox/Sign off 2026-12-24.html')!)).toEqual(['Sign off 2026-12-24', 'Oars']);
 });

@@ -16,6 +16,7 @@ import type { NamesAnswer, NameRow } from '../names/types.ts';
 import { isoDay } from '../pages/file-name.ts';
 import { isUnread } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
+import { ToSay } from './new-note.ts';
 import { typedOver } from './note-start.ts';
 import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
@@ -47,14 +48,16 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
     else say(text);
   };
   const names = async (): Promise<readonly NameRow[]> => ((await neo.invoke('pages.names', {})) as NamesAnswer).rows ?? [];
+  /** A template's file; where it can't be read, it fails with all there is to say of that. */
   const source = async (row: NameRow): Promise<string> => {
-    const got = (await neo.invoke('pages.read', { id: row.id })) as { html: string } | null;
-    if (!got) throw new Error(t('it is no longer there'));
-    return got.html;
-  };
-  const unreadable = (row: NameRow, err: unknown) => {
-    console.warn('hoard: templates:', row.id, err);
-    tell(t('“{name}” could not be read, so nothing went in: {why}.', { name: row.title, why: why(err) }));
+    try {
+      const got = (await neo.invoke('pages.read', { id: row.id })) as { html: string } | null;
+      if (!got) throw new Error(t('it is no longer there'));
+      return got.html;
+    } catch (err) {
+      console.warn('hoard: templates:', row.id, err);
+      throw new ToSay(t('“{name}” could not be read, so nothing went in: {why}.', { name: row.title, why: why(err) }));
+    }
   };
   /** A note with no file, and nothing typed over what it began with. */
   const untouched = (page: ShownPage | null) => !!page?.unmade && !page.unmade.gone && !isUnread(page.id) && !typedOver(page.html, editor()?.getSettled() ?? page.html);
@@ -78,7 +81,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
     try {
       html = await source(row);
     } catch (err) {
-      unreadable(row, err);
+      tell((err as ToSay).message);
       return;
     }
     if (editor() !== at || pane.shown()?.id !== page.id) {
