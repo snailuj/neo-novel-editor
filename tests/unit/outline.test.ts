@@ -39,7 +39,7 @@ const CASES: readonly (readonly [name: string, body: string, ...expected: string
   ['no heading of a table, in a block or not', '<table>\n<tr><td><h2>Cell</h2></td></tr>\n</table>\n<div><table><tr><th><h3>Cell</h3></th></tr></table></div>\n<h2>One</h2>', 'One'],
   ['no empty heading', `<h2></h2>\n<h2> &nbsp; <br></h2>\n<h2>{${BY}&gt;&gt;Why?&lt;&lt;}</h2>\n<h4>One</h4>`, 'One'],
   ['nothing in a comment', '<!-- <h2>Hidden</h2> -->\n<p>a</p>'],
-  ['no heading that says the title again', '<h1>Harbour</h1>\n<p>a</p>\n<h2>One</h2>\n<h2>Harbour</h2>', 'One', 'Harbour'],
+  ['no heading that says the title again', '<h1>Har<em>bour</em></h1>\n<p>a</p>\n<h2>One</h2>\n<h2>Harbour</h2>', 'One', 'Harbour'],
   ['a first heading that says more than the title', '<h1>Harbour wall</h1>\n<h2>One</h2>', 'Harbour wall', '.One'],
 ];
 
