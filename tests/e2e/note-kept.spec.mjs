@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { GO, goClosed, launchGo, NOTES, openGo } from '../support/go-to.mjs';
-import { ADA, answers, editAt, EDITOR, holding, LAMPS, note, onDisk, openNote, PAGE, release, row, unfold } from '../support/notes-vault.mjs';
+import { ADA, answers, editAt, EDITOR, holding, LAMPS, LONG, note, onDisk, openNote, PAGE, release, row, unfold } from '../support/notes-vault.mjs';
 
 // Rules for the field that has the keyboard while a new note is awaited (src/palette/kept-words.ts,
 // src/hoard/wiki/typed-ahead.ts), with real keys and the files read after:
@@ -159,7 +159,7 @@ test('a paste while a note is awaited reads as the same paste in an open note, i
 
 test('what is typed while a note is awaited reads as the same keys in an open note do, and 200 letters are there at once', async () => {
   test.setTimeout(100_000);
-  const vault = await launchGo('notes');
+  const vault = await launchGo('notes', { notes: { ...NOTES, 'lore/Long note.html': LONG } });
   const { page, library, fixture } = vault;
   try {
     const TEXTS = [
@@ -180,6 +180,12 @@ test('what is typed while a note is awaited reads as the same keys in an open no
       console.log(JSON.stringify({ event: 'typed.ahead', letters: text.length, ms }));
       expect(ms).toBeLessThan(100);
     }
+    // a name that a long note has opens that one, where each change costs more
+    await awaited(vault, 'Long note', () => type(TEXTS[1]));
+    await expect.poll(() => onDisk(library, 'lore/Long note.html')).toContain('as it had been.');
+    const ms = await took(page);
+    console.log(JSON.stringify({ event: 'typed.ahead', note: 'long', letters: TEXTS[1].length, ms }));
+    expect(ms).toBeLessThan(100);
   } finally {
     await fixture.close();
   }

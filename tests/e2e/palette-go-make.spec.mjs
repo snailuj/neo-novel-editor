@@ -169,7 +169,7 @@ test('a note that is slow to show is said to be, and what is typed meanwhile is 
 });
 
 test('a second quick Shift+Enter does nothing, on the row that makes a note and on a note\'s; one pressed later is the writer\'s', async () => {
-  const { page, fixture } = await launchGo('book');
+  const { page, app, fixture } = await launchGo('book');
   try {
     const before = await chapter(page);
     const twice = async (first, second) => { await page.keyboard.press(first); await page.waitForTimeout(100); await page.keyboard.press(second); };
@@ -188,6 +188,16 @@ test('a second quick Shift+Enter does nothing, on the row that makes a note and 
       expect(await chapter(page), `${name}: ${first}, ${second}`).toEqual(before);
       if (name === title) expect((await lines(page, BESIDE)).filter((line) => !line).length, `${name}: ${first}, ${second}`).toBeLessThan(2);
     }
+    // on Close, which a touch screen has, and a small window, too
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(620, 700); });
+    await choose(page, FIRST, 4, 11);
+    await openGo(page, 'Ebb');
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator(`${GO} .m-cancel`)).toBeFocused();
+    await twice('Enter', 'Shift+Enter');
+    await goClosed(page);
+    expect(await chapter(page), 'Close').toEqual(before);
+    await page.waitForTimeout(400);
     // the twin: once the quiet is over it breaks the line, as anywhere
     await choose(page, FIRST, 4, 11);
     await page.keyboard.press('Shift+Enter');
