@@ -110,6 +110,8 @@ interface Pane {
   body: HTMLDivElement;
   /** A link followed: a stored page by its address, or a page by its title. */
   go(target: string, missing: () => void): Promise<void>;
+  /** A page shown by its id, one with no file as the writer has it. */
+  open(id: string): Promise<void>;
   /** How many pages the writer has gone to. */
   moves(): number;
   /** A note begun (pane.ts). */
@@ -666,7 +668,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return true;
   }
 
-  const openNote = (id: string) => { pane.go(id, () => { o.tell(noNote()); }); };
+  /** A note that words are kept for shown, with a file or without. */
+  async function openKept(id: string) {
+    await pane.open(id);
+    if (session?.id === id) session.editor.focus();
+  }
+  // the names read last may still have one that has gone since
+  const openNote = (id: string) => { pane.go(id, () => { if (kept.get(id)) openKept(id); else o.tell(noNote()); }); };
   const shared = () => t('Two notes or more go by that name, so the link cannot tell which one to open.');
 
   /** A link that finds no note begins one where it can: by any name, and at an address only the note it names. */
@@ -674,6 +682,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const title = 'id' in link ? titleOf(link.id) : pageName(link.name.replace(/\/+$/, '')).trim();
     if ('name' in link && namesFile(title)) o.tell(t('That link names a file, not a note.'));
     else if (!title) o.tell(noNote());
+    else if ('id' in link && kept.get(link.id)) await openKept(link.id);
     else if (await namesFor()) {
       if ('id' in link) startAt(link.id, title);
       else startBy(link.name, title);
@@ -1196,6 +1205,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     editor.focus();
   }
   live.addEventListener('click', () => { setRaw(false); });
+  /** What a link may call a note with no file: what one not made yet was asked for as, and all the names of one that had a file. */
+  const calledBy = (id: string, { base, typed, unmade }: Draft) => (unmade && !unmade.gone && base ? [unmade.name] : [titleOf(id), ...readNote(id, base || typed).aliases]);
   pane.noteView({
     raw: () => (session ? session.editor.getMode() === 'source' : null),
     setRaw,
@@ -1206,13 +1217,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       return unmade ? { id, title: titleOf(id), html: at!.base || at!.typed, unmade } : null;
     },
     starts: () => [
-      ...(session?.unmade ? [{ id: session.id, name: session.unmade.name, typed: hasWords(session) }] : []),
+      ...(session?.unmade ? [{ id: session.id, draft: { ...session, typed: session.editor.getSettled() }, typed: hasWords(session) }] : []),
       // one with a file before is shown by its link as gone, not begun again
-      ...kept.ids().filter((id) => id !== session?.id).flatMap((id) => {
-        const { unmade, base } = kept.get(id)!;
-        return (unmade ? [unmade.name] : [titleOf(id), ...readNote(id, base).aliases]).map((name) => ({ id, name, typed: true }));
-      }),
-    ],
+      ...kept.ids().filter((id) => id !== session?.id).map((id) => ({ id, draft: kept.get(id)!, typed: true })),
+    ].flatMap(({ id, draft, typed }) => calledBy(id, draft).map((name) => ({ id, name, typed }))),
     isOtherName: (name) => isOtherName(name),
     focus: () => { session?.editor.focus(); },
   });

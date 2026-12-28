@@ -704,6 +704,49 @@ it('one deleted and left has its words when it is opened again, by its link or b
   expect([neo.line, neo.lines[1], file()]).toEqual([GONE, 'Fog bank', undefined]);
 });
 
+it('one deleted is shown by every click on a link to it, by whichever of its names', async () => {
+  const LAMP = 'inbox/Who holds the lamp.html';
+  const links = ['[[Who holds the lamp?]]', '[[Lamplighter]]', '[[Who holds the lamp]]', '<a href="../inbox/Who%20holds%20the%20lamp.html">'];
+  await reopenWith(`<p>${links.join(' ')}who</a></p>`);
+  await begin(links[0]);
+  neo.type('Nobody');
+  await after(800);
+  await back();
+  library.files.set(LAMP, alsoCalled(library.files.get(LAMP)!, 'Lamplighter'));
+  await begin(links[0]);
+  library.files.delete(LAMP);
+  neo.typeAtEnd(' now');
+  await after(800);
+  const each = async (when: string, line: string) => {
+    for (const link of [...links, ...links]) {
+      await back();
+      expect([when, link, neo.shown]).toEqual([when, link, HOME]);
+      await begin(link);
+      expect([when, link, neo.shown, neo.line, neo.lines[1], neo.view.hasFocus]).toEqual([when, link, LAMP, line, 'Nobody now', true]);
+    }
+  };
+  await each('gone', GONE);
+  // the names read last still have it
+  library.files.set(LAMP, alsoCalled(note('Who holds the lamp?', '<p>Nobody</p>'), 'Who holds the lamp?', 'Lamplighter'));
+  await back();
+  await after(1000);
+  library.files.delete(LAMP);
+  library.broken.add('pages.names');
+  await each('names of before', GONE);
+  library.broken.clear();
+  // a note by its title in another folder is not the one at its address
+  library.files.set('lore/Who holds the lamp.html', note('Who holds the lamp', '<p>Another.</p>'));
+  await back();
+  await begin(links[3]);
+  expect([neo.shown, neo.line]).toEqual([LAMP, GONE]);
+  library.files.delete('lore/Who holds the lamp.html');
+  library.broken.add('pages.create');
+  await neo.press('Make it again');
+  await each('not made again', KEPT);
+  library.broken.clear();
+  expect(madeFiles()).not.toContain('inbox/Who holds the lamp 2.html');
+});
+
 it('one deleted with nothing typed since is shown as gone where it stands, and its link begins it anew', async () => {
   await begin();
   neo.type('Fog');
