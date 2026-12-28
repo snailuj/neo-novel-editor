@@ -4,7 +4,7 @@
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import type { EditorView } from '@codemirror/view';
-import { dressing, linkLook, noteHost, type NoteHost } from './host.ts';
+import { ARROW, dressing, linkLook, noteHost, type NoteHost } from './host.ts';
 import { safeHref } from './sanitise.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
@@ -56,14 +56,37 @@ interface Drawing {
   names: ReadonlyMap<number, string> | undefined;
 }
 
+/** The last thing a link shows: a line break or a space after it would put an arrow alone on a line. */
+function lastShown(within: Node): ChildNode | null {
+  for (let node = within.lastChild; node; node = node.previousSibling) {
+    if (node.nodeType === 3 ? !node.textContent!.trim() : /^w?br$/i.test(node.nodeName)) continue;
+    const shown = node.hasChildNodes() ? lastShown(node) : node;
+    if (shown) return shown;
+  }
+  return null;
+}
+
+function addArrow(link: Element): void {
+  let last = lastShown(link);
+  if (!last) return;
+  if (last.nodeType === 3 && /\s$/.test(last.textContent!)) (last as Text).splitText((last as Text).data.trimEnd().length);
+  // outside code and its box, as in the text
+  while (!last.nextSibling && last.parentElement !== link) last = last.parentElement!;
+  const arrow = link.ownerDocument.createElement("span");
+  arrow.className = ARROW;
+  last.replaceWith(arrow);
+  arrow.append(last);
+}
+
 /** A link looks the same here as in the text, and keeps its address only where a press may follow it. */
 function drawLink(el: Element, node: P5Element, { host, names }: Drawing): void {
   const name = names?.get(node.sourceCodeLocation?.startOffset ?? -1);
   const href = node.attrs.find((a) => a.name === "href")?.value ?? "";
   const to = name === undefined ? href !== "" && safeHref(href) && { href } : { name };
-  const look = to ? linkLook(host, to) : { class: "hne-link", attributes: {} };
+  const look = to ? linkLook(host, to) : { class: "hne-link", attributes: {}, arrow: false };
   el.setAttribute("class", look.class);
   for (const [key, value] of Object.entries(look.attributes)) el.setAttribute(key, value);
+  if (look.arrow) addArrow(el);
 }
 
 function placeholder(document: Document, tag: string): HTMLElement {
@@ -91,10 +114,10 @@ function build(document: Document, node: P5Node, drawing: Drawing, out: Node): v
     return;
   }
   const el = svg ? document.createElementNS(SVG_NS, node.tagName) : document.createElement(tag === "a" ? "span" : tag);
-  if (tag === "a") drawLink(el, node, drawing);
   copyAttributes(node, el, svg ? SVG_ATTRS : HTML_ATTRS);
   if (tag === "details") el.setAttribute("open", "");
   for (const child of node.childNodes) build(document, child, drawing, el);
+  if (tag === "a") drawLink(el, node, drawing);
   out.appendChild(el);
 }
 

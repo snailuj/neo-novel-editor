@@ -248,7 +248,7 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await tree.getByLabel('New title for “Harbour”').fill('Quay');
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('status')).toContainText('Renamed “Harbour” to “Quay”. Changed 1 link in 1 file. The heading in the note still reads “Harbour”');
-    expect(made()).toContain('<a href="Quay.html">Harbour</a>');
+    expect(made()).toContain('<a href="Quay.html">Quay</a>');
     const renamed = HARBOUR.replace('Ropes', 'Ropes too').replace('<title>Harbour', '<title>Quay');
     expect(pageFile(library, 'lore/Quay.html')).toBe(renamed);
     // the editor is still open on it, under its new name
@@ -259,7 +259,7 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await tree.getByLabel('Folder in lore to move “Salt & Tar” to').fill('Smells/Old');
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('status')).toContainText('Moved “Salt & Tar”');
-    expect(pageFile(library, 'lore/Smells/Old/Salt & Tar.html')).toContain('<a href="../../Quay.html">Harbour</a>');
+    expect(pageFile(library, 'lore/Smells/Old/Salt & Tar.html')).toContain('<a href="../../Quay.html">Quay</a>');
     expect(tide()).toBe(HARBOUR.replaceAll('Harbour', 'Tide Works'));
     await expect.poll(() => pageAuthors(library, 'lore/Quay.html')[0], { timeout: 10_000 }).toBe('Ada Author');
   });
@@ -779,14 +779,16 @@ test('text replacing a selection that only touches a link stays outside it, and 
   });
 });
 
-test('a typed [[link]] shows only its words, opens on a click, and says when there is no note', async () => {
+test('a typed [[link]] shows only its words, and opens on a click, on an empty note where there is none', async () => {
   const line = 'See [[harbour|the wall]] and [[Nobody Yet]] today';
   await withLine(line, async ({ page, library }) => {
     const first = page.locator('.hoard-note-editor .cm-line').first();
     await expect(first).toHaveText('See the wall and Nobody Yet today');
     await expect(first.locator('.hne-link-missing')).toHaveText('Nobody Yet');
     await first.locator('.hne-link-missing').click();
-    await expect(page.getByText('There is no note at that link yet.')).toBeVisible();
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Nobody Yet');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Quay');
     await first.locator('.hne-link:not(.hne-link-missing)').click();
     await expect(page.locator('.hoard-wiki-title')).toHaveText('Harbour');
     expect(pageFile(library, QUAY)).toBe(quay(line));

@@ -14,6 +14,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
+import { namesFile } from '../pages/file-name.ts';
 import { TREES, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
@@ -27,7 +28,6 @@ type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: 
 const BATCH = 16;
 /** Properties that are a note's own, so no value of them is worth offering for another. */
 const OWN = new Set(['created', 'modified', 'aliases', 'title', 'provenance']);
-const FILE = /\.(?:aac|aiff?|avi|avif|bmp|flac|gif|heic|jpe?g|m4a|m4v|mkv|mov|mp3|mp4|oga|ogg|ogv|opus|pdf|png|svg|tiff?|wav|webm|webp)$/i;
 
 interface Kept { stamp: string; mtime: number; note: ReadNote }
 
@@ -241,18 +241,28 @@ export class NoteIndex {
       [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || byText(a.value, b.value))]));
   }
 
+  /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */
+  #otherNames(): Set<string> {
+    const by = new Map<string, number>();
+    for (const { note } of this.#notes.values()) {
+      for (const at of new Set(note.aliases.map(key))) by.set(at, (by.get(at) ?? 0) + 1);
+    }
+    return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
+  }
+
   /** Every name that is used and that no note answers to, the most used first. */
   async deadNames(): Promise<DeadName[]> {
     await this.#current();
+    const others = this.#otherNames();
     const found = new Map<string, DeadName>();
     for (const [from, { note }] of this.#notes) {
       for (const link of note.links) {
         const name = this.#to(link) === null ? awaited(link) : null;
         // an address can miss a note whose name is there: the address is wrong, the name is not dead
         const at = name && key(name);
-        if (!name || !at || this.#named(name) !== null) continue;
+        if (!name || !at || others.has(at) || this.#named(name) !== null) continue;
         let dead = found.get(at);
-        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: FILE.test(name) });
+        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: namesFile(name) });
         dead.count++;
         if (dead.notes.at(-1) !== from) dead.notes.push(from);
       }

@@ -12,6 +12,7 @@
 // to a job for every page. Pure, but for what it is handed.
 import { key } from '../../librarian/links.ts';
 import { titleOf, TREES } from '../pages/identity.ts';
+import { relink, retargeting, rewording } from '../pages/rewrite.ts';
 import { linkedTexts } from '../html.ts';
 import { plainText } from './contract.ts';
 import { jobId, LAST_HOP, sha256, type RippleCursor, type RippleJob, type RippleState } from './rulings.ts';
@@ -93,12 +94,14 @@ export function newJob(
 // The page store keeps the renames it finished, newest last, in this file of the history.
 const RENAMES = '.neo/pages/renames.json';
 
-async function recordedRenames(input: ReconcileInput, commit: string): Promise<{ from: string; to: string }[]> {
+interface Rename { from: string; to: string }
+
+async function recordedRenames(input: ReconcileInput, commit: string): Promise<Rename[]> {
   const text = await input.show(commit, RENAMES);
   if (text === null) return [];
   try {
     const data: unknown = JSON.parse(text);
-    if (Array.isArray(data)) return data.filter((r): r is { from: string; to: string } => typeof r?.from === 'string' && typeof r?.to === 'string');
+    if (Array.isArray(data)) return data.filter((r): r is Rename => typeof r?.from === 'string' && typeof r?.to === 'string');
   } catch {
     // an unreadable record names no rename; the pages that link to a renamed page then read as changed
   }
@@ -106,16 +109,22 @@ async function recordedRenames(input: ReconcileInput, commit: string): Promise<{
   return [];
 }
 
+/** A page as the writer's renames alone leave it: the words of a link that were the old name are the new one's (pages/rewrite.ts). */
+const asRenamed = (rel: string, html: string, renames: readonly Rename[]) => renames.reduce((now, { from, to }) => {
+  const [was, is] = [titleOf(from), titleOf(to)];
+  return relink(rel, now, { id: from, newId: to, retarget: retargeting(was, is), reword: rewording(was, is) }).html;
+}, html);
+
 /**
- * The renames made between two commits, from the page store's record of them, as a map
- * from old link key to new. A rename the record has dropped (it keeps the last fifty) is
+ * The renames made between two commits, from the page store's record of them, in order and as a
+ * map from old link key to new. A rename the record has dropped (it keeps the last fifty) is
  * not seen, so its link rewrites read as changes: too many jobs, never too few.
  */
-async function renamesIn(input: ReconcileInput, from: string, head: string): Promise<Map<string, string>> {
+async function renamesIn(input: ReconcileInput, from: string, head: string): Promise<{ renames: Rename[]; retitled: Map<string, string> }> {
   const had = new Set((await recordedRenames(input, from)).map((r) => `${r.from}\0${r.to}`));
   const map = new Map<string, string>();
-  for (const r of await recordedRenames(input, head)) {
-    if (had.has(`${r.from}\0${r.to}`)) continue;
+  const renames = (await recordedRenames(input, head)).filter((r) => !had.has(`${r.from}\0${r.to}`));
+  for (const r of renames) {
     const [old, now] = [key(titleOf(r.from)), key(titleOf(r.to))];
     if (old !== now) map.set(old, now);
   }
@@ -125,7 +134,7 @@ async function renamesIn(input: ReconcileInput, from: string, head: string): Pro
     for (let hops = 0; map.has(end) && hops < map.size; hops++) end = map.get(end)!;
     map.set(old, end);
   }
-  return map;
+  return { renames, retitled: map };
 }
 
 const PAGE_EVENTS = new Set(['page-imported', 'page-updated']);
@@ -169,13 +178,14 @@ export async function reconcile(input: ReconcileInput): Promise<Reconciled> {
     try {
       const files: { rel: string; byAuthor: boolean }[] = [];
       for (const under of WATCHED) files.push(...await input.changed(from, head, under));
-      const retitled = await renamesIn(input, from, head);
+      const { renames, retitled } = await renamesIn(input, from, head);
       for (const { rel, byAuthor } of files) {
         if (!byAuthor || !pages.some((p) => p.id === rel)) continue;
         const after = await input.show(head, rel);
         if (after === null) continue;
         const before = await input.show(from, rel);
-        if (before !== null && wordsOf(before, retitled) === wordsOf(after)) continue;
+        // the librarian's renames leave the words as they were
+        if (before !== null && [wordsOf(before, retitled), wordsOf(asRenamed(rel, before, renames))].includes(wordsOf(after))) continue;
         take(rel, after, 'changed');
       }
     } catch (err) {

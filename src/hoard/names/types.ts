@@ -48,10 +48,17 @@ export interface NameRow {
   title: string;
   folder: string;
   aliases: string[];
-  words: number;
+  /** Null until they are counted, which the page list does not do. */
+  words: number | null;
   /** When the file last changed, in milliseconds since the epoch. */
   mtime: number;
 }
+
+/** A note with fewer words than this, its title left out, is only started. */
+export const WRITTEN = 40;
+
+/** Whether a note is only started. One whose words are not counted yet is not said to be. */
+export const isStarted = ({ words }: Pick<NameRow, 'words'>): boolean => words !== null && words < WRITTEN;
 
 export interface Names {
   revision: number;

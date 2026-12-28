@@ -63,6 +63,8 @@
   #notes-all:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   #notes-page .hoard-col-scroll { padding-inline: 18px 14px; }
   #notes-page .hoard-col-bar { padding-inline-start: 90px; }
+  /* with the list alone in sight, the note shown is not there to say that it is not made */
+  #notes-view:not([data-side="note"]) .hoard-unmade-note.shown { display: flex; }
 }
 
 #web-net, #web-down {

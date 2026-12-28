@@ -12,10 +12,11 @@ export type Typed = Pick<HtmlEditor, 'view'>;
 export interface Known {
   title: string;
   aliases?: string[];
+  started?: boolean;
 }
 
 const hrefOf = (title: string): string => `${encodeURIComponent(title)}.html`;
-const refTo = ({ title }: Known): NoteRef => ({ title, href: hrefOf(title), detail: "wiki" });
+const refTo = ({ title, started }: Known): NoteRef => ({ title, href: hrefOf(title), detail: "wiki", ...(started && { started }) });
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export const KEEPER = '<a href="Keeper.html">Keeper</a>';

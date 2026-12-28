@@ -185,6 +185,18 @@ test('dead names count each use of a name that leads nowhere, and mark those tha
   assert.deepEqual((await index.deadNames()).map((d) => d.name), ['Chart.PNG', 'Moon Pull', 'Survey.pdf']);
 });
 
+test('a name one note goes by as another name is not dead, and one that two notes share still is', async (t) => {
+  const { index, put } = indexed(t);
+  const alias = (name: string) => `<meta name="aliases" content="${name}">\n`;
+  put('wiki/Log.html', note('<p>[[Who holds the lamp?]] and [[who holds the lamp?|she]] and [[The Fair]] and [[Kelp]].</p>'));
+  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count]), [['Who holds the lamp?', 2], ['Kelp', 1], ['The Fair', 1]]);
+  put('wiki/Who holds the lamp.html', note('<p>x</p>', alias('Who holds the lamp?')));
+  put('wiki/Drowned.html', note('<p>x</p>', alias('The Fair')));
+  put('wiki/Spring.html', note('<p>x</p>', alias('The Fair')));
+  await index.refresh();
+  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count]), [['Kelp', 1], ['The Fair', 1]]);
+});
+
 test('a note that does not read is logged and left out, and is read again at the next walk', async (t) => {
   const { store, put, log, logged } = pagesLibrary(t);
   put('wiki/Tide.html', '<p>one</p>');

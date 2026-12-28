@@ -1,20 +1,24 @@
 // Rules for the note matcher:
-// - Best-Match-First: exact, then starts with, then every query word starts a word, then
-//   contains, then letters in order; a title before an old name at the same level; then the
-//   most recently opened, then the shorter, then the alphabet, whatever order the rows came in;
+// - Best-Match-First: exact, a title before an old name; then starts with, then every query word
+//   starts a word, then contains, then letters in order, whatever order the rows came in;
+// - Written-Before-Started: among the names that are the query or start with it, notes with words
+//   in them come before those only started, and then the alphabet of their titles decides;
+// - Recent-Before-Other: among the rest the most recently opened, then a title before an old
+//   name, then the shorter, then the alphabet;
 // - Once-Per-Note: a note is listed once, by its best match;
 // - Underline-What-Was-Typed: ranges are offsets in the name as written, on word starts and
 //   runs before scattered letters;
 // - Ranges-Spell-The-Query: the letters under the ranges, folded, are the query's, whatever
 //   letters of two units, marks or spaces the name holds, and no range parts such a letter;
 // - Small-Words-Aside: a leading the, a or an of a name counts only when the query begins
-//   with it, and punctuation at the head of a query word counts for nothing;
+//   with it, but a name without its own is not the whole of it; and punctuation at the head
+//   of a query word counts for nothing;
 // - Empty-Query-Lists-The-Recent: recently opened first, then the most recently changed.
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { match, type MatchOptions } from '../../src/hoard/names/match.ts';
-import type { NameRow } from '../../src/hoard/names/types.ts';
+import { WRITTEN, type NameRow } from '../../src/hoard/names/types.ts';
 import { foldQuery } from '../../src/hoard/search/fold.ts';
 
 const row = (title: string, aliases: string[] = [], mtime = 1000): NameRow => ({ id: `wiki/${title}.html`, title, folder: 'wiki', aliases, words: 3, mtime });
@@ -62,12 +66,30 @@ test('each level outranks the next', () => {
   assert.deepEqual(marked(rows('Neap-ebb rope'), 'neap-ebb e'), ['[Neap-ebb] rop[e]'], 'and share no letter of it');
 });
 
-test('at one level a title comes before an old name, then the recent, the shorter and the alphabet', () => {
-  const list = [row('Bell tower'), row('Bell rope'), row('Bell boat'), row('Buoy', ['Bell'])];
-  assert.deepEqual(found(list, 'bel'), ['Bell boat', 'Bell rope', 'Bell tower', 'Bell']);
-  assert.deepEqual(found(list, 'bel', { recent: ['wiki/Buoy.html', 'wiki/Bell tower.html', 'wiki/Bell rope.html'] }),
-    ['Bell tower', 'Bell rope', 'Bell boat', 'Bell']);
-  assert.deepEqual(found(list, 'bell', { recent: ['wiki/Bell tower.html'] }), ['Bell', 'Bell tower', 'Bell boat', 'Bell rope'], 'recency never lifts a level');
+test('among names that are what was typed a title comes before an old name, and written notes before started ones', () => {
+  const of = (words: number | null, title: string, ...aliases: string[]): NameRow => ({ ...row(title, aliases), id: `wiki/${title} ${words}.html`, words });
+  const list = [of(WRITTEN, 'Buoy', 'Bell'), of(WRITTEN - 1, 'Bell'), of(WRITTEN, 'Bell'), of(0, 'Gong', 'Bell')];
+  for (const rowsIn of [list, list.toReversed()]) {
+    assert.deepEqual(match(rowsIn, 'bell').map((m) => [m.row.title, m.row.words]), [['Bell', 40], ['Bell', 39], ['Buoy', 40], ['Gong', 0]]);
+  }
+});
+
+test('among names that start with it written notes come first, and then titles by the alphabet without the, a or an', () => {
+  const of = (words: number | null, title: string, ...aliases: string[]): NameRow => ({ ...row(title, aliases), words });
+  const list = [of(12, 'Bell boat'), of(900, 'The bell yard'), of(WRITTEN, 'Bell tower'), of(39, 'A bell'), of(WRITTEN, 'Mast', 'Bell post'), of(900, 'Bellows of the old forge')];
+  const wanted = ['Bell tower', 'The bell yard', 'Bellows of the old forge', 'Bell post', 'A bell', 'Bell boat'];
+  // having opened the others lately changes nothing here
+  for (const recent of [[], ['wiki/Bell boat.html', 'wiki/Mast.html']]) assert.deepEqual(found(list, 'bell', { recent }), wanted);
+  // a note whose words are not counted yet is not said to be only started
+  assert.deepEqual(found([of(39, 'Bell a'), of(null, 'Bell c'), of(WRITTEN, 'Bell b')], 'bel'), ['Bell b', 'Bell c', 'Bell a']);
+});
+
+test('among the other names the recent come first, then a title before an old name, the shorter and the alphabet', () => {
+  const list = [row('Old bell tower'), row('Old bell rope'), row('Old bell boat'), { ...row('Buoy', ['Old bell']), words: 900 }];
+  assert.deepEqual(found(list, 'bel'), ['Old bell boat', 'Old bell rope', 'Old bell tower', 'Old bell']);
+  assert.deepEqual(found(list, 'bel', { recent: ['wiki/Buoy.html', 'wiki/Old bell tower.html', 'wiki/Old bell rope.html'] }),
+    ['Old bell', 'Old bell tower', 'Old bell rope', 'Old bell boat']);
+  assert.deepEqual(found([...list, row('Labelled')], 'bel', { recent: ['wiki/Labelled.html'] }).at(-1), 'Labelled', 'recency never lifts a level');
 });
 
 test('a note is listed once, by its best match', () => {
@@ -185,19 +207,22 @@ test('a leading the, a or an is passed over, unless the query begins with it', (
   assert.deepEqual(marked(rows('Over the sea', 'The sea', 'Theatre'), 'the'), ['[The] sea', '[The]atre', 'Over [the] sea']);
   // typing the article keeps the row in its place at every letter
   for (const typed of ['t', 'th', 'the', 'the ', 'the l']) assert.equal(found(rows('Go there', 'The lighthouse'), typed)[0], 'The lighthouse', typed);
-  assert.deepEqual(marked(rows('A rope', 'Anchor'), 'a'), ['[A] rope', '[A]nchor']);
+  assert.deepEqual(marked(rows('A rope', 'Anchor'), 'a'), ['[A]nchor', '[A] rope']);
   // no more than the one word goes, and never the whole name
   assert.deepEqual(found(rows('The', 'The A road'), 'road'), ['The A road']);
   assert.deepEqual(marked(rows('The A road', 'A road'), 'a road'), ['[A road]', 'The [A road]']);
-  // of names as long and as good, the alphabet decides without the small word
-  assert.deepEqual(found(rows('Bell zinc', 'The bell a', 'A bell cup', 'Bell boat'), 'bell'), ['Bell boat', 'Bell zinc', 'The bell a', 'A bell cup']);
+  // a name is the whole of what was typed only with its small word typed too
+  assert.deepEqual(found([{ ...row('The bell'), words: WRITTEN }, row('Bell')], 'bell'), ['Bell', 'The bell']);
+  // the alphabet decides without the small word
+  assert.deepEqual(found(rows('Bell zinc', 'The bell a', 'A bell cup', 'Bell boat'), 'bell'), ['The bell a', 'Bell boat', 'A bell cup', 'Bell zinc']);
+  assert.deepEqual(found(rows('Old bell zinc', 'The old bell a', 'An old bell cup', 'Old bell quay'), 'bell'), ['Old bell quay', 'Old bell zinc', 'The old bell a', 'An old bell cup']);
 });
 
 test('the first place of a note opened twice is the one that counts', () => {
-  const list = rows('Bell a', 'Bell b', 'Bell c');
-  const recent = ['wiki/Bell c.html', 'wiki/Bell b.html', 'wiki/Bell b.html', 'wiki/Bell c.html', 'wiki/Bell c.html'];
-  assert.deepEqual(found(list, 'bell', { recent }), ['Bell c', 'Bell b', 'Bell a']);
-  assert.deepEqual(found(list, '', { recent }), ['Bell c', 'Bell b', 'Bell a']);
+  const list = rows('Old bell a', 'Old bell b', 'Old bell c');
+  const recent = ['c', 'b', 'b', 'c', 'c'].map((end) => `wiki/Old bell ${end}.html`);
+  assert.deepEqual(found(list, 'bell', { recent }), ['Old bell c', 'Old bell b', 'Old bell a']);
+  assert.deepEqual(found(list, '', { recent }), ['Old bell c', 'Old bell b', 'Old bell a']);
 });
 
 test('a name of any length is matched', () => {
