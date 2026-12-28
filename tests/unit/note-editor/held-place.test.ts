@@ -7,11 +7,13 @@ import { EditorSelection } from '@codemirror/state';
 import type { Template } from '../../../src/note-editor/insert-template.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { marked } from './marked.ts';
-import { mount, select, type } from './mount.ts';
+import { mount, paste, select, type } from './mount.ts';
 
 const note = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>Trip</title>\n<body>\n<h1>Trip</h1>\n${body}\n</body>\n`;
 const template = (body: string): Template => ({ body, props: [] });
 const BAGS = '<h2>Bags</h2>\n<ul>\n<li>Socks</li>\n</ul>';
+const SIGNED = '<p>signed <em>off</em></p>';
+const FLOW = '<p>one</p>\n<h2>two</h2>\n<p>three</p>';
 
 afterEach(() => { document.body.textContent = ''; });
 
@@ -91,5 +93,68 @@ describe('words from before the pick', () => {
 
   it('are kept whole where another hand writes on at the end of one', () => {
     expect(read('<p>We sail| soon.</p>', (editor) => { outside(editor, 'sail', 'sailed'); }, BAGS)).toBe(note(`<p>We sailed</p>\n${BAGS}\n<p> soon.</p>`));
+  });
+});
+
+describe('the empty line a template was picked in', () => {
+  const HEADED = { html: '<h2>Crew</h2><p>Mel and Ada</p>', text: 'Crew\nMel and Ada' };
+  const [ABOVE, BELOW] = ['<p>We sail soon.</p>', '<p>z</p>'];
+
+  it('filled or gone, it goes in as whole blocks there, and joins no words beside it', () => {
+    const doings: [string, (editor: HtmlEditor) => void, string][] = [
+      ['a heading and a paragraph pasted', (editor) => { paste(editor, HEADED); }, '\n<h2>Crew</h2>\n<p>Mel and Ada</p>'],
+      ['a paragraph pasted', (editor) => { paste(editor, { html: '<p>Mel</p>', text: 'Mel' }); }, '\n<p>Mel</p>'],
+      ['words typed', (editor) => { type(editor, 'Mel'); }, '\n<p>Mel</p>'],
+      ['the line taken out', (editor) => { outside(editor, `${ABOVE}\n<p></p>`, ABOVE); }, ''],
+    ];
+    for (const [about, doing, rest] of doings) {
+      for (const given of [SIGNED, BAGS, FLOW]) expect(read(`${ABOVE}\n<p>|</p>\n${BELOW}`, doing, given), about).toBe(note(`${ABOVE}\n${given}${rest}\n${BELOW}`));
+    }
+  });
+
+  it('and so it does for a line that was the last, or the only one', () => {
+    expect(read(`${ABOVE}\n<p>|</p>`, (editor) => { paste(editor, HEADED); }, SIGNED)).toBe(note(`${ABOVE}\n${SIGNED}\n<h2>Crew</h2>\n<p>Mel and Ada</p>`));
+    expect(read('<p>|</p>', (editor) => { type(editor, 'Mel'); }, SIGNED)).toBe(note(`${SIGNED}\n<p>Mel</p>`));
+  });
+
+  it('still empty, or empty again, it goes in there as ever', () => {
+    const undone = (editor: HtmlEditor) => { paste(editor, HEADED); undo(editor.view); };
+    for (const meanwhile of [() => {}, undone, (editor: HtmlEditor) => { caretAfter(editor, 'sail'); type(editor, 'ed'); }]) {
+      expect(read(`${ABOVE}\n<p>|</p>\n${BELOW}`, meanwhile, SIGNED).replace('sailed', 'sail')).toBe(note(`${ABOVE}\n${SIGNED}\n${BELOW}`));
+    }
+  });
+
+  it('what is made there since is after the template: a heading, a list and a quote as plain words are', () => {
+    const made: [string, (editor: HtmlEditor) => void, string][] = [
+      ['words', () => {}, '<p>Oars</p>'],
+      ['heading', (editor) => { editor.run('heading2'); }, '<h2>Oars</h2>'],
+      ['list', (editor) => { editor.run('bulletList'); }, '<ul>\n<li>Oars</li>\n</ul>'],
+      ['quote', (editor) => { editor.run('quote'); }, '<blockquote>\n<p>Oars</p>\n</blockquote>'],
+    ];
+    for (const [about, make, rest] of made) {
+      for (const given of [SIGNED, BAGS]) {
+        const now = read(`${ABOVE}\n<p>|</p>\n${BELOW}`, (editor) => { make(editor); type(editor, 'Oars'); }, given);
+        expect(now.replace(/\s*\n\s*/g, ''), about).toBe(note(`${ABOVE}\n${given}\n${rest}\n${BELOW}`).replace(/\s*\n\s*/g, ''));
+      }
+    }
+  });
+
+  it('the empty title of a note keeps its place over the template', () => {
+    const { source } = marked(note('<p>z</p>').replace('<h1>Trip</h1>', '<h1></h1>'));
+    const editor = mount(source);
+    caretAfter(editor, '<h1>');
+    const place = editor.holdPlace();
+    type(editor, 'Trip');
+    editor.insertTemplate(template(BAGS), place);
+    expect(editor.getDoc()).toBe(note(`${BAGS}\n<p>z</p>`));
+  });
+});
+
+describe('a place in a table', () => {
+  const table = (row: string) => `<table>\n<tr><td>a</td></tr>${row}\n</table>`;
+  it('that has lost its row, or gone, joins no words of another cell or of the text', () => {
+    const [body, row] = [`<p>y</p>\n${table('\n<tr><td>b|</td></tr>')}\n<p>z</p>`, '\n<tr><td>b</td></tr>'];
+    expect(read(body, (editor) => { outside(editor, row, ''); }, SIGNED)).toBe(note(`<p>y</p>\n${table('')}\n${SIGNED}\n<p>z</p>`));
+    expect(read(body, (editor) => { outside(editor, `\n${table(row)}`, ''); }, SIGNED)).toBe(note(`<p>y</p>\n${SIGNED}\n<p>z</p>`));
   });
 });

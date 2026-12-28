@@ -6,6 +6,8 @@
 // - Blocks-Stay-Blocks: nothing of a template takes a heading's tag or joins its words;
 // - Nothing-Is-Swallowed: what the template leaves open is closed before it goes in, and so is what
 //   the note leaves open before the place. What no end tag closes, a comment say, is refused;
+// - Joins-Only-What-Was-Picked: a template held for a place whose empty block is gone or filled goes
+//   in as whole blocks there, and joins no words beside it (apartNow);
 // - Filled-Tables-Stay-Whole: between the librarian's two markers nothing goes in but a cell's words.
 
 import { isolateHistory } from '@codemirror/commands';
@@ -16,14 +18,14 @@ import { placeOf, type Place } from './cell-state.ts';
 import { chain } from './chain.ts';
 import { deleteRange, landing, newLineOver, type Edit } from './edits.ts';
 import { filledRegion, type Lock } from './filled.ts';
-import type { HeldPlace } from './held-place.ts';
+import { inert, type HeldPlace } from './held-place.ts';
 import { lineBreak } from './markup.ts';
 import { parseCell, parseModel, type Elem, type Model, type Range } from './model.ts';
 import { endTagsFor } from './open-tags.ts';
 import { insertBlocks, intoBlock, splitter, tail, type Splice } from './paste.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { modelField, revealed, throughCell, trusted } from './state.ts';
-import { nextUnit, prevUnit, runAt, snap } from './units.ts';
+import { isBlank, nextUnit, prevUnit, runAt, snap } from './units.ts';
 
 export interface TemplateProperty { name: string; sub: string; tag: string }
 export interface Template { body: string; props: TemplateProperty[] }
@@ -90,18 +92,50 @@ function within(model: Model, block: Elem, at: number, { splice, words }: Body):
   return splits ? intoBlock(model, run, pos, splice) : after(model, block, splice.all);
 }
 
+/** Whether what a place was held in is no longer there to take the template: gone, or no more the empty block it was. */
+function apartNow(state: EditorState, { from, to, began }: HeldPlace): boolean {
+  const model = state.field(modelField);
+  if (from < to) return false;
+  if (inert(model, from)) return !placeOf(state, from, to);
+  const run = runAt(model, from);
+  const block = run && !(run.block === model.root && isBlank(model, run)) ? run.block : null;
+  if (began === 'nowhere') return !!block || landing(model, from) !== from;
+  if (!run || !block) return true;
+  if (began === 'empty') return block.parent !== model.root || !isBlank(model, run);
+  return began === 'empty-inside' && (block.parent === model.root || !!prevUnit(model, run, from));
+}
+
+/** The body as blocks of its own at a place: before the block it begins, or else after the one it is in. */
+function apart(model: Model, at: number, top: Elem | undefined, all: string): Edit {
+  if (!top) {
+    const { source, body } = model;
+    const nl = lineBreak(model, model.root);
+    const lead = source[at - 1] === '\n' ? '' : nl;
+    const insert = lead + all + (at === body.to || /^\r?\n/.test(source.slice(at, at + 2)) ? '' : nl);
+    return { changes: [{ from: at, to: at, insert }], cursor: at + lead.length + all.length - tail(all) };
+  }
+  const isBegun = top.tag === 'table' || model.runs.some((run) => run.from >= top.from && (nextUnit(model, run, run.from)?.from ?? at) < at);
+  if (isBegun) return after(model, top, all);
+  return { changes: [{ from: top.from, to: top.from, insert: all + lineBreak(model, top) }], cursor: top.from + all.length - tail(all) };
+}
+
 /** A body of blocks at a place: in a top-level paragraph, else after the block the place is in. Null where the note leaves something open before it that no end tag closes. */
-function placed(model: Model, aimed: number, body: Body, shown: Range | null, closed = false): Edit | null {
+function placed(model: Model, aimed: number, body: Body, shown: Range | null, isApart = false, closed = false): Edit | null {
   const { all } = body.splice;
   const region = filledRegion(model, aimed);
   if (region) return after(model, region, all);
   const holding = (pos: number) => model.root.children.find((e) => e.from < pos && pos < e.to);
   // a place between two blocks has no line of its own, and stands for the text beside it; one in
   // a table has no text of the note's there either, so it is looked for as it stands
-  const at = holding(aimed) ? aimed : landing(model, aimed);
+  const at = isApart || holding(aimed) ? aimed : landing(model, aimed);
   const before = model.root.children.findLast((e) => e.from < at);
-  if (before && !before.closed && !closed) return closing(model, before, (next) => placed(next, at, body, shown, true));
-  const top = holding(at);
+  if (before && !before.closed && !closed) return closing(model, before, (next) => placed(next, at, body, shown, isApart, true));
+  return isApart ? apart(model, at, holding(at), all) : beside(model, at, holding(at), body, shown);
+}
+
+/** The body where a place stands: in loose words, in a paragraph or heading, or after a block of any other kind. */
+function beside(model: Model, at: number, top: Elem | undefined, body: Body, shown: Range | null): Edit {
+  const { all } = body.splice;
   if (!top || runAt(model, at)?.block === model.root) return among(model, at, !!top, all);
   const isShown = shown && shown.from <= at && at <= shown.to;
   return (top.tag === 'p' || isHeading(top)) && !isShown ? within(model, top, at, body) : after(model, top, all);
@@ -124,8 +158,9 @@ function joins(model: Model, at: number): boolean {
 }
 
 /** The body at a place, over what is chosen there, which goes as it does under a paste. */
-function spread(state: EditorState, { from, to }: Range, body: Body): Edit | null {
+function spread(state: EditorState, { from, to }: Range, body: Body, held?: HeldPlace): Edit | null {
   const model = state.field(modelField);
+  if (held && apartNow(state, held)) return placed(model, from, body, null, true);
   const put = (now: Model, at: number, shown: Range | null) => (body.words !== null && joins(now, at)
     ? insertBlocks(now, at, at, [{ tag: 'p', html: body.words }]) : placed(now, at, body, shown));
   // a table's cells are a grid, so what is chosen among them stays
@@ -167,12 +202,12 @@ function whole({ body, props }: Template, eol: string): Template | null {
 export const isLeftOpen = ({ body }: Template): boolean => endTagsFor(body) === null;
 
 /** The change to the note's words: in a cell, at the place as a paste of words, or as blocks; null for a template with none. */
-function bodyEdit(state: EditorState, at: Range, body: string): Edit | Refused | null {
+function bodyEdit(state: EditorState, at: Range, body: string, held?: HeldPlace): Edit | Refused | null {
   if (!body) return null;
   const read = readBody(body);
   const cell = read.words === null ? null : placeOf(state, at.from, at.to);
   if (cell?.lock) return cell.lock;
-  return cell ? inCell(state, at, cell, read.words!) : spread(state, at, read) ?? 'open-note';
+  return cell ? inCell(state, at, cell, read.words!) : spread(state, at, read, held) ?? 'open-note';
 }
 
 /** The word to a cell's own check that a change to nothing but the cell is NEO's. */
@@ -188,7 +223,7 @@ export function templateSpec(state: EditorState, template: Template, held?: Held
   const at = held ?? state.selection.main;
   const written = whole(template, eol);
   if (written === null) return 'open';
-  const edit = bodyEdit(state, at, written.body);
+  const edit = bodyEdit(state, at, written.body, held);
   if (typeof edit === 'string') return edit;
   const head = headChange(source, written.props, eol);
   if (!edit && !head) return 'nothing';
