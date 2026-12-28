@@ -359,3 +359,110 @@ test('a note gone from while its template is read gets nothing, and the writer i
     await fixture.close();
   }
 });
+
+/** A template picked by its letters, with its file held back. */
+async function pickHeld(page, app, letters) {
+  await insert(page);
+  await page.keyboard.type(letters);
+  await answers(app, { 'pages.read': 'hold' });
+  await page.keyboard.press('Enter');
+  await expect(page.locator(PICKER)).toHaveCount(0);
+  await expect.poll(() => holding(app)).toBeGreaterThan(0);
+  await expect(page.locator(`${COLUMN} .cm-content`)).toBeFocused();
+}
+const letGo = async (app) => { await answers(app, {}); await release(app); };
+
+test('a template slow to read goes where it was picked: the words typed and chosen meanwhile stay, and so does the choice', async () => {
+  const { page, app, library, fixture } = await launch();
+  try {
+    await openNote(page, 'Trip', 'Inbox');
+    await page.waitForTimeout(1500);
+    await page.locator(`${EDITOR} .cm-line`, { hasText: 'We sail soon.' }).click();
+    await page.keyboard.press('End');
+    await pickHeld(page, app, 'pack');
+    await page.keyboard.type(' more words', { delay: 30 });
+    await expect(page.locator('#hint')).toHaveText('Reading “Packing list”… It goes in where you picked it. You can keep typing.');
+    await page.keyboard.press('Shift+Home');
+    await letGo(app);
+    await expect(page.locator('#hint')).toHaveText('“Packing list” is in the note.');
+    const filled = TRIP.replace('<title>Trip</title>', '<title>Trip</title>\n<meta name="tags" content="travel">');
+    await file(library, 'inbox/Trip.html').toBe(filled.replace('We sail soon.</p>', `We sail soon.</p>\n${bags('Trip').slice(0, -'</p>'.length)} more words</p>`));
+    // one undo takes out the template alone, and typing goes over what the writer chose
+    await page.keyboard.press('Control+z');
+    await file(library, 'inbox/Trip.html').toBe(TRIP.replace('soon.', 'soon. more words'));
+    await page.keyboard.type('Aye.');
+    await file(library, 'inbox/Trip.html').toContain('<p>Aye.</p>');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('in a note begun for a slow template the words typed meanwhile are after it, as they are in a note shown', async () => {
+  const { page, app, library, fixture } = await launch();
+  try {
+    await begin(page);
+    await insert(page);
+    await page.keyboard.type('sign');
+    await answers(app, { 'pages.read': 'hold' });
+    await page.keyboard.press('Enter');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await page.keyboard.type(' Oars', { delay: 30 });
+    await expect(page.locator('#hint')).toHaveText('Reading “Sign off”… What you type goes after it.');
+    await letGo(app);
+    await file(library, `inbox/Sign off ${today()}.html`).toContain('<p>Yours, the <em>keeper</em> Oars</p>');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('{{title}} is the heading typed, every sign of it, in a note that has no name yet', async () => {
+  const { page, library, fixture } = await launch();
+  try {
+    await begin(page);
+    await page.keyboard.type('Night & "boat": out/back');
+    await page.keyboard.press('Enter');
+    await insert(page);
+    await page.keyboard.type('pack');
+    await page.keyboard.press('Enter');
+    await expect(page.locator(PICKER)).toHaveCount(0);
+    await expect.poll(() => readdirSync(path.join(library, 'inbox')).filter((f) => f.startsWith('Night')).map((f) => read(library, `inbox/${f}`)).join(''), { timeout: 10_000 })
+      .toContain(`<h1>Night &amp; “boat”: out/back</h1>\n${bags('Night &amp; “boat”: out/back')}`); // NEO curls quotes as they are typed
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('with the caret in a heading a template goes after it, whole', async () => {
+  const { page, library, fixture } = await launch({ notes: { ...NOTES, 'inbox/Days.html': note('Days', '<h2>Morning tide</h2>\n<p>Out.</p>') } });
+  try {
+    await openNote(page, 'Days', 'Inbox');
+    await page.waitForTimeout(1500);
+    await editAt(page, 'Morning tide');
+    await page.keyboard.press('ArrowLeft');
+    await insert(page);
+    await page.keyboard.type('ferry');
+    await page.keyboard.press('Enter');
+    await file(library, 'inbox/Days.html').toBe(note('Days', '<h2>Morning tide</h2>\n<h2>Crossing</h2>\n<p>Deck or cabin.</p>\n<p>Out.</p>'));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('from a cell of a table the librarian fills a template goes after the closing marker', async () => {
+  const table = '<!-- hoard-table\ncolumns: [page, state]\n-->\n<table>\n<tr><th>Page</th><th>State</th></tr>\n<tr><td><a href="../lore/Harbour.html">Harbour</a></td><td>draft</td></tr>\n</table>\n<!-- /hoard-table 0123abcd -->';
+  const held = note('Board', `<p>Now</p>\n${table}\n<p>Later</p>`);
+  const { page, library, fixture } = await launch({ notes: { ...NOTES, 'inbox/Board.html': held } });
+  try {
+    await openNote(page, 'Board', 'Inbox');
+    await page.waitForTimeout(1500);
+    await page.locator(`${EDITOR} td`, { hasText: 'draft' }).click();
+    await insert(page);
+    await page.keyboard.type('ferry');
+    await page.keyboard.press('Enter');
+    await file(library, 'inbox/Board.html').toBe(held.replace(table, `${table}\n<h2>Crossing</h2>\n<p>Deck or cabin.</p>`));
+    await page.keyboard.press('Control+z');
+    await file(library, 'inbox/Board.html').toBe(held);
+  } finally {
+    await fixture.close();
+  }
+});
