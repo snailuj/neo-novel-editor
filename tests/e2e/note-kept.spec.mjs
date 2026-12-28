@@ -93,6 +93,33 @@ for (const side of ['book', 'notes']) {
   });
 }
 
+test('a change of the book\'s chapters that was undone is not put back by a key pressed while a note is awaited', async () => {
+  const vault = await launchGo('book');
+  const { page, fixture } = vault;
+  try {
+    await page.evaluate(async () => {
+      snapshotStructure('test');
+      await structuralUndo();
+    });
+    const redos = () => page.evaluate(() => redoStack.length);
+    expect(await redos()).toBe(1);
+    await page.locator(FIRST).first().click();
+    await awaited(vault, 'Ebb', async () => {
+      await page.keyboard.type('She', { delay: 20 });
+      for (const press of Object.values(REDO)) await press(vault);
+      await page.waitForTimeout(300);
+      expect(await redos()).toBe(1);
+    });
+    // the twin: in the book the same key puts it back
+    await expect(page.locator(`${BESIDE} .cm-content`)).toBeFocused();
+    await page.locator(FIRST).first().click();
+    await page.keyboard.press('Control+y');
+    await expect.poll(redos).toBe(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 const PASTED = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of what was pasted, some seventy letters long as real words are`).join('\r\n');
 const copy = ({ app }, what) => app.evaluate(({ clipboard }, what) => { clipboard.clear(); clipboard.write(what); }, what);
 /** How long the words took to go into the note shown last, in milliseconds. */
@@ -104,20 +131,22 @@ test('a paste while a note is awaited reads as the same paste in an open note, i
   const { page, library, fixture } = vault;
   try {
     let n = 0;
-    for (const [how, what] of [['120 lines', { text: PASTED }], ['a web page\'s', { text: 'Bold one\ntwo', html: '<p><b>Bold</b> one</p><ul><li>two</li></ul>' }]]) {
+    const mend = async () => { for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Backspace'); await page.keyboard.type('X'); };
+    for (const [how, what, then] of [['120 lines', { text: PASTED }], ['120 lines, mended after', { text: PASTED }, mend], ['a web page\'s', { text: 'Bold one\ntwo', html: '<p><b>Bold</b> one</p><ul><li>two</li></ul>' }]]) {
       await copy(vault, what);
       const keys = async () => {
         await page.keyboard.type('Before ', { delay: 10 });
         await page.keyboard.press('Control+v');
         await page.keyboard.type(' after', { delay: 10 });
+        await then?.();
       };
       const [open, ahead] = [`Open ${++n}`, `Ahead ${n}`];
       await awaited(vault, open, async () => {});
       await expect(page.locator(EDITOR)).toBeFocused();
       await keys();
-      await expect.poll(() => body(library, open)).toContain(' after');
+      await expect.poll(() => body(library, open)).toContain(then ? 'X' : ' after');
       await awaited(vault, ahead, keys);
-      await expect.poll(() => body(library, ahead)).toContain(' after');
+      await expect.poll(() => body(library, ahead)).toContain(then ? 'X' : ' after');
       expect(body(library, ahead), how).toBe(body(library, open));
       const ms = await took(page);
       console.log(JSON.stringify({ event: 'paste.ahead', how, ms }));
