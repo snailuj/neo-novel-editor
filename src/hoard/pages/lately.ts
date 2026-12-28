@@ -2,7 +2,7 @@
 //
 // The library's history says when (server/history/note-times.ts), because a sync gives every
 // file it writes a new date. A note whose newest change is the librarian's takes one of three
-// places, the newest three; every other note stands where the writer last changed it, so one
+// places, the newest three (of one commit's, the first by name); every other note stands where the writer last changed it, so one
 // large run of the librarian's neither fills the list nor empties it. A library with no history, or
 // one that cannot be read, goes by its files' dates, and nobody is named; so does a note that only
 // the cut end of a shallow copy knows.
@@ -135,7 +135,7 @@ export class Lately {
       const newest = (who: keyof Times) => Math.max(times.get(id)?.[who] ?? 0, this.#told.get(id)?.[who] ?? 0);
       return { id, date, cut: newest('cut'), librarian: newest('librarian'), writer: Math.max(newest('writer'), open.has(id) ? date : 0) };
     });
-    const theirs = new Set(known.filter((n) => n.librarian > 0 && n.librarian >= n.writer).sort((a, b) => b.librarian - a.librarian).slice(0, LIBRARIANS));
+    const theirs = new Set(known.filter((n) => n.librarian > 0 && n.librarian >= n.writer).sort((a, b) => b.librarian - a.librarian || (a.id < b.id ? -1 : 1)).slice(0, LIBRARIANS));
     const placed = known.filter((n) => n.writer > 0 || n.cut > 0 || theirs.has(n)).map((n): LatelyNote => {
       const by = theirs.has(n) ? 'librarian' : n.writer > 0 ? 'writer' : null;
       // committed a while after it was saved, so an older date of the file's is the nearer one
