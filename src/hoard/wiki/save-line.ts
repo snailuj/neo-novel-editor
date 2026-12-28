@@ -45,7 +45,8 @@
 // - Saved-Means-On-Screen: "Saved" is said only while the file holds just what is on the screen;
 // - Left-Out-Is-Kept: the lines of a text not chosen stand beside the note, past a restart, and each
 //   goes only when that very line is found in the file, counted, or the writer removes it;
-// - Text-Stands-Still: nothing said here moves the text while the keyboard is in it (save-card.ts);
+// - Text-Stands-Still: nothing said here moves the text while the keyboard is in it, but for a card
+//   with no room on the screen beside the line being typed (save-card.ts);
 // - Composed-Word-First: a change made elsewhere comes into the text once a word being composed is
 //   done; a note left with one half composed takes it as it stands;
 // - Heard-Once: a failure, a choice, a note gone or joined, and a save that goes through after one

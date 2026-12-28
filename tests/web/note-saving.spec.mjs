@@ -32,8 +32,9 @@ async function open(page) {
   await expect(editor(page)).toContainText('harbour of');
 }
 /** The note open and typed in at the end of `line`, with the keyboard over the page. */
-async function typing(line = 'The last line.') {
+async function typing(line = 'The last line.', size = null) {
   const { page, context, errors } = await v.phone();
+  if (size) await page.setViewportSize(size);
   await page.addInitScript(() => {
     const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
     Object.defineProperty(window, 'visualViewport', { value: view });
@@ -169,6 +170,17 @@ for (const [chosen, back, inIt, out] of [
     await expect(page.locator('#notes-page .hoard-note-beside-words')).toHaveText(inIt);
   });
 }
+
+test('on a small phone, where a card has no room beside the line being typed, the line is brought clear of it', async () => {
+  const { page } = await typing('A harbour of nine lamps.', { width: 360, height: 640 });
+  change('A harbour of nine lamps.', 'The lamps are out.');
+  await page.keyboard.type(' And a tenth.');
+  await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
+  await inSight(page, card(page));
+  const { from, ...is } = await typed(page);
+  expect(is).toEqual({ clear: true, above: true, typing: true });
+  expect(from).toBeGreaterThan(44);
+});
 
 test('a note removed elsewhere keeps its text on the page, and Save as a new note writes it', async () => {
   const { page, before } = await typing();

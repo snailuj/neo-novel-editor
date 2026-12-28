@@ -4,6 +4,7 @@
 //
 // Text-Stands-Still: a card that comes while the keyboard is in the text stands over the column
 // and not in it, under the toolbar, or below the text where it would cover the line being typed.
+// With room for neither, on a small phone, the line is scrolled clear of it, once.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
 // column cannot be scrolled so far, until another note is shown.
 import { EditorView } from '@codemirror/view';
@@ -93,6 +94,9 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     // a short note's card is under its last line, and not far off at the foot of the window
     const spare = card.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
     if (spare > 0) card.style.insetBlockEnd = `${parseFloat(getComputedStyle(card).insetBlockEnd) + spare / zoom()}px`;
+    // with room neither above nor below, the line is brought clear of it, as the next letter would bring it
+    const under = line.bottom - card.getBoundingClientRect().top;
+    if (under > 0 && line.top - under > (bar.parentElement?.getBoundingClientRect().bottom ?? 0)) scroll(under / zoom());
   }
 
   /** Scrolls the column, which is made long enough for it; how far it went. */
