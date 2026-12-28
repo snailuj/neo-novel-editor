@@ -249,11 +249,11 @@ const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().no
 /** All that a command could change: the text, what has the keyboard, a list of notes to link to, what NEO says, and whether the HTML shows. */
 const noteNow = (page) => page.evaluate(() => {
   const words = (what) => [...document.querySelectorAll(what)].filter((el) => el.checkVisibility()).map((el) => el.textContent).join(' ');
-  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode') };
+  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode'), picker: !!document.getElementById('template-choose') };
 });
 /** The note as it was written again, with the caret where `go` puts it. */
 async function again(page, go, written) {
-  if (await page.locator('.hne-chooser, .hne-words-strip').count()) await page.keyboard.press('Escape');
+  if (await page.locator('.hne-chooser, .hne-words-strip, #template-choose').count()) await page.keyboard.press('Escape');
   if (!/^cm-content/.test((await noteNow(page)).focus)) await choose(page, `${EDITOR} .cm-line`, 0);
   for (let i = 0; i < 4 && await noteText(page) !== written; i++) await page.keyboard.press('Control+z');
   expect(await noteText(page)).toBe(written);
