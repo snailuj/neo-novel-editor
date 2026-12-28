@@ -4,16 +4,27 @@ import { plainName } from '../../note-editor/names.ts';
 export interface Near { id: string; title: string }
 type Note = Near & { aliases: readonly string[] };
 
-const NUMBER = /^(?:\d+|x{0,3}(?:ix|iv|v?i{0,3})|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$/;
+const ONES = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen';
+const TENS = '(?:twen|thir|for|fif|six|seven|eigh|nine)t';
+const ORDINAL = `first|second|third|fifth|eighth|ninth|twelfth|(?:${ONES}|hundred|thousand)th|${TENS}ieth`;
+const ROMAN = 'm{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})';
+/** A word that is a number: digits of any script, Roman, or an English word. */
+const NUMBER = new RegExp(`^(?:\\p{N}+|${ROMAN}|(?:${TENS}y)?(?:${ONES}|${ORDINAL})|${TENS}y|zero|hundred|thousand)$`, 'u');
 
 /** A name's letters without what a writer may leave out: capitals, accents, curls. A mark that makes another letter, as in Hindi, stays. */
 const lettersOf = (name: string): string[] => [...name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[‘’ʼ]/g, '\'').replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim()];
 
+const wordsOf = (letters: readonly string[]): string[] => letters.join('').match(/\p{N}+|[\p{L}\p{M}]+/gu) ?? [];
+const isLetter = (word: string) => [...word].length === 1;
 /** What numbers a name off from others like it: its numbers, and a letter that ends it. */
-function numbersIn(letters: readonly string[]): string {
-  const words = letters.join('').match(/\d+|[\p{L}\p{M}]+/gu) ?? [];
-  return words.filter((word, i) => NUMBER.test(word) || (i > 0 && i === words.length - 1 && [...word].length === 1)).join(' ');
+const numbersIn = (words: readonly string[]): string => words.filter((word, i) => NUMBER.test(word) || (i > 0 && i === words.length - 1 && isLetter(word))).join(' ');
+
+/** Whether two names are told apart by a number, or by a word of one letter, and so are two names and no slip. */
+function numberedApart(a: readonly string[], b: readonly string[]): boolean {
+  const numbers = (word: string) => isLetter(word) || NUMBER.test(word);
+  if (a.length === b.length) return a.some((word, i) => word !== b[i] && numbers(word) && numbers(b[i]!));
+  return numbersIn(a) !== numbersIn(b);
 }
 
 /** How many letters may differ, by how many there are. */
@@ -67,14 +78,14 @@ export function slipsAmong(notes: Iterable<Note>): (name: string) => Near[] {
   return (name) => {
     const letters = lettersOf(name);
     const [some, more] = kindsOf(letters);
-    const numbers = numbersIn(letters);
+    const words = wordsOf(letters);
     const found = new Map<string, { near: number; n: number; note: Near }>();
     for (let length = Math.max(0, letters.length - 2); length <= letters.length + 2; length++) {
       const most = allowed(Math.min(length, letters.length));
       for (const other of Math.abs(length - letters.length) > most ? [] : byLength[length] ?? []) {
         if (bitsIn(some ^ other.kinds[0]) > 2 * most || bitsIn(more ^ other.kinds[1]) > 2 * most) continue;
         const near = apart(letters, other.letters, most);
-        if (near > most || near >= (found.get(other.note.id)?.near ?? Infinity) || numbersIn(other.letters) !== numbers) continue;
+        if (near > most || near >= (found.get(other.note.id)?.near ?? Infinity) || numberedApart(words, wordsOf(other.letters))) continue;
         found.set(other.note.id, { near, n: other.n, note: other.note });
       }
     }

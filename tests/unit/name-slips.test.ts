@@ -1,8 +1,8 @@
 // Rules for which note a name that leads nowhere was probably meant for (names/slips.ts):
 // - Near-By-Letters: up to 4 letters none may differ, up to 7 one, and from 8 two; a swap of two
 //   neighbours is one, and capitals, accents and curly quotes are none;
-// - Numbers-Tell-Names-Apart: names that differ in a number, in digits, Roman or words, or in the
-//   letter that ends them, are never each other's slip;
+// - Numbers-Tell-Names-Apart: names that differ in a number, in the digits of any script, Roman or
+//   words, or in a word of one letter, are never each other's slip; a number misspelt is no number;
 // - Any-Name-Of-The-Note: its title, the title without its closing bracket, and its other names;
 // - Nearest-Only-And-All-Of-Them: the nearest note is given, and every one that is as near.
 // Every name here is made up.
@@ -51,6 +51,18 @@ test('names that differ in a number are not slips, however it is written', () =>
     ['Net Room A', 'Net Room B'], ['Appendix C', 'Appendix'],
   ] as const) {
     assert.deepEqual([near(a, b), near(b, a)], [[], []], `${a} and ${b}`);
+  }
+  for (const [a, b] of [
+    ['Chapter Sixteen', 'Chapter Fifteen'], ['The Sixty Lamps', 'The Fifty Lamps'], ['Night Seventy', 'Night Seventeen'], ['Chapter Twenty-One', 'Chapter Twenty-Two'],
+    ['The Sixtieth Tide', 'The Fiftieth Tide'], ['Chapter Thirteenth', 'Chapter Thirtieth'], ['Low Water XL', 'Low Water XLI'],
+    ['Chapter \u0663', 'Chapter \u0664'], ['Chapter \u0968', 'Chapter \u0969'], ['Quay\u06f1 Log', 'Quay\u06f2 Log'],
+    ['Version A (Time and Bell)', 'Version B (Time and Bell)'], ['Plan A of the Quay', 'Plan B of the Quay'], ['2 Bells Ring', '3 Bels Ring'],
+  ] as const) {
+    assert.deepEqual([near(a, b), near(b, a)], [[], []], `${a} and ${b}`);
+  }
+  // a misspelt number is a slip of the number, and one letter more than a word is a slip of the word
+  for (const [a, b] of [['Chapter Sixten', 'Chapter Sixteen'], ['Chapter Tow', 'Chapter Two'], ['The Fivty Lamps', 'The Fifty Lamps'], ['The Lamp of Guild', 'The Lamp of a Guild'], ['Net Room Ab', 'Net Room A']] as const) {
+    assert.deepEqual(near(a, b), [b], `${a} for ${b}`);
   }
   // the same number, and a letter that differs elsewhere
   for (const [a, b] of [['Chaptre 2', 'Chapter 2'], ['Low Watr III', 'Low Water III'], ['Nine Bels', 'Nine Bells'], ['Net Roon B', 'Net Room B'], ['Civic Lamp', 'Civil Lamp'], ['Marels Oar', 'Marel\'s Oar']] as const) {
