@@ -26,7 +26,7 @@ const worthZipping = (type: string, size: number) => type.endsWith('charset=utf-
 /** `no-cache`: the phone asks about every file each time, and the ETag makes asking cheap. */
 const ALWAYS = { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
-const PAGES: Record<string, string> = { '/': '/index.html', '/capture': '/capture.html' };
+const PAGES: Record<string, string> = { '/': '/index.html', '/capture': '/capture.html', '/waiting': '/waiting.html' };
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -41,15 +41,16 @@ const COMMENT_OR_SCRIPT = /<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\
 /**
  * The Content-Security-Policy of a page: its own files, and the inline scripts it was built
  * with, each by hash. The browser hashes a script with its line ends made `\n`.
- * `wasm-unsafe-eval` is for the spellchecker; inline styles are the editor's own.
+ * `wasm-unsafe-eval` is for the spellchecker; inline styles are the editor's own. `plays`:
+ * the tray page plays a recording the server holds.
  */
-function policyOf(html: string): string {
+function policyOf(html: string, plays: boolean): string {
   const hashes = [...html.matchAll(COMMENT_OR_SCRIPT)]
     .filter(([, attributes]) => attributes !== undefined && !/(^|\s)src\s*=/i.test(attributes))
     .map(([, , script]) => `'sha256-${createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64')}'`);
   return [
     "default-src 'none'", ["script-src 'self' 'wasm-unsafe-eval'", ...hashes].join(' '), "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'", "worker-src 'self' blob:", 'frame-src blob: data:', "manifest-src 'self'",
+    "img-src 'self' data: blob:", ...(plays ? ["media-src 'self'"] : []), "font-src 'self' data:", "connect-src 'self'", "worker-src 'self' blob:", 'frame-src blob: data:', "manifest-src 'self'",
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ].join('; ');
 }
@@ -67,7 +68,7 @@ async function indexFolder(folder: string): Promise<Map<string, Entry>> {
     const url = `/${path.relative(folder, file).split(path.sep).join('/')}`;
     const type = TYPES[path.extname(item.name).toLowerCase()] ?? 'application/octet-stream';
     const bytes = await readFile(file);
-    const policy = type.startsWith('text/html') ? policyOf(bytes.toString('utf8')) : undefined;
+    const policy = type.startsWith('text/html') ? policyOf(bytes.toString('utf8'), url === PAGES['/waiting']) : undefined;
     index.set(url, { file, type, policy, tag: createHash('sha1').update(bytes).digest('hex'), zips: worthZipping(type, bytes.length) });
   }
   return index;
