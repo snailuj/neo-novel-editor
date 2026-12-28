@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { COLUMN, HUB } from '../support/hub-book.mjs';
 import { act, alarm, at, box, offer, offers, onHub, row, said, status, table, text, today } from '../support/hub-status.mjs';
 import { BAR, CHAIN, RINGS, clean, diskOf, filledVault, statusIn } from '../support/hub-tables.mjs';
+import { contrast } from '../support/looks.mjs';
 import { answers, holding, onDisk, release } from '../support/notes-vault.mjs';
 
 // The draft status of a piece, changed from its row in the hub's table (wiki/status-cells.ts), with
@@ -329,5 +330,26 @@ test('typing in the note is undone before a status is, and a status taken back l
     await at(vault, 'Twelve iron rings', RINGS, 'revising');
     await expect.poll(() => file(HUB)).toBe(notes[HUB]);
     clean(library, notes);
+  });
+});
+
+test('what is said by the table, and Undo and Try again in it, can be read in every look of the app and the page', async () => {
+  await onHub(async ({ app, page }) => {
+    const looks = async (what) => {
+      for (const look of ['night', 'light', '', 'night light']) {
+        await page.evaluate((look) => { for (const name of ['night', 'light']) document.body.classList.toggle(name, look.split(' ').includes(name)); }, look);
+        const { faint, seen } = await contrast(page, `${COLUMN} .hoard-status-said`);
+        expect(seen, look).toBeGreaterThan(1);
+        expect(faint, `${what}, in ${look || 'white paper in the dark'}`).toEqual([]);
+      }
+    };
+    await status(page, 'Twelve iron rings').click();
+    await offer(page, 'revised').click();
+    await expect(act(page, 'Undo')).toBeVisible();
+    await looks('Undo');
+    await answers(app, { 'pages.edit': 'fail' });
+    await act(page, 'Undo').click();
+    await expect(act(page, 'Try again')).toBeVisible();
+    await looks('Try again');
   });
 });

@@ -113,8 +113,8 @@
   padding-block-start: calc(28px / var(--ui-zoom, 1));
   color: var(--ink);
 }
-/* white paper in NEO's dark room: its gold is too pale for words on white */
-body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
+/* white paper in NEO's dark room: its gold is too pale for words on white, as a light room's is too dark for a night page */
+body:not(.night):not(.light) .hoard-page-column, body.night.light .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
 /* what is scrolled to stops short of the toolbar (.hoard-col-bar), and not under it */
 .hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
 .hoard-col-inner { max-inline-size: 38em; margin-inline: auto; padding-block-end: 64px; font-size: 15px; }
