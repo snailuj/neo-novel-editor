@@ -20,7 +20,8 @@
 //     in the note                                         where it was left
 //   F6                         to the other side, where   the same
 //                              it was left
-//   Esc in it                  as the list has it         closes nothing
+//   Esc in it                  as the list has it         closes nothing; in Search's field the
+//                                                         browser empties it, and the results go
 //   Back                       leaves, as before          Notes
 //   "Show in the list"         the list, on the row       Notes, on the row
 //   a book or the shelf shows  -                          back to the pane; Notes, when the screen returns
