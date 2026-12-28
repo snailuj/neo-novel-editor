@@ -113,7 +113,8 @@ test('a photo is read when --claude is given', posix, async () => {
     return file;
   };
   const ffmpeg = await tool('ffmpeg', 'for out; do :; done\necho picture > "$out"');
-  const claude = await tool('claude', `cat > /dev/null\nprintf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"<page>\\nwords on a page\\n</page>"}'`);
+  const says = (result: string) => `printf '%s\\n' '${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result })}'`;
+  const claude = await tool('claude', `if grep -q 'shown four times'; then ${says('{"upright": "top left"}')}; else ${says('<page>\nwords on a page\n</page>')}; fi`);
   const store = await openStore(dirs.store, logged().log, Date.now);
   const source = path.join(dirs.drop, 'page.jpg');
   await writeFile(source, 'synthetic');
