@@ -9,7 +9,9 @@
 //
 // A key and a value, such as draft_status:revising, asks about a page's properties
 // (query.ts). Books have none, so a search with one leaves them out, the open book too;
-// on This Book alone, where nothing has properties, all that is typed is words.
+// on This Book alone, where nothing has properties, all that is typed is words. The names
+// and values that notes hold are offered as one is typed (offers.ts, offers-list.ts). A key
+// whose value is being chosen is not searched for until the choosing is over.
 //
 // A result goes where it says. In the open book it selects the words. A page shows in the
 // Wiki section beside the book, at the words (from the top, for a title or a property), so
@@ -17,6 +19,8 @@
 //
 // Nothing here runs while the writer types in the manuscript.
 import { fold, type Folded } from './fold.ts';
+import type { KnownProperties } from '../names/types.ts';
+import { searchOffers } from './offers-list.ts';
 import { filterFor, parseQuery, saying, unquoted, type Query } from './query.ts';
 import { searchChapters, type ChapterText, type Hit } from './scan.ts';
 import type { BookGroup, Group, LibraryFound } from './library.ts';
@@ -158,6 +162,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     else if (!thisBook.isConnected) scope.append(thisBook);
   };
   form.append(label, field, scope);
+  const offers = searchOffers({ form, field, pause: WAIT_MS, known: () => neo.invoke('pages.properties') as Promise<KnownProperties>, settled: () => { later(); } });
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
   const results = el('div', 'hoard-search-results');
@@ -260,6 +265,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     offer(book);
     const text = field.value.trim();
     const s = scope.value as Scope;
+    offers.follow(s !== 'book');
     const mine = ++asked;
     const query = queryFor(s, text);
     const waiting = notYet(query);
@@ -289,13 +295,15 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     status.textContent = outcome(s, query, groups, found, failed);
   };
 
-  field.addEventListener('input', () => {
+  const later = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { run(); }, WAIT_MS);
-  });
+    timer = setTimeout(() => { if (!offers.waits()) run(); }, WAIT_MS);
+  };
+  field.addEventListener('input', later);
   scope.addEventListener('change', () => { run(); });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    offers.shut();
     await run();
     first?.();
   });

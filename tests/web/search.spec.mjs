@@ -2,6 +2,9 @@
 // without a book open; a result opens at its words, the way back leads to the results as they were
 // left, and a search the server did not answer says so and can be made again. A note is also found
 // by a property of its head, and opens from the top.
+// The names and values of properties are offered to a thumb: from By property to the notes by presses
+// alone, with nothing on the screen but what is wanted, in rows a thumb can hit, and, where the
+// phone's keyboard lies over the page, above it with the field in sight.
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { note, vault } from './support.mjs';
@@ -28,7 +31,7 @@ test.afterEach(async () => { await v?.close(); });
 
 const tab = (page, name) => page.locator('#notes-tabs').getByRole('button', { name, exact: true });
 const section = (page) => page.locator('#notes-section');
-const field = (page) => section(page).getByRole('searchbox', { name: 'Search the library' });
+const field = (page) => section(page).getByRole('combobox', { name: 'Search the library' });
 const said = (page) => section(page).getByRole('status');
 const hits = (page) => section(page).locator('.hoard-search-hit');
 const groups = (page) => section(page).locator('.hoard-search-book');
@@ -126,6 +129,54 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     expect(await section(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     expect(await page.locator('#notes-tabs').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     // Safari zooms the page in on a field with smaller letters
-    for (const control of [field(page), section(page).getByRole('combobox')]) expect(await control.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    for (const control of [field(page), section(page).getByRole('combobox', { name: 'Where to search' })]) expect(await control.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  });
+}
+
+const rows = (page) => section(page).locator('#hoard-search-offers').getByRole('option');
+const byProperty = (page) => section(page).getByRole('button', { name: 'By property' });
+/** The list, its rows and the field as they lie on the screen over a keyboard of this height. */
+const laid = (page, keyboard = 0) => page.evaluate((keyboard) => {
+  const box = (el) => el.getBoundingClientRect();
+  const place = document.getElementById('notes-section');
+  const [tray, field] = ['.hoard-search-tray', '.hoard-search-field'].map((of) => box(place.querySelector(of)));
+  return {
+    small: [...place.querySelectorAll('[role=option], button')].filter((el) => el.checkVisibility() && (el.offsetHeight < 44 || el.offsetWidth < 44)).map((el) => el.textContent),
+    sideways: place.scrollWidth - place.clientWidth, sides: tray.left < 0 || tray.right > innerWidth,
+    foot: tray.bottom > Math.min(box(place).bottom, innerHeight - keyboard) + 1, field: field.top < box(place).top - 1 || field.bottom > tray.top,
+  };
+}, keyboard);
+const WHOLE = { small: [], sideways: 0, sides: false, foot: false, field: false };
+
+for (const device of ['Pixel 7', 'iPhone SE']) {
+  test(`By property leads by presses to the notes with a value, over the keyboard once there is one, on a ${device}`, async () => {
+    const { page, context, errors } = await v.phone({ device });
+    await context.addInitScript(() => {
+      const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { value: view });
+    });
+    await page.reload();
+    await toSearch(page);
+    await byProperty(page).tap();
+    await expect(rows(page).first()).toHaveText('draft_status');
+    // the names are what is wanted, so the phone's keyboard is not asked for until the field is pressed
+    expect(await field(page).evaluate((el) => el.inputMode)).toBe('none');
+    expect(await laid(page)).toEqual(WHOLE);
+    await shot(page, 'offers-names');
+    await rows(page).first().tap();
+    await expect(field(page)).toHaveValue('draft_status:');
+    await expect(rows(page).first()).toHaveText(/^published\s*1 note$/);
+
+    await field(page).tap();
+    expect(await field(page).evaluate((el) => el.inputMode)).toBe('');
+    await page.evaluate(() => { visualViewport.height = innerHeight - 260; visualViewport.dispatchEvent(new Event('resize')); });
+    await expect.poll(() => laid(page, 260)).toEqual(WHOLE);
+    expect(await rows(page).evaluateAll((all) => all.filter((el) => el.getBoundingClientRect().bottom < innerHeight - 260).length)).toBeGreaterThan(1);
+    await shot(page, 'offers-values');
+    await rows(page).filter({ hasText: 'revising' }).tap();
+    await expect(field(page)).toHaveValue('draft_status:revising');
+    await expect(rows(page)).toHaveCount(0);
+    await expect(hits(page).locator('.hoard-search-where')).toHaveText('Ferry');
+    expect(errors).toEqual([]);
   });
 }
