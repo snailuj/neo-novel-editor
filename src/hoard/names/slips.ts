@@ -1,0 +1,72 @@
+// The note that a name leading nowhere was probably meant for. Pure.
+import { plainName } from '../../note-editor/names.ts';
+
+export interface Near { id: string; title: string }
+type Note = Near & { aliases: readonly string[] };
+
+const NUMBER = /^(?:\d+|x{0,3}(?:ix|iv|v?i{0,3})|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$/;
+
+/** A name's letters without what a writer may leave out: capitals, accents, curls. A mark that makes another letter, as in Hindi, stays. */
+const lettersOf = (name: string): string[] => [...name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/[‘’ʼ]/g, '\'').replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim()];
+
+/** What numbers a name off from others like it: its numbers, and a letter that ends it. */
+function numbersIn(letters: readonly string[]): string {
+  const words = letters.join('').match(/\d+|[\p{L}\p{M}]+/gu) ?? [];
+  return words.filter((word, i) => NUMBER.test(word) || (i > 0 && i === words.length - 1 && [...word].length === 1)).join(' ');
+}
+
+/** How many letters may differ, by how many there are. */
+const allowed = (letters: number): number => (letters < 5 ? 0 : letters < 8 ? 1 : 2);
+
+/** How many letters are added, dropped, changed or swapped with a neighbour, or more than `most`. */
+function apart(a: readonly string[], b: readonly string[], most: number): number {
+  let [last, row]: [number[], number[]] = [[], b.map((_, j) => j).concat(b.length)];
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const swapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? last[j - 2]! + 1 : Infinity;
+      next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1), swapped));
+    }
+    if (Math.min(...next) > most) return Infinity;
+    [last, row] = [row, next];
+  }
+  return row[b.length]!;
+}
+
+/** Which letters there are, a bit for each of 32 kinds. A letter changed sets or clears two bits at the most. */
+const kindsOf = (letters: readonly string[]): number => letters.reduce((bits, letter) => bits | (1 << (letter.codePointAt(0)! & 31)), 0);
+function bitsIn(n: number): number {
+  let bits = 0;
+  for (let left = n; left; left &= left - 1) bits++;
+  return bits;
+}
+
+/** Given a name that leads nowhere, the note it is probably a slip of: none, one, or each of those equally near. */
+export function slipsAmong(notes: Iterable<Note>): (name: string) => Near[] {
+  const byLength: { letters: string[]; kinds: number; n: number; note: Near }[][] = [];
+  let n = 0;
+  for (const { id, title, aliases } of notes) {
+    n++;
+    for (const letters of [title, plainName(title), ...aliases].map(lettersOf)) {
+      (byLength[letters.length] ??= []).push({ letters, kinds: kindsOf(letters), n, note: { id, title } });
+    }
+  }
+  return (name) => {
+    const letters = lettersOf(name);
+    const kinds = kindsOf(letters);
+    const numbers = numbersIn(letters);
+    const found = new Map<string, { near: number; n: number; note: Near }>();
+    for (let length = Math.max(0, letters.length - 2); length <= letters.length + 2; length++) {
+      const most = allowed(Math.min(length, letters.length));
+      for (const other of Math.abs(length - letters.length) > most ? [] : byLength[length] ?? []) {
+        if (bitsIn(kinds ^ other.kinds) > 2 * most) continue;
+        const near = apart(letters, other.letters, most);
+        if (near > most || near >= (found.get(other.note.id)?.near ?? Infinity) || numbersIn(other.letters) !== numbers) continue;
+        found.set(other.note.id, { near, n: other.n, note: other.note });
+      }
+    }
+    const least = Math.min(...[...found.values()].map(({ near }) => near));
+    return [...found.values()].filter(({ near }) => near === least).sort((a, b) => a.n - b.n).map(({ note }) => note);
+  };
+}
