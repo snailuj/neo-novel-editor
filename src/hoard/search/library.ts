@@ -28,7 +28,7 @@ type Stat = Awaited<ReturnType<typeof statFile>>;
 
 export interface LibraryQuery {
   text: string;
-  /** 'all': the pages and every book; 'pages': the pages of wiki/ and sources/ only. */
+  /** 'all': the pages and every book; 'pages': the pages of every tree (TREES) only. */
   scope: 'all' | 'pages';
   /** The book open in the window, left out. */
   open: string | null;

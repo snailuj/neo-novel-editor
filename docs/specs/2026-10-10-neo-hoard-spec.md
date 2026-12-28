@@ -107,13 +107,14 @@ Built 15 October 2026 (roadmap step 9, the old vault import); its plan is in the
 
 Built 15 October 2026 (roadmap step 6, Librarian-Can-Search); the plan is `port-plan/plans/librarian-can-search.md` in the project files. The window half is `src/hoard/search/window.ts`; the main half's client is `client.ts`, and the worker `worker.ts` over `library.ts`.
 
-- Plugins > Search Library… opens a Search section beside the book, with the focus in its field and the words selected on the page in it. A search runs once typing pauses, from two letters, over All Books (the default), the Wiki or This Book. Enter goes to the first result.
+- Plugins > Search Library… opens a Search section beside the book, with the focus in its field and the words selected on the page in it. A search runs once typing pauses, from two letters, over Everything (the default: every book and the pages of every tree), Pages (the pages alone) or This Book. Enter goes to the first result.
 - The library's files are read in a utility process, as NEO's spellchecker is, started on the first search. It keeps each chapter's paragraphs (`paragraphTexts`, the window's own count) folded in memory and writes nothing, so no index sits in the library. Before each search it compares every chapter's mtime and size and reads again only what changed, which also catches a sync from another device. An iCloud placeholder is never read; it is counted and the pane says so.
 - The open book is searched in the window, on its paragraphs as they stand, which can be ahead of its file. The worker leaves it out.
 - Matching folds case, accents, curly quotes and runs of white space (`fold.ts`), and maps each match back to the words as written, so a result is a place. A phrase stays inside one paragraph. Titles that hold it come first.
-- Results come in groups, the wiki first, then the open book, then the others by title, with a count; at most 200 are shown of up to 1,000 counted. A result in the open book selects its words. A wiki result shows its page in the Wiki section at the words, marked, and the writer stays where they were. A result in another book opens it at the words.
+- Results come in groups, the page trees first (Wiki, Lore, Projects, Sources, Writing, Inbox), then the open book, then the others by title, with a count; at most 200 are shown of up to 1,000 counted. A result in the open book selects its words. A page result shows its page in the Wiki section at the words, marked, and the writer stays where they were. A result in another book opens it at the words.
+- A note's properties are searched too (`query.ts`, which gives the grammar). Plain words also give one result for a note whose property values hold them, passing over the librarian's bookkeeping. A filter such as `draft_status:revising`, `[deadline]` or `-tag:sea` narrows the search to the notes it holds for, and leaves out the books, which have no properties. A filter alone lists those notes.
 - The first search logs the worker's numbers (books, chapters, paragraphs, units held, files read, ms) at info, later ones at debug, so a slow library shows before a persistent index is built.
-- Not built yet: tags, backlinks and frontmatter fields as kinds of search; Notes pages, the Outline, Darlings and snapshots; an index on disk.
+- Not built yet: backlinks as a kind of search; Notes pages, the Outline, Darlings and snapshots; an index on disk.
 
 ## Suggest and review as built
 
