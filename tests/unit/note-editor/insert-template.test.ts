@@ -9,7 +9,7 @@ import { editorAtCaret } from '../../../src/note-editor/cell-state.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import type { Template } from '../../../src/note-editor/insert-template.ts';
 import { marked, withCursor } from './marked.ts';
-import { mount, type } from './mount.ts';
+import { mount, paste, type } from './mount.ts';
 
 const note = (body: string, head = '<meta charset="utf-8">\n<title>Trip</title>') => `<!doctype html>\n${head}\n<body>\n${body}\n</body>\n`;
 const template = (body: string, ...props: string[]): Template => ({
@@ -49,7 +49,7 @@ describe('a template in a paragraph or a heading at the top of the body', () => 
 
   it('splits it where the caret is in its middle', () => {
     gives('<p>Before |after</p>', PACK, `<p>Before </p>\n${BAGS}\n<p>|after</p>`);
-    gives('<h2 id="d">Day |one</h2>', PACK, `<h2 id="d">Day </h2>\n${BAGS}\n<h2>|one</h2>`);
+    gives('<h2 id="d">Day |one</h2>', PACK, `<h2 id="d">Day one</h2>\n${BAGS_END}`);
     gives('<p><strong>bo|ld</strong></p>', PACK, `<p><strong>bo</strong></p>\n${BAGS}\n<p><strong>|ld</strong></p>`);
   });
 
@@ -264,6 +264,39 @@ describe('a note that takes none', () => {
     const table = '<!-- hoard-table\nwhere:\n  project: self\ncolumns: [page, state]\n-->\n<table>\n<tr><th>Page</th><th>State</th></tr>\n<tr><td><a href="Fen.html">Fen</a></td><td>draft</td></tr>\n</table>\n<!-- /hoard-table 0123abcd -->';
     const why = (words: string) => into(table.replace(words, `${words}|`), WORDS).refused;
     expect([why('State'), why('Fen</a>'), why('draft')]).toEqual(['heading', 'name', null]);
+  });
+});
+
+describe('a template at a heading', () => {
+  it('goes after one with words, whole, wherever in it the caret is', () => {
+    for (const heading of ['<h1>|Trip</h1>', '<h1>Tr|ip</h1>', '<h1>Trip|</h1>']) {
+      const [title, rest] = ['<h1>Trip</h1>', '<p>z</p>'];
+      gives(`${heading}\n${rest}`, FLOW, `${title}\n<p>one</p>\n<!-- between -->\n<p>two</p>\n<p>three|</p>\n${rest}`);
+      gives(`${heading}\n${rest}`, WORDS, `${title}\n<p>RED <em>kite|</em></p>\n${rest}`);
+    }
+    gives('<h3 id="d">Day |one</h3>', PACK, `<h3 id="d">Day one</h3>\n${BAGS_END}`);
+  });
+
+  it('takes the place of the words chosen in it, and then goes after it', () => {
+    gives('<h2>Day |one| on</h2>', FLOW, '<h2>Day  on</h2>\n<p>one</p>\n<!-- between -->\n<p>two</p>\n<p>three|</p>');
+  });
+
+  it('makes no paragraph a heading in an empty one, and leaves the empty title for the writer', () => {
+    gives('<h1>|</h1>\n<p></p>', WORDS, '<h1></h1>\n<p>RED <em>kite|</em></p>\n<p></p>');
+    gives('<h1>|</h1>\n<p></p>', FLOW, '<p>one</p>\n<!-- between -->\n<p>two</p>\n<p>three|</p>\n<p></p>');
+    gives('<h2>|</h2>', WORDS, '<p>RED <em>kite|</em></p>');
+  });
+
+  it('goes after the whole quote a heading is in', () => {
+    gives('<blockquote>\n<h2>a|b</h2>\n</blockquote>', WORDS, '<blockquote>\n<h2>ab</h2>\n</blockquote>\n<p>RED <em>kite|</em></p>');
+  });
+
+  it('is pasted there as ever', () => {
+    const { source, from } = marked(note('<h2>Day |one</h2>'));
+    const editor = mount(source);
+    editor.view.dispatch({ selection: { anchor: from } });
+    paste(editor, { html: '<p>a</p><p>b</p>', text: 'a\nb' });
+    expect(editor.getDoc()).toBe(note('<h2>Day a</h2>\n<h2>bone</h2>'));
   });
 });
 

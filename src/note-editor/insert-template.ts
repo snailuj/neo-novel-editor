@@ -3,6 +3,7 @@
 // line ends, which are the note's: not through the paste sanitiser, which drops tick boxes and comments.
 //
 // Rules:
+// - Blocks-Stay-Blocks: nothing of a template takes a heading's tag or joins its words;
 // - Nothing-Is-Swallowed: what the template leaves open is closed before it goes in, and so is what
 //   the note leaves open before the place. What no end tag closes, a comment say, is refused.
 
@@ -76,12 +77,13 @@ const isHeading = (elem: Elem): boolean => /^h[1-6]$/.test(elem.tag);
 const isEmpty = (model: Model, block: Elem): boolean =>
   !Object.keys(block.attrs).length && /^(?:\s|&nbsp;|<br\s*\/?>)*$/i.test(model.source.slice(block.openTo, block.closeFrom));
 
-/** The body at a place in a top-level paragraph or heading: instead of an empty one, else as paste splits one. */
-function within(model: Model, block: Elem, at: number, { splice }: Body): Edit {
-  if (isEmpty(model, block)) return insteadOf(block, splice.all);
+/** The body at a place in a top-level paragraph or heading: instead of an empty one, in a paragraph as paste splits one, else after it. */
+function within(model: Model, block: Elem, at: number, { splice, words }: Body): Edit {
+  // words leave the empty title of a new note for the writer to fill
+  if (isEmpty(model, block) && !(block.tag === 'h1' && words !== null)) return insteadOf(block, splice.all);
   const pos = snap(model, at, -1);
   const run = runAt(model, pos);
-  const splits = run?.block === block && (prevUnit(model, run, pos) ?? nextUnit(model, run, pos));
+  const splits = !isHeading(block) && run?.block === block && (prevUnit(model, run, pos) ?? nextUnit(model, run, pos));
   return splits ? intoBlock(model, run, pos, splice) : after(model, block, splice.all);
 }
 
@@ -109,10 +111,16 @@ function closing(model: Model, { from, to }: Elem, then: (next: Model) => Edit |
   return second && chain(model, first, second);
 }
 
+/** Whether words at a place join the words there: not in a heading. */
+function joins(model: Model, at: number): boolean {
+  const run = runAt(model, snap(model, landing(model, at), -1));
+  return !run || !isHeading(run.block);
+}
+
 /** The body at a place, over what is chosen there, which goes as it does under a paste. */
 function spread(state: EditorState, { from, to }: Range, body: Body): Edit | null {
   const model = state.field(modelField);
-  const put = (now: Model, at: number, shown: Range | null) => (body.words !== null
+  const put = (now: Model, at: number, shown: Range | null) => (body.words !== null && joins(now, at)
     ? insertBlocks(now, at, at, [{ tag: 'p', html: body.words }]) : placed(now, at, body, shown));
   if (from === to) return put(model, from, state.field(revealed));
   const cleared = newLineOver(model, from, to) ?? deleteRange(model, from, to, true);
