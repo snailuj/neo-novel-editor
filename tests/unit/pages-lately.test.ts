@@ -154,6 +154,12 @@ test('the dates another list goes by are the same ones, the same map while nothi
   assert.equal(list.dates()!.get('lore/Coast.html'), ago(200));
 });
 
+test('a start that went wrong elsewhere does not stop the list', async (t) => {
+  const { store, log } = lately(t, { 'lore/Tide.html': { writer: ago(60) } });
+  const failed = Promise.reject(new Error('a link in .neo'));
+  assert.equal((await new Lately(store, async () => null, failed, log).list()).length, 1);
+});
+
 test('notes that the history says nothing of are not an empty library', async (t) => {
   const { list, put } = lately(t, {});
   assert.deepEqual(await list.list(), []);

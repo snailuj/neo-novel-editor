@@ -10,6 +10,7 @@ import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { NoteIndex } from '../names/note-index.ts';
+import { Lately } from './lately.ts';
 import { PageStore } from './store.ts';
 import { typedNotes } from './typed.ts';
 
@@ -22,13 +23,15 @@ import { typedNotes } from './typed.ts';
  */
 export function startPages(
   host: ChannelHost,
-  layer: Pick<GitLayer, 'around' | 'wrote'> | undefined,
+  layer: Pick<GitLayer, 'around' | 'wrote'> & Partial<Pick<GitLayer, 'noteTimes'>> | undefined,
   ready: Promise<unknown> = Promise.resolve(),
   writer?: LibraryWriter,
 ): { store: PageStore; recovery: Promise<void> } {
   const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host), serves: host.paths.serves });
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
+  const lately = new Lately(store, async () => await layer?.noteTimes?.() ?? null, ready, host.log.bind(host));
+  host.handle('pages.lately', () => lately.list());
   const notes = new NoteIndex(store, host.log.bind(host));
   // what a sync or another editor changed is looked for after the answer, for the next question
   const thenLook = async <T>(answer: Promise<T>): Promise<T> => {

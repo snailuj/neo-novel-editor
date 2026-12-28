@@ -513,6 +513,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'review.owners': { aim: (p) => [{ pages: [p] }, { tree: inTree(p).tree }], good: { pages: ['lore/Tide.html'] }, got: (r) => assert.deepEqual(r, { librarian: ['lore/Tide.html'] }) },
   'pages.list': { good: null, got: servedAlone },
   'pages.names': { good: {}, got: (r, w) => servedAlone(r.rows, w) },
+  'pages.lately': { good: null, got: servedAlone },
   'pages.backlinks': { aim: (p) => [{ id: p }], good: { id: 'lore/Tide.html' }, got: (r) => assert.ok(Array.isArray(r)) },
   'pages.dead-names': { good: null, got: (r) => assert.ok(Array.isArray(r)) },
   'pages.typed': { good: null, got: (r) => assert.ok(r.some((n: { id: string }) => n.id === 'lore/Tide.html')) },

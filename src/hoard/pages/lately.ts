@@ -50,7 +50,7 @@ export class Lately {
   constructor(store: Pick<PageStore, 'entries' | 'has' | 'onChange'>, read: () => Promise<NoteTimes | null>, ready: Promise<unknown>, log: Log) {
     this.#store = store;
     this.#read = read;
-    this.#ready = ready;
+    this.#ready = ready.catch(() => {}); // its own caller tells of it
     this.#log = log;
     store.onChange((change) => {
       const now = Date.now();
