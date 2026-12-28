@@ -146,6 +146,7 @@ export function startStatusCells(o: StatusCellsOptions) {
   heard.setAttribute('role', 'status');
   const alarm = el('p', 'hoard-note-said');
   alarm.setAttribute('role', 'alert');
+  alarm.hidden = true;
   o.box.before(heard, alarm);
 
   const idNow = (id: string): string => (moved.has(id) ? idNow(moved.get(id)!) : id);
@@ -228,6 +229,8 @@ export function startStatusCells(o: StatusCellsOptions) {
 
   /** Each line put by its table, wherever that is drawn now. */
   function drawLines() {
+    // an alert is one only while its line stands
+    alarm.hidden = ![...lines.values()].some(({ element }) => element.dataset['alert']);
     for (const table of tables()) {
       const mine = [...lines.values()].filter((line) => tableAt(line.table) === table);
       const there = table.querySelector<HTMLElement>(':scope > .hoard-status-said');
@@ -608,6 +611,7 @@ export function startStatusCells(o: StatusCellsOptions) {
       open = null;
       closed();
       lines.clear();
+      alarm.hidden = true;
     },
     /** What the library's notes may carry is read, which the open row may have been waiting for. */
     listed: () => { if (open) draw(); },
