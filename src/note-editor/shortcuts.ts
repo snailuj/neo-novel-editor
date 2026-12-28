@@ -39,8 +39,8 @@ function blockShortcut(model: Model, run: Run, cursor: number): Result | null {
   const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   setBlock(next, patch, run.from, run.from, target);
-  const first = ChangeSet.of(strip, model.source.length);
-  const second = ChangeSet.of(patch.changes(), next.source.length);
+  const first = ChangeSet.of(strip, model.source.length, "\n");
+  const second = ChangeSet.of(patch.changes(), next.source.length, "\n");
   return { changes: first.compose(second), cursor: second.mapPos(run.from, 1) };
 }
 
@@ -50,8 +50,8 @@ function ruleShortcut(model: Model, run: Run): Result | null {
   const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   const cursor = addRule(next, patch, run.from);
-  const first = ChangeSet.of(strip, model.source.length);
-  return { changes: first.compose(ChangeSet.of(patch.changes(), next.source.length)), cursor };
+  const first = ChangeSet.of(strip, model.source.length, "\n");
+  return { changes: first.compose(ChangeSet.of(patch.changes(), next.source.length, "\n")), cursor };
 }
 
 const INLINE_MARKERS: [RegExp, string][] = [
@@ -71,7 +71,7 @@ function inlineShortcut(model: Model, run: Run, cursor: number): Result | null {
     if (run.inlines.some((e) => e.tag === "code" && e.openTo <= from && cursor <= e.closeFrom)) return null;
     const insert = `<${tag}>${m[1]}</${tag}>`;
     const changes: Change[] = [{ from, to: cursor, insert }];
-    return { changes: ChangeSet.of(changes, model.source.length), cursor: from + insert.length };
+    return { changes: ChangeSet.of(changes, model.source.length, "\n"), cursor: from + insert.length };
   }
   return null;
 }

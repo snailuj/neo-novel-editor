@@ -57,6 +57,7 @@ test('the title, folder, old names and body words come with the links, and a not
   assert.equal(note.title, 'Low Water');
   assert.equal(note.folder, 'wiki/Harbour');
   assert.deepEqual(note.aliases, ['Slack tide', 'Neap & Ebb']);
+  assert.deepEqual(note.values, { aliases: ['Slack tide', 'Neap & Ebb'], topics: ['Moon Pull', 'Tide Tables|the tables'] });
   // the heading's 2 are the title's; first paragraph 12, second 7, third 10, pre 3, embed 1
   assert.equal(note.words, 33);
 

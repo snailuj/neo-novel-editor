@@ -919,7 +919,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   });
 
   window.NeoPalette?.add(noteCommands({
-    editor: notes.editor, setRaw: notes.setRaw,
+    editor: notes.editor, setRaw: notes.setRaw, properties: notes.properties,
     comment: { blocked: () => (page?.unmade ? NOT_YET() : page && addButton.checkVisibility() ? null : t('Open a note first.')), run: commentOnSelection },
     suggest: { blocked: () => (page && suggestButton.checkVisibility() ? null : t('Open one of the librarian\'s pages first.')), run: () => { suggestChange(); } },
   }), { 'plugin:hoard.toggle-comments': 'CmdOrCtrl+Shift+M' });
