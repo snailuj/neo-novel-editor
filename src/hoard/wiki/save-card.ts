@@ -2,8 +2,10 @@
 // title, or in the toolbar while that line is out of sight or a phone's note is typed in; and a
 // card under the title for what the writer must know or choose.
 //
-// Text-Stands-Still: a card that comes while the keyboard is in the text stands over the column
-// and not in it, under the toolbar, or below the text where it would cover the line being typed.
+// Text-Stands-Still: a card that comes while the keyboard is in the text, or in the note's
+// properties (note-properties.ts), stands over the column and not in it, under the toolbar, or
+// lower down where it would cover the line being typed or the properties.
+// Where a small screen has no room for it clear of all the properties, it is clear of the one open.
 // With room for neither, on a small phone, the line is scrolled clear of it, once. Once the typing
 // ends it goes into the column, above the text, where scrolling brings all there is into sight.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
@@ -39,9 +41,10 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   texts.hidden = true;
   const asks = el('div', 'hoard-note-asks');
   const room = el('div', 'hoard-note-room');
-  box.before(room);
-
-  const typing = () => box.contains(document.activeElement);
+  // over the properties too, which stand still with the text
+  const block = () => inner().querySelector<HTMLElement>('.hoard-props');
+  const inBlock = () => !!block()?.contains(document.activeElement);
+  const typing = () => box.contains(document.activeElement) || inBlock();
   const inner = () => box.parentElement!;
   const scroller = () => box.closest<HTMLElement>('.hoard-col-scroll');
   /** What the window's zoom makes of a pixel here. */
@@ -81,20 +84,37 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     const node = at?.focusNode;
     return (node instanceof Element ? node : node?.parentElement)?.getBoundingClientRect() ?? null;
   }
+  /** Below the text: at the foot of the window, or under the last line of a short note. */
+  function toFoot() {
+    card.classList.add('foot');
+    const spare = card.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
+    if (spare > 0) card.style.insetBlockEnd = `${parseFloat(getComputedStyle(card).insetBlockEnd) + spare / zoom()}px`;
+  }
   /** The card, over the text or in its place above it, where it leaves the line being typed in sight. */
   function stand() {
     isPlaced = true;
     if (isOver()) dodge();
     place();
   }
-  /** Below the text, where it would cover the line being typed. */
+  const covers = (part: { top: number; bottom: number } | null) => {
+    const { top, bottom } = card.getBoundingClientRect();
+    return !!part && part.top < bottom && part.bottom > top;
+  };
+  /** The property that the keyboard is in, with the list under it. */
+  function field() {
+    const parts = [document.activeElement?.closest('.hoard-prop'), block()?.querySelector('.hoard-props-tray')].flatMap((part) => part?.getBoundingClientRect() ?? []);
+    return parts.length ? { top: parts[0]!.top, bottom: Math.max(...parts.map(({ bottom }) => bottom)) } : null;
+  }
+  /** Lower down, where it would cover the line being typed, or any of the properties while one is changed. */
   function dodge() {
-    const [line, { top, bottom }] = [caret(), card.getBoundingClientRect()];
-    if (!line || line.top >= bottom || line.bottom <= top) return;
-    card.classList.add('foot');
-    // a short note's card is under its last line, and not far off at the foot of the window
-    const spare = card.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
-    if (spare > 0) card.style.insetBlockEnd = `${parseFloat(getComputedStyle(card).insetBlockEnd) + spare / zoom()}px`;
+    const line = inBlock() ? block()!.getBoundingClientRect() : caret();
+    if (!line || !covers(line)) return;
+    toFoot();
+    if (inBlock()) {
+      // with room for it neither above them nor below, the one being changed is what it leaves clear
+      if (covers(field())) card.classList.remove('foot');
+      return;
+    }
     // with room neither above nor below, the line is brought clear of it, as the next letter would bring it
     const under = line.bottom - card.getBoundingClientRect().top;
     if (under > 0 && line.top - under > (bar.parentElement?.getBoundingClientRect().bottom ?? 0)) scroll(under / zoom());
@@ -128,14 +148,26 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     try { hold(draw); } finally { depth--; }
     if (!depth && !isPlaced) stand();
   }
-  /** What changes in the text or above it, with the line being typed left where it is while the keyboard is in it. */
+  /** How far down the property with the keyboard in it is, drawn anew or not; NaN once the note has it no more. */
+  function fieldTop(): () => number {
+    const cell = document.activeElement?.closest<HTMLElement>('.hoard-prop');
+    const key = cell?.dataset['key'];
+    const now = () => (!cell || cell.isConnected ? cell ?? block() : [...block()!.querySelectorAll<HTMLElement>('.hoard-prop')].find((one) => one.dataset['key'] === key));
+    return () => now()?.getBoundingClientRect().top ?? NaN;
+  }
+  /** How far down what the keyboard is in is: the line being typed while that is in sight, or the property. */
+  function heldTop(): () => number {
+    if (inBlock()) return fieldTop();
+    const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
+    return line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
+  }
+  /** What changes in the text or above it, with what the keyboard is in left where it is. */
   function hold(draw: () => void) {
     if (!typing()) {
       draw();
       return;
     }
-    const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
-    const top = line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
+    const top = heldTop();
     const was = top();
     draw();
     // again, as room put between two margins parts them
@@ -209,9 +241,13 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     if (!isAtTop) bringBack((boxTop() - was) / zoom());
   }
   // a moment later, by when it is known where the keyboard went
-  for (const part of [box, card]) part.addEventListener('focusout', () => { setTimeout(settle); });
+  inner().addEventListener('focusout', () => { setTimeout(settle); });
+  // a card that came while the text was typed in may lie over the property gone to
+  inner().addEventListener('focusin', () => { setTimeout(() => { if (isOver() && inBlock()) dodge(); }); });
 
   return {
+    /** Goes above all that is to stand still. */
+    room,
     /** What is to be read and pressed there, from the top. */
     fill(says: readonly HTMLElement[], buttons: readonly HTMLElement[]) {
       asks.append(...buttons);

@@ -11,7 +11,8 @@
 //                  |              |              |              |              |             | the change is said
 //   a name typed   | its field    | its field    | dropped      | dropped      | as above    | offers again
 //   refused        | stays open with what was typed, and why is said                       |
-//   the note waits | only read; a word typed already stays in its box, and goes with the writer's own text
+//   the note waits | only read: a word typed already stays in its box, and goes with the writer's own
+//                  | text; a list stays where it is, and a press on it says that a text is to be chosen
 //
 // A field of several values stays open on Enter, for the next one. Rules:
 // - Nothing-Typed-Is-Lost: a word goes into the note it was typed in however the writer leaves
@@ -270,7 +271,7 @@ export function noteProperties(o: PropertiesOptions) {
     const box = el('span', 'hoard-prop-box', input);
     if (row && !row.many) {
       // by keys, an emptied box does the same
-      const off = button('hoard-prop-off', '×', () => { take(''); shut(row.key); });
+      const off = button('hoard-prop-off', '×', () => { if (!isHeld()) { take(''); shut(row.key); } });
       off.setAttribute('aria-label', t('Remove {name}', { name: row.label }));
       off.title = t('Remove {name}', { name: row.label });
       off.tabIndex = -1;
@@ -320,7 +321,7 @@ export function noteProperties(o: PropertiesOptions) {
     chips.dataset['as'] = as;
     const held = [...chips.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
     chips.replaceChildren(...(as ? row!.values : []).map(({ raw, text }, at) => {
-      const off = button('hoard-prop-off', '×', () => { write(row!.key, { off: raw, at }); });
+      const off = button('hoard-prop-off', '×', () => { if (!isHeld()) write(row!.key, { off: raw, at }); });
       off.setAttribute('aria-label', t('Take {name} off', { name: text }));
       return el('span', 'hoard-prop-chip', text, off);
     }));
@@ -357,7 +358,8 @@ export function noteProperties(o: PropertiesOptions) {
     const row = rowOpen(at);
     const { cell, tray, input, note } = at;
     const lit = at.offers[at.lit];
-    at.offers = waits ? [] : offersOf(at, row);
+    // while the note waits the list stands as it was, for a press may be on its way to where it is
+    if (!waits) at.offers = offersOf(at, row);
     // what is lit stays so wherever it now is, or Enter would write another
     at.lit = lit ? at.offers.findIndex((one) => one.value === lit.value && one.key === lit.key && one.href === lit.href) : -1;
     cell.classList.toggle('two', WIDE.has(at.key));
@@ -370,7 +372,8 @@ export function noteProperties(o: PropertiesOptions) {
     mark(input, 'aria-invalid', String(!!at.refused));
     drawChips(at, row);
     drawOffers(at);
-    setWords(note, waits ? '' : noteOn(at, row));
+    mark(at.list, 'aria-disabled', String(waits));
+    if (!waits) setWords(note, noteOn(at, row));
     hide(tray, !at.offers.length && !note.textContent);
     return [cell, tray];
   }
@@ -410,7 +413,7 @@ export function noteProperties(o: PropertiesOptions) {
     if (!folded) {
       drawFoot(note.waits);
       arrange(grid, [
-        ...fieldsOf(note.waits), ...(rows.length || open ? [] : [none]), ...(note.waits ? [waiting] : []), ...(failed ? [unread] : []), foot,
+        ...fieldsOf(note.waits), ...(rows.length || open ? [] : [none]), ...(failed ? [unread] : []), foot, ...(note.waits ? [waiting] : []),
       ]);
     }
     drawing = false;
@@ -419,7 +422,10 @@ export function noteProperties(o: PropertiesOptions) {
 
   /** The keyboard on a field at rest, or where another is added when the note has it no more. */
   function focusOn(key: string | null) {
-    (drawn.get(key ?? '')?.cell.querySelector<HTMLElement>('.hoard-prop-press') ?? add).focus();
+    const at = drawn.get(key ?? '')?.cell.querySelector<HTMLElement>('.hoard-prop-press');
+    // while the note waits none can be changed or added, and the keyboard stays with them
+    if (!at && add.hidden) fold.focus({ preventScroll: true });
+    else (at ?? add).focus();
   }
 
   function read(html: string) {
@@ -539,8 +545,16 @@ export function noteProperties(o: PropertiesOptions) {
     load();
   }
 
+  /** Whether the writer is to choose between two texts first, which they are told. */
+  function isHeld(): boolean {
+    const { waits } = o.note()!;
+    if (waits) o.tell(waiting.textContent);
+    return waits;
+  }
+
   /** Enter, or a press on a row of the list. */
   function enter(picked?: Offer) {
+    if (isHeld()) return;
     const at = open!;
     const { key } = at;
     if (key === null) {
@@ -699,8 +713,6 @@ export function noteProperties(o: PropertiesOptions) {
         if (!folded || !known) load();
       }
     }
-    // a field with nothing typed in it is only in the way while the texts are chosen from
-    if (open && open.typed === null && o.note()?.waits) open = null;
     draw();
   }
 
@@ -725,7 +737,7 @@ export function noteProperties(o: PropertiesOptions) {
     still: () => still,
     /** A new property, from the palette. */
     add() {
-      if (o.note()?.waits) o.tell(waiting.textContent);
+      if (o.note()) isHeld();
       if (folded) toggle();
       change(null);
     },

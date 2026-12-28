@@ -131,3 +131,57 @@ for (const [what, swaps, tags] of [
     expect(errors).toEqual([]);
   });
 }
+
+/** Where each part of the block is, and whether a press in the middle of it, in sight, would hit it. */
+const placed = (page) => block(page).evaluate((el) => [...el.querySelectorAll('.hoard-prop, .hoard-props-offer')].map((part) => {
+  const { top, bottom, left, right } = part.getBoundingClientRect();
+  const middle = (top + bottom) / 2;
+  const isInSight = middle > 52 && middle < innerHeight;
+  return { name: part.dataset.key ?? part.firstChild.textContent, top: Math.round(top), clear: !isInSight || part.contains(document.elementFromPoint((left + right) / 2, middle)) };
+}));
+
+for (const [comes, theirs] of [['a save refused', null], ['a choice of texts', 'published']]) {
+  test(`${comes} moves no property under the finger, nor covers a value on offer, and a tap on its way to one makes no other change`, async () => {
+    const { page, errors } = await v.phone();
+    await open(page);
+    await fold(page).tap();
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    let asked = 0;
+    await page.route('**/v1/ops/pages.edit', async (route) => {
+      asked++;
+      await held;
+      if (theirs) await route.continue();
+      else await route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'refused', message: 'the disk is full' }) });
+    });
+    await field(page, 'draft status').tap();
+    await block(page).getByRole('option', { name: 'submitted' }).tap();
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    if (theirs) v.write(TIDES, VAULT[TIDES].replace('updraft', theirs));
+    await field(page, 'draft status').tap();
+    await expect(block(page).getByRole('option')).toHaveCount(8);
+    const was = await placed(page);
+    const offered = (parts) => parts.slice(3, 12);
+    const { x, y, width, height } = await block(page).getByRole('option', { name: 'revised' }).boundingBox();
+    answer();
+    const card = page.locator('#notes-page .hoard-note-card');
+    await expect(card).toBeVisible();
+    const now = await placed(page);
+    expect(now.map(({ top }) => top)).toEqual(was.map(({ top }) => top));
+    expect(offered(now)).toEqual(offered(was));
+    expect(offered(now).every(({ clear }) => clear)).toBe(true);
+    await shot(page, `properties-phone-${theirs ? 'choice' : 'refused'}`);
+    await expect(card.getByRole('button', { name: theirs ? 'Use the file\'s text' : 'Save again' })).toBeInViewport({ ratio: 1 });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.touchscreen.tap(x + width / 2, y + height / 2);
+    if (theirs) {
+      await expect(page.locator('#notes-page')).toContainText('Choose which text to keep first. Then these can be changed.');
+      await card.getByRole('button', { name: 'Use the file\'s text' }).tap();
+      await expect(box(page)).toHaveValue(theirs);
+      await block(page).getByRole('option', { name: 'revised' }).tap();
+    }
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    await expect.poll(() => v.read(TIDES)).toBe(day(VAULT[TIDES]).replace('updraft', 'revised'));
+    expect(errors.filter((error) => !/422/.test(error))).toEqual([]);
+  });
+}

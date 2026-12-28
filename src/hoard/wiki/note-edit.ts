@@ -830,7 +830,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
     host, folded: () => onPhone.matches, tell: o.tell,
   });
-  aside.after(properties.element);
+  aside.after(card.room, properties.element);
 
   // ---- saving -------------------------------------------------------------------------
   /** Whether a note with no file holds more than it began with; one to be made again, whatever it holds. */
