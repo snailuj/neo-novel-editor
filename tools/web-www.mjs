@@ -1,5 +1,5 @@
 // Builds the folder the server serves to a phone's browser: Pocket's page, with the storage
-// half of its bridge replaced by one over the server's API, and the quick capture page.
+// half of its bridge replaced by one over the server's API, the quick capture page and the waiting tray.
 //   node tools/web-www.mjs [--out <dir>]      (npm run web; web/www by default)
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
@@ -74,12 +74,12 @@ const HOST = ['plugins.js', 'split-column.js', 'notes-screen.js'];
 index = edit(index, '<script src="app/core.js"></script>', [...HOST, 'app/core.js'].map((file) => `<script src="${file}"></script>`).join('\n  '));
 for (const file of HOST) await cp(path.join(root, file), path.join(out, file));
 await writeFile(path.join(out, 'index.html'), index);
-for (const file of ['web.css', 'capture.html', 'capture.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
+for (const file of ['web.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
   await cp(path.join(root, 'web', file), path.join(out, file), { recursive: true });
 }
 
 await build({
-  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', palette: 'src/palette/window.ts' },
+  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', waiting: 'src/web/waiting.ts', palette: 'src/palette/window.ts' },
   absWorkingDir: root,
   outdir: out,
   bundle: true,

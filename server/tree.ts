@@ -77,6 +77,8 @@ export interface Change { path: string; version: string | null }
 export interface Tree {
   state(): Promise<{ epoch: string; seq: number; head: string | null; library: string; serverTime: string } & Record<string, unknown>>;
   currentSeq(): number;
+  /** Whether a path is on the list of folders served; every path is where there is no list. */
+  lists(p: string): boolean;
   /** What this start serves; an answer kept from a start that served something else is not repeated. */
   readonly scope: Scope;
   changes(since: number, limit: number): { epoch: string; seq: number; changes: Change[]; more: boolean };
@@ -737,6 +739,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     },
 
     currentSeq: () => seq,
+    lists: isListed,
     scope,
 
     changes(since, limit) {
