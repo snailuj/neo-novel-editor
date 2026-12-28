@@ -233,7 +233,7 @@ test('while either is being read the dialog says so, and a note waits for both: 
       await openGo(page, name);
       await expect(page.locator(TELL)).toHaveText('Reading the notes and books…');
       await page.keyboard.press(key);
-      await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read.');
+      await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read. What you type goes in it.');
       await page.waitForTimeout(300);
       await expect(page.locator(GO)).toHaveCount(1);
       await books(vault, 'real');
@@ -264,18 +264,18 @@ test('while either is being read the dialog says so, and a note waits for both: 
   }
 });
 
-test('a note that waits is let go of by a letter, by another row chosen, and by a read that fails; none is made', async () => {
+test('a note that waits is let go of by a letter of its name taken away, by another row chosen, and by a read that fails; none is made', async () => {
   const vault = await launchGo('notes');
   const { page, app, library, fixture } = vault;
   try {
     const before = inbox(library);
     await openGo(page, 'x');
     await page.keyboard.press('Escape');
-    for (const [how, letGo] of [['a letter', () => page.keyboard.type('p')], ['another row', () => page.keyboard.press('ArrowUp')], ['a failure', null]]) {
+    for (const [how, letGo] of [['a letter less', () => page.keyboard.press('Backspace')], ['another row', () => page.keyboard.press('ArrowUp')], ['a failure', null]]) {
       await books(vault, letGo ? 'hold' : 'fail');
       await openGo(page, 'lam');
       await page.keyboard.press('Shift+Enter');
-      if (letGo) await expect(page.locator('#go-why'), how).toHaveText('The note is made as soon as the notes and books are read.');
+      if (letGo) await expect(page.locator('#go-why'), how).toHaveText('The note is made as soon as the notes and books are read. What you type goes in it.');
       await letGo?.();
       await books(vault, 'real');
       if (letGo) await release(app);

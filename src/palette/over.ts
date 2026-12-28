@@ -17,6 +17,7 @@ import { t, why } from '../hoard/say.ts';
 import { withKeys } from './commands.ts';
 import { focused, hereNow } from './here.ts';
 import { plain } from './keys.ts';
+import type { Kept } from './kept-words.ts';
 import { make } from './make.ts';
 import { MAC, type Spot } from './sources.ts';
 import { typeIn } from './type-in.ts';
@@ -79,6 +80,8 @@ interface Part {
   /** What Tab goes round, where that is more than the field. The first has the keyboard. */
   stops?(): HTMLElement[];
   inner?(): Inner | null;
+  /** What has the letters typed now, where that is not the field. */
+  keeps?(): Kept | null;
   /** The field is pressed while an inner part has the keys. */
   leaveInner?(): void;
   gone?(): void;
@@ -104,7 +107,7 @@ export interface Frame {
   close(): void;
 }
 
-interface Open extends Pick<Frame, 'box' | 'close'> { look: Look; inner(): Inner | null; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void }
+interface Open extends Pick<Frame, 'box' | 'close'> { look: Look; inner(): Inner | null; key(e: KeyboardEvent): void; edit(e: InputEvent): void; paste(e: ClipboardEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void }
 let open: Open | null = null;
 export const openNow = (): Pick<Open, 'key' | 'inner'> | null => open;
 
@@ -209,7 +212,8 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     stops()[0]!.focus({ preventScroll: true });
   }
 
-  const edit = (e: InputEvent) => { if (typeIn(field, e)) part.typed(); };
+  const edit = (e: InputEvent) => { if (!part.keeps?.()?.type(e) && typeIn(field, e)) part.typed(); };
+  const paste = (e: ClipboardEvent) => { part.keeps?.()?.paste(e); };
 
   const page = () => Math.max(1, Math.floor(list.clientHeight / (list.querySelector<HTMLElement>('.palette-row')?.offsetHeight ?? 44)) - 1);
   const MOVES: Record<string, (size: number) => number> = {
@@ -260,7 +264,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     throw err;
   }
   dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
-  open = { look, box, close, key, inner: () => part.inner?.() ?? null, edit, typed: part.typed, taken, pressed };
+  open = { look, box, close, key, inner: () => part.inner?.() ?? null, edit, paste, typed: part.typed, taken, pressed };
 }
 
 // ---- the keys -------------------------------------------------------------------------------
@@ -378,6 +382,7 @@ for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 
     if (!open || (name !== 'selectionchange' && !(e.target instanceof Node && open.box.contains(e.target)))) return;
     e.stopImmediatePropagation();
     if (name === 'beforeinput') open.edit(e as InputEvent);
+    if (name === 'paste') open.paste(e as ClipboardEvent);
     if (name === 'input') open.typed();
   }, true);
 }

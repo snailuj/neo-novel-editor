@@ -13,6 +13,7 @@
 //   The same asked for again while the writer waits is the same note.
 //   (1) with nothing typed there is none; that is said where they had been told to wait.
 import { EditorView } from '@codemirror/view';
+import type { Kept, Step } from '../../palette/kept-words.ts';
 import { escapeHtml } from '../../librarian/html-note.ts';
 import { parseId } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
@@ -42,12 +43,36 @@ const TELL_FOR = 8000;
 /** At the foot of the window, wherever the writer is (app/core.js). */
 const tell = (text: string) => { (window as unknown as { toast?(text: string, ms: number): void }).toast?.(text, TELL_FOR); };
 
-/** As if typed there now: a line at each Enter, and a link where one is typed. */
-function typeOn(root: HTMLElement, text: string) {
-  const editor = text && root.querySelector<HTMLElement>('.hoard-note-editor .cm-editor');
+/** Words with single spaces between are typed at once, for each change draws the note anew; any other sign may make something of what is before it. */
+const AT_ONCE = /[\p{L}\p{M}\p{N}]+(?: [\p{L}\p{M}\p{N}]+)*|[\s\S]/gu;
+
+/** As if typed and pasted there now: a line at each Enter, a link where one is typed, and the caret where it was in the field. */
+function typeOn(root: HTMLElement, steps: readonly Step[]) {
+  const editor = root.querySelector<HTMLElement>('.hoard-note-editor .cm-editor');
   const view = editor && EditorView.findFromDOM(editor);
   if (!view || view.state.readOnly) return false;
-  for (const letter of text) view.dispatch({ ...view.state.replaceSelection(letter), userEvent: 'input.type', scrollIntoView: true });
+  const began = performance.now();
+  const chosen: { anchor?: number; head?: number } = {};
+  const type = (text: string) => {
+    const tr = view.state.update({ ...view.state.replaceSelection(text), userEvent: 'input.type' });
+    for (const end of ['anchor', 'head'] as const) if (chosen[end] !== undefined) chosen[end] = tr.changes.mapPos(chosen[end], -1);
+    view.dispatch(tr);
+  };
+  const paste = ({ text, html }: { text: string; html: string }) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    if (html) clipboardData.setData('text/html', html);
+    view.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  };
+  for (const step of steps) {
+    if (typeof step === 'string') chosen[step] = view.state.selection.main.head;
+    else if ('pasted' in step) paste(step.pasted);
+    else for (const [text] of step.typed.matchAll(AT_ONCE)) type(text);
+  }
+  const { anchor = 0, head = anchor } = chosen;
+  if (view.state.selection.main.head !== head || head !== anchor) view.dispatch({ selection: { anchor, head } });
+  view.dispatch({ scrollIntoView: true });
+  performance.measure('new-note.typed-on', { start: began });
   return true;
 }
 
@@ -90,7 +115,7 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
         if (toldToWait) tell(t('The note is taking a while to show. What you type goes in it.'));
       });
       if (shown) {
-        const typed = typeOn(host.root, ahead.text());
+        const typed = !!ahead.text() && typeOn(host.root, ahead.steps());
         if (ahead.waiting()) host.focus();
         if (typed || !ahead.text()) return;
       }
@@ -106,12 +131,13 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     else if (toldToWait) tell(t('No new note was started, as you went on in another text.'));
   }
 
-  return (ask: Ask = {}): Promise<void> => {
-    if (now?.ahead.waiting() && now.ask.title === ask.title && now.ask.folder === ask.folder) {
+  /** `kept`: what was typed for it already. */
+  return (ask: Ask = {}, kept?: Kept): Promise<void> => {
+    if (!kept?.field.value && now?.ahead.waiting() && now.ask.title === ask.title && now.ask.folder === ask.folder) {
       now.ahead.hold();
       return now.done;
     }
-    const ahead = typeAhead(ask.title || t('New note'));
+    const ahead = typeAhead(ask.title || t('New note'), kept);
     const mine = { ask, ahead, done: run(ask, ahead).finally(() => { if (now === mine) now = null; }) };
     now = mine;
     return mine.done;

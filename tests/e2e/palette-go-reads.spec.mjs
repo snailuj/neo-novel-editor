@@ -62,7 +62,7 @@ test('letters and an Enter before the names are there: the best match opens once
     await anew();
     await page.keyboard.type('lam');
     await page.keyboard.press('Shift+Enter');
-    await expect(page.locator('#go-why')).toHaveText('No note can be made till the notes are read.');
+    await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read. What you type goes in it.');
     await page.keyboard.press('Enter');
     await page.keyboard.type('p');
     await expect(page.locator('#go-why')).toHaveText('');

@@ -3,8 +3,8 @@
 // in what order, is go-list.ts. The notes are the hoard's, which hands them in (hoard/wiki/go-to.ts).
 //
 //   it has          | letters       | Enter, a click   | Shift+Enter     | Try again    | the notes or books come
-//   nothing yet:    | are kept      | waits, and says  | nothing, and    | not there    | the list; an Enter that waited
-//     "Reading…"    |               | so (1)           | says why        |              | opens the best match (2)
+//   nothing yet:    | are kept      | waits, and says  | the same, to    | not there    | the list; an Enter that waited
+//     "Reading…"    |               | so (1)           | make a note (4) |              | opens the best match (2)
 //   a list, all     | the best one  | opens it; the    | makes the note, | not there    | the same row stays chosen (3);
 //     known         | is chosen     | last row makes   | from any row    |              | a note that waited is made
 //                   |               | the note (4)     | (4)             |              |
@@ -13,6 +13,9 @@
 //     read          |               | without both     | is there        |              |
 //   no row          | the same      | nothing: a line  | makes the note  | the same     | the same
 //                   |               | says why         |                 |              |
+//
+//   Letters typed while a note waits to be made are the note's (kept-words.ts), as they are after. Let go
+//   of, they are kept for a note made after all, and the foot says so; with none made, they are shown.
 //
 //   Closed, and Ctrl+O, Esc, a press outside, Close and a dialog that comes up are over.ts's, the same
 //   as for the palette. Repeats do nothing more: Enter twice waits once, and the first click of two acts.
@@ -23,7 +26,7 @@
 //       once more a second later, for they answer from memory and then look at the disk.
 //   (4) once both have been read again: it waits for them, and says so. A name that is an old name of a
 //       note, or a book's, makes none: that one's row is chosen, and the foot says why. A note's own
-//       name opens it. A letter typed, another row chosen and a failure let go of it.
+//       name opens it. A letter of the name taken away, another row chosen and a failure let go of it.
 //
 //   Made, a note has the keyboard, and what was typed since (hoard/wiki/new-note.ts). One that does not
 //   show puts the writer back where they were, and says why.
@@ -32,9 +35,10 @@ import { t, why } from '../hoard/say.ts';
 import { sayingWhenSlow } from '../hoard/slow.ts';
 import { withKeys } from './commands.ts';
 import { all, BOOK, listed, used, type All, type Book, type Item, type Shelf } from './go-list.ts';
+import { keepWords, type Kept } from './kept-words.ts';
 import { plain } from './keys.ts';
 import { make } from './make.ts';
-import { failed, hush, openOver, type Frame, type Opener } from './over.ts';
+import { failed, hush, openOver, toast, type Frame, type Opener } from './over.ts';
 import { MAC } from './sources.ts';
 
 /** What the hoard does for the notes. */
@@ -46,8 +50,8 @@ export interface Notes {
   /** The note in sight, if one is. */
   shown(): string | null;
   open(id: string): unknown;
-  /** Makes one, with what is typed from now on, and tells the writer what comes of it. */
-  start(title: string): Promise<void>;
+  /** Makes one, with what is typed from now on after what is `kept` for it, and tells the writer what comes of it. */
+  start(title: string, kept: Kept): Promise<void>;
 }
 /** What the hoard says of them. */
 export interface Went { note(id: string): void; book(id: string): void; renamed(from: string, to: string): void }
@@ -200,6 +204,8 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   let items: Item[] = [];
   /** What waits for a read: the best match to open, or a note to make, asked for on this row. */
   let waits: { for: 'open' | 'make'; at?: string } | null = null;
+  /** What was typed for a note since it was asked for. */
+  let kept = keepWords();
   let looksAgain: ReturnType<typeof setTimeout> | undefined;
 
   const tell = make('div', 'go-tell');
@@ -241,15 +247,17 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
     everything = all(noted() ? notes.had?.rows ?? null : null, books.had, shelves(), source?.key ?? String);
     const on = items[chosen()]?.id;
     draw(true);
+    if (waits && on === undefined) waits.at = items[chosen()]?.id; // asked for before there were rows
     if (waits?.for === 'open' && ready()) {
       letGo();
       const best = items[chosen()];
       if (best?.kind !== 'make' && parts().every(({ had }) => had)) pick(best);
     } else if (waits?.for === 'make') {
-      if (parts().some(({ state }) => state === 'failed') || on !== waits.at) letGo();
+      if (parts().some(({ state }) => state === 'failed') || (on !== undefined && on !== waits.at)) letGo();
       else if (fresh()) { letGo(); startNote(); }
     }
   }
+  const leftOver = () => { const words = kept.field.value.trim(); return words && t('Kept for the note: “{words}”.', { words }); };
   function letGo() {
     waits = null;
     choose(chosen());
@@ -263,7 +271,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   /** Makes a note of the name typed, once it is known that nothing else goes by it. */
   function startNote() {
     const title = field.value.trim();
-    if (!notes.had || !source || notes.state === 'failed') { say(t('No note can be made till the notes are read.')); return; }
+    if (!noted() || notes.state === 'failed') { say(t('No note can be made till the notes are read.')); return; }
     if (books.state === 'failed') { say(t('No note can be made till the books are read.')); return; }
     if (!fresh()) {
       waits = { for: 'make', at: items[chosen()]?.id };
@@ -271,9 +279,15 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
       return;
     }
     const owner = title ? everything.owner!(title) : undefined;
-    if (!owner || owner.by === 'title') { leave('a new note', () => source!.start(title)); return; }
+    if (!owner || owner.by === 'title') {
+      const words = kept;
+      kept = keepWords();
+      leave('a new note', () => source!.start(title, words));
+      return;
+    }
     choose(Math.max(0, items.findIndex(({ id }) => id === owner.id)));
-    say(owner.by === 'book' ? t('There is a book called “{name}”. Enter opens it.', { name: owner.title }) : t('“{name}” is an old name of {title}. Enter opens it.', { name: title, title: owner.title }));
+    const said = owner.by === 'book' ? t('There is a book called “{name}”. Enter opens it.', { name: owner.title }) : t('“{name}” is an old name of {title}. Enter opens it.', { name: title, title: owner.title });
+    say([said, leftOver()].filter(Boolean).join(' '));
   }
   function pick(item: Item | undefined) {
     if (!item) return;
@@ -302,14 +316,21 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
     size: () => items.length,
     why: (index: number) => {
       if (waits?.for === 'open') return t('The best match opens as soon as the list is here.');
-      return waits && items[index]?.id === waits.at ? t('The note is made as soon as the notes and books are read.') : '';
+      return waits && items[index]?.id === waits.at ? t('The note is made as soon as the notes and books are read. What you type goes in it.') : leftOver();
     },
+    keeps: () => (waits?.for === 'make' ? kept : null),
     enter(e: KeyboardEvent) {
-      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) startNote();
+      if (waits?.for === 'make' && kept.field.value) kept.put('\n');
+      else if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) startNote();
       else if (plain(e) && !ready()) { waits = { for: 'open' }; choose(-1); } else if (plain(e)) pick(items[chosen()]);
     },
     stops: () => [field, ...(again.checkVisibility() ? [again] : [])],
-    gone() { clearTimeout(looksAgain); changed = () => {}; },
+    gone() {
+      clearTimeout(looksAgain);
+      changed = () => {};
+      const words = kept.field.value.trim();
+      if (words) toast(t('No note was made. What you typed for it: “{words}”.', { words }));
+    },
   };
 }
 

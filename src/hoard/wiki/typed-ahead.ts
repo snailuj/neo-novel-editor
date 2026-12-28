@@ -3,14 +3,16 @@
 // kept here, out of sight, for the note to take. A word being composed is left to its end, for the
 // browser breaks it where the keyboard moves on.
 import { hereNow } from '../../palette/here.ts';
-import { make } from '../../palette/make.ts';
-import { typeIn } from '../../palette/type-in.ts';
+import { keepWords, type Step } from '../../palette/kept-words.ts';
+import { asksUndo } from './page-undo.ts';
 
 /** The letters, for whoever shows the note. */
 export interface Ahead {
   /** Once no word is being composed. */
   settled(): Promise<void>;
   text(): string;
+  /** The same as it was typed and pasted, and where the caret is in it. */
+  steps(): Step[];
   /** Whether the writer has gone to no other text. */
   waiting(): boolean;
   /** The keyboard back here. */
@@ -24,18 +26,29 @@ const isText = (el: Element | null) => el instanceof HTMLElement && (el.isConten
 /** What the page gives the keyboard to when nothing has a use for it (app/startup.js). */
 const isNowhere = (el: Element | null) => !el || el === document.body || el.matches('[tabindex="-1"]');
 
-/** Takes the keyboard, till `end`. */
-export function typeAhead(name: string): Ahead {
+/** The field that has letters coming, if one does. */
+let up: HTMLElement | null = null;
+const hasKeys = () => !!up && document.activeElement === up;
+// The page has one history, and it is the other text's: undo, by key or menu, is heard there, or in none
+// where NEO takes back what it did itself (app/undo.js). So it is stopped at the window, before any other
+// of the page's own listeners there, for this is set as the plugin loads.
+const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
+window.addEventListener('beforeinput', (e) => { if (hasKeys() && e.inputType.startsWith('history')) stop(e); }, true);
+window.addEventListener('keydown', (e) => { if (hasKeys() && asksUndo(e)) stop(e); }, true);
+
+/** Takes the keyboard, till `end`. `kept`: what was typed for the note before this. */
+export function typeAhead(name: string, kept = keepWords()): Ahead {
   const here = hereNow();
-  const field = make('textarea', 'typed-ahead', '', { 'aria-label': name, autocomplete: 'off', spellcheck: 'false' });
+  const { field } = kept;
+  field.className = 'typed-ahead';
+  field.ariaLabel = name;
+  up = field;
   let done: Promise<void> = Promise.resolve();
   field.addEventListener('compositionstart', () => {
     done = new Promise((resolve) => { field.addEventListener('compositionend', () => { resolve(); }, { once: true }); });
   });
-  field.addEventListener('beforeinput', (e) => {
-    if (e.inputType.startsWith('history')) e.preventDefault(); // the page has one history, and it is the other text's
-    else typeIn(field, e);
-  });
+  field.addEventListener('beforeinput', kept.type);
+  field.addEventListener('paste', kept.paste);
   field.addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });
   const hold = () => { field.focus({ preventScroll: true }); };
   const waiting = () => document.activeElement === field || !isText(document.activeElement);
@@ -45,10 +58,11 @@ export function typeAhead(name: string): Ahead {
   document.body.append(field);
   hold();
   return {
-    settled: () => done, text: () => field.value, waiting, hold, back: () => { here.back(); },
+    settled: () => done, text: () => field.value, steps: kept.steps, waiting, hold, back: () => { here.back(); },
     end() {
       document.removeEventListener('focusout', letGo);
       field.remove();
+      if (up === field) up = null;
     },
   };
 }

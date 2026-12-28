@@ -31,9 +31,9 @@ export function startGoTo(neo: NeoApiV7, pane: Pane) {
       await opening;
       if (onNotes && document.activeElement === page && pane.shown()) pane.root.querySelector<HTMLElement>('.hoard-wiki-title')!.focus();
     },
-    start(title) {
+    start(title, kept) {
       arrive();
-      return pane.start({ title, folder: 'inbox' });
+      return pane.start({ title, folder: 'inbox' }, kept);
     },
   });
   if (!went) return;
