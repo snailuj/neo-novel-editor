@@ -1,0 +1,236 @@
+import { test, expect } from '@playwright/test';
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+import { DATED, commitNote, datedProfile, titleOf } from '../support/dated-vault.mjs';
+import { seedBook } from '../support/electron-profile.mjs';
+import { EDITOR, LINES, PAGE, answers, editAt, holding, launchVault, onDisk, placeButton, release, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
+
+// The Notes screen with nothing picked (wiki/front.ts), with a real pointer and real keys. Rules:
+// - it lists the ten notes changed most recently, by the library's history, and says which the
+//   librarian changed; one opens with a press, and Back or its row in the list returns to it;
+// - it follows the notes as they change, takes no focus for that, and leaves what is being pressed
+//   where it is;
+// - what is slow or failed is told, with Try again; a library with no notes says how to start;
+// - New-Notes-In-Inbox: "+ New note" asks nothing and makes no file until a word is typed.
+
+const FRONT = `${PAGE} .hoard-front`;
+const rows = (page) => page.locator(`${FRONT} .hoard-front-row`);
+const rowOf = (page, title) => rows(page).filter({ has: page.locator('.hoard-front-title', { hasText: new RegExp(`^${title}$`) }) });
+const titles = (page) => page.locator(`${FRONT} .hoard-front-title`).allTextContents();
+const heading = (page) => page.locator(`${FRONT} h2`).first();
+const title = (page) => page.locator(`${PAGE} .hoard-wiki-title`);
+const topRow = (page) => page.locator('#notes-list').getByRole('button', { name: 'Recently changed', exact: true });
+const again = (page) => page.locator(FRONT).getByRole('button', { name: 'Try again' });
+const newNote = (page) => page.locator('#notes-list').getByRole('button', { name: 'New note', exact: true });
+const TEN = DATED.slice(0, 10).map(([id]) => titleOf(id));
+const inbox = (library) => { try { return readdirSync(path.join(library, 'inbox')); } catch { return []; } };
+const minutesAgo = (n) => Date.now() - n * 60_000;
+
+async function onVault(run, make = datedProfile) {
+  const { profile } = await make();
+  const vault = await launchVault({ profile });
+  try {
+    await run(vault);
+  } finally {
+    await vault.fixture.close();
+  }
+}
+/** What another program changed is looked for as NEO's window is come back to. */
+const comeBack = (page) => page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+
+test('with nothing picked the ten notes changed most recently are listed, with where, when, and whether the librarian did it', async () => {
+  await onVault(async ({ page, library }) => {
+    await expect(heading(page)).toHaveText('Recently changed');
+    await expect.poll(() => titles(page)).toEqual(TEN);
+    await expect(rows(page).nth(0)).toHaveAccessibleName('Tide tables Lore / Coast Yesterday');
+    await expect(rows(page).nth(3)).toHaveAccessibleName(/^Bell signals Lore \/ Coast, by the librarian \D*\d{1,2}\D*$/);
+    await expect(topRow(page)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator(`${PAGE} .hoard-col-bar`)).toBeHidden();
+    // a change by another program, and the day it was made
+    await commitNote(library, 'lore/Kraken bones.html', minutesAgo(0));
+    await comeBack(page);
+    await expect(rows(page).nth(0)).toHaveAccessibleName(/^Kraken bones Lore Today \d/);
+    expect(await titles(page)).toEqual(['Kraken bones', ...TEN.slice(0, 9)]);
+  });
+});
+
+test('one opens with a press, and Back, its row in the list and the keys return to the front page', async () => {
+  await onVault(async ({ page }) => {
+    await rowOf(page, 'Bell signals').click();
+    await expect(title(page)).toHaveText('Bell signals');
+    await expect(title(page)).toBeFocused();
+    await expect(page.locator(FRONT)).toBeHidden();
+    await expect(row(page, 'Bell signals')).toHaveAttribute('aria-current', 'page');
+    await expect(topRow(page)).not.toHaveAttribute('aria-current', 'page');
+    const back = page.locator(PAGE).getByRole('button', { name: 'Back to Recently changed' });
+    await back.click();
+    await expect(heading(page)).toBeVisible();
+    await expect(title(page)).toBeHidden();
+    // a press leaves the keyboard on the page's side, where the page's keys answer
+    await expect(page.locator('#notes-page')).toBeFocused();
+    await expect(topRow(page)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#notes-list [aria-current=page]')).toHaveCount(1);
+    // the note is ahead of it, so the toolbar is there to go forward
+    await page.locator(PAGE).getByRole('button', { name: 'Forward to Bell signals' }).click();
+    await expect(title(page)).toHaveText('Bell signals');
+    // its row in the list, twice, and from there the keys: into the list's folders and back up
+    await topRow(page).click();
+    await topRow(page).press('Enter');
+    await expect(heading(page)).toBeVisible();
+    await expect(topRow(page)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('#notes-list .hoard-tree-list .hoard-tree-name').first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(topRow(page)).toBeFocused();
+    // by keys alone: F6 to the page, Tab to the rows, Enter
+    await page.keyboard.press('F6');
+    await expect.poll(async () => { await page.keyboard.press('Tab'); return rows(page).nth(1).evaluate((el) => el === document.activeElement); }).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveText('The chain goes up');
+    await expect(title(page)).toBeFocused();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(heading(page)).toBeFocused();
+  });
+});
+
+test('what is typed in a note, and a rename, are on it at once', async () => {
+  await onVault(async ({ page, library }) => {
+    await rowOf(page, 'Harbour').click();
+    await expect(page.locator(LINES).first()).toContainText('The harbour,');
+    await editAt(page, 'The harbour,');
+    await page.keyboard.type(' At night.');
+    await expect.poll(() => onDisk(library, 'lore/Coast/Harbour.html')).toContain('At night.');
+    await topRow(page).click();
+    await expect(rows(page).nth(0)).toHaveAccessibleName(/^Harbour Lore \/ Coast Today \d/);
+    await unfold(page, 'Lore', 'Town');
+    await row(page, 'Chandlers’ Row').click();
+    await expect(title(page)).toHaveText('Chandlers’ Row');
+    await page.keyboard.press('F2');
+    await expect(page.locator('#notes-list').getByLabel('New title for “Chandlers’ Row”')).toBeFocused();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('The Row');
+    await page.keyboard.press('Enter');
+    await expect(row(page, 'The Row')).toBeVisible();
+    await topRow(page).click();
+    await expect.poll(() => titles(page)).toEqual(['Harbour', ...TEN.filter((name) => name !== 'Harbour').map((name) => (name === 'Chandlers’ Row' ? 'The Row' : name))]);
+  });
+});
+
+test('drawn again it takes no focus, keeps the row that has it, and moves nothing while it is pressed', async () => {
+  await onVault(async ({ page, library }) => {
+    await expect.poll(() => titles(page)).toEqual(TEN);
+    const filter = page.getByLabel('Filter');
+    await filter.click();
+    await commitNote(library, 'inbox/One.html', minutesAgo(3));
+    await comeBack(page);
+    await expect.poll(async () => (await titles(page))[0]).toBe('One');
+    await expect(filter).toBeFocused();
+    // the row that has it keeps it, though it moved
+    await rowOf(page, 'Tide tables').focus();
+    await commitNote(library, 'inbox/Two.html', minutesAgo(2));
+    await comeBack(page);
+    await expect.poll(async () => (await titles(page))[0]).toBe('Two');
+    await expect(rowOf(page, 'Tide tables')).toBeFocused();
+    // pressed, and let go a while after the list has changed: the note pressed is the one that opens
+    const { x, y, width, height } = await rows(page).nth(1).boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await commitNote(library, 'inbox/Three.html', minutesAgo(1));
+    const asked = page.evaluate(() => window.hoard.wiki.pane.tree.refresh());
+    await comeBack(page);
+    await asked;
+    await page.waitForTimeout(1_500); // both of its reads have answered
+    expect((await titles(page)).slice(0, 2)).toEqual(['Two', 'One']);
+    await page.mouse.up();
+    await expect(title(page)).toHaveText('One');
+    await topRow(page).click();
+    expect((await titles(page))[0]).toBe('Three');
+  });
+});
+
+test('one that cannot be read is told with Try again, a slow one too, and a list that is there stays', async () => {
+  await onVault(async ({ app, page }) => {
+    await expect.poll(() => titles(page)).toEqual(TEN);
+    await answers(app, { 'pages.lately': 'fail' });
+    await comeBack(page);
+    const alert = page.locator(`${FRONT} [role=alert]`);
+    await expect(alert).toHaveText('The notes changed lately could not be read: the disk could not be reached.');
+    expect(await titles(page)).toEqual(TEN);
+    await answers(app, { 'pages.lately': 'hold' });
+    await again(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect(page.locator(FRONT).getByRole('status')).toHaveText('Reading your notes…');
+    expect(await holding(app)).toBe(1);
+    await expect(page.locator(FRONT).getByRole('status')).toHaveText('This is taking a while.', { timeout: 6_000 });
+    await expect(again(page)).toBeFocused();
+    await answers(app, {});
+    await release(app);
+    await expect(again(page)).toBeHidden();
+    await expect(alert).toHaveText('');
+    await expect(heading(page)).toBeFocused();
+    await expect(page.locator(`${FRONT} [role=status]`)).toHaveText('');
+  });
+});
+
+test('a library with no notes says how to start, and "New note" there does it', async () => {
+  await onVault(async ({ page, library }) => {
+    await expect(page.locator(FRONT)).toContainText('No notes yet. Choose New note to start one. It goes in your inbox once you type.');
+    await newNote(page).click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type('Tide bell');
+    await topRow(page).click();
+    await expect.poll(() => titles(page)).toEqual(['Tide bell']);
+    expect(inbox(library)).toEqual(['Tide bell.html']);
+  }, () => vaultProfile({}));
+});
+
+test('with no history kept it goes by the files\' dates and names nobody', async () => {
+  await onVault(async ({ page }) => {
+    await expect(rows(page)).toHaveCount(7);
+    await expect(rows(page).first()).toContainText('Today');
+    await expect(page.locator(FRONT)).not.toContainText('librarian');
+  }, () => vaultProfile());
+});
+
+test('"New note" asks nothing, makes no file until a word is typed, and then one in the inbox', async () => {
+  await onVault(async ({ page, library }) => {
+    const before = inbox(library);
+    await expect(newNote(page)).toBeVisible();
+    await newNote(page).click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await expect(page.locator('.hoard-tree-input')).toHaveCount(0);
+    // a second press is the same note, and one gone from untouched leaves nothing
+    await newNote(page).click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await topRow(page).click();
+    await expect(heading(page)).toBeVisible();
+    await expect(page.locator(PAGE).getByRole('button', { name: /^Forward to/ })).toBeHidden();
+    expect(inbox(library)).toEqual(before);
+    await newNote(page).click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type('Rope and tar');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Two');
+    await expect.poll(() => inbox(library).filter((name) => !before.includes(name))).toEqual(['Rope and tar.html']);
+    await topRow(page).click();
+    await expect(rows(page).nth(0)).toHaveAccessibleName(/^Rope and tar Inbox Today \d/);
+  });
+});
+
+test('a device left on Books whose library has no books opens on Notes, on the front page', async () => {
+  const { profile } = await datedProfile();
+  const first = await launchVault({ profile });
+  await placeButton(first.page, 'books').click();
+  await rowsGone(first.page);
+  expect(await first.page.evaluate(() => localStorage.getItem('neo.place'))).toBe('books');
+  await first.fixture.close({ remove: false });
+  const next = await launchVault({ profile });
+  try {
+    await expect.poll(() => titles(next.page)).toEqual(TEN);
+    expect(await showing(next.page)).toBe('notes');
+  } finally {
+    await next.fixture.close();
+  }
+});
+const rowsGone = (page) => expect(page.locator(FRONT)).toBeHidden();

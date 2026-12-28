@@ -9,7 +9,8 @@
 // pane, to open, make, rename and move; the trail follows a rename.
 //
 // The same page and tree also stand on the Notes screen, with no book open: the two places, and
-// what differs between them, are in wiki/places.ts, and stand() moves from one to the other.
+// what differs between them, are in wiki/places.ts, and stand() moves from one to the other. With
+// nothing picked there it shows the notes changed lately (front.ts), the first stop of that trail.
 //
 // An ordinary HTML note is shown by its own editor, which stands in the page's place (note-edit.ts).
 //
@@ -41,6 +42,7 @@ import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
+import { FRONT, startFront } from './front.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
 import { startOf, type Unmade } from './note-start.ts';
@@ -210,14 +212,18 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (at.trail.current) await showCurrent();
     },
     moves: () => moves,
-    changed: o.changed,
+    changed: () => { o.changed(); front.read(); },
     get paneRoot() { return at.list; },
     show: () => { at.openList(); },
+    start: () => start(),
+    above: () => { if (front.row.isConnected) front.row.focus(); },
+    elsewhere: (id) => front.holds(id),
     unread: (reason) => at.words.unread(reason),
     none: () => at.words.none,
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
+  const front = startFront(neo, { after: empty, tree, open: (id) => { openFromFront(id).catch(warn('a note changed lately did not open')); }, show: () => { goFront(); } });
 
   /** A page has a new id, and so a new title: whatever knows it by either follows. */
   const named = (from: string, to: string) => {
@@ -232,16 +238,25 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   /** The page shown, if it has a file, which is what the list and the page's menu are about. */
   const currentPage = () => (stored && !stored.unmade ? stored.id : null);
 
+  const stopName = (id: string) => (id === FRONT ? t('Recently changed') : titleOf(id));
+
   const refreshNav = () => {
     const { trail } = at;
     backButton.disabled = !trail.canBack;
     forwardButton.disabled = !trail.canForward;
-    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: titleOf(trail.previous) }) : t('Back'));
-    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: titleOf(trail.next) }) : t('Forward'));
+    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: stopName(trail.previous) }) : t('Back'));
+    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: stopName(trail.next) }) : t('Forward'));
     backButton.title = `${backButton.getAttribute('aria-label')} (Alt+Left)`;
     forwardButton.title = `${forwardButton.getAttribute('aria-label')} (Alt+Right)`;
     actionsButton.disabled = !currentPage();
     empty.hidden = !!trail.current;
+  };
+
+  /** The front page or a note, whichever is drawn now. The toolbar is not there with nowhere to go. */
+  const drawFront = (id: string | null) => {
+    front.show(id);
+    title.hidden = front.up();
+    bar.hidden = front.up() && !at.trail.canBack && !at.trail.canForward;
   };
 
   /** Follows a link the writer chose; `missing` says that it leads nowhere. */
@@ -516,8 +531,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // the page shown again leaves open, stays there, and Back or Forward keeps it. A link drawn
   // over falls to the body, and so does the button a page's own state disables.
   const focusTitle = () => {
-    const here = document.activeElement;
-    if (!here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true)) title.focus();
+    const here = document.activeElement as HTMLElement | null;
+    const gone = !here || here === document.body || (root.contains(here) && ((here as HTMLButtonElement).disabled === true || !here.checkVisibility()));
+    if (gone) (at.trail.current === FRONT ? front.heading : title).focus();
   };
 
   // A note gone from with nothing typed in it and no file is nowhere to come back to.
@@ -544,6 +560,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     drawCrumbs(null);
     for (const fn of shownListeners) fn(null);
     forgetLeft(left);
+    drawFront(null);
     tree.markShown(null);
     refreshNav();
   };
@@ -561,6 +578,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     againButton.hidden = true;
     place.page.append(frame);
     place.list.append(tree.element);
+    front.stand(place === onNotes);
     // on the Notes screen the list is always there to find them in, and on a phone it comes first
     if (place === onNotes) tree.element.prepend(offers);
     else bar.after(offers);
@@ -578,6 +596,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (at === place) {
         leavingPlace = false;
         frame.classList.remove('hoard-moving');
+        front.read(); // in sight from now on
       }
     }
   };
@@ -597,6 +616,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     else if (words && noteView && noteView.raw() !== null && !noteView.find(words)) scroller.scrollTop = 0;
   };
 
+  const showFront = async (hadFocus: boolean) => {
+    await showNothing();
+    // the title goes with its note, and the page's side took the keyboard from it (takeKeys)
+    if (hadFocus && at.trail.current === FRONT && document.activeElement === at.page) front.heading.focus();
+    else if (hadFocus) focusTitle();
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
     const id = at.trail.current;
@@ -607,8 +633,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const hadFocus = root.contains(document.activeElement);
     const dropped = () => !root.contains(document.activeElement) || (document.activeElement as HTMLButtonElement).disabled === true;
     refreshNav();
-    if (hadFocus && dropped()) title.focus();
+    if (hadFocus && dropped()) focusTitle();
     if (!id) return;
+    if (id === FRONT) {
+      await showFront(hadFocus);
+      return;
+    }
     const mine = ++asked;
     const got = await readSaying(id, () => mine === asked);
     if (!got) return;
@@ -632,6 +662,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
     forgetLeft(left);
+    drawFront(id);
     // last, as what is shown with a page may scroll to itself
     goToWords(words, found);
     tree.markShown(currentPage());
@@ -674,7 +705,18 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
     moves++;
+    // where one side shows at a time, that is the list's
+    if (to === FRONT) at.openList();
     return showCurrent();
+  };
+  const openFromFront = async (id: string) => {
+    await open(id);
+    // one pressed with the pointer left the keyboard on the page's side (app/startup.js)
+    if (document.activeElement === at.page && stored?.id === id) title.focus();
+  };
+  const goFront = () => {
+    at.trail.visit(FRONT);
+    went(FRONT).catch(warn('the front page did not show'));
   };
   const back = () => went(at.trail.back());
   const forward = () => went(at.trail.forward());
@@ -797,6 +839,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (stored?.id === id) stored = { ...stored, html, unmade };
       refreshNav();
       tree.refresh(true).then(() => { tree.markShown(currentPage()); }).catch(warn('the list did not take in a note just made'));
+      front.read();
       o.changed();
     },
     /** The notes that have words and no file, drawn where the writer finds them from any page. */
