@@ -220,6 +220,8 @@ for (const width of [412, 320]) {
     await row(page, 'lore').tap();
     await row(page, QUAY).tap();
     await expect(line(page)).toHaveText('In lore, only started: 10 of 40 words.');
+    // whose note it is comes a moment after the note, on a line above that one
+    await expect(page.locator('.hoard-note-mode')).toContainText('The librarian\'s note.');
     const layout = () => page.evaluate(() => {
       const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
       const controls = [...document.querySelectorAll('#notes-all, #notes-page .hoard-col-bar button, #notes-page .hoard-crumbs')]
