@@ -6,7 +6,7 @@ import { SyncOffline } from '../../../src/web/files.ts';
 
 const t = (text: string, vars: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (_, k) => vars[k]);
 const NOW = 100_000;
-const state = (offline: boolean, waited: number | null, unstored = false, more: Partial<NetState> = {}): NetState => ({ offline, waitingSince: waited === null ? null : NOW - waited, unstored, refused: [], unreadable: 0, ...more });
+const state = (offline: boolean, waited: number | null, unstored = false, more: Partial<NetState> = {}): NetState => ({ offline, waitingSince: waited === null ? null : NOW - waited, unstored, refused: [], unreadable: 0, note: '', ...more });
 
 test('the line is there while the server is away or words have waited, and says whether the browser holds them', () => {
   assert.equal(netLine(t, state(false, null), NOW), '');
@@ -17,6 +17,14 @@ test('the line is there while the server is away or words have waited, and says 
   assert.match(netLine(t, state(false, -3_600_000), NOW), /^Some words are not on the server yet\./, 'written before the clock was put back');
   assert.match(netLine(t, state(true, 800, true), NOW), /^Not connected\. This browser cannot keep your words, so keep this page open/);
   assert.match(netLine(t, state(false, 800, true), NOW), /this browser cannot keep them, so keep this page open/);
+});
+
+test('with a note open the line is of its words, which go only while it is open', () => {
+  assert.equal(netLine(t, state(true, null, false, { note: 'phone' }), NOW), 'Offline. Your words are kept on this phone and saved when it is back online with the note open.');
+  assert.equal(netLine(t, state(true, null, false, { note: 'browser' }), NOW), 'Offline. Your words are kept in this browser and saved when it is back online with the note open.');
+  assert.match(netLine(t, state(true, 800, false, { note: 'phone' }), NOW), /^Not connected\. .* sent when the server answers\.$/, 'a book\'s words wait too, and go by themselves');
+  assert.match(netLine(t, state(true, null, true, { note: 'phone' }), NOW), /cannot keep your words/);
+  assert.equal(netLine(t, state(false, null, false, { note: 'phone' }), NOW), '');
 });
 
 test('the start-up screen says what is wrong and offers no reset, and says when words are waiting', () => {

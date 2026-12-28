@@ -8,7 +8,7 @@ import { createServerFiles } from './files.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
 import { pluginCalls } from './plugin.ts';
 import { createWebStore } from './store.ts';
-import type { Say } from './status.ts';
+import type { NetState, Say } from './status.ts';
 import { keepTyping } from './typing.ts';
 import { createStatusLine, download, untilRead } from './ui.ts';
 import { createUnsent } from './unsent.ts';
@@ -30,7 +30,11 @@ const win = window as unknown as {
   pocketBack?(): boolean;
   NeoNotes: { onlyPage(): boolean; back(): void };
   /** The plugin's window half: what was typed in a note, and the section over the list of notes (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void> }; sections: { close(): boolean }; panel: { close(): boolean } };
+  hoard?: {
+    paneMarks: { flush(): Promise<void>; offline(is: boolean): void; stored(offline: boolean): boolean };
+    sections: { close(): boolean };
+    panel: { close(): boolean };
+  };
   /** The small menu, whoever opened it (app/core.js); `close` is there while one is up. */
   popMenu?: { close?: (() => void) | null };
   NeoSplit?: { isOpen(): boolean; close(): void };
@@ -104,13 +108,29 @@ const storage = browserStorage();
 const session = random();
 const unsent = createUnsent(storage, { session });
 const device = deviceName(storage);
-const files = createServerFiles({ url: location.origin, device, onOnline: (now) => { line.render(); if (now) saveNote(); } });
+const files = createServerFiles({
+  url: location.origin,
+  device,
+  onOnline: (now) => {
+    line.render();
+    win.hoard?.paneMarks.offline(!now);
+    if (now) saveNote();
+  },
+});
+/** Whether the Notes screen has a note on it, and what its words wait in. */
+function noteShown(): NetState['note'] {
+  if (!document.querySelector('#notes-page .hoard-note-editor')?.checkVisibility()) return '';
+  return window.matchMedia('(pointer: coarse)').matches ? 'phone' : 'browser';
+}
 const line = createStatusLine({
   t,
   storage,
   state: () => {
     const { since, unstored, refused } = writes.waits();
-    return { offline: !files.online || navigator.onLine === false, waitingSince: since, unstored, refused, unreadable: unsent.unreadable() };
+    const note = noteShown();
+    const offline = !files.online || navigator.onLine === false;
+    const isKept = win.hoard?.paneMarks.stored(offline) ?? (note === '' || !!storage);
+    return { offline, waitingSince: since, unstored: unstored || !isKept, refused, unreadable: unsent.unreadable(), note };
   },
 });
 const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld), putBack: puttingBack(appHeld) });
@@ -126,9 +146,11 @@ const extras = extraCalls({
 const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000 });
 /** Tells the line at the top, and has the page look out for the server's return. */
 const unanswered = (err: unknown): never => { files.answers(); throw err; };
+/** An answer is the server's return, which the line at the top is to say no later than the note does. */
+const answered = <T>(answer: T): T => { if (!files.online) files.answers(); return answer; };
 const plugin = pluginCalls({
-  op: (channel, payload, key) => remote.op(channel, payload, key).catch(unanswered),
-  job: (id) => remote.job(id).catch(unanswered),
+  op: (channel, payload, key) => remote.op(channel, payload, key).then(answered, unanswered),
+  job: (id) => remote.job(id).then(answered, unanswered),
   t,
   newKey: () => `${device}-${random()}`,
   wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),

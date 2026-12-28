@@ -276,7 +276,7 @@ for (const [when, { pause, end }] of Object.entries({
       await editAt(vault.page, 'The harbour.');
       await answers(vault.app, { 'pages.edit': 'fail' });
       await vault.page.keyboard.type(' She waits.');
-      await expect(vault.page.locator(`${PAGE} .hoard-pane-marks > .hoard-alert`)).toContainText('was not saved');
+      await expect(vault.page.locator(`${PAGE} .hoard-note-card`).getByRole('alert')).toContainText('was not saved');
       await keys(vault.page, ...Array(' She waits.'.length).fill('Backspace'));
       if (pause) await saveStarts(vault.page);
       vault = await LEAVES[end](vault);

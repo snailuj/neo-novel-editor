@@ -255,11 +255,17 @@ test('a word being composed in a cell is left alone, also while the file changes
     // another hand puts a row in above
     const theirs = BELL.replace('<tr><td>Monday', '<tr><td>Sunday</td><td>04:20</td><td>10:31</td></tr>\n<tr><td>Monday');
     await elsewhere(theirs);
-    await expect(cell(page, 1, 0)).toHaveText('Sunday');
-    expect(await where(page)).toEqual([2, 1, '05:10潮']);
+    // which waits, though the word is saved as it stands
+    await expect.poll(file).toContain('Sunday');
+    await expect.poll(file).toContain('05:10潮');
+    await page.waitForTimeout(500);
+    await expect(cell(page, 1, 0)).toHaveText('Monday');
+    expect(await where(page)).toEqual([1, 1, '05:10潮']);
     expect(await line.evaluate((el) => el.isConnected && el.contains(getSelection().focusNode))).toBe(true);
     await compose('潮が');
     await ime.send('Input.insertText', { text: '潮が' });
+    await expect(cell(page, 1, 0)).toHaveText('Sunday');
+    expect(await where(page)).toEqual([2, 1, '05:10潮が']);
     await page.keyboard.type('.');
     await expect.poll(file).toBe(theirs.replace('05:10', '05:10潮が.'));
     expect(await where(page)).toEqual([2, 1, '05:10潮が.']);
@@ -294,17 +300,29 @@ for (const [side, key, holds] of [
       const both = (word) => BELL.replace('05:10', holds(word)[1]);
       for (const text of ['a', 'ab', 'abc']) await compose(text);
       await expect.poll(file).toBe(ours('abc'));
-      // what another hand wrote comes in with the next save
+      // what another hand wrote comes in with the next save, once the word is done
       await elsewhere(both('abc'));
       await compose('abcd');
-      await expect(cell(page, 1, 1)).toHaveText(holds('abcd')[1]);
-      expect((await where(page))[2]).toMatch(/abcd$/);
+      await expect.poll(file).toBe(both('abcd'));
+      await page.waitForTimeout(500);
+      await expect(cell(page, 1, 1)).toHaveText(holds('abcd')[0]);
       await compose('abcde');
       await ime.send('Input.insertText', { text: 'abcde' });
+      await expect(cell(page, 1, 1)).toHaveText(holds('abcde')[1]);
+      expect((await where(page))[2]).toMatch(/abcde$/);
       await page.keyboard.type('.');
       await expect.poll(file).toBe(both('abcde.'));
     });
   });
+}
+
+// NEO holds a change back until the word is done (src/hoard/wiki/note-edit.ts). The editor has a
+// rule of its own for one that comes all the same, which is put in it here by hand.
+/** Another hand's text, written to the file and put in the editor at once, with the letters composed so far. */
+async function atOnce({ page, elsewhere }, theirs) {
+  const withLetters = theirs.replace('05:10', '05:10abc');
+  await elsewhere(withLetters);
+  await page.evaluate((text) => { window.hoard.paneMarks.editor().update(text); }, withLetters);
 }
 
 // The row keeps a word of its first cell, or the save would take it for another row and ask
@@ -324,7 +342,7 @@ for (const [what, row, change] of [
       const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
       for (const text of ['a', 'ab', 'abc']) await compose(text);
       const theirs = change(BELL).replace('Above.', 'Over it.');
-      await elsewhere(theirs);
+      await atOnce({ page, elsewhere }, theirs);
       await expect(cell(page, row, 0)).toHaveText(RENAMED);
       await compose('abcd');
       await ime.send('Input.insertText', { text: 'abcd' });
@@ -396,7 +414,7 @@ for (const [what, then, words = 'Now '] of [
       await page.keyboard.press('End');
       const ime = await page.context().newCDPSession(page);
       for (const text of ['a', 'ab', 'abc']) await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-      await elsewhere(CUT_SHORT);
+      await atOnce({ page, elsewhere }, CUT_SHORT);
       await expect(cell(page, 1, 0)).toHaveText(RENAMED);
       expect(await where(page)).toBe('elsewhere');
       await then({ page, ime });

@@ -167,7 +167,8 @@ function keepKeysDown(at: Tray) {
 export function drawTray(at: Tray, row: Row | null, known: KnownProperties | null, offers: () => Offer[], waits = false) {
   const { input, note, tray } = at;
   const lit = at.offers[at.lit];
-  at.offers = waits ? [] : offers();
+  // while the note waits the list stands as it was, for a press may be on its way to where it is
+  if (!waits) at.offers = offers();
   // what is lit stays so wherever it now is, or Enter would write another
   at.lit = lit ? at.offers.findIndex((one) => one.value === lit.value && one.key === lit.key && one.href === lit.href) : -1;
   const holds = heldBy(row);
@@ -177,7 +178,8 @@ export function drawTray(at: Tray, row: Row | null, known: KnownProperties | nul
   if (row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) keepKeysDown(at);
   mark(input, 'aria-invalid', String(!!at.refused));
   drawOffers(at);
-  setWords(note, waits ? '' : noteOn(at, row, known));
+  mark(at.list, 'aria-disabled', String(waits));
+  if (!waits) setWords(note, noteOn(at, row, known));
   hide(tray, !at.offers.length && !note.textContent);
 }
 

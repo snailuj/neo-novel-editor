@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu } from '../support/library-pages.mjs';
 import { NOTE_LINES as LINES, PAGE, dragOver, pageAuthors, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // Typing in an ordinary HTML note in the page column (wiki/note-edit.ts), with real keys. Rules:
 // only the bytes the writer changed change; opening and leaving writes nothing; the change
@@ -146,7 +147,7 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
     await elsewhere(theirs);
     await page.keyboard.type('!!');
     await expect(page.getByRole('button', { name: 'Keep what I typed' })).toBeVisible();
-    await expect(page.locator('.hoard-pane-marks .hoard-alert')).toContainText('Nothing has been written over');
+    await expect(page.locator('.hoard-note-card').getByRole('alert')).toContainText('Nothing has been written over');
     expect(file(library)).toBe(theirs);
     // gone to another page and back, what was typed is still here
     await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
@@ -162,13 +163,13 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
     await expect(page.locator(EDITOR)).toContainText('Boats!!!');
     expect(file(library)).toBe(theirs);
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Keep what I typed' }));
     await expect.poll(() => file(library)).toBe(both.replace('Boats!', 'Boats!!!'));
     // and the other way
     await elsewhere(HARBOUR);
     await caretAfter(page, 'Boats');
     await page.keyboard.type('?');
-    await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Use the file\'s text' }));
     await expect(page.locator(EDITOR)).not.toContainText('Boats!');
     expect(file(library)).toBe(HARBOUR);
     await leaveAndReturn(page);
@@ -479,8 +480,8 @@ test('over random words and places beside links, what is composed reads as it wo
   });
 });
 
-// Rule: a newer file taken in while a word is composed beside a link moves neither the word nor
-// what the input method knows of it, so the word is there once, on its own side of the link.
+// Rule: a newer file is taken in once a word composed beside a link is done, and not under it, so
+// the word is there once, on its own side of the link.
 const ROUND = { 'changed above and below': ['Top new.', 'End new.'], 'moved between the others': ['End.', 'Top.'] };
 for (const [how, [above, below]] of Object.entries(ROUND)) {
   test(`a word composed beside a link stays whole when its paragraph is ${how} elsewhere`, async () => {
@@ -499,9 +500,12 @@ for (const [how, [above, below]] of Object.entries(ROUND)) {
       await compose('n');
       await compose('ni');
       await writeFile(path.join(library, ...QUAY.split('/')), paragraphs(above, beside(''), below));
-      await expect(page.locator(EDITOR).locator('.cm-line').first()).toHaveText(above);
+      const first = page.locator(EDITOR).locator('.cm-line').first();
+      await expect.poll(() => pageFile(library, QUAY)).toBe(paragraphs(above, beside('ni'), below));
+      await expect(first).toHaveText('Top.');
       await compose('ni h');
       await cdp.send('Input.insertText', { text: '\u4f60\u597d' });
+      await expect(first).toHaveText(above);
       await page.keyboard.type('!');
       await expect.poll(() => pageFile(library, QUAY)).toBe(paragraphs(above, beside('\u4f60\u597d!'), below));
     }, { extra: { [QUAY]: paragraphs('Top.', beside(''), 'End.') } });

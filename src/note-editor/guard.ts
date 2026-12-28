@@ -9,13 +9,15 @@
 // on their own cell, and a row or column on every cell of the rows it is in and beside. A cell
 // not known to be there is not certain.
 
-import { historyField, invertedEffects } from '@codemirror/commands';
+import { historyField, invertedEffects, redo, undo } from '@codemirror/commands';
 import { Compartment, EditorState, MapMode, StateEffect, StateField, Transaction, type Extension, type StateEffectType } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { tableAround } from './cell-state.ts';
 import { cellStarting, keepsToCell, readGrid, type CellInNote } from './grid.ts';
+import { unheld } from './held-undo.ts';
 import { follow, tablesIn, type Tables } from './keep-place.ts';
 import { parseModel, type Model, type Range } from './model.ts';
+import { madeNow, passed, wasPassed, written, writtenOver } from './outside.ts';
 import { footing, LINE, oneLineApart } from './shape.ts';
 import { modelField, rawChanges, readable, reshape, throughCell, type Raw } from './state.ts';
 
@@ -151,10 +153,10 @@ const refused = new WeakSet<Transaction>();
 /** What the history keeps with an edit, so an undo can be held to the same cells. */
 function toUndo(tr: Transaction): StateEffect<unknown>[] {
   if (!tr.docChanged) return [];
-  if (refused.has(tr)) return [throughCell.of(-1)];
+  if (refused.has(tr)) return [ofTable(tr) ? throughCell.of(-1) : passed];
   const [was, now] = [tr.startState.field(typedCells), tr.state.field(typedCells)];
   const out = [...was.keys()].filter((name) => typeof was.get(name) === "number" && typeof now.get(name) !== "number");
-  return [...(out.length ? [tookOut.of(out)] : []), ...stoodOn(tr, namesOf(now))];
+  return [...madeNow(tr), ...(out.length ? [tookOut.of(out)] : []), ...stoodOn(tr, namesOf(now))];
 }
 
 function stoodOn(tr: Transaction, named: ReturnType<typeof namesOf>): StateEffect<unknown>[] {
@@ -170,6 +172,10 @@ function stoodOn(tr: Transaction, named: ReturnType<typeof namesOf>): StateEffec
 
 const ofTable = (tr: Transaction): boolean => effectsOf(tr, throughCell).length + effectsOf(tr, reshape).length > 0;
 
+/** Whether an edit made in the HTML is all in tables, whose rows and cells may stand for others by now. */
+const inRows = (tr: Transaction): boolean =>
+  tr.docChanged && rawChanges(tr).every(({ from, to }) => tableAround(modelOf(tr.startState), from, to));
+
 /** True when a transaction says it goes through a cell, or changes a table's shape, and does not keep to that. */
 function strays(tr: Transaction): boolean {
   if (!tr.docChanged || !ofTable(tr)) return false;
@@ -183,6 +189,7 @@ const stepped = new Compartment();
 
 export const cellGuard: Extension = [
   typedCells,
+  written,
   stepped.of([]),
   EditorState.transactionFilter.of((tr) => (strays(tr) ? [] : tr)),
   invertedEffects.of(toUndo),
@@ -192,15 +199,28 @@ export const cellGuard: Extension = [
  * An undo or redo skips the filters. One that would write outside its cell, because the cell
  * has gone from under it since, never reaches the note: the history alone moves on past it.
  * So the text, what is read of it and the caret stay as they are. The caret stays too where
- * another hand has left nothing of the edit to undo.
+ * another hand has left nothing of the edit to undo. One outside a table that would write
+ * over what came from outside (outside.ts) is passed over in the same way.
  */
 export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] {
   const last = trs.at(-1);
-  if (!last || !goesBack(last) || !ofTable(last) || (last.docChanged && !strays(last))) return trs;
+  if (!last || !goesBack(last)) return trs;
+  const inTable = ofTable(last);
+  if (!(inTable ? !last.docChanged || strays(last) : wasPassed(last) || (writtenOver(last) && !inRows(last)))) return trs;
+  const past = passedOver(last);
+  // a step elsewhere in the note is as if it had gone from the history, so the press does the next one
+  const next: Transaction[] = [];
+  if (!inTable) (last.isUserEvent("undo") ? undo : redo)({ state: past.state, dispatch: (tr) => { next.push(tr); } });
+  // which may be one that the page holds, as if it had been the first
+  return [...trs.slice(0, -1), past, ...heldToCell(unheld(next))];
+}
+
+/** In place of an undo or redo that is not to be done: the history alone goes on without it. */
+function passedOver(last: Transaction): Transaction {
   refused.add(last);
   // the edits before it are kept by their places in the text it would have made, so the
   // history is worked out by doing it and taking it back, away from the note
   const back = last.state.update({ changes: last.changes.invert(last.startState.doc), annotations: Transaction.addToHistory.of(false), filter: false });
   const history = back.state.field(historyField);
-  return [...trs.slice(0, -1), last.startState.update({ effects: stepped.reconfigure(historyField.init(() => history)), filter: false })];
+  return last.startState.update({ effects: stepped.reconfigure(historyField.init(() => history)), filter: false });
 }

@@ -4,6 +4,7 @@ import { COLUMN, HUB, launchBook, openHub } from '../support/hub-book.mjs';
 import { at, pick, said, text, today, typeAfter } from '../support/hub-status.mjs';
 import { RINGS, clean, filledVault, statusIn } from '../support/hub-tables.mjs';
 import { answers, holding, onDisk } from '../support/notes-vault.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // NEO closed midway through a change of status in a hub's table. Rules:
 // - the piece's note is as it was, or has the new status, and no other byte of it differs;
@@ -47,7 +48,7 @@ for (const [when, how, wait, lands] of [
         expect(await text(page)).toContain(WORDS);
         const keep = page.getByRole('button', { name: 'Keep what I typed' });
         // a save of the hub that was sent and did not land is asked about (note-edit.ts), with the words in sight
-        if (how['pages.edit'] === 'hold') await keep.click();
+        if (how['pages.edit'] === 'hold') await pressOnCard(keep);
         await expect.poll(() => file(HUB)).toContain(WORDS);
         await expect(keep).toBeHidden();
         expect(await text(page)).toBe(file(HUB));

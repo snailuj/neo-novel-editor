@@ -296,11 +296,12 @@ test('Done pressed in the middle of a composed word keeps the word and goes back
   }
 });
 
-test('a save that fails says what will be done about it, which is true while the note is read, and is done with nothing pressed', async () => {
+test('a save with no connection says what will be done about it, which is true while the note is read, and is done with nothing pressed', async () => {
   const { context, page, errors } = await v.phone();
   await open(page, HARBOUR);
-  const alert = page.locator('#notes-page .hoard-pane-marks [role=alert]').filter({ hasText: /./ });
-  const said = 'Your change was not saved: the server does not answer. It is still in the note. NEO tries again when the connection returns, when you type more and when you leave the note.';
+  const word = page.locator('#notes-page .hoard-note-save');
+  const top = page.locator('#web-net');
+  const said = 'Offline. Your words are kept on this phone and saved when it is back online with the note open.';
   let line = 'The last line.';
   for (const [words, first] of [[' Said before Done.', 'the warning'], [' Said after Done.', 'Done']]) {
     const before = v.read(HARBOUR);
@@ -309,14 +310,16 @@ test('a save that fails says what will be done about it, which is true while the
     await page.keyboard.press('End');
     await context.setOffline(true);
     await page.keyboard.type(words);
-    if (first === 'the warning') await expect(alert, words).toHaveText(said, { timeout: 15_000 });
+    if (first === 'the warning') await expect(top, words).toHaveText(said, { timeout: 15_000 });
     await done(page).tap();
     await reads(page, words);
-    await expect(alert, words).toHaveText(said, { timeout: 15_000 });
+    await expect(top, words).toHaveText(said, { timeout: 15_000 });
+    await expect(word, words).toHaveText('Offline');
     expect(v.read(HARBOUR)).toBe(before);
     await context.setOffline(false);
     await expect.poll(() => v.read(HARBOUR), { timeout: 20_000 }).toBe(before.replace(line, line += words));
-    await expect(alert, words).toHaveCount(0);
+    await expect(word, words).toHaveText(/^Saved/);
+    await expect(top, words).toBeHidden();
     await reads(page, `${words} and saved`);
     // or Edit would be taken for the second press of a double one
     await page.waitForTimeout(700);

@@ -173,7 +173,7 @@ test('words typed in a note and not saved are in it still, links and all, when t
     await page.locator(`${EDITOR} .cm-line`, { hasText: 'Noon is slack' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' Fog holds.');
-    await expect(page.locator('.hoard-pane-marks > .hoard-alert')).toContainText('It is still in the editor');
+    await expect(page.locator('.hoard-note-problem')).toContainText('Your change was not saved');
     await openList(page);
     await entry(page, 'Ferry Toll').getByRole('button').click();
     await expect(entry(page, 'Ferry Toll')).toContainText('now points to');
