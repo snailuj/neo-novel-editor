@@ -152,11 +152,19 @@ function drawItem({ kind, name, ranges, under, place }: Item, index: number): HT
   return el;
 }
 
-function drawList(items: readonly Item[], lately: boolean): HTMLElement {
-  const group = make('div', 'palette-group', '', { role: 'group', 'aria-label': lately ? t('Used lately') : t('Notes and books') });
-  if (lately) group.append(make('div', 'palette-head', t('Used lately'), { 'aria-hidden': 'true' }));
-  group.append(...items.map(drawItem));
-  return group;
+/** The rows by the head they stand under: with nothing typed, those used lately and then those only changed. */
+function groupsOf(items: readonly Item[], typed: boolean, recent: readonly string[]): [string, readonly Item[]][] {
+  if (typed) return [['', items]];
+  const isUsed = ({ id }: Item) => recent.includes(id);
+  return [[t('Used lately'), items.filter(isUsed)], [t('Changed lately'), items.filter((item) => !isUsed(item))]];
+}
+function drawList(items: readonly Item[], typed: boolean, recent: readonly string[]): HTMLElement[] {
+  return groupsOf(items, typed, recent).filter(([, rows]) => rows.length).map(([name, rows]) => {
+    const group = make('div', 'palette-group', '', { role: 'group', 'aria-label': name || t('Notes and books') });
+    if (name) group.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
+    group.append(...rows.map((item) => drawItem(item, items.indexOf(item))));
+    return group;
+  });
 }
 
 /** What went wrong, or is slow, with either; '' where neither is. */
@@ -195,7 +203,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   function sayState() {
     const wrong = trouble();
     const text = wrong || (!ready() ? t('Reading the notes and books…') : items.some(({ kind }) => kind !== 'make') ? '' : none(!!field.value.trim()));
-    if (again.contains(document.activeElement) && !wrong) field.focus({ preventScroll: true });
+    if (again.matches(':focus') && !wrong) field.focus({ preventScroll: true }); // the button goes
     again.hidden = !wrong;
     tell.hidden = !text;
     if (told.textContent === text) return;
@@ -209,7 +217,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
     const at = before[chosen()]?.id;
     items = ready() ? listed(everything, field.value, recent, here) : [];
     if (!stay || JSON.stringify(items) !== JSON.stringify(before)) {
-      list.replaceChildren(...(items.length ? [drawList(items, !field.value.trim())] : []));
+      list.replaceChildren(...drawList(items, !!field.value.trim(), recent));
       choose(stay ? Math.max(0, items.findIndex(({ id }) => id === at)) : 0);
     }
     sayState();

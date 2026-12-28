@@ -55,7 +55,8 @@ test('with nothing typed: what was used lately, by a click or by name, the newes
     await openGo(page);
     expect((await goRows(page)).slice(0, 3)).toEqual(['Lamp keepers | Lore / Coast', 'The old wall | Lore', 'Low Water | Book, on Synthetic shelf']);
     expect(await goRows(page)).not.toContain('Tide tables | Lore / Coast');
-    await expect(page.locator(`${GO} .palette-head`)).toHaveText('Used lately');
+    await expect(page.locator(`${GO} .palette-head`)).toHaveText(['Used lately', 'Changed lately']);
+    expect(await page.locator(`${GO} .palette-group`).first().locator('.palette-row').count(), 'three used, and the book there was before').toBe(4);
     // the key and Enter, and again: the note before, and back
     await page.keyboard.press('Enter');
     await expect(page.locator(TITLE)).toHaveText('Lamp keepers');
