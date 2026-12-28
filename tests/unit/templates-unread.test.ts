@@ -68,7 +68,7 @@ test('which readers return a note of each tree', async (t) => {
   returned['folder tree'] = treesOf(visibleRows(buildTree(pages), new Set(EVERY)).map((row) => row.name));
   returned['pages.names'] = treesOf(rows.map((row) => row.id));
   returned['backlinks'] = treesOf((await names.backlinks(ANCHOR)).map((b) => b.id));
-  returned['names no note has yet'] = treesOf((await names.deadNames()).flatMap((dead) => dead.notes));
+  returned['names no note has yet'] = treesOf((await names.deadNames()).names.flatMap((dead) => dead.notes));
 
   const search = async (text: string) => {
     const found = await new LibraryIndex().search(library, { text, scope: 'pages', open: null, limit: 100, cap: 1000 });

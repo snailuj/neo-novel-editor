@@ -69,8 +69,8 @@ import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type KnownProperties, type NameRow, type NamesAnswer } from '../names/types.ts';
-import { linkedName, namesFile } from '../pages/file-name.ts';
-import { isUnread, parseId, rivalsOf, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
+import { folderFor, namesFile } from '../pages/file-name.ts';
+import { isUnread, parseId, rivalsOf, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -135,6 +135,8 @@ export interface NoteEditOptions extends Warnings {
   vault: string;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
+  /** Whether the note shown was drawn before whose it is was known. */
+  ownerAwaited(): boolean;
   /** The note written as the writer's, from what it was to what it is. */
   save(id: string, before: string, after: string): Promise<NoteSaved>;
   /** The file of a note that has none, made with this in it. */
@@ -555,7 +557,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     tryAgain.hidden = now.state !== 'failed';
     remake.hidden = now.state !== 'gone';
     mode.classList.toggle('waiting', conflicting || !tryAgain.hidden || !remake.hidden);
-    mode.hidden = !text.textContent && line.hidden && !conflicting;
+    mode.hidden = !text.textContent && !text.dataset['room'] && line.hidden && !conflicting;
     drawOffers();
   }
 
@@ -586,6 +588,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     pane.offer(notes);
   }
 
+  let roomIn: Session | null = null;
+  /** The room for the line that says whose a note is, from when it is drawn without that until another is shown: the line then moves no text, nor does its staying away. */
+  function keepRoom(says: string) {
+    if (o.ownerAwaited()) roomIn = session;
+    if (session && roomIn === session) text.dataset['room'] = says;
+    else delete text.dataset['room'];
+  }
+
   /** `follow`: words now beside the page are scrolled to. */
   function refresh(follow = true) {
     const page = o.page();
@@ -595,8 +605,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     pane.body.hidden = !!session;
     drawToggle();
     live.hidden = !raw;
+    const librarians = t('The librarian\'s note. A change you make here is yours, and the history says so.');
+    keepRoom(librarians);
     text.textContent = [
-      isNote && o.isLibrarians(page.id) ? t('The librarian\'s note. A change you make here is yours, and the history says so.') : '',
+      isNote && o.isLibrarians(page.id) ? librarians : '',
       raw ? t('This is the note\'s HTML. It saves as you type.') : '',
     ].filter(Boolean).join(' ');
     drawState();
@@ -708,14 +720,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   function startAt(id: string, title: string) {
-    const folder = id.slice(0, id.lastIndexOf('/'));
+    const folder = folderFor(id);
     const twin = resolverOf(rivalsOf(pages, id)).get(title);
     const other = aliasIndex(rivalsOf(names, id)).get(key(title));
-    const fits = VAULT_TREES.has(folder.split('/')[0] as Tree) && id.endsWith('.html') && [...folder.split('/'), title].every((step) => linkedName(step) === step);
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
     else if (other === null) o.tell(shared());
-    else if (fits) pane.go(id, () => { pane.start({ title, folder }); });
+    else if (folder) pane.go(id, () => { pane.start({ title, folder }); });
     else o.tell(noNote());
   }
 

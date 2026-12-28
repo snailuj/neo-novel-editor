@@ -11,7 +11,7 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
 import { creditedText, lost, piecesOf, undoneText } from './history/credit.ts';
-import { canCommit, checkText, commitAll, commitText, keepTracked, stoppedOperation, whoFor, type Identity, type Moved, type Reason, type Who } from './history/commit.ts';
+import { canCommit, checkText, commitAll, commitText, keepTracked, pairOf, stoppedOperation, whoFor, type AuthorsEdit, type Identity, type Moved, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
@@ -95,7 +95,7 @@ export interface History {
    * wrote committed, and `wrote` returning false means no second commit. `moved` names the
    * files the edit renames: one git tracked stays tracked, whatever the clone ignores.
    */
-  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly Moved[]): Promise<Paired<T>>;
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly Moved[], authors?: AuthorsEdit): Promise<Paired<T>>;
   /**
    * Claims a librarian edit whose words are in the library, or will be, and in no commit of
    * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
@@ -490,8 +490,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
   const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
-  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: readonly Moved[]): Promise<Paired<T>> {
-    const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
+  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: readonly Moved[], authors?: AuthorsEdit): Promise<Paired<T>> {
+    const [first, second] = pairOf(as, authors);
     const device = deviceName(currentDevice());
     const start = performance.now();
     // The pending writing on these paths, before the edit, is the author's.

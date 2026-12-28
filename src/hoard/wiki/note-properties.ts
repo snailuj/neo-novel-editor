@@ -266,6 +266,8 @@ export function noteProperties(o: PropertiesOptions) {
       role: 'combobox', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
       'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-describedby': note.id,
     })) input.setAttribute(name, value);
+    // where the keyboard goes back to once the field is closed: it at rest, or where another is added when the note has it no more
+    input.dataset['goneTo'] = [...(row ? [`.hoard-prop[data-key="${CSS.escape(row.key)}"] .hoard-prop-press`] : []), '.hoard-props-add'].join(', ');
     input.addEventListener('pointerdown', () => { made.pressed = true; input.inputMode = ''; });
     const box = el('span', 'hoard-prop-box', input);
     if (row && !row.many) {

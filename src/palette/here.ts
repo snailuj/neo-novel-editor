@@ -11,7 +11,7 @@ const isField = (el: Element | null): el is HTMLInputElement | HTMLTextAreaEleme
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.selectionStart !== null);
 
 const IDS = ['data-id', 'data-shelf-id', 'data-book-id'];
-/** An element, or the one drawn in its place since: the same part of the same book, chapter or shelf. */
+/** An element, or the one drawn in its place since: the same part of the same book, chapter or shelf, or what it names itself for when it is gone (data-gone-to, a selector). */
 function asDrawnNow(el: HTMLElement): HTMLElement | null {
   if (el.isConnected) return el;
   for (const name of IDS) {
@@ -21,7 +21,8 @@ function asDrawnNow(el: HTMLElement): HTMLElement | null {
     const found = document.querySelector<HTMLElement>(whole === el ? same : `${same} ${[el.localName, ...el.classList].map((part) => CSS.escape(part)).join('.')}`);
     if (found) return found;
   }
-  return null;
+  const { goneTo } = el.dataset;
+  return goneTo ? document.querySelector<HTMLElement>(goneTo) : null;
 }
 
 /** How many letters of `el` stand before a place in it. */

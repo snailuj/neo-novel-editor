@@ -65,10 +65,12 @@ export interface FrontHost {
   show(): void;
   /** What it stands after on the page's side. */
   after: HTMLElement;
-  tree: Pick<ReturnType<typeof startPagesTree>, 'again' | 'element' | 'filter' | 'head' | 'list' | 'toFirst'>;
+  tree: Pick<ReturnType<typeof startPagesTree>, 'again' | 'element' | 'filter' | 'head' | 'list'>;
+  /** The row of the names with no note, which goes between the notes changed lately and the folders. */
+  unwritten: HTMLElement;
 }
 
-export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, tree }: FrontHost) {
+export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, tree, unwritten }: FrontHost) {
   const oneSide = window.matchMedia('(max-width: 699.98px)');
   const element = el('section', 'hoard-front');
   const heading = el('h2', 'hoard-front-heading', t('Recently changed'));
@@ -224,11 +226,6 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   });
   more.addEventListener('click', () => { all = !all; draw(); });
   row.addEventListener('click', show);
-  row.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowDown' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    tree.toFirst();
-  });
 
   // ---- where it stands ----
   const settle = () => {
@@ -236,13 +233,15 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
     const list = here && oneSide.matches;
     if (list) tree.list.before(element);
     else after.after(element);
-    if (here && !list) tree.list.before(top);
+    if (list) folders.before(unwritten);
+    else tree.list.before(unwritten);
+    if (here && !list) unwritten.before(top);
     else top.remove();
     if (list) tree.element.append(tree.head);
     else tree.filter.after(tree.head);
     draw();
     // what moved with the focus in it let go of it
-    if (had !== document.activeElement && had?.isConnected && (element.contains(had) || tree.head.contains(had))) had.focus({ preventScroll: true });
+    if (had !== document.activeElement && had?.isConnected && [element, tree.head, unwritten].some((moved) => moved.contains(had))) had.focus({ preventScroll: true });
     read();
   };
   oneSide.addEventListener('change', settle);
