@@ -44,6 +44,10 @@ export interface TreeHost {
   none(): string;
   /** That the list did not read, and why. */
   unread(why: string): string;
+  /** A row above the list, there while the library has a page. */
+  readonly above: HTMLElement;
+  /** The list has been read. */
+  listed(): void;
 }
 
 type Neo = PagesWindow & Pick<NeoApiV7, 'on'>;
@@ -113,7 +117,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   list.setAttribute('aria-label', 'Pages in your library');
   const empty = el('p', 'hoard-tree-empty');
   const none = el('p', 'hoard-tree-empty');
-  bodyEl.append(status, alert, againButton, list, empty, none);
+  bodyEl.append(status, alert, againButton, host.above, list, empty, none);
   element.append(filterLabel, head, bodyEl);
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
@@ -260,6 +264,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         stack.push(sub);
       }
     }
+    host.above.hidden = !entries.length;
     list.hidden = !listedOnce; // with nothing read, no tree is drawn as empty
     empty.hidden = !listedOnce || entries.length > 0;
     empty.textContent = host.none();
@@ -299,6 +304,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     draw();
     if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
     againButton.hidden = true;
+    host.listed();
   };
   // a field on a page the list no longer has goes, and the alert says why
   const dropVanished = () => {

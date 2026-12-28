@@ -166,6 +166,31 @@ body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb
 .hoard-wiki-page p:is(.wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-style: italic; }
 .hoard-wiki-empty { font-size: 13px; color: var(--pc-muted); }
 .hoard-wiki-empty p { margin: 0; }
+/* The names no note answers to (wiki/not-written.ts), where a page would be. */
+.hoard-unwritten { margin-block-start: 8px; }
+.hoard-unwritten[hidden] { display: none; }
+.hoard-unwritten .hoard-status { margin: 0; font-size: 13px; }
+.hoard-unwritten ul { list-style: none; margin: 0; padding: 0; }
+.hoard-unwritten li { padding-block: 12px 4px; }
+.hoard-unwritten li + li { border-block-start: 1px solid var(--pc-rule); }
+.hoard-unwritten-head, .hoard-unwritten-foot { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.hoard-unwritten-head { align-items: baseline; }
+.hoard-unwritten-foot { align-items: center; }
+.hoard-unwritten-name { min-inline-size: 0; font-weight: 600; overflow-wrap: anywhere; }
+.hoard-unwritten :is(.hoard-unwritten-used, .hoard-unwritten-from) { margin-inline-start: auto; font-size: 13px; color: var(--pc-muted); overflow-wrap: anywhere; }
+.hoard-unwritten p { margin: 0; }
+.hoard-unwritten-words { font-family: var(--body-font); line-height: 1.5; overflow-wrap: anywhere; }
+.hoard-unwritten-link { color: var(--pc-muted); text-decoration: underline dashed; text-underline-offset: 3px; }
+.hoard-unwritten :is(.hoard-unwritten-topic, .hoard-unwritten-about) { font-family: inherit; font-size: 14px; color: var(--pc-muted); }
+.hoard-unwritten .hoard-unwritten-said { padding-block-start: 4px; font-size: 14px; overflow-wrap: anywhere; }
+/* a quiet button: the words are the link's colour, and the whole height is there to hit */
+.hoard-unwritten-do {
+  min-block-size: 44px; min-inline-size: 44px; padding: 0; background: none; border: none; border-radius: 4px;
+  font-size: 14px; color: var(--pc-accent); text-align: start; text-decoration: underline; text-underline-offset: 4px; overflow-wrap: anywhere;
+}
+.hoard-unwritten-do[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+.hoard-unwritten-group + .hoard-unwritten-group { margin-block-start: 16px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-muted); }
+.hoard-unwritten h3 { margin: 0; font-size: 15px; font-weight: 600; }
 /* Links on a page are buttons that look like links, the size of their line (WCAG's inline
    exception); one to no page is dashed and muted, and says so in its tooltip. */
 .hoard-wiki-link {
@@ -231,15 +256,15 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
   inset-inline-start: calc(var(--tree-in, 18px) + min(var(--depth, 0), 5) * 14px + 5px);
   border-inline-start: 1px solid var(--hoard-line);
 }
-.hoard-tree .hoard-tree-name {
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten) {
   position: relative; display: flex; align-items: center; gap: 6px; inline-size: 100%;
   min-block-size: 44px; padding-block: 5px; padding-inline: calc(var(--tree-in, 18px) + min(var(--depth, 0), 5) * 14px) var(--tree-out, 14px);
   background: none; border: none; border-radius: 0; text-align: start;
   font-size: 13px; line-height: 1.3; color: var(--hoard-row);
 }
-.hoard-tree .hoard-tree-name:hover { background: var(--hoard-row-hover); color: var(--hoard-row-hi); }
-.hoard-tree .hoard-tree-name[aria-current='page'] { font-weight: 600; color: var(--hoard-row-hi); }
-.hoard-tree-name[aria-current='page']::before {
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten):hover { background: var(--hoard-row-hover); color: var(--hoard-row-hi); }
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten)[aria-current='page'] { font-weight: 600; color: var(--hoard-row-hi); }
+:is(.hoard-tree-name, .hoard-tree-unwritten)[aria-current='page']::before {
   content: ''; position: absolute; z-index: 2; inset-block: 8px;
   inset-inline-start: calc(var(--tree-in, 18px) - 10px + min(var(--depth, 0), 5) * 14px);
   inline-size: 3px; border-radius: 2px; background: var(--accent);
@@ -254,6 +279,11 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
 }
 .hoard-tree-name:focus-visible .hoard-tree-label { -webkit-line-clamp: unset; }
 .hoard-tree-count { flex: none; font-size: 12px; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* the names with no note, above the list: a line keeps its row apart from the folders */
+.hoard-tree .hoard-tree-unwritten { border-block-end: 1px solid var(--hoard-line); }
+.hoard-tree .hoard-tree-unwritten[hidden] { display: none; }
+.hoard-tree-unwritten .hoard-tree-count { color: inherit; }
+#notes-list .hoard-tree-unwritten { padding-inline-start: var(--notes-indent); }
 /* a tree's own folder reads as the pane's heads do, and stays in sight while its rows scroll */
 .hoard-tree .hoard-tree-root > .hoard-tree-name {
   position: sticky; inset-block-start: 0; z-index: 3; background: var(--pane);

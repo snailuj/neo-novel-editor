@@ -44,6 +44,7 @@ import type { Spot } from './edit.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
 import { startOf, type Unmade } from './note-start.ts';
+import { NOT_WRITTEN, startNotWritten, stopName } from './not-written.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
 import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
@@ -191,6 +192,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   root.append(bar, offers, title, status, againButton, body, empty);
   scroller.append(root);
   frame.append(scroller);
+  const unwritten = startNotWritten(neo, {
+    title,
+    scroller,
+    open: () => open(NOT_WRITTEN),
+    start: (ask) => start(ask),
+    blocked: () => (neo.book() || notes.isOpen() ? null : t('Open a book or your notes first.')),
+  });
+  body.after(unwritten.element);
+  window.NeoPalette?.add(unwritten.commands);
   column.element.append(frame);
 
   // before the tree's own, which reads the list for the tab it then stands on
@@ -215,6 +225,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     show: () => { at.openList(); },
     unread: (reason) => at.words.unread(reason),
     none: () => at.words.none,
+    above: unwritten.row,
+    listed: () => { unwritten.read(); },
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
@@ -236,8 +248,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const { trail } = at;
     backButton.disabled = !trail.canBack;
     forwardButton.disabled = !trail.canForward;
-    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: titleOf(trail.previous) }) : t('Back'));
-    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: titleOf(trail.next) }) : t('Forward'));
+    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: stopName(trail.previous) }) : t('Back'));
+    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: stopName(trail.next) }) : t('Forward'));
     backButton.title = `${backButton.getAttribute('aria-label')} (Alt+Left)`;
     forwardButton.title = `${forwardButton.getAttribute('aria-label')} (Alt+Right)`;
     actionsButton.disabled = !currentPage();
@@ -515,10 +527,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // while the page was read stays there, one typing in a note's editor or a comment's box, which
   // the page shown again leaves open, stays there, and Back or Forward keeps it. A link drawn
   // over falls to the body, and so does the button a page's own state disables.
-  const focusTitle = () => {
+  const lostFocus = () => {
     const here = document.activeElement;
-    if (!here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true)) title.focus();
+    return !here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true);
   };
+  const focusTitle = () => { if (lostFocus()) title.focus(); };
 
   // A note gone from with nothing typed in it and no file is nowhere to come back to.
   const forgetLeft = (left: StoredRead | null) => {
@@ -537,6 +550,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (mine !== asked) return;
     const left = stored;
     stored = null;
+    unwritten.hide();
     title.textContent = '';
     status.textContent = '';
     againButton.hidden = true;
@@ -573,7 +587,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       if (at === place) leavingPlace = false;
       if (at !== place || place.trail.current !== current) return;
       await showCurrent();
-      if (at === place && stored?.id === current) scroller.scrollTop = place.scroll;
+      if (at === place && (stored?.id ?? NOT_WRITTEN) === current) scroller.scrollTop = place.scroll;
     } finally {
       if (at === place) {
         leavingPlace = false;
@@ -597,6 +611,19 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     else if (words && noteView && noteView.raw() !== null && !noteView.find(words)) scroller.scrollTop = 0;
   };
 
+  // The list of names with no note, once what was typed in the page that was is saved; a later request wins.
+  const showUnwritten = async (hadFocus: boolean) => {
+    if (!unwritten.shown()) {
+      againButton.hidden = true;
+      const left = showNothing();
+      const mine = asked;
+      await sayingWhenSlow(left, () => { if (mine === asked) stuck(t('“{title}” is taking a while to open.', { title: stopName(NOT_WRITTEN) })); });
+      if (mine !== asked) return;
+    }
+    unwritten.show();
+    if (hadFocus && (lostFocus() || document.activeElement === at.page)) unwritten.focus();
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
     const id = at.trail.current;
@@ -609,6 +636,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     refreshNav();
     if (hadFocus && dropped()) title.focus();
     if (!id) return;
+    if (id === NOT_WRITTEN) {
+      await showUnwritten(hadFocus);
+      return;
+    }
     const mine = ++asked;
     const got = await readSaying(id, () => mine === asked);
     if (!got) return;
@@ -617,6 +648,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const caret = words ? null : was;
     const left = stored;
     starting = null;
+    unwritten.hide();
     stored = page ? { id, title: page.title, html: page.html, unmade: page.unmade } : null;
     drawCrumbs(stored ? id : null);
     let found: Element | undefined;
@@ -751,9 +783,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   neo.on('notes-close', beforeLeaving);
   window.addEventListener('focus', () => {
     if (notes.isOpen()) tree.refresh(true);
+    // the Pages list, once read, reads it on the Notes screen
+    else if (unwritten.shown()) unwritten.read();
     // its file may have been made meanwhile, somewhere else
     if (stored?.unmade?.name) showCurrent();
   });
+  shownListeners.push((page) => { if (page && unwritten.row.checkVisibility({ visibilityProperty: true })) unwritten.read(); });
   if (notes.isOpen()) notesShow();
 
   return {
