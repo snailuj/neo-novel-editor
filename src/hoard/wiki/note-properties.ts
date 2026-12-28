@@ -584,14 +584,15 @@ export function noteProperties(o: PropertiesOptions) {
   }
 
   /** What a key does in the box of the open field, or null for the box's own. */
-  function keyIn(at: Open, { key, shiftKey }: KeyboardEvent): (() => void) | null {
+  function keyIn(at: Open, { key, shiftKey, repeat }: KeyboardEvent): (() => void) | null {
     if (key === 'ArrowDown' || key === 'ArrowUp') return () => { light(at, key); };
     if ((key === 'ArrowLeft' || key === 'ArrowRight') && at.lit !== -1) return () => { light(at, key); };
     if (key === 'Enter') return () => { enter(at.offers[at.lit]); };
     // back from the box of a list are the buttons of what is in it
     if (key === 'Tab' && !(shiftKey && at.chips.firstChild)) return () => { onward(shiftKey); };
     const last = rowOpen(at)?.many && rowOpen(at)!.values.at(-1);
-    if (key === 'Backspace' && last && !at.input.value) return () => { write(at.key!, { off: last.raw, at: rowOpen(at)!.values.length - 1 }); };
+    // a key held down takes letters out, and stops at the values
+    if (key === 'Backspace' && last && !at.input.value) return () => { if (!repeat) write(at.key!, { off: last.raw, at: rowOpen(at)!.values.length - 1 }); };
     return null;
   }
 

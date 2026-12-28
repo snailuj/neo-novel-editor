@@ -607,6 +607,23 @@ test('Ctrl+Z on a property leaves the page where the writer has scrolled it, whe
   });
 });
 
+test('Backspace held down empties the box and stops there, and the next press takes one value off', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const tags = block(page).locator('.hoard-prop-chip');
+    await field(page, 'tags').click();
+    await page.keyboard.type('bel');
+    // pressed again while it is down is how a held key comes
+    for (let i = 0; i < 8; i++) await page.keyboard.down('Backspace');
+    await page.keyboard.up('Backspace');
+    await expect(box(page)).toHaveValue('');
+    await expect(tags).toHaveText(['tide×', 'harbour×']);
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Backspace');
+    await page.keyboard.up('Backspace');
+    await expect(tags).toHaveText(['tide×']);
+  });
+});
+
 test('everything in the block can be read, at rest and open, in each of NEO\'s looks', async () => {
   await onNote(async (vault) => {
     const { page } = vault;
