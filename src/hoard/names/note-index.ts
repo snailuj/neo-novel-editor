@@ -19,13 +19,15 @@ import { TREES, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
-import type { Backlink, DeadName, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote } from './types.ts';
+import type { Backlink, DeadName, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, UsedValues } from './types.ts';
 
 export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange' | 'onStopped'>;
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
 
 /** Notes read between two turns of the loop: enough to keep the disk busy, few enough to parse in a few milliseconds. */
 const BATCH = 16;
+/** Properties that are a note's own, so no value of them is worth offering for another. */
+const OWN = new Set(['created', 'modified', 'aliases', 'title', 'provenance']);
 
 interface Kept { stamp: string; mtime: number; note: ReadNote }
 
@@ -221,6 +223,22 @@ export class NoteIndex {
     }
     // the notes come by id, and a sort keeps the order of equals
     return found.sort((a, b) => byText(a.title, b.title));
+  }
+
+  /** The values notes hold, property by property; a note counts once for a value it repeats. */
+  async values(): Promise<UsedValues> {
+    await this.#current();
+    const found = new Map<string, Map<string, number>>();
+    for (const { note } of this.#notes.values()) {
+      for (const [property, values] of Object.entries(note.values)) {
+        if (!values.length || OWN.has(property.split('.', 1)[0]!)) continue;
+        let counts = found.get(property);
+        if (!counts) found.set(property, counts = new Map());
+        for (const value of new Set(values)) counts.set(value, (counts.get(value) ?? 0) + 1);
+      }
+    }
+    return Object.fromEntries([...found].map(([property, counts]) => [property,
+      [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || byText(a.value, b.value))]));
   }
 
   /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */

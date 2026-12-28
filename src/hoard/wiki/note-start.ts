@@ -18,6 +18,7 @@
 // of what a note does with them.
 import { escapeAttr, escapeHtml, newNote, textOf } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
+import { noteValues } from '../../librarian/note-values.ts';
 import { WRITTEN } from '../names/types.ts';
 import { datedName, isoDay, linkedName } from '../pages/file-name.ts';
 import { titleOf } from '../pages/identity.ts';
@@ -59,8 +60,11 @@ const reads = (html: string) => html
   .replace(/<\/?(?!(?:img|hr|input|audio|video|object|embed|iframe|svg|table)\b)[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi, '')
   .replace(/(?:\s|&nbsp;|\u200b)+/g, '');
 
-/** Whether anything was typed in a note that began as `base`: a space or an empty line is nothing. */
-export const typedOver = (base: string, now: string): boolean => now !== base && reads(now) !== reads(base);
+/** A note's properties but for the day it was changed, which any of them moves. */
+const says = (html: string) => JSON.stringify({ ...noteValues(html), modified: null });
+
+/** Whether anything was typed in a note that began as `base`, or a property set: a space or an empty line is nothing. */
+export const typedOver = (base: string, now: string): boolean => now !== base && (reads(now) !== reads(base) || says(now) !== says(base));
 
 /** Why the note's file has another name than the note, or ''. */
 function renamed(name: string, title: string): string {
