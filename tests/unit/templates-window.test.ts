@@ -2,7 +2,9 @@
 // reason is the true one and the note is as it was; and a template that cannot be read is said to be
 // that, whether it was to go in the note shown or in one begun for it.
 import { afterEach, beforeEach } from 'node:test';
+import { undo } from '@codemirror/commands';
 import { expect, it, mock } from './note-editor/kit.ts';
+import { type as typeIn } from './note-editor/mount.ts';
 import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 import { pickTemplate, startTemplates } from '../../src/hoard/wiki/templates.ts';
 import { editorAtCaret } from '../../src/note-editor/cell-state.ts';
@@ -153,4 +155,139 @@ it('{{title}} is the heading as the writer typed it, and the name of the note wh
   await pick('Bags');
   expect(neo.text).toContain('<h2>Bags for Bare head</h2>');
   expect(told).toEqual([]);
+});
+
+const HARBOUR = note('Harbour', '<p>bee ant</p>\n<p>last</p>');
+const BAGS = '<h2>Bags</h2>\n<ul>\n<li>Socks</li>\n</ul>';
+/** The note open with a slow template picked for a place in it, the writer's doings while it is read, and then the template. */
+async function slowly(choose: () => void, meanwhile: () => void | Promise<void>) {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  library.files.set('inbox/Harbour.html', HARBOUR);
+  await neo.pane.open('inbox/Harbour.html');
+  await turns();
+  choose();
+  const go = library.hold('pages.read');
+  await pick('Bags', async () => {
+    await turns();
+    await meanwhile();
+    await go();
+  });
+}
+const chosen = () => { const { from, to } = neo.view.state.selection.main; return neo.text!.slice(from, to); };
+const choose = (words: string) => { const at = neo.text!.indexOf(words); neo.view.dispatch({ selection: { anchor: at, head: at + words.length } }); };
+
+it('a slow one goes where it was picked, and what is typed and chosen meanwhile is as it was left', async () => {
+  await slowly(() => { caretAfter('bee'); }, () => {
+    neo.type(' more words');
+    choose(' more words');
+  });
+  expect(neo.text).toBe(HARBOUR.replace('<p>bee ant</p>', `<p>bee</p>\n${BAGS}\n<p> more words ant</p>`));
+  expect(chosen()).toBe(' more words');
+  undo(neo.view);
+  expect(neo.text).toBe(HARBOUR.replace('bee ant', 'bee more words ant'));
+  expect(chosen()).toBe(' more words');
+});
+
+it('a slow one goes along with what is typed before it, and leaves the caret where the writer has it', async () => {
+  await slowly(() => { caretAfter('last'); }, () => {
+    caretAfter('<p>');
+    neo.type('two ');
+  });
+  expect(neo.text).toBe(HARBOUR.replace('<p>bee', '<p>two bee').replace('<p>last</p>', `<p>last</p>\n${BAGS}`));
+  expect(neo.view.state.selection.main.head).toBe(neo.text!.indexOf('two ') + 4);
+});
+
+it('words chosen when a slow one was picked go, and stay once any of them has changed', async () => {
+  await slowly(() => { choose('last'); }, () => { caretAfter('bee'); });
+  expect(neo.text).toBe(HARBOUR.replace('<p>last</p>', BAGS));
+  expect(neo.view.state.selection.main.head).toBe(neo.text!.indexOf('bee') + 3);
+  await slowly(() => { choose('bee ant'); }, () => { neo.type('cow'); });
+  expect(neo.text).toContain(`<p>cow</p>\n${BAGS}\n`);
+  await slowly(() => { choose('cow'); }, () => {
+    caretAfter('co');
+    neo.type('s');
+  });
+  expect(neo.text).toContain(`<p>cosw</p>\n${BAGS}\n`);
+});
+
+it('with nothing done meanwhile the caret is after the template, as after a quick one', async () => {
+  await slowly(() => { caretAfter('last'); }, () => {});
+  expect(neo.view.state.selection.main.head).toBe(neo.text!.indexOf('Socks') + 5);
+  expect(told).toEqual([]);
+});
+
+it('one that takes over half a second says that it is on its way, and then that it is in', async () => {
+  const reading = 'Reading “Bags”… It goes in where you picked it. You can keep typing.';
+  await slowly(() => { caretAfter('last'); }, async () => {
+    await after(490);
+    expect(told).toEqual([]);
+    await after(20);
+    expect(told).toEqual([reading]);
+  });
+  expect(told).toEqual([reading, '“Bags” is in the note.']);
+});
+
+it('in a note begun for it, it is before what was typed too, and says so where it is slow', async () => {
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read');
+  await pick('Sign off', async () => {
+    await after(600);
+    expect(told).toEqual(['Reading “Sign off”… What you type goes after it.']);
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = ' Oars';
+    await go();
+  });
+  expect(linesOf(neo.text!)).toEqual(['Sign off 2026-12-24', 'Yours, the keeper Oars']);
+  expect(told.at(-1)).toBe('“Sign off” is in the note.');
+});
+
+it('a slow one lets the word being composed end first, and leaves the keyboard in a text the writer went to', async () => {
+  const other = document.body.appendChild(document.createElement('input'));
+  let composing = true;
+  const gone = slowly(() => { caretAfter('bee'); }, () => {
+    neo.type('s');
+    Object.defineProperty(editorAtCaret(neo.marks.editor()!.view), 'compositionStarted', { get: () => composing, configurable: true });
+    setTimeout(() => {
+      expect(neo.text).toContain('<p>bees ant</p>');
+      composing = false;
+      other.focus();
+    }, 250);
+  });
+  await turns(60);
+  expect(neo.text).not.toContain(BAGS);
+  await after(1000);
+  await gone;
+  expect(neo.text).toContain(`<p>bee</p>\n${BAGS}\n<p>s ant</p>`);
+  expect(document.activeElement).toBe(other);
+  expect(told).toEqual([]);
+  other.remove();
+});
+
+it('a slow one goes in the cell it was picked in, before what was typed there since', async () => {
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  const go = library.hold('pages.read');
+  await pick('Sign off', async () => {
+    await turns();
+    typeIn({ view: editorAtCaret(neo.view) }, ' day');
+    await go();
+  });
+  expect(neo.text).toBe(LOG.replace('plain', 'plainYours, the keeper day'));
+  expect(told).toEqual([]);
+});
+
+it('a slow one goes in no link that is being typed', async () => {
+  await slowly(() => { caretAfter('bee'); }, () => {
+    neo.type(' [[Har');
+  });
+  expect(neo.text).toBe(HARBOUR.replace('bee', 'bee [[Har'));
+  expect(told).toEqual(['Finish the link you are typing first. Nothing went in.']);
+});
+
+it('a slow one goes in no note that was read again from the disk meanwhile', async () => {
+  const now = HARBOUR.replace('last', 'other');
+  await slowly(() => { caretAfter('last'); }, () => { neo.marks.editor()!.setDoc(now); });
+  expect(neo.text).toBe(now);
+  expect(told).toEqual(['The note changed, so “Bags” did not go in.']);
 });

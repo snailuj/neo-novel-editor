@@ -4,22 +4,26 @@
 //
 // An empty new note that was begun with no name is begun again (new-note.ts), under the template's
 // name and the day, for a note is named as it is begun; the template is read first, so that one that
-// can't be leaves the note there is. Everywhere else the template goes where the caret is.
+// can't be leaves the note there is. Everywhere else the template goes where the caret was when it was
+// picked, however long the read takes: what the writer has done since stays theirs (held-place.ts).
 import { key } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { LOCKED } from '../../note-editor/filled.ts';
+import { editorAtCaret } from '../../note-editor/cell-state.ts';
 import { isLeftOpen, type Refused } from '../../note-editor/insert-template.ts';
 import { onPress } from '../../note-editor/press.ts';
-import type { HtmlEditor } from '../../note-editor/index.ts';
+import type { HeldPlace, HtmlEditor } from '../../note-editor/index.ts';
 import type { Choosing } from '../../palette/choose.ts';
 import type { NamesAnswer, NameRow } from '../names/types.ts';
 import { isoDay } from '../pages/file-name.ts';
 import { isUnread } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { ToSay } from './new-note.ts';
 import { headingOf, typedOver } from './note-start.ts';
 import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
+import { isNowhere } from './typed-ahead.ts';
 
 type Pane = Pick<ReturnType<typeof startWikiPane>, 'onShown' | 'root' | 'shown' | 'start'>;
 interface Notes {
@@ -31,11 +35,15 @@ interface Notes {
 
 const FOLDER = 'templates';
 const TELL_FOR = 8000;
+/** How long a template may take to read before the writer is told that it is on its way. */
+const SLOW_MS = 500;
+const COMPOSING_MS = 100;
 
 const REFUSED: Record<Refused, () => string> = {
   html: () => t('Show the note\'s live preview first.'),
   reading: () => t('This note is only being read.'),
   composing: () => t('Finish the word you are typing first. Nothing went in.'),
+  linking: () => t('Finish the link you are typing first. Nothing went in.'),
   open: () => t('Nothing went in: something in the template has no end, a comment say, and would take in your own words. Mend the template\'s HTML first.'),
   'open-note': () => t('Nothing went in: something in this note has no end, a comment say. Edit HTML is behind the dots.'),
   nothing: () => t('Nothing went in: the template adds nothing here.'),
@@ -43,6 +51,9 @@ const REFUSED: Record<Refused, () => string> = {
   heading: () => `${t('Nothing went in.')} ${LOCKED.heading}`,
   blocks: () => `${t('Nothing went in.')} ${LOCKED.blocks}`,
 };
+
+/** Whether the keyboard is in the note or nowhere, and not in another text the writer has gone to. */
+const isFree = (at: HtmlEditor) => isNowhere(document.activeElement) || at.view.dom.contains(document.activeElement);
 
 let insert = () => {};
 /** "Insert a template", as the command runs it. */
@@ -55,10 +66,10 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     else say(text);
   };
   const names = async (): Promise<readonly NameRow[]> => ((await neo.invoke('pages.names', {})) as NamesAnswer).rows ?? [];
-  /** A template's file; where it can't be read, it fails with all there is to say of that. */
-  const source = async (row: NameRow): Promise<string> => {
+  /** A template's file; where it can't be read, it fails with all there is to say of that. `slow` is what is said of one that is long on its way. */
+  const source = async (row: NameRow, slow: () => void): Promise<string> => {
     try {
-      const got = (await neo.invoke('pages.read', { id: row.id })) as { html: string } | null;
+      const got = (await sayingWhenSlow(neo.invoke('pages.read', { id: row.id }), slow, SLOW_MS)) as { html: string } | null;
       if (!got) throw new Error(t('it is no longer there'));
       return got.html;
     } catch (err) {
@@ -69,34 +80,48 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   /** A note with no file, and nothing typed over what it began with. */
   const untouched = (page: ShownPage | null) => !!page?.unmade && !page.unmade.gone && !isUnread(page.id) && !typedOver(page.html, editor()?.getSettled() ?? page.html);
 
-  /** Puts a template's file in the note shown, filled for it. */
-  function put(row: NameRow, html: string) {
+  /** Puts a template's file in the note shown, filled for it, at the place held or where the caret is. Whether it went in. */
+  function put(row: NameRow, html: string, place?: HeldPlace): boolean {
     const [page, at] = [pane.shown()!, editor()!];
-    const { from, to } = at.view.state.selection.main;
+    const { from, to } = place ?? at.view.state.selection.main;
     // a suggestion's signs stay together, as under a paste
     if (typedMarks(at.getDoc()).some((m) => m.start < to && from < m.end)) {
       tell(t('Put the caret outside the suggestion first. Nothing went in.'));
-      return;
+      return false;
     }
-    const refused = at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title: headingOf(at.getDoc()) || page.title, now: new Date() }));
+    const title = headingOf(at.getDoc()) || page.title;
+    const refused = at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title, now: new Date() }), place);
     if (refused) tell(REFUSED[refused]());
     else drop();
+    return !refused;
   }
 
+  const changed = (row: NameRow) => { tell(t('The note changed, so “{name}” did not go in.', { name: row.title })); };
+
   async function intoShown(row: NameRow, page: ShownPage, at: HtmlEditor) {
-    let html: string;
+    const place = at.holdPlace();
+    const still = () => editor() === at && pane.shown()?.id === page.id && !place.lost;
+    let told = false;
     try {
-      html = await source(row);
+      const html = await source(row, () => {
+        if (!still()) return;
+        told = true;
+        tell(t('Reading “{name}”… It goes in where you picked it. You can keep typing.', { name: row.title }));
+      });
+      // a word being composed is let end: the writer went on typing, as they were told they could
+      while (still() && place.left && editorAtCaret(at.view).compositionStarted) await new Promise((resolve) => { setTimeout(resolve, COMPOSING_MS); });
+      if (!still()) {
+        changed(row);
+        return;
+      }
+      if (put(row, html, place) && told) tell(t('“{name}” is in the note.', { name: row.title }));
+      if (isFree(at)) at.focus();
     } catch (err) {
-      tell((err as ToSay).message);
-      return;
+      if (!(err instanceof ToSay)) throw err;
+      tell(err.message);
+    } finally {
+      place.release();
     }
-    if (editor() !== at || pane.shown()?.id !== page.id) {
-      tell(t('The note changed, so “{name}” did not go in.', { name: row.title }));
-      return;
-    }
-    put(row, html);
-    at.focus();
   }
 
   /** The note begun again under the template's name and the day, with the template in it. */
@@ -106,7 +131,12 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       title: day,
       folder: page.id.slice(0, page.id.lastIndexOf('/')),
       async from() {
-        const [html, taken] = await Promise.all([source(row), names()]);
+        let told = false;
+        const slow = () => {
+          told = true;
+          tell(t('Reading “{name}”… What you type goes after it.', { name: row.title }));
+        };
+        const [html, taken] = await Promise.all([source(row, slow), names()]);
         // no note is begun for one that will not go in
         if (isLeftOpen(templateFor(html, { from: row.id, to: page.id, title: day, now: new Date() }))) throw new ToSay(REFUSED.open());
         const used = new Set(taken.filter(({ id }) => !isUnread(id)).flatMap(({ title, aliases }) => [title, ...aliases]).map(key));
@@ -115,8 +145,8 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
         return {
           title,
           put() {
-            if (untouched(pane.shown())) put(row, html);
-            else tell(t('The note changed, so “{name}” did not go in.', { name: row.title }));
+            if (!untouched(pane.shown())) changed(row);
+            else if (put(row, html) && told) tell(t('“{name}” is in the note.', { name: row.title }));
           },
         };
       },

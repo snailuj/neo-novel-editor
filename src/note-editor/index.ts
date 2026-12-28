@@ -14,6 +14,7 @@ import { settledDoc } from './draft-edits.ts';
 import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
+import { HeldPlace } from './held-place.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { templateSpec, type Refused, type Template } from './insert-template.ts';
 import { heldUncrossed } from './keep-place.ts';
@@ -27,7 +28,7 @@ import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 import { snap } from './units.ts';
 
-export type { NoteHit, NoteHost, NoteRef };
+export type { HeldPlace, NoteHit, NoteHost, NoteRef };
 export type Mode = "live" | "source";
 export type CommandName =
   | "bold" | "italic" | "strike" | "code" | "link" | "paragraph" | "heading1" | "heading2" | "heading3"
@@ -76,11 +77,13 @@ export interface HtmlEditor {
   /** Commands that apply at the cursor now, for toolbar state. */
   active(): Set<CommandName>;
   focus(): void;
+  /** The caret's place, or what is chosen, for what is to go there later: it goes along with the edits made until it is released. */
+  holdPlace(): HeldPlace;
   /**
-   * Puts a template's properties in the head and its body at the caret, as one step. Where none
-   * goes in, the note is as it was, and this gives why.
+   * Puts a template's properties in the head and its body at a place held for it, or else at the
+   * caret, as one step. Where none goes in, the note is as it was, and this gives why.
    */
-  insertTemplate(template: Template): Refused | null;
+  insertTemplate(template: Template, held?: HeldPlace): Refused | null;
   /** Puts the cursor at an offset in the file, or in the first text after it when that is a tag, and brings it to the top. */
   goTo(offset: number): void;
   destroy(): void;
@@ -130,6 +133,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
   const shown: { view: EditorView | null } = { view: null };
+  const held = new Set<HeldPlace>();
   const modes = new Compartment();
   const locks = new Compartment();
 
@@ -154,6 +158,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
+          for (const place of held) for (const tr of update.transactions) place.follow(tr);
           if (update.docChanged || taken(update.state) !== taken(update.startState)) options.onChange?.(update.state.sliceDoc());
           if (update.selectionSet) options.onSelectionChange?.();
         }),
@@ -186,6 +191,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     setDoc(doc) {
       // A new state, so undo cannot reach back into the previous note.
       keepingFocus(() => { view.setState(newState(doc)); });
+      for (const place of held) place.lost = true;
     },
     update(doc, known) {
       const { state } = view;
@@ -232,12 +238,18 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       return at ? activeCommands(at) : new Set();
     },
     focus: () => editorAtCaret(view).focus(),
-    insertTemplate(template) {
+    holdPlace() {
+      const place = new HeldPlace(view.state.selection.main, (gone) => { held.delete(gone); });
+      held.add(place);
+      return place;
+    },
+    insertTemplate(template, place) {
       if (mode !== "live") return "html";
       if (readOnly) return "reading";
       if (editorAtCaret(view).compositionStarted) return "composing";
+      if ((readDraft(view.state)?.part ?? "outside") !== "outside") return "linking";
       leaveDraft(view);
-      const spec = templateSpec(view.state, template);
+      const spec = templateSpec(view.state, template, place);
       if (typeof spec === "string") return spec;
       view.dispatch(spec);
       return null;

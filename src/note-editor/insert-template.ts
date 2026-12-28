@@ -16,6 +16,7 @@ import { placeOf, type Place } from './cell-state.ts';
 import { chain } from './chain.ts';
 import { deleteRange, landing, newLineOver, type Edit } from './edits.ts';
 import { filledRegion, type Lock } from './filled.ts';
+import type { HeldPlace } from './held-place.ts';
 import { lineBreak } from './markup.ts';
 import { parseCell, parseModel, type Elem, type Model, type Range } from './model.ts';
 import { endTagsFor } from './open-tags.ts';
@@ -29,10 +30,10 @@ export interface Template { body: string; props: TemplateProperty[] }
 
 /**
  * Why a template does not go in: the raw HTML shows, the note is only being read, a word is being
- * composed, the cell at the place is locked (which way), it has nothing to add, or
+ * composed or a link typed, the cell at the place is locked (which way), it has nothing to add, or
  * no end tag closes what the template leaves open, or the note.
  */
-export type Refused = 'html' | 'reading' | 'composing' | Lock | 'nothing' | 'open' | 'open-note';
+export type Refused = 'html' | 'reading' | 'composing' | 'linking' | Lock | 'nothing' | 'open' | 'open-note';
 
 /** The body in the pieces a split takes, and its words where it is one plain paragraph. */
 interface Body { splice: Splice; words: string | null }
@@ -179,11 +180,11 @@ function passes(state: EditorState, at: Range, { changes }: Edit): StateEffect<n
   return cell && changes.every((c) => c.from >= cell.from && c.to <= cell.to) ? [throughCell.of(cell.from)] : [];
 }
 
-/** The one step that puts a template in the note where the caret is, or why none does. */
-export function templateSpec(state: EditorState, template: Template): TransactionSpec | Refused {
+/** The one step that puts a template in the note at a place held for it, or else where the caret is; or why none does. */
+export function templateSpec(state: EditorState, template: Template, held?: HeldPlace): TransactionSpec | Refused {
   const { source } = state.field(modelField);
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
-  const at = state.selection.main;
+  const at = held ?? state.selection.main;
   const written = whole(template, eol);
   if (written === null) return 'open';
   const edit = bodyEdit(state, at, written.body);
@@ -193,12 +194,13 @@ export function templateSpec(state: EditorState, template: Template): Transactio
   const changes = state.changes([...(head ? [head] : []), ...(edit?.changes ?? [])]);
   return {
     changes,
-    selection: edit ? { anchor: edit.cursor + (head?.insert.length ?? 0) } : undefined,
+    // a writer who has gone on is left at their own words
+    selection: held?.left || !edit ? state.selection.map(changes, 1) : { anchor: edit.cursor + (head?.insert.length ?? 0) },
     // the cell's own check refuses a change outside the cell, which new properties are
     effects: edit && !head ? passes(state, at, edit) : [],
     // no userEvent, so that what guards typing (the title above the note, among it) leaves the
     // head alone; this is how the properties panel writes too
     annotations: [trusted.of(true), isolateHistory.of('full')],
-    scrollIntoView: true,
+    scrollIntoView: !held?.left,
   };
 }
