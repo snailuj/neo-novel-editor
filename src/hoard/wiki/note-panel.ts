@@ -40,10 +40,11 @@
 // toolbar; one just picked is it until the page scrolls.
 //
 // The backlinks: Unknown -> Known by an answer; -> Slow after 3 s, -> Failed by an error, each
-// said with Try again, and neither of them ever as none. Asked for again (a second later, as the
-// main half looks at the disk only once it has answered; when the window is come back to; when the
-// note is shown again) a list stays as it is until the answer differs. An answer to an earlier
-// question is dropped. Unmade: a note with no file yet has none to ask for.
+// said with Try again, and neither of them ever as none. As that button goes, the focus it had
+// goes to the name of the list. Asked for again (a second later, as the main half looks at the
+// disk only once it has answered; when the window is come back to; when the note is shown again) a
+// list stays as it is until the answer differs. An answer to an earlier question is dropped.
+// Unmade: a note with no file yet has none to ask for.
 import { MapMode, StateEffect } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import type { HtmlEditor } from '../../note-editor/index.ts';
@@ -345,6 +346,7 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
   /** What is said beside the list: words, or trouble with the way to ask again. */
   function say(words: string, how: 'words' | 'slow' | 'failed' = 'words') {
     for (const [line, text] of [[said, how === 'failed' ? '' : words], [trouble, how === 'failed' ? words : '']] as const) if (line.textContent !== text) line.textContent = text;
+    if (how === 'words' && document.activeElement === again) heading.focus({ preventScroll: true });
     if (again.hidden !== (how === 'words')) again.hidden = !again.hidden;
   }
   function draw() {

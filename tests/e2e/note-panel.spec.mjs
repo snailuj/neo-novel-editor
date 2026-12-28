@@ -703,3 +703,43 @@ test('the key named for a heading is the writer\'s own, and none is where there 
   await openNote(page, 'The chain');
   await expect(panel(page)).toContainText('Press Ctrl+Alt+J on a line');
 }));
+
+test('Try again, gone once the list is read, leaves the focus at the name of the list', () => onVault(async ({ app, page }) => {
+  await answers(app, { 'pages.backlinks': 'fail' });
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  const again = panel(page).getByRole('button', { name: 'Try again' });
+  await again.focus();
+  await page.waitForTimeout(1500);
+  await expect(again, 'a list that fails again leaves it').toBeFocused();
+  await answers(app, {});
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(panel(page).locator('.hoard-backlink')).toHaveCount(3);
+  await expect(again).toBeHidden();
+  await expect(panel(page).getByRole('heading', { name: 'Backlinks 3' })).toBeFocused();
+}));
+
+test('words with the signs of HTML in them are shown as they are written', () => onVault(async ({ page }) => {
+  await openNote(page, 'Marked up', 'Lore');
+  await expect.poll(() => outline(page)).toEqual(['Ropes <i>& knots']);
+  const link = panel(page).locator('.hoard-backlink');
+  await expect(link.locator('strong')).toHaveText('A <b>');
+  await expect(link.locator('.hoard-backlink-words')).toHaveText('Use <u>care</u> with the marked <s> page here.');
+  await expect(link.locator('u')).toHaveText(['marked <s> page']);
+  await expect(panel(page).locator('b:not(h3 > b), i, s')).toHaveCount(0);
+}));
+
+test('trouble that comes late is not another note\'s', () => onVault(async ({ app, page }) => {
+  await answers(app, { 'pages.backlinks': 'fail late' });
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await expect.poll(() => holding(app)).toBe(1);
+  await answers(app, {});
+  await openNote(page, 'The old wall');
+  await expect(countButton(page)).toHaveText('0 backlinks');
+  await page.waitForTimeout(1500);
+  const changes = await watched(page);
+  await release(app);
+  await page.waitForTimeout(500);
+  expect(await changes()).toBe(0);
+  await expect(panel(page).getByRole('alert')).toBeHidden();
+  await expect(panel(page)).toContainText('No notes link here yet.');
+}));
