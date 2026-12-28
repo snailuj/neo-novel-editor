@@ -228,3 +228,131 @@ test('a note shown again while a word is composed takes the word as it stands be
   await page.keyboard.type('!');
   await expect.poll(() => onDisk(library, TIDES)).toMatch(/twice a day\. かね!<\/p>[^]*in chalk/);
 }));
+
+const reload = (page) => page.evaluate(() => window.hoard.wiki.pane.reload());
+const screenIs = (page) => page.evaluate(() => window.hoard.paneMarks.editor().getDoc());
+const undo = (page) => page.keyboard.press('ControlOrMeta+z');
+async function restart(page) {
+  await page.reload();
+  await page.waitForFunction(() => !!window.hoard && !!library);
+  await page.locator('#places').getByRole('button', { name: 'Notes', exact: true }).click();
+  await openNote(page, 'Tide tables', 'Lore', 'Coast');
+}
+
+for (const isShownAgain of [false, true]) {
+  test(`a file changed once more before Use the file's text${isShownAgain ? ', with the note shown again,' : ''} is asked about anew, and Saved is said of that text`, () => onVault(async (vault) => {
+    const { page, library } = vault;
+    await tides(vault);
+    change(library, TIDES, 'The harbour floods twice a day.', 'The harbour never floods.');
+    await page.keyboard.type(' Bells ring.');
+    await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
+    change(library, TIDES, 'The harbour never floods.', 'NEWEST TEXT.');
+    if (isShownAgain) await reload(page);
+    else await button(page, 'Use the file\'s text').click();
+    await expect(card(page).locator('.hoard-note-text')).toHaveText(['The harbour floods twice a day. Bells ring.', 'NEWEST TEXT.']);
+    await expect(word(page)).toHaveText(/^Not saved/);
+    await expect(page.locator(EDITOR)).toContainText('Bells ring.');
+    await button(page, 'Use the file\'s text').click();
+    await expect(word(page)).toHaveText(/^Saved/);
+    expect(await screenIs(page)).toBe(onDisk(library, TIDES));
+    expect(onDisk(library, TIDES)).toContain('<p>NEWEST TEXT.</p>');
+    await expect(beside(page)).toHaveText('The harbour floods twice a day. Bells ring.');
+  }));
+}
+
+test('two texts that differ in formatting alone show their HTML, and the one not chosen is there after a restart', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  await openNote(page, 'Tide tables', 'Lore', 'Coast');
+  await editAt(page, 'write the hours');
+  await page.keyboard.press('Shift+ControlOrMeta+ArrowLeft');
+  change(library, TIDES, 'the hours down.', '<em>the hours down.</em>');
+  await page.keyboard.press('ControlOrMeta+b');
+  await expect(card(page).locator('.hoard-note-text')).toHaveText([/<strong>down\.<\/strong>/, /<em>the hours down\.<\/em>/]);
+  await expect(card(page)).toContainText('only the formatting, a link or a tag differs');
+  await button(page, 'Use the file\'s text').click();
+  await expect(word(page)).toHaveText(/^Saved/);
+  await expect(beside(page)).toHaveText(/<strong>down\.<\/strong>/);
+  await restart(page);
+  await expect(beside(page)).toHaveText(/<strong>down\.<\/strong>/);
+  expect(onDisk(library, TIDES)).toContain('<em>the hours down.</em>');
+}));
+
+test('with no room to keep words, a failed save says they are only in the window, and that they are kept once there is room', () => onVault(async (vault) => {
+  const { app, page } = vault;
+  await tides(vault);
+  await page.evaluate(() => {
+    for (let size = 2 ** 20; size >= 1; size /= 2) {
+      try { for (let n = 0; ; n++) localStorage.setItem(`filler ${size} ${n}`, 'x'.repeat(size)); } catch { /* full for this size */ }
+    }
+  });
+  await answers(app, { 'pages.edit': 'fail' });
+  await page.keyboard.type(' Bells ring.');
+  await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are only in this window, so keep it open until they are saved.');
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key); });
+  await expect(card(page).getByRole('alert')).toHaveText(/Your words are kept on this computer\.$/);
+  await answers(app, {});
+  await page.evaluate(() => localStorage.clear());
+}));
+
+// ---- undo after a text from outside: it takes back the writer's own words, and no others -------
+test('undo after Use the file\'s text leaves that text whole, and so does undo after Put back', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  await tides(vault);
+  change(library, TIDES, 'The harbour floods twice a day.', 'The harbour never floods at all.');
+  await page.keyboard.type(' Bells ring.');
+  await button(page, 'Use the file\'s text').click();
+  await expect(word(page)).toHaveText(/^Saved/);
+  const theirs = onDisk(library, TIDES);
+  for (let n = 0; n < 3; n++) await undo(page);
+  expect(await screenIs(page)).toBe(theirs);
+  await button(page, 'Put back what I typed').click();
+  await expect.poll(() => onDisk(library, TIDES)).toContain('<p>The harbour floods twice a day. Bells ring.</p>');
+  const back = await screenIs(page);
+  for (let n = 0; n < 3; n++) await undo(page);
+  expect(await screenIs(page)).toBe(back);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' More.');
+  await undo(page);
+  expect(await screenIs(page)).toBe(back);
+  await page.waitForTimeout(1200);
+  expect(onDisk(library, TIDES)).toBe(back);
+}));
+
+test('undo after letters taken out leaves the word the file went on with, and undoes typing elsewhere', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  await openNote(page, 'Tide tables', 'Lore', 'Coast');
+  await editAt(page, 'write the hours down.');
+  await page.keyboard.type(' In ink.');
+  await expect.poll(() => onDisk(library, TIDES)).toContain('In ink.');
+  await editAt(page, 'floods twice a day.');
+  change(library, TIDES, 'twice a day.', 'twice a day or so.');
+  for (let n = 0; n < 4; n++) await page.keyboard.press('Backspace');
+  await button(page, 'Use the file\'s text').click();
+  await expect(word(page)).toHaveText(/^Saved/);
+  const theirs = onDisk(library, TIDES);
+  expect(theirs).toMatch(/twice a day or so\.<\/p>[^]*In ink\./);
+  await undo(page);
+  expect(await screenIs(page)).toBe(theirs.replace(' In ink.', ''));
+}));
+
+test('undo in the raw HTML after a class was changed elsewhere puts no letters beside it', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  put(library, TIDES, onDisk(library, TIDES).replace('<p>The harbour', '<p class="lamps">The harbour'));
+  await tides(vault);
+  await page.keyboard.press('ControlOrMeta+Shift+h');
+  await expect(page.locator(`${PAGE} .hne-source`)).toBeVisible();
+  await page.evaluate(() => {
+    const { view, getDoc } = window.hoard.paneMarks.editor();
+    view.dispatch({ selection: { anchor: getDoc().indexOf('class="lamps') + 'class="lamps'.length } });
+    view.focus();
+  });
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => onDisk(library, TIDES)).toContain('class="lam"');
+  change(library, TIDES, 'class="lam"', 'class="keepers"');
+  await reload(page);
+  await expect.poll(() => screenIs(page)).toContain('class="keepers"');
+  const theirs = onDisk(library, TIDES);
+  await undo(page);
+  expect(await screenIs(page)).toBe(theirs);
+}));
