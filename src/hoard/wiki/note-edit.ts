@@ -750,7 +750,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
       return book?.hub === id ? { title: book.title ?? '', goal: book.wordGoal ?? 0 } : null;
     },
     // what is on a list, and what is not, shows in the tables of a hub too
-    listed: () => { session?.editor.notesChanged(); },
+    listed: () => { session?.editor.notesChanged(); statuses.listed(); },
   });
   aside.after(properties.element);
   neo.on('book-open', () => { properties.refresh(); });

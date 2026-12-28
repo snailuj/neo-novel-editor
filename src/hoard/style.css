@@ -428,6 +428,8 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
   --hne-text: currentColor; --hne-muted: var(--pc-muted); --hne-accent: var(--pc-accent); --hne-on-accent: var(--paper);
   --hne-border: var(--pc-rule); --hne-tooltip-bg: var(--paper); --hne-code-bg: var(--pc-card);
   --hne-raised: color-mix(in srgb, var(--pc-muted) 22%, var(--paper)); --hne-selection: color-mix(in srgb, var(--pc-accent) 28%, transparent);
+  /* NEO's own letters (styles.css, body), for what is NEO's to say among the note's */
+  --hoard-ui-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   margin-block: 12px; font-family: var(--body-font); font-size: 15px; cursor: text;
 }
 /* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */
@@ -544,19 +546,19 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 }
 
 /* ---- a draft status in a table the librarian fills in (wiki/status-cells.ts) ---- */
-.hoard-note-editor .hne-choice, .hoard-note-editor .hne-table-foot { font-family: var(--ui-font); font-size: 13px; }
+.hoard-note-editor .hne-choice, .hoard-note-editor .hne-table-foot { font-family: var(--hoard-ui-font); font-size: 13px; }
 .hoard-note-editor .hne-table-foot { padding-inline: 6px; font-size: 12px; }
 /* the box lies over the button it stands for, so no column moves as it opens */
 .hoard-note-editor td:has(> .hoard-status-box) { background: var(--pc-card); box-shadow: inset 0 2px 0 var(--pc-accent); }
 .hoard-note-editor td:has(> .hoard-status-box) > .hne-choice { visibility: hidden; }
 .hoard-note-editor td:has(> .hoard-status-box) { outline: none; }
 .hoard-status-box { position: absolute; inset: 0; display: flex; }
-.hoard-status-box .hoard-prop-input { block-size: auto; margin: 0; padding: 0 10px; font-family: var(--ui-font); font-size: 13px; }
+.hoard-status-box .hoard-prop-input { block-size: auto; margin: 0; padding: 0 10px; font-family: var(--hoard-ui-font); font-size: 13px; }
 .hoard-note-editor .hoard-status-row > td { height: auto; padding: 0; border: none; }
-.hoard-status-row .hoard-props { margin: 0; font-family: var(--ui-font); }
+.hoard-status-row .hoard-props { margin: 0; font-family: var(--hoard-ui-font); }
 .hoard-status-row .hoard-props-tray { margin: 0 0 6px; border-radius: 0 0 6px 6px; }
 /* what came of it stands at the end of the heading's line where there is room, in sight however far down the table is read, and over the table where there is none */
-.hoard-status-said { position: sticky; inset-block-start: 52px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; background: var(--paper); font-family: var(--ui-font); font-size: 13px; line-height: 1.4; }
+.hoard-status-said { position: sticky; inset-block-start: 52px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; background: var(--paper); font-family: var(--hoard-ui-font); font-size: 13px; line-height: 1.4; }
 .hoard-status-said.beside { block-size: 0; justify-content: flex-end; background: none; }
 .hoard-status-line { display: flex; align-items: center; gap: 8px; min-block-size: 32px; margin: 0; padding-inline: 6px 0; background: var(--paper); color: var(--ink); }
 .hoard-status-said.beside .hoard-status-line { flex: none; white-space: nowrap; }

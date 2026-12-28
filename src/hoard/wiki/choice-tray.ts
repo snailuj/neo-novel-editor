@@ -153,6 +153,13 @@ function drawOffers(at: Tray) {
   }
 }
 
+/** The phone's shell gives each field its keys once that is in the page (pocket-bridge.js, applyKeyboardMode), so they are held down again after it has. */
+function keepKeysDown(at: Tray) {
+  const hold = () => { if (!at.pressed) at.input.inputMode = 'none'; };
+  hold();
+  queueMicrotask(hold);
+}
+
 /** Draws the box and its tray for a property as it now stands, null while a name is chosen. `waits`: it is only read. */
 export function drawTray(at: Tray, row: Row | null, known: KnownProperties | null, offers: () => Offer[], waits = false) {
   const { input, note, tray } = at;
@@ -164,7 +171,7 @@ export function drawTray(at: Tray, row: Row | null, known: KnownProperties | nul
   if (at.typed === null && input.value !== holds) input.value = holds;
   input.readOnly = waits;
   // the list is what a finger wants first, and the keys on the screen would cover it: they come at a press on the box
-  if (!at.pressed && row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) input.inputMode = 'none';
+  if (row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) keepKeysDown(at);
   mark(input, 'aria-invalid', String(!!at.refused));
   drawOffers(at);
   setWords(note, waits ? '' : noteOn(at, row, known));

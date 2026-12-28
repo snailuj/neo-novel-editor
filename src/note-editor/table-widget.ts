@@ -29,6 +29,9 @@ const cellsIn = (table: Element): HTMLElement[] =>
 
 export const cellsOf = (box: HTMLElement): HTMLElement[] => cellsIn(box.querySelector("table")!);
 
+/** A day as the librarian writes it, which reads as one word and is not broken over lines. */
+const DAY = /^\s*\d{4}-\d\d-\d\d\s*$/;
+
 /** Draws source that is not typed into, with the links typed as [[Name]] in some cells of it. */
 function draw(view: EditorView, source: string, cells: readonly Range[]): DocumentFragment {
   const names = new Map<number, string>();
@@ -226,6 +229,7 @@ export class TableWidget extends WidgetType {
     for (const [i, el] of cellsOf(box).entries()) {
       const cell = grid.cells[i]!;
       el.classList.toggle("hne-cell-locked", locks[i] === "name" || locks[i] === "heading");
+      el.classList.toggle("hne-cell-day", filled !== null && DAY.test(this.content(cell)));
       if (locks[i] !== "choice") buttonIn(el) && fillCell(el, this.content(cell), view);
       // one still typed into is given its button as that ends (cells.ts)
       else if (!el.querySelector(".cm-editor")) drawChoice(view, page!, el, { grid, cell, filled });

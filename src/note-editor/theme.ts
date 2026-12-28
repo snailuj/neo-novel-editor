@@ -67,6 +67,7 @@ const table = {
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
   ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
+  ".hne-table .hne-cell-day": { whiteSpace: "nowrap" },
   // a draft status to choose: its button is as large as the cell, and a finger's width high
   ".hne-table tr:has(> td > .hne-choice) > td": { height: "36px", verticalAlign: "middle" },
   ".hne-table td:has(> .hne-choice)": { position: "relative" },
@@ -123,7 +124,11 @@ const table = {
     ".hne-table-act:has(~ .hne-table-more[aria-expanded=false])": { "&:nth-child(n+3)": { display: "none" } },
   },
   // a finger needs more room than a pointer
-  "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },
+  "@media (pointer: coarse)": {
+    ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" },
+    ".hne-table tr:has(> td > .hne-choice) > td": { height: "44px", paddingBlock: "5px" },
+    ".hne-choice": { minHeight: "44px" },
+  },
 };
 
 /** A link being typed, and what hangs under a link (chooser.ts). */

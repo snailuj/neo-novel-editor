@@ -106,13 +106,17 @@ function put({ state }: EditorView, changes: readonly Change[], step: Step | nul
 const statusOf = (html: string) => valueText(noteProperties(html)[STATUS]);
 const MARKDOWN = /\.md$/i;
 
-/** What a table says of itself: which notes it is filled in from. `held` is what the note it stands in says of itself, for `self`. */
-export function footWords({ where }: Pick<Filled, 'where'>, rows: number, held: Record<string, unknown>): string {
-  const each = Object.entries(where).map(([key, value]) => t('{name} is {value}', { name: labelOf(key).toLowerCase(), value: valueText(value === 'self' ? held[key] : value) }));
+/** What a table says of itself: which notes it is filled in from. `held` is what the note it stands in says of itself, for `self`; one that says nothing of it takes none. */
+export function footWords({ where }: Pick<Filled, 'where'>, rows: number, held: Record<string, unknown>, lang?: string): string {
+  const nameOf = (key: string) => labelOf(key).toLowerCase();
+  const waits = Object.keys(where).find((key) => where[key] === 'self' && !valueText(held[key]));
+  if (waits && !rows) return t('No notes yet. This table goes by the {name} of this note, which is not set.', { name: nameOf(waits) });
+  const each = Object.entries(where).map(([key, value]) => t('{name} is {value}', { name: nameOf(key), value: valueText(value === 'self' ? held[key] : value) }));
   if (!each.length) return '';
-  const rule = new Intl.ListFormat(document.documentElement.lang || undefined, { type: 'conjunction' }).format(each);
-  return rows ? t('Filled in from {n} notes whose {rule}. A draft status you change here changes in that note.', { n: rows, rule })
-    : t('No notes yet. A note shows here when its {rule}.', { rule });
+  const rule = new Intl.ListFormat(lang, { type: 'conjunction' }).format(each);
+  if (!rows) return t('No notes yet. A note shows here when its {rule}.', { rule });
+  return rows === 1 ? t('Filled in from 1 note whose {rule}. A draft status you change here changes in that note.', { rule })
+    : t('Filled in from {n} notes whose {rule}. A draft status you change here changes in that note.', { n: rows, rule });
 }
 
 export function startStatusCells(o: StatusCellsOptions) {
@@ -175,7 +179,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     };
   }
 
-  const foot = (state: EditorState, filled: Filled, rows: number) => footWords(filled, rows, noteProperties(headOf(state.sliceDoc())));
+  const foot = (state: EditorState, filled: Filled, rows: number) => footWords(filled, rows, noteProperties(headOf(state.sliceDoc())), document.documentElement.lang || undefined);
 
   /** The tables on screen, and the one that begins at a place in the note. */
   const tables = () => [...o.box.querySelectorAll<HTMLElement>('.hne-table')];
@@ -602,6 +606,8 @@ export function startStatusCells(o: StatusCellsOptions) {
       closed();
       lines.clear();
     },
+    /** What the library's notes may carry is read, which the open row may have been waiting for. */
+    listed: () => { if (open) draw(); },
     /** The writer goes from the note: a word typed is written. */
     leave: () => { if (open) take(undefined, false); },
     still: () => still,
