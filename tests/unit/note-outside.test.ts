@@ -28,7 +28,7 @@ async function open(html: string) {
   let shown: string | null = html;
   const options: NoteEditOptions = {
     vault: '/made-up', page: () => (shown === null ? null : { id: ID, title: 'Quay', html: shown }) as ReturnType<NoteEditOptions['page']>,
-    isLibrarians: () => false,
+    isLibrarians: () => false, ownerAwaited: () => false,
     save: async (_id, before, after) => {
       disk.saves += 1;
       const now = merge(before, after, disk.file);

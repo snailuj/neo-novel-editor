@@ -25,6 +25,8 @@
 // the start of a property's value or of any word in it, folded as words are (fold.ts) with
 // '-' and '_' as spaces.
 //
+// What is offered as this is typed (offers.ts) is read, matched and put in place by the rules here.
+//
 // Pure.
 import { fold, originalSpan, type Folded } from './fold.ts';
 
@@ -46,6 +48,13 @@ export interface Query {
   /** The phrase left once the filters are out; '' for none. */
   words: string;
   filters: Filter[];
+}
+
+/** A filter, or words up to the next white space or the quote that pairs with theirs, and where it stands. */
+export interface Token {
+  start: number;
+  end: number;
+  filter: Filter | null;
 }
 
 /** A filter with the names of the library's properties it means; empty when no note has one. */
@@ -84,22 +93,32 @@ const WIKI = '\\[\\[[^\\]]*\\]\\]';
 const KEY = '\\p{L}[\\p{L}\\p{N}_.-]*';
 const BARE = new RegExp(`(-)?(${KEY}):(${QUOTED}|${WIKI}|(?![/:])\\S+)(?=\\s|$)`, 'uy');
 const BRACKET = new RegExp(`(-)?\\[\\s*(\\p{L}[\\p{L}\\p{N}_. -]*?)\\s*(?::\\s*(${QUOTED}|${WIKI}|[^\\]\\s][^\\]]*?)\\s*)?\\](?=\\s|$)`, 'uy');
+// The same two as far as they are typed, up to a letter of the name or of the value.
+const VALUE_BEGUN = `${QUOTE}[^"“”]*|\\[\\[[^\\]]*`;
+const BARE_BEGUN = new RegExp(`^(-)?(${KEY})(?::(${VALUE_BEGUN}|(?!["“”/:]|\\[\\[)\\S*))?$`, 'u');
+const BRACKET_BEGUN = new RegExp(`^(-)?\\[\\s*(?:(\\p{L}[\\p{L}\\p{N}_. -]*?)\\s*(?::\\s*(${VALUE_BEGUN}|(?!["“”]|\\[\\[)[^\\]]*))?)?$`, 'u');
 const PAIRED = new RegExp(`${QUOTE}[^"“”]*${QUOTE}`, 'y');
 const REST = /\S*/y;
 const WHOLE = new RegExp(`^${QUOTE}([^"“”]+)${QUOTE}$`);
 const BOOKKEEPING = new Set(['type', 'created', 'modified']);
-const SHOWN_PROVENANCE = new Set(['provenance.author', 'provenance.published', 'provenance.url']);
+/** What a note's record of where it came from may say that a reader looks for. */
+export const SHOWN_PROVENANCE: ReadonlySet<string> = new Set(['provenance.author', 'provenance.published', 'provenance.url']);
 
-const keyOf = (name: string) => name.toLowerCase().replace(/[-_\s]+/g, '_');
+/** A property's name as the names of a library are compared. */
+export const keyOf = (name: string) => name.toLowerCase().replace(/[-_\s]+/g, '_');
 const loosen = (folded: string) => folded.replace(/[-_]/g, ' ');
+
+/** A value without the marks of a link or a tag it may be typed with. */
+const unmarked = (value: string) => value.replace(/\[\[|\]\]/g, '').replace(/^#/, '');
+const needleOf = (value: string) => loosen(fold(value).text).trim();
 
 function filterOf(m: RegExpExecArray): Filter {
   const [typed, dash, name, value] = m;
   const whole = !!value && WHOLE.test(value);
-  const bare = whole ? value!.slice(1, -1) : value?.replace(/\[\[|\]\]/g, '').replace(/^#/, '');
+  const bare = whole ? value!.slice(1, -1) : value && unmarked(value);
   return {
     typed, name: name!, key: keyOf(name!), whole, not: !!dash,
-    value: bare === undefined ? null : loosen(fold(bare).text).trim(),
+    value: bare === undefined ? null : needleOf(bare),
   };
 }
 
@@ -110,6 +129,26 @@ function filterAt(text: string, at: number): { filter: Filter; end: number } | n
     if (m) return { filter: filterOf(m), end: pattern.lastIndex };
   }
   return null;
+}
+
+/** A filter as far as it is typed. */
+export interface Begun {
+  not: boolean;
+  /** It is one in brackets. */
+  bracket: boolean;
+  /** The name as typed, '' where a bracket has only been opened. */
+  name: string;
+  /** What is typed of the value, folded as a filter's is; null before the colon. */
+  value: string | null;
+}
+
+/** The filter this text is the start of; null when no filter begins so, or it is whole and cannot go on. */
+export function begun(text: string): Begun | null {
+  const bracket = /^-?\[/.test(text);
+  const m = (bracket ? BRACKET_BEGUN : BARE_BEGUN).exec(text);
+  if (!m) return null;
+  const [, dash, name = '', value] = m;
+  return { not: !!dash, bracket, name, value: value === undefined ? null : needleOf(/^["“”]/.test(value) ? value.slice(1) : unmarked(value)) };
 }
 
 // Where a token of words ends: past a quoted span that starts it, then at white space.
@@ -126,23 +165,29 @@ export function unquoted(words: string): string {
   return quoted ? quoted[1]!.trim() : words;
 }
 
-export function parseQuery(text: string): Query {
-  const filters: Filter[] = [];
-  let rest = '';
-  let from = 0;
+/** What is typed, a filter or a run of words at a time, as the rules above cut it. */
+export function* tokens(text: string): Generator<Token> {
   for (let at = 0; at < text.length;) {
     if (/\s/.test(text[at]!)) {
       at++;
       continue;
     }
     const found = filterAt(text, at);
-    if (!found) {
-      at = wordsEnd(text, at);
-      continue;
-    }
-    filters.push(found.filter);
-    rest += text.slice(from, at);
-    from = at = found.end;
+    const end = found?.end ?? wordsEnd(text, at);
+    yield { start: at, end, filter: found?.filter ?? null };
+    at = end;
+  }
+}
+
+export function parseQuery(text: string): Query {
+  const filters: Filter[] = [];
+  let rest = '';
+  let from = 0;
+  for (const { start, end, filter } of tokens(text)) {
+    if (!filter) continue;
+    filters.push(filter);
+    rest += text.slice(from, start);
+    from = end;
   }
   return { words: unquoted((rest + text.slice(from)).replace(/\s+/g, ' ').trim()), filters };
 }
@@ -175,7 +220,8 @@ export function foldProperties(values: Record<string, string[]>): Property[] {
   }));
 }
 
-function namesFor(key: string, known: ReadonlySet<string>): ReadonlySet<string> {
+/** The names of a library that a key means, folded as they are. */
+export function namesFor(key: string, known: ReadonlySet<string>): ReadonlySet<string> {
   if (known.has(key)) return new Set([key]);
   const wanted = new Set([key, /(?:s|x|z|ch|sh)$/.test(key) ? `${key}es` : `${key}s`]);
   return new Set([...known].filter((name) => wanted.has(name) || wanted.has(name.split(/[._]/).pop()!)));
@@ -186,8 +232,8 @@ export function bind(filters: readonly Filter[], known: ReadonlySet<string>): Bo
   return filters.map((f) => ({ ...f, names: namesFor(f.key, known) }));
 }
 
-// Where a value holds what a filter looks for, in its folded units; null when it does not.
-function spanIn(value: Value, filter: Filter): { a: number; b: number } | null {
+/** Where a value holds what a filter looks for, in its folded units; null when it does not. */
+export function spanIn(value: Value, filter: Pick<Filter, 'value' | 'whole'>): { a: number; b: number } | null {
   const needle = filter.value!;
   if (filter.whole) return value.loose.trim() === needle ? { a: 0, b: value.loose.length } : null;
   for (let a = value.loose.indexOf(needle); a >= 0; a = value.loose.indexOf(needle, a + 1)) {

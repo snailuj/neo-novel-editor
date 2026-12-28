@@ -25,6 +25,7 @@
 //   Back                       leaves, as before          Notes
 //   "Show in the list"         the list, on the row       Notes, on the row
 //   a book or the shelf shows  -                          back to the pane; Notes, when the screen returns
+//   Go to, on a phone alone    "Go to a note or book" comes up over either (palette/go-to.ts)
 // On the shelf Search Library… chooses Notes first, and Run Ripple says what it did in a box of the
 // system's. With a book open each command shows its section beside it. Where the note hides the
 // list's side, as on a phone, a command turns back to it. Which one shows is not kept over a restart.
@@ -116,6 +117,8 @@ export function startSections({ notes, note, sections }: { notes: NotesScreen; n
     return true;
   }
 
+  // at once, for a phone brings its keyboard up only for a press; the desktop has Ctrl+O and no such button
+  document.getElementById('notes-go')?.addEventListener('click', () => { window.NeoPalette?.goTo(); });
   bar.addEventListener('click', ({ target }) => {
     const id = (target as Element).closest('button')?.dataset['section'];
     if (id === undefined || !choose(id)) return;

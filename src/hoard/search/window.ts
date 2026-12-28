@@ -9,7 +9,9 @@
 //
 // A key and a value, such as draft_status:revising, asks about a page's properties
 // (query.ts). Books have none, so a search with one leaves them out, the open book too;
-// on This Book alone, where nothing has properties, all that is typed is words.
+// on This Book alone, where nothing has properties, all that is typed is words. The names
+// and values that notes hold are offered as one is typed (offers.ts, offers-list.ts). A key
+// whose value is being chosen is not searched for until the choosing is over.
 //
 // A result goes where it says. In the open book it selects the words. A page shows in the
 // Wiki section beside the book, at the words (from the top, for a title or a property), so
@@ -17,6 +19,8 @@
 //
 // Nothing here runs while the writer types in the manuscript.
 import { fold, type Folded } from './fold.ts';
+import type { KnownProperties } from '../names/types.ts';
+import { searchOffers } from './offers-list.ts';
 import { filterFor, parseQuery, saying, unquoted, type Query } from './query.ts';
 import { searchChapters, type ChapterText, type Hit } from './scan.ts';
 import type { BookGroup, Group, LibraryFound } from './library.ts';
@@ -158,6 +162,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     else if (!thisBook.isConnected) scope.append(thisBook);
   };
   form.append(label, field, scope);
+  const offers = searchOffers({ form, field, pause: WAIT_MS, known: () => neo.invoke('pages.properties') as Promise<KnownProperties>, settled: () => { if (field.value.trim() !== ran) later(); } });
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
   const results = el('div', 'hoard-search-results');
@@ -165,6 +170,8 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
+  /** The text last searched for; null while there is nothing to search for. The same again would take the results from under the keyboard. */
+  let ran: string | null = null;
   let first: (() => void) | null = null;
 
   // Each paragraph folded once while its words stay the same.
@@ -254,20 +261,29 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     }));
   };
 
+  /** Nothing is searched for yet: what an older search found, or is still to find, is not what is typed. */
+  const wait = (why: string) => {
+    asked += 1;
+    ran = null;
+    draw([]);
+    status.textContent = why;
+  };
+
   const run = async (): Promise<void> => {
     clearTimeout(timer);
     const book = neo.book();
     offer(book);
     const text = field.value.trim();
     const s = scope.value as Scope;
+    offers.follow(s !== 'book');
     const mine = ++asked;
     const query = queryFor(s, text);
     const waiting = notYet(query);
     if (waiting) {
-      draw([]);
-      status.textContent = waiting;
+      wait(waiting);
       return;
     }
+    ran = text;
     // a book has no properties, so among everything a filter leaves the open one out as it does the rest
     const live = s === 'book' || (s === 'all' && !query.filters.length) ? openGroup(query.words) : null;
     let found: LibraryFound | null = null;
@@ -289,13 +305,18 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     status.textContent = outcome(s, query, groups, found, failed);
   };
 
-  field.addEventListener('input', () => {
+  const later = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { run(); }, WAIT_MS);
-  });
+    timer = setTimeout(() => {
+      if (offers.waits()) wait('');
+      else run();
+    }, WAIT_MS);
+  };
+  field.addEventListener('input', later);
   scope.addEventListener('change', () => { run(); });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    offers.shut();
     await run();
     first?.();
   });
@@ -328,8 +349,8 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   // The section with this typed in it, from wherever the writer is.
   const show = (words: string) => {
     if (open(words)) return;
-    // on the shelf neither place shows: the switch beside NEO's name leads to the notes, unless a dialog asks something first
-    if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) document.querySelector<HTMLButtonElement>('#places [data-place="notes"]')?.click();
+    // on the shelf neither place shows: go to the notes, unless a dialog asks something first
+    if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) (window as unknown as { NeoNotes?: { arrive(): void } }).NeoNotes?.arrive();
     if (!open(words)) neo.status('Open a book to search.');
   };
   neo.addCommand('search-library', () => { show(selectedWords() || selectedInNote()); });

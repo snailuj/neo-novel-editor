@@ -22,6 +22,7 @@ import { t, why } from '../hoard/say.ts';
 import { withKeys, type Command } from './commands.ts';
 import { offer, plain, wish, type Keyed, type Wish } from './keys.ts';
 import { make } from './make.ts';
+import type { Hint } from './over.ts';
 import { setKeys, type Changes } from './own-keys.ts';
 import { MAC } from './sources.ts';
 
@@ -29,7 +30,6 @@ import { MAC } from './sources.ts';
 declare let library: { vimKeys?: boolean } | null;
 const app = window as unknown as { neo?: { logError?(text: string): void }; toast?(text: string, ms: number): void };
 
-export type Hint = [keys: string, does: string];
 /** What was done, and what puts it back. */
 export interface Told { id: string; text: string; before: Changes }
 export interface Recorder { id: string; el: HTMLElement; input: HTMLInputElement; key(e: KeyboardEvent): void; held(e: Held): void }

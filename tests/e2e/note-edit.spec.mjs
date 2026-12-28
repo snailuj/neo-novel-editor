@@ -226,9 +226,8 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
   await withNote(async ({ page, library }) => {
     const tree = await pagesTab(page);
     const tide = () => pageFile(library, 'projects/Tide Works.html');
-    // made in the folder the writer is in, as an ordinary note, and typed in at once
-    await tree.locator('.hoard-tree-name[data-key="lore"]').click();
-    await tree.getByRole('button', { name: 'New page' }).click();
+    // made in the folder chosen, as an ordinary note, and typed in at once
+    await rowMenu(page, 'Lore', 'New page here');
     await tree.getByLabel('Title of the new page in lore').fill('Salt & Tar');
     await page.keyboard.press('Enter');
     await expect(page.locator('.hoard-wiki-title')).toHaveText('Salt & Tar');

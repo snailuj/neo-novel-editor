@@ -5,7 +5,7 @@ import { seedBook } from '../support/electron-profile.mjs';
 import { ADA, EDITOR, LINES, PAGE, VAULT, editAt, launchVault, note, onDisk, openNote, placeButton, row } from '../support/notes-vault.mjs';
 
 // Rule (wiki/page-undo.ts), on the Notes screen as beside a book (undo-places.spec.mjs): from the
-// list, its rows and menus, its filter, + New page, the edge and the Books | Notes switch no key and
+// list, its rows and menus, its filter, + New note, the edge and the Books | Notes switch no key and
 // no Edit menu item changes the note shown, one shown before or a book closed since. The page, the
 // place on it and the keyboard stay, and the writer is told, where they are looking, where the change
 // was made. From the note's own side, an undo of the note shows its line.
@@ -46,7 +46,7 @@ const PLACES = {
   },
   'a row\'s menu': { go: async (page) => { await row(page, 'Sources').click({ button: 'right' }); await expect(menu(page)).toBeVisible(); }, holder: '.pop-menu button', says: SAYS.list },
   'a press on a row': { go: (page) => row(page, 'Sources').click(), holder: '.hoard-tree-name', says: SAYS.list },
-  '+ New page': { go: (page) => page.locator(`${LIST} .hoard-tree-new`).focus(), holder: '.hoard-tree-new', says: SAYS.list },
+  '+ New note': { go: (page) => page.locator(`${LIST} .hoard-tree-new`).focus(), holder: '.hoard-tree-new', says: SAYS.list },
   'the edge': { go: async (page) => { await page.locator('#notes-edge').focus(); await page.keyboard.press('ArrowRight'); }, holder: '#notes-edge', says: SAYS.list },
   'the switch': { go: (page) => placeButton(page, 'notes').click(), holder: '#places button', says: SAYS.list },
   'the page menu': { go: async (page) => { await page.locator(`${PAGE} .hoard-col-actions`).click(); await expect(menu(page)).toBeVisible(); await page.keyboard.press('ArrowDown'); }, holder: '.pop-menu button', says: SAYS.page },

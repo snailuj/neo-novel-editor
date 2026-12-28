@@ -55,7 +55,7 @@ function spelt(accelerator: string, mac: boolean): string {
   const either = (cmd || ctrl) && !alt && /^(?:Plus|\/|;)$/.test(name);
   return [cmd && 'Cmd', ctrl && 'Ctrl', alt && 'Alt', shift && !either && 'Shift', name].filter(Boolean).join('+');
 }
-const same = (a: string, b: string, mac: boolean) => spelt(a, mac) === spelt(b, mac);
+export const same = (a: string, b: string, mac: boolean) => spelt(a, mac) === spelt(b, mac);
 /** Whether a key types, or does on some keyboard: Option does on a Mac. */
 const types = (key: string, mac: boolean) => !/^(?:Shift\+)?F\d+$/.test(key) && !(mac ? /Cmd|Ctrl/ : /Cmd|Ctrl|Alt/).test(key);
 

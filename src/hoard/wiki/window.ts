@@ -12,7 +12,7 @@ import type { Listed } from './tree.ts';
 const REDRAW_MS = 300;
 const STATUS_MS = 4_000;
 
-export function startWiki(neo: NeoApiV7) {
+export function startWiki(neo: NeoApiV7, vault: string) {
   let importing = false;
   let redrawTimer: ReturnType<typeof setTimeout> | undefined;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -53,6 +53,7 @@ export function startWiki(neo: NeoApiV7) {
   };
 
   const pane = startWikiPane(neo, {
+    vault,
     changed: () => { reindex().catch((err: unknown) => console.warn('hoard: wiki: the links were not drawn again', err)); },
   });
 

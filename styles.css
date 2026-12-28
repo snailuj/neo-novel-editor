@@ -676,9 +676,9 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 
 /* ==================== COMMAND PALETTE ==================== */
 
-/* Ctrl+P (src/palette/window.ts). One row is chosen, and says so by a tint and a bar at its start; a
+/* Ctrl+P (src/palette/over.ts, window.ts). One row is chosen, and says so by a tint and a bar at its start; a
    command that can't run here is in the quieter ink, and its key has no frame. */
-#command-palette { align-items: flex-start; }
+.palette-over { align-items: flex-start; }
 .palette {
   display: flex; flex-direction: column; width: 680px; max-width: calc(100vw / var(--ui-zoom) - 32px);
   /* the room above and below goes first where the window is low */
@@ -739,9 +739,38 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-why:empty, .palette-why:not(:empty) + .palette-hints { display: none; }
 .palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
 .palette-hints span { display: inline-block; margin-inline-end: 12px; }
+/* what is typed while a new note is on its way (src/hoard/wiki/typed-ahead.ts) */
+.typed-ahead { position: fixed; inset: 40% auto auto 50%; width: 1px; height: 1px; padding: 0; border: none; opacity: 0; pointer-events: none; resize: none; font-size: 16px; white-space: pre; }
 .palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* "Go to a note or book" (src/palette/go-to.ts): the name, whose it is where it is an old one, and the place at the end */
+.go-tell { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; font-size: 13px; line-height: 1.5; border-top: 1px solid var(--places-line); }
+.go-tell[hidden] { display: none; }
+.go-tell p { flex: 1; min-width: 200px; }
+.go-tell button { min-width: 44px; min-height: 44px; padding-inline: 16px; font-family: inherit; font-size: 13px; color: var(--places-ink-hi); background: none; border: 1px solid var(--places-ink); border-radius: 6px; cursor: pointer; }
+.go-tell button:hover { border-color: var(--accent); }
+.go-row { flex-wrap: nowrap; min-height: 48px; }
+.go-row .go-icon { flex: none; display: flex; color: var(--places-ink); }
+.go-row .palette-words { flex: 1; max-width: none; line-height: 1.4; }
+.go-row small { display: block; font-size: 12px; color: var(--places-ink); }
+.go-row .palette-place { flex: 0 1 auto; max-width: 45%; overflow-wrap: anywhere; text-align: end; }
+.go-make { margin-top: 6px; border-top: 1px solid var(--places-line); }
+.go-make:first-child { margin-top: 0; border-top: none; }
+.go-make .palette-words, .go-make .go-icon { color: var(--accent); }
+@media (max-width: 699.98px) {
+  .go-row { flex-wrap: wrap; align-content: center; row-gap: 2px; padding-block: 8px; }
+  .go-row .palette-words { flex-basis: calc(100% - 28px); }
+  .go-row .palette-place { max-width: none; margin-inline-start: 28px; text-align: start; }
+}
+/* with no keys to tell of, the foot is there only while it says something */
+@media (pointer: coarse), (max-width: 640px) {
+  #go-to .palette-foot:has(.palette-why:empty) { min-height: 0; padding-block: 0; border-top: none; }
+}
+@media (pointer: coarse) {
+  #go-to .palette-top .m-cancel.btn-quiet { display: block; }
+  #go-to :is(.palette-top kbd, .palette-hints) { display: none; }
+}
 @media (max-width: 640px) {
-  .palette { width: 100%; max-width: none; height: calc(100dvh / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
+  .palette { width: 100%; max-width: none; height: calc((100dvh - var(--kb, 0px)) / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
   .palette-top .m-cancel.btn-quiet { display: block; }
   .palette-top kbd, .palette-hints { display: none; }
   .palette-words { max-width: 100%; } /* the place and the key go under long words, which are not broken for them */
