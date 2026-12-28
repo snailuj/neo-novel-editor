@@ -984,7 +984,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
         const openIt = button('hoard-unmade-open', t('Open it'));
         openIt.setAttribute('aria-describedby', said.id);
         openIt.addEventListener('click', () => {
-          const free = keysFree();
+          const free = keysFree(root);
           open(id).then(() => { if (stored?.id === id && free()) noteView?.focus(); }).catch(warn('a note not made yet did not open'));
         });
         row.append(said, openIt);

@@ -233,27 +233,45 @@ test('words whose note could not be made are there after NEO is closed and opene
   }
 });
 
-// Late-Comes-Quietly: a note whose words are kept, asked for and slow to open, takes the keyboard only from a writer who has gone on in no other text.
-for (const [how, press] of Object.entries({
-  'its row': (page) => button(page, 'Open it').click(),
-  'a link to it': (page) => page.locator(`${EDITOR} .hne-link-missing`).first().click(),
-})) {
-  for (const goesOn of [true, false]) {
-    test(`a note not made, opened by ${how} and slow to come, ${goesOn ? 'leaves the keyboard with a writer who goes on in the chapter' : 'has the keyboard of a writer who waits'}`, async () => {
+// Late-Comes-Quietly: a note asked for and slow to open takes the keyboard only from a writer who has gone on in no other text,
+// whichever call is slow: the save of the page left, the list the link is looked up in, or the names read before it.
+const TO_FERRY = {
+  'its row': { press: (page) => button(page, 'Open it').click(), slow: ['pages.edit'] },
+  'a link to it': { press: (page) => page.locator(`${EDITOR} a, ${EDITOR} [class*=hne-link]`, { hasText: 'the ferry' }).first().click(), slow: ['pages.edit'] },
+  'a link by its name': { press: (page) => page.locator(`${EDITOR} .hne-link-missing`, { hasText: 'Night Ferry' }).first().click(), slow: ['pages.list', 'pages.names', 'pages.edit'], isNotShown: true },
+  'a link to it, its file gone': { press: (page) => page.locator(`${EDITOR} a, ${EDITOR} [class*=hne-link]`, { hasText: 'the ferry' }).first().click(), slow: ['pages.list', 'pages.edit'], isGone: true },
+};
+for (const [how, { press, slow, isNotShown, isGone }] of Object.entries(TO_FERRY)) {
+  const cases = slow.flatMap((channel) => ['goes on in the chapter', 'waits', ...(channel === 'pages.list' ? ['types on in the note left'] : [])].map((writer) => [channel, writer]));
+  for (const [channel, writer] of cases) {
+    const goesOn = writer === 'goes on in the chapter';
+    test(`a note with kept words, opened by ${how} while ${channel} is slow, ${goesOn ? 'leaves the keyboard with' : 'has the keyboard of'} a writer who ${writer}`, async () => {
       await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
-        await answers(fixture.app, { 'pages.create': 'fail' });
-        await WAYS['a click in the text'](page);
-        await expect(line(page)).toHaveText(EMPTY);
+        const open = (id) => page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
+        const refused = { 'pages.create': 'fail', ...(isGone && { 'pages.edit': 'fail' }) };
+        if (isGone) {
+          await writeFile(path.join(library, ...FERRY.split('/')), note('Night Ferry', '<p>Dusk.</p>'));
+          await open(FERRY);
+          await expect(title(page)).toHaveText('Night Ferry');
+          await page.locator(`${EDITOR} .cm-line`, { hasText: 'Dusk.' }).click();
+          await page.keyboard.press('End');
+        }
+        await answers(fixture.app, refused);
+        if (!isGone) {
+          await WAYS['a click in the text'](page);
+          await expect(line(page)).toHaveText(EMPTY);
+        }
         await page.keyboard.type('Fog on the water.');
         await expect(button(page, 'Save again')).toBeVisible();
-        await writeFile(path.join(library, 'inbox', 'Rope.html'), note('Rope', '<p>Rope remembers the last knot.</p>\n<p>See <a href="Night%20Ferry.html">the ferry</a> too.</p>'));
-        await page.evaluate(() => window.hoard.wiki.pane.open('inbox/Rope.html'));
+        await writeFile(path.join(library, 'inbox', 'Rope.html'), note('Rope', '<p>Rope remembers the last knot.</p>\n<p>See <a href="Night%20Ferry.html">the ferry</a> or the [[Night Ferry]].</p>'));
+        await open('inbox/Rope.html');
         await expect(title(page)).toHaveText('Rope');
         await expect(offer(page)).toContainText('Night Ferry');
+        await page.waitForTimeout(1500); // it reads the notes to link to once more
+        if (isGone) await rm(path.join(library, ...FERRY.split('/')));
         await page.locator(`${EDITOR} .cm-line`, { hasText: 'last knot' }).click();
         await page.keyboard.press('End');
-        // the page left is saved first, which is what is slow here
-        await answers(fixture.app, { 'pages.create': 'fail', 'pages.edit': 'hold' });
+        await answers(fixture.app, { 'pages.create': 'fail', [channel]: 'hold' });
         await page.keyboard.type(' Twice.');
         await press(page);
         await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
@@ -263,17 +281,22 @@ for (const [how, press] of Object.entries({
           await chapter.click();
           await page.keyboard.press('End');
           await page.keyboard.type(' The rope went slack,');
+        } else if (writer !== 'waits') {
+          await page.locator(`${EDITOR} .cm-line`, { hasText: 'last knot' }).click();
+          await page.keyboard.press('End');
+          await page.keyboard.type(' Thrice.');
         }
         await expect(title(page)).toHaveText('Rope');
         await answers(fixture.app, { 'pages.create': 'fail' });
         await release(fixture.app);
-        await expect(title(page)).toHaveText('Night Ferry');
+        if (goesOn && isNotShown) await page.waitForTimeout(500);
+        else await expect(title(page)).toHaveText('Night Ferry');
         await page.waitForTimeout(300);
         await page.keyboard.type(' and Ness let it go.');
         await expect(chapter).toHaveText(goesOn ? `${was} The rope went slack, and Ness let it go.` : was);
         if (goesOn) await expect(page.locator(EDITOR)).not.toContainText('Ness');
         else await expect(page.locator(EDITOR)).toContainText('Ness');
-        expect(pageFile(library, 'inbox/Rope.html')).toContain('last knot. Twice.');
+        await expect.poll(() => pageFile(library, 'inbox/Rope.html')).toContain('last knot. Twice.');
       });
     });
   }

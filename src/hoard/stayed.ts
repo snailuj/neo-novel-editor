@@ -39,8 +39,12 @@ export const leftAlone = (part: Element) => stayed((e) => isIdle(e) || !(e.targe
 /** Whether what has the keyboard takes the letters typed. */
 export const isText = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
 
-/** From now on, whether the keyboard may go to what is asked for: to one who has pressed nothing since, or whose letters go nowhere. */
-export function keysFree(): () => boolean {
+/**
+ * From now on, whether the keyboard may go to a page asked for: from a writer who has pressed nothing
+ * since, whose letters go nowhere, or who is in the page it comes in place of, shown in `own`. Asked
+ * at the press, before anything is waited for.
+ */
+export function keysFree(own: Element): () => boolean {
   const here = stayed();
-  return () => here() || !isText(document.activeElement);
+  return () => here() || !isText(document.activeElement) || own.contains(document.activeElement);
 }
