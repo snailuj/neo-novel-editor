@@ -80,6 +80,42 @@ for (const slow of ['pages.list', 'pages.edit']) {
   });
 }
 
+for (const [name, [go, there]] of Object.entries(WAYS).filter(([, [, , byKeys]]) => byKeys)) {
+  test(`gone by ${name} while two new notes are awaited: each has its own words, and neither a letter after`, async () => {
+    const { page, app, library, fixture } = await launchVault({ notes: NOTES });
+    try {
+      await openNote(page, 'Birch', 'Lore');
+      await openNote(page, 'Alder', 'Lore');
+      await editAt(page, 'First alder');
+      await page.waitForTimeout(1500); // it reads the notes to link to once more
+      await answers(app, { 'pages.list': 'hold', 'pages.edit': 'hold' });
+      await page.keyboard.type(' old');
+      await newNote(page).click();
+      await page.keyboard.type('mine');
+      await openGo(page, 'Second');
+      await expect(page.locator('#go-to .go-tell p')).not.toHaveText(/^Reading/);
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('other');
+      await expect(page.locator(FIELD)).toHaveCount(1);
+      await expect(page.locator(FIELD)).toBeFocused();
+      await go(page);
+      await page.keyboard.type('q9late');
+      await expect(page.locator(FIELD)).toHaveCount(0);
+      await answers(app, {});
+      await release(app);
+      await expect(page.locator(TITLE)).toHaveText(there);
+      await expect.poll(() => inbox(library)).toEqual(['Second.html', 'mine.html']);
+      expect(onDisk(library, 'inbox/Second.html')).toContain('<p>other</p>');
+      await page.waitForTimeout(500);
+      await expect(page.locator(TITLE)).toBeFocused();
+      expect(every(library)).not.toContain('q9late');
+      expect(onDisk(library, 'lore/Alder.html')).toContain('old');
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
 test('a book gone to by Ctrl+O while a new note is awaited has the keyboard where it has it with none awaited', async () => {
   test.setTimeout(100_000);
   const vault = await launchGo('book');
