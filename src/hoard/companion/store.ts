@@ -1,7 +1,7 @@
 // The librarian's watcher on the main side: hoard's companion, driven by the chapters the
 // writer leaves instead of by polling files. The window hands over a chapter's HTML as it
 // was when the writer came to it and as last saved; the paragraphs that are new are
-// searched for the pages of every tree (as the page store lists them) by
+// searched for the pages of every tree of notes (as the page store lists them) by
 // bare name (mentions.ts), and each page the chapter has not been told about yet gets
 // one librarian comment on its first mention. The chapter's own findings are the record
 // of what it has been told (finding.ts), so a page is flagged once per chapter, however
