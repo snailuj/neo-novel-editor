@@ -267,19 +267,24 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
   }, { library: { uiZoom: 1.5 } });
 });
 
-/** The filter and New page of the list shown: Tab goes between them in the order they are drawn, the filter first. */
-async function filterThenNew(page, list) {
-  const filter = page.locator(`${list} .hoard-tree-filter-input`);
-  const newPage = page.locator(`${list} .hoard-tree-new`);
-  expect((await filter.boundingBox()).y).toBeLessThan((await newPage.boundingBox()).y);
-  await filter.click();
-  await page.keyboard.press('Tab');
-  await expect(newPage).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(filter).toBeFocused();
+/** The filter and New page of the list shown, with what is drawn `between` them: Tab goes through them in the order they are drawn, the filter first. */
+async function filterThenNew(page, list, ...between) {
+  const stops = ['.hoard-tree-filter-input', ...between, '.hoard-tree-new'].map((part) => page.locator(`${list} ${part}`));
+  const tops = await Promise.all(stops.map(async (stop) => (await stop.boundingBox()).y));
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
+  expect(new Set(tops).size).toBe(stops.length);
+  await stops[0].click();
+  for (const stop of stops.slice(1)) {
+    await page.keyboard.press('Tab');
+    await expect(stop).toBeFocused();
+  }
+  for (const stop of stops.slice(0, -1).reverse()) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(stop).toBeFocused();
+  }
 }
 
-test('Tab reaches the filter and then New page, as they are drawn, on Notes and beside a book', async () => {
+test('Tab reaches the filter and then New page, as they are drawn, on Notes and beside a book, where its hub is between them', async () => {
   await onVault(async (vault) => {
     const { page } = vault;
     await placeButton(page, 'notes').click();
@@ -289,7 +294,7 @@ test('Tab reaches the filter and then New page, as they are drawn, on Notes and 
     await placeButton(page, 'books').click();
     await seedBook(page);
     await pagesTab(page);
-    await filterThenNew(page, '#nav-pane');
+    await filterThenNew(page, '#nav-pane', '.hoard-hub-name');
   });
 });
 
@@ -316,7 +321,7 @@ test('what the list says under New page starts where the names start', async () 
     const alert = page.locator('#notes-list .hoard-tree-alert');
     await expect(alert).toContainText('the disk could not be reached');
     const names = await startOf('#notes-list .hoard-tree-root .hoard-tree-label');
-    for (const part of ['.hoard-tree-alert', '.hoard-again']) {
+    for (const part of ['.hoard-tree-alert', '.hoard-again:visible']) {
       expect(Math.abs(await startOf(`#notes-list ${part}`) - names), part).toBeLessThanOrEqual(1);
     }
   });
