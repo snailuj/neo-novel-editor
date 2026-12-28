@@ -142,7 +142,7 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
   const row = button('hoard-tree-unwritten', '');
   row.hidden = true;
   const counted = el('span', 'hoard-tree-count');
-  row.append(el('span', 'hoard-tree-label', t('Not written yet')), counted);
+  row.append(t('Not written yet'), counted);
 
   let ids = 0;
   const newId = () => `hoard-unwritten-${++ids}`;

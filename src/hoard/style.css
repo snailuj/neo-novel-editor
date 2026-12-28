@@ -282,7 +282,7 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
 /* the names with no note, above the list: a line keeps its row apart from the folders */
 .hoard-tree .hoard-tree-unwritten { border-block-end: 1px solid var(--hoard-line); }
 .hoard-tree .hoard-tree-unwritten[hidden] { display: none; }
-.hoard-tree-unwritten .hoard-tree-count { color: inherit; }
+.hoard-tree-unwritten .hoard-tree-count { margin-inline-start: auto; color: inherit; }
 #notes-list .hoard-tree-unwritten { padding-inline-start: var(--notes-indent); }
 /* a tree's own folder reads as the pane's heads do, and stays in sight while its rows scroll */
 .hoard-tree .hoard-tree-root > .hoard-tree-name {
