@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
 import { answers, holding, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
 import { FIELD, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
-import { pageBeside } from '../support/pane-page.mjs';
+import { marked, pageBeside } from '../support/pane-page.mjs';
 import { ACT, entries, ENTRIES, entry, LINKED, LIST, many, QUAY, TITLE, TOLLS, way, WINTER } from '../support/unwritten.mjs';
 
 // The Not written yet list (src/hoard/wiki/not-written.ts), with real keys and a real pointer. Rules:
@@ -279,6 +279,124 @@ test('pointing that is slow, fails, or leaves a note says so in its row, and is 
     // it can be asked for again, once the note can be changed
     await expect(button(page, 'Undo Ferry Toll')).toBeFocused();
     expect(onDisk(library, ACT)).toContain('[[Ferry Tolls|fare]]');
+  });
+});
+
+// Rule: the list tells what the notes hold, whatever became of a change or of its answer.
+test('an undo that puts nothing back puts no name on the list, and one that puts some back counts those', async () => {
+  await onNotes()(async ({ page, library }) => {
+    await openList(page);
+    await entry(page, 'Harbor Master').getByRole('button').click();
+    await expect(title(page)).toHaveText('Not written yet (4)');
+    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('[[Harbour Master|Harbor Master]]', '[[Harbour Master|the master]]'));
+    await button(page, 'Undo Harbor Master').click();
+    await expect(entry(page, 'Harbor Master')).toContainText('1 note was changed since, so its links still lead to Harbour Master.');
+    await comeBack(page);
+    await expect(title(page)).toHaveText('Not written yet (4)');
+    await expect(way(page)).toHaveAccessibleName('Not written yet, 4 names');
+    await expect(entry(page, 'Harbor Master')).not.toContainText('Used in');
+
+    await entry(page, 'Ferry Toll').getByRole('button').click();
+    await expect(title(page)).toHaveText('Not written yet (3)');
+    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('[[Ferry Tolls|Ferry Toll]]', '[[Ferry Tolls|the toll]]'));
+    await button(page, 'Undo Ferry Toll').click();
+    await expect(title(page)).toHaveText('Not written yet (4)');
+    await expect(entry(page, 'Ferry Toll')).toContainText('Used in 1 note');
+    await expect(entry(page, 'Ferry Toll')).toContainText('1 note was changed since');
+  });
+});
+
+test('links that were changed are said to be in their row, with Undo, when the answer is lost or the history did not take them', async () => {
+  await onNotes()(async ({ page, library, fixture }) => {
+    const was = [ACT, WINTER].map((id) => onDisk(library, id));
+    const slip = entry(page, 'Ferry Toll');
+    const point = button(page, 'Point to Ferry Tolls in 2 notes Ferry Toll');
+    const undo = button(page, 'Undo Ferry Toll');
+    const pointed = () => was.map((html) => html.replace('[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]'));
+    const files = () => [ACT, WINTER].map((id) => onDisk(library, id));
+    await openList(page);
+    for (const [how, says] of [
+      [{ 'pages.point': 'lost' }, 'Ferry Toll now points to Ferry Tolls in 2 notes.'],
+      [{ 'pages.point': 'lost', 'pages.dead-names': 'fail' }, 'Some links may have been changed, or none: the disk could not be reached.'],
+      [{ 'pages.point': { recorded: false } }, 'Ferry Toll now points to Ferry Tolls in 2 notes. The library\'s history could not take this change yet.'],
+    ]) {
+      await answers(fixture.app, how);
+      await point.click();
+      await expect(slip.locator('.hoard-unwritten-said')).toHaveText(says);
+      expect(files()).toEqual(pointed());
+      await answers(fixture.app, {});
+      await undo.click();
+      await expect(point).toBeVisible();
+      await expect(undo).toHaveCount(0);
+      await expect(slip.locator('.hoard-unwritten-said')).toHaveCount(0);
+      expect(files()).toEqual(was);
+      await expect(title(page)).toHaveText('Not written yet (5)');
+    }
+    // the answer to the undo is lost
+    await point.click();
+    await answers(fixture.app, { 'pages.unpoint': 'lost' });
+    await undo.click();
+    await expect(page.locator(`${LIST} .hoard-note-said`)).toHaveText('The links to Ferry Toll are as they were.');
+    await expect(undo).toHaveCount(0);
+    expect(files()).toEqual(was);
+    // the change is one NEO no longer has
+    await answers(fixture.app, { 'pages.unpoint': { notes: 0, left: 0, known: false } });
+    await point.click();
+    await undo.click();
+    await expect(slip).toContainText('The links were not put back: NEO was closed since they were changed.');
+    await writeFile(path.join(library, 'writing/Act Three.html'), note('Act Three', '<p>Paid the [[Lantren]].</p>'));
+    // and the note was renamed since
+    await answers(fixture.app, {});
+    await entry(page, 'Harbor Master').getByRole('button').click();
+    await expect(button(page, 'Undo Harbor Master')).toBeVisible();
+    await rename(path.join(library, ACT), path.join(library, 'writing/Act Four.html'));
+    await button(page, 'Undo Harbor Master').click();
+    await expect(entry(page, 'Harbor Master')).toContainText('The links were not put back: “Act Two” was renamed, moved or deleted since.');
+  });
+});
+
+test('some notes pointed to one of two equally near and the rest to the other are told apart, and one Undo puts all back', async () => {
+  const tells = '<p>Nobody pays the [[Ferry Tills]].</p>';
+  await onNotes({ ...LINKED, 'lore/Ferry Tells.html': note('Ferry Tells', '<p>x</p>'), [WINTER]: note('Winter Ferry', tells), [QUAY]: note('Low Quay', tells) })(async ({ page, library, fixture }) => {
+    const was = [WINTER, QUAY].map((id) => onDisk(library, id));
+    await openList(page);
+    const slip = entry(page, 'Ferry Tills');
+    await answers(fixture.app, { 'pages.point': 'hold' });
+    await slip.getByRole('button', { name: 'Point to Ferry Tells' }).click();
+    await expect.poll(() => holding(fixture.app)).toBe(1);
+    await writeFile(path.join(library, QUAY), was[1].replace('Tills', '<b>Tills</b>'));
+    await release(fixture.app);
+    await expect(slip).toContainText('Ferry Tills now points to Ferry Tells. 1 note could not be changed');
+    await answers(fixture.app, {});
+    await writeFile(path.join(library, QUAY), was[1]);
+    await slip.getByRole('button', { name: 'Point to Ferry Tolls' }).click();
+    await expect(slip.locator('.hoard-unwritten-said')).toHaveText('Ferry Tills now points to Ferry Tells. Ferry Tills now points to Ferry Tolls.');
+    expect(onDisk(library, QUAY)).toContain('[[Ferry Tolls|Ferry Tills]]');
+    await button(page, 'Undo Ferry Tills').click();
+    await expect(slip).toContainText('Used in 2 notes');
+    expect([WINTER, QUAY].map((id) => onDisk(library, id))).toEqual(was);
+  });
+});
+
+// Rule: a mark on words the reader sees stays on words the reader sees (marks/anchor.ts).
+test('a comment and a suggestion on a link\'s words stay on them once it is pointed, and the suggestion changes the words and not where the link leads', async () => {
+  const text = 'Nobody has settled who at the quay pays the [[Ferry Toll]] at dusk.';
+  const off = text.indexOf('Ferry Toll');
+  const anchor = { exact: 'Ferry Toll', prefix: text.slice(off - 32, off), suffix: ']] at dusk.', pIdx: 1, off, commit: null };
+  const at = '2026-12-20T09:00:00.000Z';
+  const mark = (id, who, rest) => ({ id, anchor, state: 'open', created: { who, at }, thread: [], history: [], ...rest });
+  const marks = [mark('m-word1', 'author', { kind: 'comment', thread: [{ id: 'n-word1', who: 'author', at, body: 'Which toll?' }] }), mark('m-word2', 'librarian', { kind: 'substitution', proposed: 'ferry fare' })];
+  await onNotes({ ...LINKED, [ACT]: note('Act Two', `<p>${text}</p>`), [`.neo/marks/${ACT}.json`]: JSON.stringify({ version: 1, marks }) })(async ({ page, library }) => {
+    const looks = async () => { for (const name of ['comment', 'suggestion']) await expect.poll(() => marked(page, `hoard-pane-${name}`)).toEqual(['Ferry Toll']); };
+    await read(page, ACT);
+    await looks();
+    await openList(page);
+    await entry(page, 'Ferry Toll').getByRole('button').click();
+    await expect(button(page, 'Undo Ferry Toll')).toBeVisible();
+    await read(page, ACT);
+    await looks();
+    await page.locator('.hoard-mark[data-mark="m-word2"]').getByRole('button', { name: 'Accept', exact: true }).click({ force: true });
+    await expect.poll(() => onDisk(library, ACT)).toContain('pays the [[Ferry Tolls|ferry fare]] at dusk.');
   });
 });
 

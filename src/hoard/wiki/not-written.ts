@@ -28,7 +28,7 @@
 // | Another page is shown  | a late answer is taken all the same      | place and button pressed | as Listed  |
 // |                        |                 |            |               | are kept                 |            |
 //
-// An entry. `busy` is Pointing or Putting back; `undo` with nothing to say is not a state.
+// An entry. `busy` is Pointing or Putting back; `made` with nothing to say is not a state.
 //
 // | Event                  | Waiting         | Pointing            | Not pointed | Pointed       | Putting back        |
 // |------------------------|-----------------|---------------------|-------------|---------------|---------------------|
@@ -39,6 +39,12 @@
 // | Some notes are left    | -               | Pointed, with how   | -           | -             | Pointed, with how   |
 // |                        |                 | many, and its button|             |               | many, and Undo      |
 // | It fails               | -               | Not pointed: why    | -           | -             | Pointed: why        |
+// | No answer, but the     | -               | Pointed             | -           | -             | Waiting             |
+// | names say it was made  |                 |                     |             |               |                     |
+// | No answer, nor any to  | -               | Pointed: why; Undo  | -           | -             | Pointed: why        |
+// | what the names are     |                 | may find nothing    |             |               |                     |
+// | It is done, and the    | -               | Pointed, and says so| -           | -             | Waiting, and says so|
+// | history did not take it|                 |                     |             |               |                     |
 // | 3 seconds pass         | -               | says so             | -           | -             | says so             |
 // | Undo                   | -               | -                   | -           | Putting back  | nothing             |
 // | The list is read again | as the answer   | stays               | stays       | stays         | stays               |
@@ -50,7 +56,7 @@ import { key } from '../../librarian/links.ts';
 import type { Command } from '../../palette/commands.ts';
 import { titleOf } from '../pages/identity.ts';
 import { count, t, why } from '../say.ts';
-import { sayingWhenSlow } from '../slow.ts';
+import { doneInTime, sayingWhenSlow } from '../slow.ts';
 
 /** The list's stop in the trail of pages. A page's id has a slash. */
 export const NOT_WRITTEN = 'not-written';
@@ -77,11 +83,34 @@ interface Act {
   was: DeadName;
   busy: boolean;
   said: string;
-  /** What undoes it, the last first; none when nothing of it stands. */
-  undo: string[];
+  /** The changes of links made from it, the last first; none when nothing of it stands. */
+  made: Made[];
+  /** A change of links that can't be undone any more: its row says so. */
+  stands?: boolean;
+}
+
+/** One change of links: the note they lead to, in how many notes, and what undoes it. */
+interface Made {
+  undo: string;
   to: Near;
+  /** None where it is not known that it was made, for its answer was lost. */
   notes: number;
 }
+/** `recorded`: the library's history has the change. */
+interface PointAnswer { notes: number; left: number; undo: string | null; recorded: boolean }
+/** `known`: there was such a change, and NEO still has it. */
+interface UnpointAnswer { notes: number; left: number; known: boolean; recorded: boolean }
+
+/** What a change is to be undone by, chosen here so that a lost answer does not lose it. A phone's page on the home network has no randomUUID. */
+const newUndo = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join('-');
+/** In how many notes the changes to each note are, the first made first. */
+function byNote(made: readonly Made[]): { title: string; n: number }[] {
+  const all = new Map<string, { title: string; n: number }>();
+  for (const { to, notes } of [...made].reverse()) if (notes) all.set(to.id, { title: to.title, n: (all.get(to.id)?.n ?? 0) + notes });
+  return [...all.values()];
+}
+const sentences = (...all: (string | false)[]) => all.filter(Boolean).join(' ');
+const unrecorded = (recorded: boolean) => !recorded && t('The library\'s history could not take this change yet.');
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -189,7 +218,7 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
       foot.append(...ways(name, called));
     }
     if (done?.said) li.append(el('p', 'hoard-unwritten-said', done.said));
-    if (done?.undo.length) foot.append(act(called, 'undo', t('Undo'), () => undo(done)));
+    if (done?.made.length) foot.append(act(called, 'undo', t('Undo'), () => undo(done)));
     if (done?.busy) for (const b of foot.children) b.setAttribute('aria-disabled', 'true');
     if (waits) foot.append(el('span', 'hoard-unwritten-from', t('From {title}', { title: name.used.title })));
     li.append(foot);
@@ -255,7 +284,7 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     const seen = inSight();
     const waiting = new Set(names ?? []);
     const there = new Set((names ?? []).map(({ name }) => key(name)));
-    const kept = [...acts].filter(([at, { busy, undo }]) => !there.has(at) && (busy || undo.length)).map(([, { was }]) => was);
+    const kept = [...acts].filter(([at, { busy, made, stands }]) => !there.has(at) && (busy || made.length || stands)).map(([, { was }]) => was);
     // one that some notes still use keeps the place it had with the others
     const placed = (name: DeadName) => acts.get(key(name.name))?.was ?? name;
     const all = [...waiting, ...kept].sort((a, b) => byUse(placed(a), placed(b)));
@@ -320,48 +349,71 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     draw();
     tell(words);
   };
-  /** The names as this change leaves them, until they are read again: an answer on its way is of before it. */
+  /** The names as this change leaves them, until they are read again, whole: an answer on its way is of before it. */
   const change = (now: DeadName[]) => {
     names = now.sort(byUse);
     settled = asked;
+    revision = undefined;
   };
+  /** The names read again, whole; whether they were, before the writer would be told that it is slow. */
+  const readAnew = async () => {
+    revision = undefined;
+    settled = asked;
+    const reading = read();
+    return await doneInTime(reading) && reading;
+  };
+  const pointed = (done: Act) => byNote(done.made).map(({ title, n }) => t('{name} now points to {title} in {n} notes.', { name: done.was.name, title, n })).join(' ');
+  const asTheyWere = (done: Act) => t('The links to {name} are as they were.', { name: done.was.name });
 
   /** What to say of links whose change was not answered: a lost answer is no proof that nothing changed. */
-  const unanswered = async (done: Act, err: unknown) => {
-    const at = key(done.was.name);
-    const readable = await read();
-    const now = waitsStill(at);
-    if (readable && !now) acts.delete(at);
-    else if (readable && now!.notes.length === done.was.notes.length) return t('Nothing was changed: {why}.', { why: why(err) });
-    return t('Some links may have been changed, or none: {why}.', { why: why(err) });
+  const unanswered = async (done: Act, made: Made, waited: number, err: unknown) => {
+    const readable = await readAnew();
+    const changed = waited - (waitsStill(key(done.was.name))?.notes.length ?? 0);
+    if (readable && changed <= 0) return t('Nothing was changed: {why}.', { why: why(err) });
+    done.made.unshift(made);
+    if (!readable) return t('Some links may have been changed, or none: {why}.', { why: why(err) });
+    made.notes = changed;
+    return pointed(done);
   };
 
   async function point(name: DeadName, to: Near) {
     const at = key(name.name);
     const before = acts.get(at);
-    const done: Act = { was: before?.was ?? name, busy: true, said: '', undo: before?.undo ?? [], to, notes: before?.notes ?? 0 };
+    const done: Act = { was: before?.was ?? name, busy: true, said: '', made: before?.made ?? [] };
+    const made: Made = { undo: newUndo(), to, notes: 0 };
     acts.set(at, done);
     draw();
     try {
-      const { notes, left, undo: token } = await sayingWhenSlow(neo.invoke('pages.point', { name: name.name, id: to.id }), () => { say(done, t('Still changing your notes.')); }) as { notes: number; left: number; undo: string | null };
+      const { notes, left, undo: known, recorded } = await sayingWhenSlow(neo.invoke('pages.point', { name: name.name, id: to.id, undo: made.undo }), () => { say(done, t('Still changing your notes.')); }) as PointAnswer;
       done.busy = false;
-      done.notes += notes;
-      if (token) done.undo.unshift(token);
+      made.notes = notes;
+      if (known) done.made.unshift(made);
       if (!left) change(without(at));
-      const words = [
-        done.notes ? t('{name} now points to {title} in {n} notes.', { name: name.name, title: to.title, n: done.notes }) : '',
-        left ? t('{n} notes could not be changed, so they still use it.', { n: left }) : '',
-      ].filter(Boolean).join(' ');
+      const words = sentences(pointed(done), !!left && t('{n} notes could not be changed, so they still use it.', { n: left }), unrecorded(recorded));
       if (!words) acts.delete(at);
       say(done, words);
       await read();
     } catch (err) {
       console.warn('hoard: not written yet: the links were not changed', err);
-      const words = await unanswered(done, err);
+      const words = await unanswered(done, made, name.notes.length, err);
       done.busy = false;
       say(done, words);
     }
   }
+
+  /** Each change of an entry undone, the last first: those that stand in some notes, and what else to say. */
+  const putBack = async (done: Act) => {
+    const stay: Made[] = [];
+    const all = { notes: 0, recorded: true, closed: false };
+    for (const made of done.made) {
+      const put = await sayingWhenSlow(neo.invoke('pages.unpoint', { undo: made.undo }), () => { say(done, t('Still putting the links back.')); }) as UnpointAnswer;
+      if (put.left) stay.push({ ...made, notes: put.left });
+      all.notes += put.notes;
+      all.recorded &&= put.recorded;
+      all.closed ||= !put.known && made.notes > 0;
+    }
+    return { stay, ...all };
+  };
 
   async function undo(done: Act) {
     const at = key(done.was.name);
@@ -369,24 +421,27 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     done.said = '';
     draw();
     try {
-      const stay: string[] = [];
-      let left = 0;
-      for (const token of done.undo) {
-        const put = await sayingWhenSlow(neo.invoke('pages.unpoint', { undo: token }), () => { say(done, t('Still putting the links back.')); }) as { left: number };
-        if (put.left) stay.push(token);
-        left += put.left;
-      }
+      const { stay, notes, recorded, closed } = await putBack(done);
       done.busy = false;
-      done.undo = stay;
-      done.notes = left;
-      if (!waitsStill(at)) change([...names ?? [], done.was]);
-      if (!left) acts.delete(at);
-      say(done, left ? t('{n} notes were changed since, so their links still lead to {title}.', { n: left, title: done.to.title }) : t('The links to {name} are as they were.', { name: done.was.name }));
+      done.made = stay;
+      done.stands = closed;
+      // only what was put back waits again
+      change(notes && !waitsStill(at) ? [...names ?? [], done.was] : names ?? []);
+      const whole = !stay.length && !closed;
+      if (whole && recorded) acts.delete(at);
+      say(done, sentences(
+        ...byNote(stay).map(({ title, n }) => t('{n} notes were changed since, so their links still lead to {title}.', { n, title })),
+        closed && t('The links were not put back: {why}.', { why: t('NEO was closed since they were changed') }),
+        whole && asTheyWere(done), unrecorded(recorded),
+      ));
       await read();
     } catch (err) {
       console.warn('hoard: not written yet: the links were not put back', err);
+      // a lost answer is no proof that they were not
+      const back = await readAnew() && (waitsStill(at)?.notes.length ?? 0) >= done.was.notes.length;
       done.busy = false;
-      say(done, t('The links were not put back: {why}.', { why: why(err) }));
+      if (back) acts.delete(at);
+      say(done, back ? asTheyWere(done) : t('The links were not put back: {why}.', { why: why(err) }));
     }
   }
 
