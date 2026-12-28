@@ -50,6 +50,124 @@ const kept = async (app, during) => {
   await release(app);
 };
 
+test('in a book: what is typed from the Enter on is in the new note, whole, and the words chosen in the chapter stay', async () => {
+  const { page, app, library, fixture } = await launchGo('book');
+  try {
+    const before = await chapter(page);
+    for (const [name, key] of [['Ebb', 'Shift+Enter'], ['Flow', 'Enter']]) {
+      await choose(page, FIRST, 4, 11);
+      await openGo(page, name);
+      await expect(page.locator(GO_CHOSEN)).toHaveText(new RegExp(`^Make a new note called “${name}”`));
+      await kept(app, async () => {
+        await page.waitForTimeout(350); // the reads the dialog itself makes are done
+        await makeAndType(page, key, `She ran <${name}>`);
+        await page.waitForTimeout(300); // an Enter now is the writer's, not the first one pressed twice
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('& home', { delay: 30 });
+        expect(await chapter(page), name).toEqual(before);
+      });
+      await expect(page.locator(`${BESIDE} .hoard-wiki-title`)).toHaveText(name);
+      await expect(page.locator(`${BESIDE} .cm-content`)).toBeFocused();
+      await page.keyboard.type(' again');
+      await expect.poll(() => existsSync(path.join(library, 'inbox', `${name}.html`)) && onDisk(library, `inbox/${name}.html`))
+        .toContain(`<p>She ran &lt;${name}></p>\n<p>&amp; home again</p>`);
+      expect(await chapter(page), name).toEqual(before);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('on the Notes screen and from the shelf: the letters are in the new note, and the note it was made from is as it was', async () => {
+  const { page, app, library, fixture } = await launchGo('notes');
+  try {
+    const from = onDisk(library, LAMPS);
+    await openNote(page, 'Lamp keepers', 'Lore', 'Coast');
+    await editAt(page, 'Two keepers');
+    await page.keyboard.press('Shift+Home');
+    await openGo(page, 'Ebb');
+    await kept(app, () => makeAndType(page, 'Shift+Enter', 'She ran'));
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type(' on');
+    await expect.poll(() => existsSync(path.join(library, 'inbox/Ebb.html')) && onDisk(library, 'inbox/Ebb.html')).toContain('<p>She ran on</p>');
+    expect(onDisk(library, LAMPS)).toBe(from);
+    await placeButton(page, 'books').click();
+    await openGo(page, 'Flow');
+    await kept(app, () => makeAndType(page, 'Enter', 'She ran'));
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type(' on');
+    await expect.poll(() => existsSync(path.join(library, 'inbox/Flow.html')) && onDisk(library, 'inbox/Flow.html')).toContain('<p>She ran on</p>');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a word being composed as the new note shows is not broken: it is in the note once it is done', async () => {
+  const { page, app, fixture } = await launchGo('book');
+  try {
+    const before = await chapter(page);
+    await choose(page, FIRST, 4, 11);
+    await openGo(page, 'Ebb');
+    const cdp = await page.context().newCDPSession(page);
+    const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await kept(app, async () => {
+      await makeAndType(page, 'Shift+Enter', 'a ');
+      await compose('so');
+    });
+    await expect(page.locator(`${BESIDE} .hoard-wiki-title`)).toHaveText('Ebb');
+    await page.waitForTimeout(300);
+    await compose('soo');
+    await cdp.send('Input.insertText', { text: 'soon' });
+    await expect(page.locator(`${BESIDE} .cm-content`)).toBeFocused();
+    await page.keyboard.type('er');
+    await expect.poll(async () => (await lines(page, BESIDE)).at(-1)).toBe('a sooner');
+    expect(await chapter(page)).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a note that does not show gives the keyboard and the words chosen back, and says why, with what was typed since', async () => {
+  const { page, app, fixture } = await launchGo('book');
+  try {
+    const before = await chapter(page);
+    await choose(page, FIRST, 4, 11);
+    await openGo(page, 'lamp keepers');
+    await expect(page.locator(TELL)).toBeHidden();
+    await answers(app, { 'pages.read': 'fail late' });
+    await makeAndType(page, 'Shift+Enter', 'She ran');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await release(app);
+    await expect(page.locator(HINT)).toContainText('the disk could not be reached');
+    await expect(page.locator(HINT)).toContainText('She ran');
+    expect(await chosenWords(page)).toBe('harbour');
+    expect(await chapter(page)).toEqual(before);
+    await page.keyboard.type('Z');
+    await expect(page.locator(FIRST).first()).toHaveText('The Z floods twice a day.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a note that is slow to show is said to be, and what is typed meanwhile is still its own', async () => {
+  const { page, app, fixture } = await launchGo('book');
+  try {
+    const before = await chapter(page);
+    await choose(page, FIRST, 4, 11);
+    await openGo(page, 'Ebb');
+    await bothRead(page);
+    await kept(app, async () => {
+      await makeAndType(page, 'Shift+Enter', 'She');
+      await expect(page.locator(HINT)).toHaveText('The note is taking a while to show. What you type goes in it.', { timeout: 6000 });
+      await page.keyboard.type(' ran');
+    });
+    await expect.poll(async () => (await lines(page, BESIDE)).at(-1)).toBe('She ran');
+    expect(await chapter(page)).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('a second quick Shift+Enter does nothing, on the row that makes a note and on a note\'s; one pressed later is the writer\'s', async () => {
   const { page, fixture } = await launchGo('book');
   try {

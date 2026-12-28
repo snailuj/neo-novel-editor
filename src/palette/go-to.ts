@@ -21,6 +21,9 @@
 //   (2) never the row that makes a note: that is chosen with the list in sight.
 //   (3) the list from last time is there at once, and both are read each time. The notes are asked for
 //       once more a second later, for they answer from memory and then look at the disk.
+//
+//   Made, a note has the keyboard, and what was typed since (typed-ahead.ts). One that does not show
+//   puts the writer back where they were, and says why.
 import type { NamesAnswer, NameRow } from '../hoard/names/types.ts';
 import { t, why } from '../hoard/say.ts';
 import { sayingWhenSlow } from '../hoard/slow.ts';
@@ -28,8 +31,9 @@ import { withKeys } from './commands.ts';
 import { all, BOOK, listed, used, type All, type Book, type Item, type Shelf } from './go-list.ts';
 import { plain } from './keys.ts';
 import { make } from './make.ts';
-import { failed, hush, openOver, type Frame, type Opener } from './over.ts';
+import { failed, hush, openOver, toast, type Frame, type Opener } from './over.ts';
 import { MAC } from './sources.ts';
+import { typeAhead, type Ahead } from './typed-ahead.ts';
 
 /** What the hoard does for the notes. */
 export interface Notes {
@@ -40,7 +44,8 @@ export interface Notes {
   /** The note in sight, if one is. */
   shown(): string | null;
   open(id: string): unknown;
-  start(title: string): unknown;
+  /** Makes one, puts what was typed since in it, and gives it the keyboard. It fails where the note does not show. */
+  start(title: string, ahead: Ahead): Promise<void>;
 }
 /** What the hoard says of them. */
 export interface Went { note(id: string): void; book(id: string): void; renamed(from: string, to: string): void }
@@ -186,7 +191,7 @@ function none(typed: boolean): string {
   return typed ? t('No note or book has those letters. Try fewer, or make a note.') : t('There are no notes or books yet. Type a name to make a note.');
 }
 
-function goList({ field, list, chosen, choose, hint, say, readLater, close }: Frame) {
+function goList({ field, list, chosen, choose, hint, say, readLater, close, back }: Frame) {
   const recent = readUsed();
   const here = [source?.shown() ?? '', typeof book !== 'undefined' && book ? BOOK + book.id : ''];
   let everything: All = { rows: [], taken: null };
@@ -245,7 +250,25 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   function startNote() {
     const title = field.value.trim();
     if (!notes.had || !source) { say(t('No note can be made till the notes are read.')); return; }
-    leave('a new note', () => source!.start(title));
+    makeNote(title);
+  }
+  /** The keyboard leaves the text it was in before anything is waited for, and goes back there if no note shows. */
+  async function makeNote(title: string) {
+    close();
+    hush(['Enter']);
+    const ahead = typeAhead(title || t('New note'));
+    try {
+      const made = source!.start(title, ahead);
+      ahead.focus(); // the Notes screen may have come up, and taken it
+      await sayingWhenSlow(made, () => { toast(t('The note is taking a while to show. What you type goes in it.')); });
+    } catch (err) {
+      if (ahead.waiting()) back();
+      failed('a new note', t('Go to a note or book'), err, 'go to');
+      const words = ahead.text().trim();
+      if (words) toast(t('The note did not open: {why}. What you typed since is in no note: {words}', { why: why(err), words }));
+    } finally {
+      ahead.end();
+    }
   }
   function pick(item: Item | undefined) {
     if (!item) return;

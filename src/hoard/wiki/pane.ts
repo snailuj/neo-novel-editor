@@ -653,9 +653,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
    * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
    * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
    * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
-   * well as a tree. A name that a note has already, or one being started, opens that one.
+   * well as a tree. A name that a note has already, or one being started, opens that one. `shown` is
+   * waited for once the note shows, before it takes the keyboard.
    */
-  const start = async (ask: { title?: string; folder?: string } = {}): Promise<void> => {
+  const start = async (ask: { title?: string; folder?: string; shown?: () => Promise<void> } = {}): Promise<void> => {
     if (listedFor !== moves) {
       const mine = ++moves;
       library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
@@ -670,6 +671,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || noteView!.isOtherName(title) || starts.some((s) => key(titleOf(s.id)) === key(title)));
     const id = there ?? starting!.id;
     await open(id);
+    if (stored?.id === id) await ask.shown?.();
     if (stored?.id === id) noteView?.focus();
   };
   const went = (to: string | null) => {
