@@ -593,6 +593,22 @@ it('words kept for any note that is gone by the time they are looked for are off
   expect(neo.lines).toEqual(['Tollen', 'A fair. Loud.']);
 });
 
+it('words that were in the file as NEO closed are never said not to be saved, while that is still looked for either', async () => {
+  await neo.pane.open('sources/Tollen.html');
+  await turns();
+  neo.typeAtEnd(' Loud.');
+  library.way = 'lost';
+  await neo.close(true);
+  library.way = 'through';
+  const read = library.hold('pages.read');
+  neo = new NeoWindow(library);
+  await neo.start();
+  await turns();
+  expect([localStorage.length > 0, neo.offers]).toEqual([true, []]);
+  await read();
+  expect([localStorage.length > 0, neo.offers]).toEqual([false, []]);
+});
+
 it('words typed since an answer was lost are kept until they are in the file, and go in it as the window closes', async () => {
   for (const close of [false, true]) {
     await begin();
