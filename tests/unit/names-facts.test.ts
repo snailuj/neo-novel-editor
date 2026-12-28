@@ -93,7 +93,7 @@ test('a first heading that says a name of the note is not counted, and any other
   assert.deepEqual(readNote('lore/Low Water.html', '<h1>[[Moon|Low Water]]</h1>').links.map((l) => l.name), ['Moon']);
 });
 
-test('a note is said to have enough in it exactly when its count is not that of one only started', () => {
+test('a note is said to have enough in it exactly when its count is not that of one only started', (t) => {
   const head = '<meta name="aliases" content="Slack tide">\n';
   const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
   const seen = [0, 0];
@@ -106,11 +106,15 @@ test('a note is said to have enough in it exactly when its count is not that of 
     }
   }
   assert.ok(Math.min(...seen) > 9, `${seen}`);
-  // it is asked at each save, so it stops counting once it knows
-  const long = `<p>${words(60)}</p>${`<p>[[Moon]] ${words(20)}</p>`.repeat(5000)}`;
-  const time = (run: () => unknown) => { const at = performance.now(); run(); return performance.now() - at; };
-  const whole = time(() => readNote('lore/Low Water.html', long));
-  assert.ok(time(() => isWritten('lore/Low Water.html', long)) < whole / 10);
+  // it is asked at each save, so it stops counting once it knows: how far into the note a search has found anything says so, with no clock
+  const long = `<!doctype html>\n<title>x</title>\n<body>\n<p>${words(60)}</p>${`<p>[[Moon]] ${words(20)}</p>`.repeat(300)}`;
+  const furthest = (run: () => unknown) => {
+    const { mock } = t.mock.method(RegExp.prototype, 'exec');
+    try { run(); } finally { mock.restore(); }
+    return Math.max(...mock.calls.filter((c) => c.arguments[0] === long && c.result).map((c) => c.result!.index + c.result![0].length));
+  };
+  assert.equal(furthest(() => readNote('lore/Low Water.html', long)), long.length);
+  assert.equal(furthest(() => isWritten('lore/Low Water.html', long)), long.indexOf('</p>') + '</p>'.length);
 });
 
 test('a page of bare paragraphs is read as a note is, and its fenced paragraphs hold no link', () => {
