@@ -293,3 +293,26 @@ test('a note that waits is let go of by a letter, by another row chosen, and by 
   }
 });
 
+test('a renamed note keeps its place in what was used lately, under its new name', async () => {
+  const { page, fixture } = await launchGo('notes');
+  try {
+    await openNote(page, 'The old wall', 'Lore');
+    await openNote(page, 'Lamp keepers', 'Coast');
+    await openNote(page, 'Tide tables');
+    await openNote(page, 'Lamp keepers');
+    await page.locator(`${PAGE} .hoard-wiki-title`).focus();
+    await page.keyboard.press('F2');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Keepers');
+    await page.keyboard.press('Enter');
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Keepers');
+    // two others since, and it is where it was: the third
+    await openNote(page, 'Tide tables');
+    await openNote(page, 'The old wall');
+    await openGo(page);
+    await expect.poll(async () => (await goRows(page)).slice(0, 3)).toEqual(['Tide tables | Lore / Coast', 'Keepers | Lore / Coast', 'Low Water | Book, on Synthetic shelf']);
+    await expect(page.locator(`${GO} .palette-group`).first()).toContainText('Keepers');
+  } finally {
+    await fixture.close();
+  }
+});
