@@ -688,3 +688,18 @@ test('the page column closed puts away the panel over its page, and has no Esc o
   expect(await swallowed()).toBe(true);
   await expect(panel(page)).toBeHidden();
 }));
+
+test('the key named for a heading is the writer\'s own, and none is where there is none', () => onVault(async ({ page }) => {
+  const give = (key) => page.evaluate((key) => { library.ownKeys = { 'note/heading2': key }; window.NeoPalette.readKeys(); }, key);
+  await openNote(page, 'The old wall', 'Lore');
+  await expect(panel(page)).toContainText('Press Ctrl+Alt+2 on a line');
+  await give('CmdOrCtrl+Alt+K');
+  await expect(panel(page)).toContainText('No headings yet. Press Ctrl+Alt+K on a line to make it one.');
+  await give(null);
+  await expect(panel(page)).toContainText('No headings yet.');
+  await expect(panel(page)).not.toContainText('Press');
+  // read anew with the note, too
+  await give('CmdOrCtrl+Alt+J');
+  await openNote(page, 'The chain');
+  await expect(panel(page)).toContainText('Press Ctrl+Alt+J on a line');
+}));

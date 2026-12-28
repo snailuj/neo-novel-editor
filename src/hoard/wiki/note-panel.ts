@@ -47,9 +47,7 @@
 import { MapMode, StateEffect } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import type { HtmlEditor } from '../../note-editor/index.ts';
-import { COMMANDS } from '../../note-editor/keymap.ts';
 import { PHONE } from '../../note-editor/phone.ts';
-import { withKeys } from '../../palette/commands.ts';
 import { button, el } from '../book/dialog.ts';
 import type { Backlink } from '../names/types.ts';
 import { count, t, why } from '../say.ts';
@@ -107,9 +105,6 @@ function part(name: string) {
 
 // ---- the outline ---------------------------------------------------------------------------
 
-/** The key that makes a line a heading, as the editor has it and the platform writes it. */
-const headingKey = () => withKeys(COMMANDS.find(([, name]) => name === 'heading2')![0].replace('Mod', 'CmdOrCtrl').replaceAll('-', '+'), /Mac/.test(navigator.platform));
-
 /** A heading in a block that the editor draws whole, as it is drawn now; null while the block is out of sight. */
 function drawnIn(view: EditorView, { at, nth }: Heading): HTMLElement | null {
   const block = [...view.contentDOM.querySelectorAll<HTMLElement>('.hne-block')].findLast((box) => view.posAtDOM(box) <= at);
@@ -155,9 +150,17 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     list.append(item);
     return row;
   }
+  /** The key that makes a line a heading, the writer's own or NEO's. Asked for once, until one changes. */
+  let headingKey: string | null | undefined;
+  window.addEventListener('neo-keys', () => { headingKey = undefined; later(true); });
   /** Said of a note without any, with the key that makes one where it can be pressed. */
-  const noHeadings = () => (live() && !o.editor()!.view.state.readOnly && !byTouch()
-    ? t('No headings yet. Press {keys} on a line to make it one.', { keys: headingKey() }) : t('No headings yet.'));
+  function noHeadings(): string {
+    if (live() && !o.editor()!.view.state.readOnly && !byTouch()) {
+      if (headingKey === undefined) headingKey = window.NeoPalette?.keyOf('note/heading2') ?? null;
+      if (headingKey) return t('No headings yet. Press {keys} on a line to make it one.', { keys: headingKey });
+    }
+    return t('No headings yet.');
+  }
   /** The rows made to say what the headings do, each in place, so that the one with the focus keeps it. */
   function draw() {
     clearTimeout(soon);
