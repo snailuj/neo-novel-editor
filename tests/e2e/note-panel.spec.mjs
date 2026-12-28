@@ -535,7 +535,10 @@ async function inRaw(page, words) {
   await editAt(page, words);
   await page.keyboard.press('Control+Shift+H');
   await expect(page.locator(EDITOR)).toContainText('<h2>This week</h2>');
-  await editAt(page, words);
+  // with its tags the line may wrap: the press is on its last row, so that End is the line's end
+  const line = page.locator(`${EDITOR} .cm-line`, { hasText: words });
+  await line.click({ position: { x: 20, y: (await line.boundingBox()).height - 5 } });
+  await page.keyboard.press('End');
 }
 const SPRING = ['<h3>', 'Spring <em>tides</em></h3>'];
 

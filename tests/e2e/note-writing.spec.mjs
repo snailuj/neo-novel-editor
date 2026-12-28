@@ -292,7 +292,10 @@ test('a line selected with Home and End starts at its first shown letter, and ta
     const line = (words) => page.locator(EDITOR).locator('.cm-line', { hasText: words });
     /** The writer's own click near the far end of a line, or of the last row of one that wraps, and then the keys. */
     const keys = async (words, ...presses) => {
-      const box = await (typeof words === 'string' ? line(words) : words).boundingBox();
+      const target = typeof words === 'string' ? line(words) : words;
+      // a press at a place reaches only what is in the window
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
       await page.mouse.click(box.x + box.width - 3, box.y + box.height - Math.min(box.height / 2, 12));
       for (const key of presses) await page.keyboard.press(key);
     };

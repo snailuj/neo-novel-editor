@@ -6,7 +6,7 @@ import { ADA, answers, editAt, EDITOR, holding, LAMPS, LONG, note, onDisk, openN
 
 // Rules for the field that has the keyboard while a new note is awaited (src/palette/kept-words.ts,
 // src/hoard/wiki/typed-ahead.ts), with real keys and the files read after:
-// - Undo-Stays-Out: undo and redo there, by key or menu, change nothing in the text the writer was in;
+// - Undo-Stays-Out: undo and redo there, by key or menu, change nothing in the text the writer was in, until they go back to it;
 // - Same-As-In-The-Note: what is typed or pasted there is what the same keys make in an open note, the
 //   caret with it, and at once;
 // - No-Word-Lost: a writer who goes elsewhere has the words in a file, or is shown them;
@@ -92,6 +92,32 @@ for (const side of ['book', 'notes']) {
     }
   });
 }
+
+test('undo works in the chapter once the writer is back in it, though the note is still awaited', async () => {
+  const vault = await launchGo('book');
+  const { page, library, first, fixture } = vault;
+  try {
+    let n = 0;
+    for (const [how, press] of Object.entries(UNDO)) {
+      const sentence = ` Bell ${++n} rang.`;
+      const old = () => chapters(library, first);
+      await page.locator(FIRST).first().click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(sentence, { delay: 10 });
+      await expect.poll(old).toContain(sentence);
+      await awaited(vault, `Ebb ${n}`, async () => {
+        await page.keyboard.type('She', { delay: 20 });
+        await page.locator(FIRST).first().click();
+        await expect(page.locator('.typed-ahead')).not.toBeFocused();
+        await press(vault);
+        await expect.poll(old, how).not.toContain(sentence);
+      });
+      await expect.poll(() => body(library, `Ebb ${n}`), how).toBe('<p>She</p>');
+    }
+  } finally {
+    await fixture.close();
+  }
+});
 
 test('a change of the book\'s chapters that was undone is not put back by a key pressed while a note is awaited', async () => {
   const vault = await launchGo('book');

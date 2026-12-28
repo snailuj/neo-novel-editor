@@ -173,7 +173,7 @@ function inSameCell(tr: Transaction, place: Place, after: Model): EditorSelectio
   if (!cell) return null;
   const change = difference(before.source.slice(place.from, place.to), after.source.slice(cell.from, cell.to));
   const { anchor, head } = tr.startState.selection.main;
-  const mapped = uncrossed(EditorSelection.single(anchor - place.from, head - place.from).map(ChangeSet.of(change ?? [], place.to - place.from)).main);
+  const mapped = uncrossed(EditorSelection.single(anchor - place.from, head - place.from).map(ChangeSet.of(change ?? [], place.to - place.from, "\n")).main);
   return EditorSelection.single(cell.from + mapped.anchor, cell.from + mapped.head);
 }
 

@@ -249,7 +249,7 @@ const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().no
 /** All that a command could change: the text, what has the keyboard, a list of notes to link to, what NEO says, and whether the HTML shows. */
 const noteNow = (page) => page.evaluate(() => {
   const words = (what) => [...document.querySelectorAll(what)].filter((el) => el.checkVisibility()).map((el) => el.textContent).join(' ');
-  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode'), picker: !!document.getElementById('template-choose'), panel: !!words('.hoard-note-panel') };
+  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode'), properties: document.querySelector('.hoard-props-fold')?.ariaExpanded, picker: !!document.getElementById('template-choose'), panel: !!words('.hoard-note-panel') };
 });
 /** A command that works wherever the caret is and however the note is shown. */
 const PANEL = 'Show or hide outline and backlinks';
@@ -322,14 +322,14 @@ test('a note\'s commands: wherever the caret is, one that can be run changes som
       const offered = await noteRows(page);
       expect(offered.length, spot).toBeGreaterThan(18);
       const works = offered.filter((row) => row.works).map((row) => row.words);
-      if (/list/.test(spot)) expect(works.sort()).toEqual(['Comment on selection', PANEL, 'Show raw HTML']);
+      if (/list/.test(spot)) expect(works.sort()).toEqual(['Add a property', 'Comment on selection', PANEL, 'Show or hide properties', 'Show raw HTML']);
       else expect(works).toEqual(expect.arrayContaining(['Bold', 'Code', 'Comment on selection']));
       for (const words of works) {
         const before = await noteNow(page);
         await run(page, words);
         await expect.poll(() => noteNow(page), { message: `${words} in ${spot}` }).not.toEqual(before);
         if (words === 'Show raw HTML') {
-          expect((await noteRows(page)).filter((row) => row.works).map((row) => row.words).sort()).toEqual(['Comment on selection', 'Show live preview', PANEL]);
+          expect((await noteRows(page)).filter((row) => row.works).map((row) => row.words).sort()).toEqual(['Add a property', 'Comment on selection', 'Show live preview', PANEL, 'Show or hide properties']);
           await run(page, 'Show live preview');
         }
         await again(page, go, written);

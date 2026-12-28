@@ -18,6 +18,7 @@ import { ManifestError, parseManifest } from '../../src/librarian/manifest.ts';
 import { type Scheme, schemeFrom } from '../../src/librarian/scheme.ts';
 import { isUnread, PageRefused, parseId, READ_TREES, titleOf, TREES, type Tree } from '../../src/hoard/pages/identity.ts';
 import { titleIndex, type Titled } from '../../src/hoard/pages/titles.ts';
+import { SCHEME_FILE } from '../../src/hoard/scheme-file.ts';
 import { linkOn } from './links.ts';
 import { blockIds, citationsIn } from './citations.ts';
 import { LIBRARY_LAYOUT, PAGE_PATH } from './layout.ts';
@@ -48,7 +49,7 @@ export interface CheckContext {
   pageHtml?(id: string): string | null;
 }
 
-export const SCHEME_FILE = '.neo/scheme.json';
+export { SCHEME_FILE };
 
 type Validator = { (data: unknown): boolean; errors?: { instancePath: string; message?: string }[] | null };
 

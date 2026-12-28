@@ -80,7 +80,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   head.append(heading, more);
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
-  const alert = el('p', 'hoard-alert');
+  const alert = el('p', 'hoard-front-alert');
   alert.setAttribute('role', 'alert');
   const again = button('hoard-again', t('Try again'));
   const list = el('ol', 'hoard-front-list');

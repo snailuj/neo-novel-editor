@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { textOf } from '../../src/librarian/html-note.ts';
 import { key } from '../../src/librarian/links.ts';
 import { readNote, wordsIn } from '../../src/hoard/names/facts.ts';
+import { removeProperty, setProperty } from '../../src/librarian/note-props.ts';
 import { namedBy, startOf, startLine, typedOver } from '../../src/hoard/wiki/note-start.ts';
 
 const NOW = new Date(2026, 11, 24, 22, 47);
@@ -67,6 +68,16 @@ test('a property put in the head is something put in the note, and one that was 
   assert.ok(typedOver(html, tagged));
   assert.ok(typedOver(html, html.replace('<body>', '<link rel="topic" href="../lore/Harbour.html">\n<body>')));
   assert.ok(!typedOver(tagged, tagged.replace('<p></p>', '<p> </p>')));
+});
+
+test('a property set on a note with no file is something to save; one taken off again leaves nothing but the day', () => {
+  const { html } = startOf({ title: 'Night Ferry' }, () => false);
+  const options = { today: '2026-12-29', vocabulary: ['tags'], path: 'inbox/Night Ferry.html' };
+  const tagged = setProperty(html, 'tags', ['tide'], options).html;
+  assert.ok(typedOver(html, tagged));
+  const taken = removeProperty(tagged, 'tags', options).html;
+  assert.notEqual(taken, html, 'the baseline: the day it was changed stays');
+  assert.ok(!typedOver(html, taken));
 });
 
 test('each state has its own words, and only the line of a short note counts', () => {
