@@ -103,6 +103,9 @@ function put({ state }: EditorView, changes: readonly Change[], step: Step | nul
   };
 }
 
+/** A reason as the end of a sentence that has its own full stop. The library check writes whole sentences. */
+const unstopped = (reason: string) => reason.replace(/\.$/, '');
+
 const statusOf = (html: string) => valueText(noteProperties(html)[STATUS]);
 const MARKDOWN = /\.md$/i;
 
@@ -406,7 +409,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     const hub = o.note()!.id;
     const failed = (reason: string) => {
       wantsBack = false;
-      report(hub, id, table, t('The draft status of {title} was not changed: {why}.', { title, why: reason }), { alert: true, act: [t('Try again'), () => { change(at, word); }] });
+      report(hub, id, table, t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }), { alert: true, act: [t('Try again'), () => { change(at, word); }] });
     };
     inTurn(at, t('Saving the draft status of {title}…', { title }), async () => {
       let first: string | null = null;
@@ -474,7 +477,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     const pressed = document.activeElement?.closest('.hoard-status-said') !== null && document.activeElement?.closest('.hoard-status-said') !== undefined;
     const failed = (reason: string) => {
       taking.delete(id);
-      report(hub, id, table, way === 'undo' ? t('The draft status of {title} was not changed back: {why}.', { title, why: reason }) : t('The draft status of {title} was not changed: {why}.', { title, why: reason }),
+      report(hub, id, table, way === 'undo' ? t('The draft status of {title} was not changed back: {why}.', { title, why: unstopped(reason) }) : t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }),
         { alert: true, act: [t('Try again'), () => { history(way); }] });
     };
     taking.add(id);

@@ -102,6 +102,7 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
     // held on to, for Electron answers an invoke whose promise is garbage
     if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
+    if (how[channel] === 'refuse') return Promise.resolve({ result: { ok: false, reason: 'refused', findings: [{ message: 'A tag is left open.' }] } });
     if (how[channel] === 'fail late') return new Promise((_resolve, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
     if (how[channel] === 'made late') return Promise.resolve(real(e, id, channel, payload)).then((answer) => new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(answer)); }));
     if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });

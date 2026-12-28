@@ -170,9 +170,14 @@ test('Undo by the table takes back the note and the row together, byte for byte,
 test('a save that fails leaves the row and the note as they were, says why, and Try again makes it', async () => {
   await onHub(async (vault) => {
     const { app, page, notes, file, library } = vault;
-    await answers(app, { 'pages.edit': 'fail' });
+    await answers(app, { 'pages.edit': 'refuse' });
     await status(page, 'Twelve iron rings').click();
     await offer(page, 'revised').click();
+    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed: the library check refused it: A tag is left open.Try again');
+    await expect(status(page, 'Twelve iron rings')).toHaveText('revising▾');
+    expect(await text(page)).toBe(notes[HUB]);
+    await answers(app, { 'pages.edit': 'fail' });
+    await act(page, 'Try again').click();
     await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed: the disk could not be reached.');
     await expect(status(page, 'Twelve iron rings')).toHaveText('revising▾');
     expect(await text(page)).toBe(notes[HUB]);
