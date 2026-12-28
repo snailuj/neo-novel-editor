@@ -7,7 +7,12 @@
 //   from a book, or a book gone, is gone from the results;
 // - an iCloud placeholder is never read, and a book.json that does not read is passed
 //   over; both are counted;
-// - the pages scope keeps the search to the two page trees, and scope all searches both.
+// - the pages scope keeps the search to the page trees, and scope all searches both;
+// - a note is found by the properties in its head: plain words give one hit for them, and
+//   a filter keeps the search to the notes it holds for, leaving out the books;
+// - a filter key no note has is named;
+// - a note with a broken head is searched by its words and by what the head still gives,
+//   and one whose properties cannot be read at all is searched by its words, and logged.
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -162,4 +167,126 @@ test('a page placeholder is never read, and counted', async (t) => {
   const found = await index.search(root, { text: 'shoal', scope: 'pages', open: null, limit: 50, cap: 500 });
   assert.deepEqual(shape(found), [['Sources', ['sources/Here.html:0:shoal']]]);
   assert.equal(found.cloud, 1);
+});
+
+const note = (head: string, body = '<p>Nothing.</p>') => `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A note</title>
+${head}
+</head>
+<body>
+${body}
+</body>
+</html>
+`;
+const meta = (name: string, content: string) => `<meta name="${name}" content="${content}">`;
+
+function noted(t: T) {
+  const lib = library(t);
+  lib.page('lore/Ferry.html', note([
+    meta('type', 'lore'), meta('draft_status', 'revising'), meta('pipeline.state', 'with the editor'),
+    meta('tags', 'sea-glass'), meta('tags', 'storm'), '<link rel="topic" href="../lore/Tide%20Table.html">', meta('created', '2026-12-05'),
+  ].join('\n'), '<p>The ferry is revising its hours.</p>'));
+  lib.page('lore/Quay.html', note([meta('draft_status', 'published'), meta('tags', 'storm'), meta('created', '2026-11-30')].join('\n'), '<p>The harbour wall.</p>'));
+  lib.page('sources/Plain.html', '<p>A revising storm in the harbour.</p>');
+  lib.book('book-a-1', 'Storms', { c1: '<p>The harbour storm, revising.</p>' });
+  return lib;
+}
+
+const asked = (root: string, text: string, more: Partial<{ scope: 'all' | 'pages'; limit: number; cap: number }> = {}) =>
+  new LibraryIndex().search(root, { text, scope: 'all', open: null, limit: 50, cap: 500, ...more });
+const listed = (r: Awaited<ReturnType<LibraryIndex['search']>>) =>
+  r.groups.flatMap((g) => g.hits.map((h) => ['page' in h ? h.page : h.chapter, h.kind, h.property ?? '', h.match].join(' ')));
+
+test('a filter finds the notes it holds for, by a single value, a list, a nested key, a topic or a date', async (t) => {
+  const { root } = noted(t);
+  const found = async (text: string) => listed(await asked(root, text));
+  assert.deepEqual(await found('draft_status:revising'), ['lore/Ferry.html property draft_status revising']);
+  assert.deepEqual(await found('tag:storm'), ['lore/Ferry.html property tags storm', 'lore/Quay.html property tags storm']);
+  assert.deepEqual(await found('tag:storm tag:sea'), ['lore/Ferry.html property tags storm']);
+  assert.deepEqual(await found('tag:storm tag:calm'), []);
+  assert.deepEqual(await found('state:editor'), ['lore/Ferry.html property pipeline.state editor']);
+  assert.deepEqual(await found('topic:"tide table"'), ['lore/Ferry.html property topics Tide Table']);
+  assert.deepEqual(await found('created:2026-12'), ['lore/Ferry.html property created 2026-12']);
+  assert.deepEqual(await found('tag:calm'), []);
+});
+
+test('a filter turned round, or asking only that a property is there, lists notes with no value to show', async (t) => {
+  const { root } = noted(t);
+  assert.deepEqual(listed(await asked(root, '-draft_status:published')), ['lore/Ferry.html property  ', 'sources/Plain.html property  ']);
+  assert.deepEqual(listed(await asked(root, '[draft_status]')), ['lore/Ferry.html property  ', 'lore/Quay.html property  ']);
+  assert.deepEqual(listed(await asked(root, '-[draft_status]')), ['sources/Plain.html property  ']);
+});
+
+test('filters and words give the words\' own hits among those notes, and no book is searched', async (t) => {
+  const { root } = noted(t);
+  const found = await asked(root, 'draft_status:revising revising');
+  assert.deepEqual(listed(found), ['lore/Ferry.html text  revising']);
+  assert.deepEqual(found.groups.map((g) => 'tree' in g), [true]);
+  // without the filter the same words reach the other notes and the book
+  assert.deepEqual(listed(await asked(root, 'revising')), ['lore/Ferry.html property draft_status revising', 'lore/Ferry.html text  revising', 'sources/Plain.html text  revising', 'Chapter 1 text  revising']);
+  assert.deepEqual(listed(await asked(root, '-[nothing] harbour')), ['lore/Quay.html text  harbour', 'sources/Plain.html text  harbour']);
+});
+
+test('a filter key no note has is named, and a key some note has is not', async (t) => {
+  const { root } = noted(t);
+  assert.deepEqual((await asked(root, 'drat_status:x')).unknown, ['drat_status']);
+  assert.deepEqual((await asked(root, '-Drat:x [nothing] tag:storm')).unknown, ['Drat', 'nothing']);
+  assert.deepEqual((await asked(root, 'status:revising tag:storm')).unknown, []);
+  assert.deepEqual((await asked(root, 'drat_status')).unknown, []);
+});
+
+test('limit and cap bound the hits of notes picked by filters, and the hits their properties give', async (t) => {
+  const { root, page } = library(t);
+  for (const n of [1, 2, 3, 4]) page(`lore/N${n}.html`, note(meta('tags', 'reef'), '<p>reef</p>'));
+  const counts = async (text: string, limit: number, cap: number) => {
+    const r = await asked(root, text, { limit, cap });
+    return [r.groups.reduce((n, g) => n + g.hits.length, 0), r.total, r.capped];
+  };
+  assert.deepEqual(await counts('tag:reef', 3, 500), [3, 4, false]);
+  assert.deepEqual(await counts('tag:reef', 3, 2), [2, 2, true]);
+  // a property hit and a text hit a note
+  assert.deepEqual(await counts('reef', 3, 500), [3, 8, false]);
+  assert.deepEqual(await counts('reef', 9, 5), [5, 5, true]);
+});
+
+test('a note changed on disk is found by its new properties and not its old', async (t) => {
+  const { root, page, touch } = library(t);
+  page('lore/A.html', note(meta('draft_status', 'revising')));
+  const index = new LibraryIndex();
+  const found = async (text: string) => (await index.search(root, { text, scope: 'pages', open: null, limit: 9, cap: 9 })).total;
+  assert.deepEqual([await found('status:revising'), await found('status:published')], [1, 0]);
+  touch('lore/A.html', note(meta('draft_status', 'published')));
+  assert.deepEqual([await found('status:revising'), await found('status:published')], [0, 1]);
+});
+
+test('a note with a broken head is searched by its words, and by the properties the head still gives', async (t) => {
+  const { root, page } = library(t);
+  page('lore/Torn.html', '<!DOCTYPE html>\n<title>Torn</title>\n<meta name="draft_status" content="revising">\n<meta name="tags" content="cut off\n<body>\n<p>The torn net.</p>\n');
+  const found = async (text: string) => listed(await asked(root, text));
+  assert.deepEqual(await found('draft_status:revising'), ['lore/Torn.html property draft_status revising']);
+  assert.deepEqual(await found('tag:cut'), []);
+  assert.deepEqual(await found('torn net'), ['lore/Torn.html text  torn net']);
+});
+
+test('a note whose properties cannot be read is searched by its words, and logged at warn', async (t) => {
+  const { root, page } = library(t);
+  page('lore/Bad.html', note(meta('tags', 'reef'), '<p>A shoal.</p>'));
+  page('lore/Good.html', note(meta('tags', 'reef'), '<p>A shoal.</p>'));
+  const logged: [string, string, unknown][] = [];
+  const index = new LibraryIndex({
+    log: (level, message, data) => { logged.push([level, message, data]); },
+    values: (html) => {
+      if (html.includes('Unreadable')) throw new Error('no head to read');
+      return { tags: ['reef'] };
+    },
+  });
+  page('lore/Bad.html', note(meta('tags', 'reef'), '<p>Unreadable shoal.</p>'));
+  const search = async (text: string) => listed(await index.search(root, { text, scope: 'pages', open: null, limit: 9, cap: 9 }));
+  assert.deepEqual(await search('tag:reef'), ['lore/Good.html property tags reef']);
+  assert.deepEqual(await search('shoal'), ['lore/Bad.html text  shoal', 'lore/Good.html text  shoal']);
+  const warned = logged.filter(([level]) => level === 'warn');
+  assert.deepEqual(warned.map(([, , data]) => data), [{ page: 'lore/Bad.html', why: 'Error: no head to read' }]);
 });
