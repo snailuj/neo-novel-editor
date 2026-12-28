@@ -259,6 +259,13 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     }));
   };
 
+  /** Nothing is searched for yet: what an older search found, or is still to find, is not what is typed. */
+  const wait = (why: string) => {
+    asked += 1;
+    draw([]);
+    status.textContent = why;
+  };
+
   const run = async (): Promise<void> => {
     clearTimeout(timer);
     const book = neo.book();
@@ -270,8 +277,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const query = queryFor(s, text);
     const waiting = notYet(query);
     if (waiting) {
-      draw([]);
-      status.textContent = waiting;
+      wait(waiting);
       return;
     }
     // a book has no properties, so among everything a filter leaves the open one out as it does the rest
@@ -297,7 +303,10 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
 
   const later = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { if (!offers.waits()) run(); }, WAIT_MS);
+    timer = setTimeout(() => {
+      if (offers.waits()) wait('');
+      else run();
+    }, WAIT_MS);
   };
   field.addEventListener('input', later);
   scope.addEventListener('change', () => { run(); });

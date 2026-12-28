@@ -414,6 +414,46 @@ test('lists that come late open nothing that was left, and a list that fails lea
   });
 });
 
+test('what is found stays by what is typed: nothing old shows while a value is chosen, and once that is over it is searched for', async () => {
+  await withShelf(async ({ app, page }) => {
+    await toSearch(page);
+    const afresh = async (typed) => {
+      await searched(page).fill('timber');
+      await expect.poll(() => found(page)).toEqual(['Lamp Harbour']);
+      await searched(page).selectText();
+      await page.keyboard.type(typed);
+      await expect(page.locator('.hoard-search-tray')).toBeVisible();
+      await expect.poll(() => found(page)).toEqual([]);
+    };
+    // a name whose values are not listed: Down has no old result to go to
+    await afresh('created:');
+    await expect(page.locator('.hoard-search-note')).toHaveText('Type a value for created.');
+    await page.keyboard.press('ArrowDown');
+    await expect(searched(page)).toBeFocused();
+    // the list goes with no letter typed: by the caret, a selection, a key, and an answer without the name
+    for (const leave of ['Home', 'Shift+ArrowLeft', 'ControlOrMeta+a', 'Escape']) {
+      await afresh('ferry tags:');
+      await page.keyboard.press(leave);
+      await expect(page.locator('.hoard-search-tray'), leave).toBeHidden();
+      await expect(status(page), leave).toHaveText('Nothing in the library has “ferry tags:”.');
+    }
+    await app.evaluate(({ ipcMain }) => {
+      const real = ipcMain._invokeHandlers.get('plugin:invoke');
+      ipcMain._invokeHandlers.set('plugin:invoke', async (e, id, channel, payload) => {
+        if (channel !== 'pages.properties') return real(e, id, channel, payload);
+        await new Promise((resolve) => { globalThis.__answer = resolve; });
+        return { result: { keys: ['stage'], fixed: {}, used: {} } };
+      });
+    });
+    await page.locator('.hoard-search-scope').focus();
+    await searched(page).focus();
+    await afresh('ferry tags:');
+    await app.evaluate(() => { globalThis.__answer(); });
+    await expect(page.locator('.hoard-search-tray')).toBeHidden();
+    await expect(status(page)).toHaveText('Nothing in the library has “ferry tags:”.');
+  });
+});
+
 test('a writer who asks for the properties is told what became of them, and can ask again', async () => {
   await withShelf(async ({ app, page }) => {
     await toSearch(page);
@@ -483,7 +523,8 @@ test('a value composed letter by letter is left alone until it is done', async (
     await expect.poll(() => offered(page)).toHaveLength(3);
     const cdp = await page.context().newCDPSession(page);
     for (const text of ['s', 'sl']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-    await page.waitForTimeout(100);
+    // longer than typing has to rest for a search
+    await page.waitForTimeout(500);
     expect(await offered(page)).toHaveLength(3);
     // the input method's own Down and Enter choose among its words
     for (const key of ['ArrowDown', 'Enter']) await searched(page).evaluate((el, key) => { el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: true })); }, key);
@@ -491,6 +532,12 @@ test('a value composed letter by letter is left alone until it is done', async (
     await cdp.send('Input.insertText', { text: 'sl' });
     await expect.poll(() => offered(page)).toEqual(['slow tide 1 note']);
     await expect(searched(page)).toHaveValue('tags:sl');
+    // nor does the search that letters before it began close the list
+    await cdp.send('Input.imeSetComposition', { text: 'o', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(500);
+    expect(await offered(page)).toEqual(['slow tide 1 note']);
+    await cdp.send('Input.insertText', { text: 'o' });
+    await expect(searched(page)).toHaveValue('tags:slo');
   });
 });
 

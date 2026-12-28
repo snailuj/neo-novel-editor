@@ -124,6 +124,8 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
 
   const isOpen = () => !tray.hidden;
   const waits = () => isOpen() && piece?.value === '';
+  /** Whether a value was waited for when last drawn. */
+  let waited = false;
   const at = () => `${field.selectionStart} ${field.selectionEnd} ${field.value}`;
 
   // ---- drawing ------------------------------------------------------------------------
@@ -169,6 +171,10 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
     field.setAttribute('aria-expanded', String(rows.length > 0));
     ask.setAttribute('aria-expanded', String(isOpen()));
     if (isOpen() !== was) fitWhileOpen();
+    // whatever ended the wait, be it no letter at all, what stands is searched for
+    const over = waited && !waits();
+    waited = waits();
+    if (over) settled();
   }
 
   /** Keeps the list to what its pane has room for under the field, and both in view, as either changes: a phone's keyboard takes from the pane. */
@@ -225,10 +231,8 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
   }
 
   function shut() {
-    const waited = waits();
     [live, asked, rows, lit] = [false, false, [], -1];
     draw();
-    if (waited) settled();
   }
 
   async function load() {
@@ -363,7 +367,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
     follow(on: boolean) {
       reads = on;
       ask.hidden = !on;
-      if (on && at() === seen) return;
+      if (composing || (on && at() === seen)) return;
       seen = at();
       hint([]);
       shut();

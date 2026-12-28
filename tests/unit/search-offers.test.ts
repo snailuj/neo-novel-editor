@@ -215,12 +215,18 @@ test('names come with those the writer files by first, then what is kept for the
     { type: 'lore', draft_status: 'revising', tags: ['fox', 'sea'], modified: '2026-12-05', 'pipeline.state': 'sent' }, { type: 'lore', tags: 'fox' }, { type: 'lore' },
   ]);
   const names = at('[^', known).offers.map(({ text, detail }) => [text, detail]);
-  assert.deepEqual(names, [
-    ['tags', ''], ['draft_status', ''], ['pipeline.state', ''], ['aliases', ''],
-    ['type', ''], ['created', ''], ['modified', ''], ['provenance.author', ''], ['provenance.published', ''], ['provenance.url', ''],
-    ...['stage', 'project', 'setting', 'topics', 'role', 'format', 'wg-word-goal', 'wg-daily-word-goal', 'pipeline.venue', 'pipeline.date'].map((name) => [name, 'no notes yet']),
-  ].sort((a, b) => names.findIndex(([name]) => name === a[0]) - names.findIndex(([name]) => name === b[0])));
-  assert.deepEqual(names.slice(0, 5).map(([name]) => name), ['tags', 'draft_status', 'pipeline.state', 'aliases', 'type']);
+  const kinds = [
+    ['tags', 'draft_status', 'pipeline.state'],
+    ['aliases'],
+    ['type', 'created', 'modified', 'provenance.author', 'provenance.published', 'provenance.url'],
+    ['stage', 'project', 'setting', 'topics', 'role', 'format', 'wg-word-goal', 'wg-daily-word-goal', 'pipeline.venue', 'pipeline.date'],
+  ];
+  const kindOf = (name: string) => kinds.findIndex((kind) => kind.includes(name));
+  assert.deepEqual(names.map(([name]) => name).sort(), kinds.flat().sort());
+  const order = names.map(([name]) => kindOf(name!));
+  assert.deepEqual(order, order.toSorted((one, other) => one - other));
+  for (const [name, detail] of names) assert.equal(detail, kindOf(name!) === 3 ? 'no notes yet' : '', name);
+  assert.deepEqual(names.slice(0, 3).map(([name]) => name), kinds[0]);
   // letters find a name by its start or that of a later part, and in brackets a space is a _
   assert.deepEqual(['[sta^', '[draft st^', '[TAG^', '[raft^', '[.^'].map((marked) => (pieceAt(marked.replace('^', ''), marked.indexOf('^')) ? shown(at(marked, known).offers) : null)),
     [['draft_status', 'pipeline.state', 'stage'], ['draft_status'], ['tags'], [], null]);
