@@ -76,7 +76,7 @@ test('a malformed ask for backlinks is refused', async (t) => {
 });
 
 test('each question is answered from memory and then finds what changed outside', async (t) => {
-  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', undefined]] as const) {
+  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }]] as const) {
     const { library, put } = pagesLibrary(t);
     put('wiki/Tide.html', '<p>one</p>');
     const h = host(library);
@@ -90,6 +90,26 @@ test('each question is answered from memory and then finds what changed outside'
     assert.notDeepEqual(await h.call(channel, payload), first, channel);
     await h.until(3);
   }
+});
+
+test('the names with no note are looked for on the disk before each answer, and a pointing takes in what changed there', async (t) => {
+  const { library, put, get } = pagesLibrary(t);
+  put('wiki/Kelp Beds.html', '<p>one</p>');
+  put('wiki/Quay.html', '<p>[[Kelp Bed]]</p>');
+  let gone = false;
+  const h = host(() => { if (gone) throw new Error('no library'); return library; });
+  startPages(h.fake, undefined);
+  const dead = async () => (await h.call('pages.dead-names')).names.map((n: { name: string; count: number }) => [n.name, n.count]);
+  assert.deepEqual(await dead(), [['Kelp Bed', 1]]);
+  put('wiki/Quay.html', '<p>[[Kelp Bed]] and [[Kelp Bed]] again</p>');
+  assert.deepEqual(await dead(), [['Kelp Bed', 2]]);
+  gone = true;
+  assert.deepEqual(await dead(), [['Kelp Bed', 2]]);
+  assert.equal(h.logs.filter((l) => l === 'warn pages.names: the look for changes made outside NEO failed').length, 1);
+  gone = false;
+  put('sources/Log.html', '<p>[[Kelp Bed]]</p>');
+  assert.equal((await h.call('pages.point', { name: 'Kelp Bed', id: 'wiki/Kelp Beds.html' })).notes, 2);
+  assert.equal(get('sources/Log.html'), '<p>[[Kelp Beds|Kelp Bed]]</p>');
 });
 
 test('a look at the disk that fails is logged, and the old answer given', async (t) => {

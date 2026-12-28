@@ -30,16 +30,22 @@ export function startPages(
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
   const notes = new NoteIndex(store, host.log.bind(host));
-  // what a sync or another editor changed is looked for after the answer, for the next question
+  /** Looks for what a sync or another editor changed; the answers stay as they were when that fails. */
+  const look = () => notes.refresh().catch((err: unknown) => host.log('warn', 'pages.names: the look for changes made outside NEO failed', String(err)));
+  // after the answer, for the next question: these are asked as the writer types
   const thenLook = async <T>(answer: Promise<T>): Promise<T> => {
     const given = await answer;
-    notes.refresh().catch((err: unknown) => host.log('warn', 'pages.names: the look for changes made outside NEO failed', String(err)));
+    look();
     return given;
   };
   // no payload asks for every name
   host.handle('pages.names', async (payload) => thenLook(notes.names(checked('pages.names', validateHoardPagesNamesV1, payload ?? {}).since)));
   host.handle('pages.backlinks', async (payload) => thenLook(notes.backlinks(checked('pages.backlinks', validateHoardPagesBacklinksV1, payload).id)));
-  host.handle('pages.dead-names', async (payload) => thenLook(notes.deadNames(checked('pages.dead-names', validateHoardPagesNamesV1, payload ?? {}).since)));
+  host.handle('pages.dead-names', async (payload) => {
+    const { since } = checked('pages.dead-names', validateHoardPagesNamesV1, payload ?? {});
+    await look();
+    return notes.deadNames(since);
+  });
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));
   host.handle('pages.write', async (payload) => {
     const { id, before, after } = checked('pages.write', validateHoardPagesWriteV1, payload);
@@ -55,6 +61,7 @@ export function startPages(
   });
   host.handle('pages.point', async (payload) => {
     const { name, id } = checked('pages.point', validateHoardPagesPointV1, payload);
+    await look();
     const done = await store.point(name, id, await notes.waiting(name));
     return { ...done, left: (await notes.waiting(name)).size };
   });
