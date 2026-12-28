@@ -16,7 +16,6 @@ function moved(e: Event) {
     stands.delete(stand);
   }
 }
-for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, moved, true);
 
 /** Whether a press, by the pointer or by a key, is on a part of the page. */
 export const pressOn = (part: Element | null, { target, type, key }: { target: EventTarget | null; type: string; key?: string }) =>
@@ -26,5 +25,7 @@ export const pressOn = (part: Element | null, { target, type, key }: { target: E
 export function stayed(mine: Stand['mine'] = () => false): () => boolean {
   const stand: Stand = { mine, here: true };
   stands.add(stand);
+  // the same listener again is none
+  for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, moved, true);
   return () => stand.here;
 }
