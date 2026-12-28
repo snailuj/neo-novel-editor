@@ -15,7 +15,7 @@ import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
-import { templateSpec, type Template } from './insert-template.ts';
+import { templateSpec, type Refused, type Template } from './insert-template.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { leaveDraft, leaving } from './leaving.ts';
 import { linkState } from './links.ts';
@@ -77,11 +77,10 @@ export interface HtmlEditor {
   active(): Set<CommandName>;
   focus(): void;
   /**
-   * Puts a template's properties in the head and its body at the caret, as one step. False, and
-   * the note as it was, where it takes none: raw HTML, a note being read, a locked cell, a word
-   * still being composed, or nothing left to add.
+   * Puts a template's properties in the head and its body at the caret, as one step. Where none
+   * goes in, the note is as it was, and this gives why.
    */
-  insertTemplate(template: Template): boolean;
+  insertTemplate(template: Template): Refused | null;
   /** Puts the cursor at an offset in the file, or in the first text after it when that is a tag, and brings it to the top. */
   goTo(offset: number): void;
   destroy(): void;
@@ -234,12 +233,14 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     },
     focus: () => editorAtCaret(view).focus(),
     insertTemplate(template) {
-      if (mode !== "live" || readOnly || view.composing) return false;
+      if (mode !== "live") return "html";
+      if (readOnly) return "reading";
+      if (editorAtCaret(view).compositionStarted) return "composing";
       leaveDraft(view);
       const spec = templateSpec(view.state, template);
-      if (!spec) return false;
+      if (typeof spec === "string") return spec;
       view.dispatch(spec);
-      return true;
+      return null;
     },
     goTo(offset) {
       const runs = view.state.field(modelField, false)?.runs ?? [];

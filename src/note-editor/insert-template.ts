@@ -11,6 +11,7 @@ import { chain } from './chain.ts';
 import { deleteRange, landing, newLineOver, type Edit } from './edits.ts';
 import { ensureClosed, lineBreak } from './markup.ts';
 import { parseCell, parseModel, type Elem, type Model, type Run } from './model.ts';
+import type { Lock } from './filled.ts';
 import { insertBlocks, intoBlock, splitter, tail, type Splice } from './paste.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { modelField, revealed, throughCell, trusted } from './state.ts';
@@ -18,6 +19,9 @@ import { nextUnit, prevUnit, runAt, snap } from './units.ts';
 
 export interface TemplateProperty { name: string; sub: string; tag: string }
 export interface Template { body: string; props: TemplateProperty[] }
+
+/** Why a template does not go in: the raw HTML shows, the note is only being read, a word is being composed, the caret's cell is locked (which way), or it has nothing to add. */
+export type Refused = 'html' | 'reading' | 'composing' | Lock | 'nothing';
 
 /** The body in the pieces a split takes, and its words where it is one plain paragraph. */
 interface Body { splice: Splice; words: string | null }
@@ -126,16 +130,16 @@ function bodyEdit(state: EditorState, read: Body | null, cell: Place | null): Ed
   return insertBlocks(state.field(modelField), from, to, [{ tag: 'p', html: read.words }]);
 }
 
-/** The one step that puts a template in the note; null where there is nothing to put, or the caret's cell is locked. */
-export function templateSpec(state: EditorState, { body, props }: Template): TransactionSpec | null {
+/** The one step that puts a template in the note, or why none does. */
+export function templateSpec(state: EditorState, { body, props }: Template): TransactionSpec | Refused {
   const { from, to } = state.selection.main;
   const read = body ? readBody(body) : null;
   const words = read?.words ?? null;
   const cell = words === null ? null : placeOf(state, from, to);
-  if (cell?.lock) return null;
+  if (cell?.lock) return cell.lock;
   const edit = bodyEdit(state, read, cell);
   const head = headChange(state.field(modelField).source, props);
-  if (!edit && !head) return null;
+  if (!edit && !head) return 'nothing';
   return {
     changes: [...(head ? [head] : []), ...(edit?.changes ?? [])],
     selection: { anchor: (edit?.cursor ?? from) + (head?.insert.length ?? 0) },

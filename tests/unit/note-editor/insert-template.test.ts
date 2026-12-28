@@ -5,6 +5,8 @@ import { undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
 import { reveal } from '../../../src/note-editor/state.ts';
 import { noteSigns, titled } from '../../../src/hoard/marks/note-signs.ts';
+import { editorAtCaret } from '../../../src/note-editor/cell-state.ts';
+import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import type { Template } from '../../../src/note-editor/insert-template.ts';
 import { marked, withCursor } from './marked.ts';
 import { mount, type } from './mount.ts';
@@ -26,13 +28,13 @@ function into(body: string, given: Template, head?: string) {
   const { source, from, to } = marked(note(body, head));
   const editor = mount(source);
   editor.view.dispatch({ selection: EditorSelection.single(from, to) });
-  const done = editor.insertTemplate(given);
-  return { editor, done, source, now: () => withCursor(editor.getDoc(), editor.view.state.selection.main.head) };
+  const refused = editor.insertTemplate(given);
+  return { editor, refused, source, now: () => withCursor(editor.getDoc(), editor.view.state.selection.main.head) };
 }
 
 const gives = (body: string, given: Template, want: string) => {
-  const { done, now } = into(body, given);
-  expect(done).toBe(true);
+  const { refused, now } = into(body, given);
+  expect(refused).toBe(null);
   expect(now()).toBe(note(want));
 };
 
@@ -97,7 +99,7 @@ describe('a template further in', () => {
     const editor = mount(source);
     const at = source.indexOf('<p>');
     editor.view.dispatch({ effects: reveal.of({ from: at, to: at + '<p>seen</p>'.length }), selection: { anchor: from } });
-    expect(editor.insertTemplate(PACK)).toBe(true);
+    expect(editor.insertTemplate(PACK)).toBe(null);
     expect(withCursor(editor.getDoc(), editor.view.state.selection.main.head)).toBe(note(`<p>seen</p>\n${BAGS_END}`));
   });
 
@@ -109,7 +111,7 @@ describe('a template further in', () => {
   it('goes in an empty body', () => {
     gives('|', PACK, `${BAGS_END}\n`);
     const editor = mount('<!doctype html>\n<body></body>\n');
-    expect(editor.insertTemplate(PACK)).toBe(true);
+    expect(editor.insertTemplate(PACK)).toBe(null);
     expect(editor.getDoc()).toBe(`<!doctype html>\n<body>\n${BAGS}</body>\n`);
   });
 });
@@ -127,8 +129,8 @@ describe('a template that is one plain paragraph', () => {
   });
 
   it('goes in no cell that holds paragraphs', () => {
-    const { done, editor, source } = into('<table>\n<tr><td><p>a|</p><p>b</p></td></tr>\n</table>', WORDS);
-    expect(done).toBe(false);
+    const { refused, editor, source } = into('<table>\n<tr><td><p>a|</p><p>b</p></td></tr>\n</table>', WORDS);
+    expect(refused).toBe('blocks');
     expect(editor.getDoc()).toBe(source);
   });
 });
@@ -161,19 +163,19 @@ describe('the properties', () => {
     const source = note('<p></p>').replaceAll('\n', '\r\n');
     const editor = mount(source);
     editor.view.dispatch({ selection: { anchor: source.indexOf('</p>') } });
-    expect(editor.insertTemplate(template('<h2>x</h2>', tags, topic))).toBe(true);
+    expect(editor.insertTemplate(template('<h2>x</h2>', tags, topic))).toBe(null);
     expect(editor.getDoc()).toBe(note('<h2>x</h2>', `<meta charset="utf-8">\n<title>Trip</title>\n${tags}\n${topic}`).replaceAll('\n', '\r\n'));
   });
 
   it('goes in by itself from a template with no words, leaving the caret', () => {
-    const { now, done } = into('<p>ke|pt</p>', PROPS);
-    expect(done).toBe(true);
+    const { now, refused } = into('<p>ke|pt</p>', PROPS);
+    expect(refused).toBe(null);
     expect(now()).toBe(note('<p>ke|pt</p>', '<meta charset="utf-8">\n<title>Trip</title>\n<meta name="tags" content="travel">'));
   });
 
   it('is nothing to do where the note has all a template holds', () => {
-    const { done, editor, source } = into('<p>ke|pt</p>', PROPS, '<title>Trip</title>\n<meta name="tags" content="a">');
-    expect(done).toBe(false);
+    const { refused, editor, source } = into('<p>ke|pt</p>', PROPS, '<title>Trip</title>\n<meta name="tags" content="a">');
+    expect(refused).toBe('nothing');
     expect(editor.getDoc()).toBe(source);
   });
 });
@@ -189,9 +191,9 @@ describe('one undo', () => {
     for (const body of places) {
       for (const given of templates) {
         const head = '<title>Trip</title>\n<meta name="created" content="2026-11-01">';
-        const { editor, done, source } = into(body, given, head);
+        const { editor, refused, source } = into(body, given, head);
         const about = `${body} ${given.body.slice(0, 20)}`;
-        expect(done, about).toBe(true);
+        expect(refused, about).toBe(null);
         expect(editor.getDoc() === source, about).toBe(false);
         undo(editor.view);
         expect(editor.getDoc(), about).toBe(source);
@@ -225,21 +227,42 @@ describe('a note whose title stands above it, as the app shows one', () => {
     const editor = mount(source, { extensions: [noteSigns('Trip', (why) => { refused.push(why); })] });
     editor.view.dispatch({ effects: titled.of('Trip') });
     editor.view.dispatch({ selection: { anchor: source.indexOf('<p></p>') + 3 } });
-    expect(editor.insertTemplate(template('<h2>x</h2>', '<meta name="tags" content="travel">'))).toBe(true);
+    expect(editor.insertTemplate(template('<h2>x</h2>', '<meta name="tags" content="travel">'))).toBe(null);
     expect(editor.getDoc()).toBe(note('<h1>Trip</h1>\n<h2>x</h2>', '<meta charset="utf-8">\n<title>Trip</title>\n<meta name="tags" content="travel">'));
     expect(refused).toEqual([]);
   });
 });
 
 describe('a note that takes none', () => {
-  it('is one only being read, or shown as raw HTML', () => {
-    for (const shut of ['read', 'raw'] as const) {
+  it('says why, and stays as it was', () => {
+    const shut = {
+      html: (editor: HtmlEditor) => { editor.setMode('source'); },
+      reading: (editor: HtmlEditor) => { editor.setReadOnly(true); },
+      composing: (editor: HtmlEditor) => { Object.defineProperty(editor.view, 'compositionStarted', { value: true }); },
+    };
+    for (const [why, shuts] of Object.entries(shut)) {
       const source = note('<p></p>');
       const editor = mount(source);
-      if (shut === 'read') editor.setReadOnly(true);
-      else editor.setMode('source');
-      expect(editor.insertTemplate(PACK)).toBe(false);
+      shuts(editor);
+      expect(editor.insertTemplate(PACK)).toBe(why);
       expect(editor.getDoc()).toBe(source);
     }
+  });
+
+  it('is one with a word being composed in a cell of a table, whose editor is another', () => {
+    const { source, from } = marked(note('<table>\n<tr><td>a|b</td></tr>\n</table>'));
+    const editor = mount(source);
+    editor.view.dispatch({ selection: { anchor: from } });
+    const cell = editorAtCaret(editor.view);
+    expect(cell === editor.view).toBe(false);
+    Object.defineProperty(cell, 'compositionStarted', { value: true });
+    expect(editor.insertTemplate(WORDS)).toBe('composing');
+    expect(editor.getDoc()).toBe(source);
+  });
+
+  it('is a cell the librarian fills in, by what it holds, and the cell beside it takes one', () => {
+    const table = '<!-- hoard-table\nwhere:\n  project: self\ncolumns: [page, state]\n-->\n<table>\n<tr><th>Page</th><th>State</th></tr>\n<tr><td><a href="Fen.html">Fen</a></td><td>draft</td></tr>\n</table>\n<!-- /hoard-table 0123abcd -->';
+    const why = (words: string) => into(table.replace(words, `${words}|`), WORDS).refused;
+    expect([why('State'), why('Fen</a>'), why('draft')]).toEqual(['heading', 'name', null]);
   });
 });

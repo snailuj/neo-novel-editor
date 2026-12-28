@@ -7,6 +7,8 @@
 // can't be leaves the note there is. Everywhere else the template goes where the caret is.
 import { key } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
+import { LOCKED } from '../../note-editor/filled.ts';
+import type { Refused } from '../../note-editor/insert-template.ts';
 import { onPress } from '../../note-editor/press.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import type { Choosing } from '../../palette/choose.ts';
@@ -23,6 +25,16 @@ interface Notes { editor(): HtmlEditor | null; say(text: string): void }
 
 const FOLDER = 'templates';
 const TELL_FOR = 8000;
+
+const REFUSED: Record<Refused, () => string> = {
+  html: () => t('Show the note\'s live preview first.'),
+  reading: () => t('This note is only being read.'),
+  composing: () => t('Finish the word you are typing first. Nothing went in.'),
+  nothing: () => t('Nothing went in: the template adds nothing here.'),
+  name: () => `${t('Nothing went in.')} ${LOCKED.name}`,
+  heading: () => `${t('Nothing went in.')} ${LOCKED.heading}`,
+  blocks: () => `${t('Nothing went in.')} ${LOCKED.blocks}`,
+};
 
 let insert = () => {};
 /** "Insert a template", as the command runs it. */
@@ -56,8 +68,9 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
       tell(t('Put the caret outside the suggestion first. Nothing went in.'));
       return;
     }
-    if (at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title: page.title, now: new Date() }))) drop();
-    else tell(t('Nothing went in: the template adds nothing here.'));
+    const refused = at.insertTemplate(templateFor(html, { from: row.id, to: page.id, title: page.title, now: new Date() }));
+    if (refused) tell(REFUSED[refused]());
+    else drop();
   }
 
   async function intoShown(row: NameRow, page: ShownPage, at: HtmlEditor) {
