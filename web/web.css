@@ -1,7 +1,8 @@
 /* What the browser's page adds to Pocket's (src/web/ui.ts). */
 
 /* the line at the top takes room rather than lying over the page */
-:root { --net: 0px; }
+/* and what will stand at the foot of a note says here how tall it is: the note and its panel end above it */
+:root { --net: 0px; --note-foot: 0px; }
 #bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
@@ -9,6 +10,7 @@
 
 /* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
 #notes-view { bottom: var(--kb); }
+#notes-page { margin-block-end: var(--note-foot); }
 #notes-left, #notes-page .hoard-page-column { padding-block-start: 0; }
 #notes-page .hoard-note-card.over:not(.foot) { inset-block-start: 48px; }
 #notes-top h1 { letter-spacing: 2px; }

@@ -3,6 +3,7 @@
 // scrolls to it and does nothing else, so that no keyboard comes up over the words.
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { small } from '../support/looks.mjs';
 import { note, vault } from './support.mjs';
 
 /** Set to a folder to keep a picture of each state. */
@@ -82,6 +83,7 @@ test('the panel fills a phone, goes to a heading by scrolling alone, and opens a
   expect(await page.locator('#notes-page .hoard-col-scroll').evaluate((el) => el.scrollTop)).toBe(top);
 
   await show(page);
+  await panel(page).getByRole('button', { name: 'Backlinks 1' }).tap();
   await panel(page).locator('.hoard-backlink', { hasText: 'Wren' }).tap();
   await expect(title(page)).toHaveText('Wren');
   await expect(panel(page)).toBeHidden();
@@ -114,7 +116,7 @@ test('what is at the foot of a long panel is reached with its Close still in sig
   const { page } = await v.phone({ device: 'iPhone SE' });
   await open(page, HARBOUR);
   await page.locator('.hoard-note-count').tap();
-  await expect(panel(page).getByRole('heading', { name: 'Backlinks 1' })).toBeFocused();
+  await expect(panel(page).getByRole('button', { name: 'Backlinks 1' })).toBeFocused();
   await expect(panel(page).locator('.hoard-backlink', { hasText: 'Wren' })).toBeInViewport();
   const close = panel(page).getByRole('button', { name: 'Close outline and backlinks' });
   await expect(close).toBeInViewport();
@@ -123,6 +125,111 @@ test('what is at the foot of a long panel is reached with its Close still in sig
   await row(page, HARBOUR).tap();
   await expect(title(page)).toBeVisible();
   await expect(panel(page)).toBeHidden();
+});
+
+// Rule: Back closes the one thing that lies over the note or is open in it, and leaves the note
+// only when there is nothing of the kind.
+test('Back closes what is open over a note before it leaves the note', async () => {
+  const { page, errors } = await v.phone();
+  await open(page, HARBOUR);
+  const field = page.locator('#notes-page .hoard-prop-input');
+  const palette = page.locator('#command-palette');
+  const menu = page.locator('.pop-menu');
+  const cases = {
+    'the outline': [panel(page), () => show(page)],
+    'the backlinks': [panel(page), () => page.locator('.hoard-note-count').tap()],
+    'the page menu': [menu, () => page.locator('#notes-page .hoard-col-actions').tap()],
+    'a property': [field, async () => {
+      if (await page.locator('.hoard-props-fold').getAttribute('aria-expanded') === 'false') await page.locator('.hoard-props-fold').tap();
+      await page.getByRole('button', { name: /^Change type, now/i }).tap();
+    }],
+    'the commands over the outline': [palette, async () => { await show(page); await page.keyboard.press('Control+p'); }],
+  };
+  for (const [what, [box, opened]] of Object.entries(cases)) {
+    await expect(box, `${what}, before`).toBeHidden();
+    await opened();
+    await expect(box, what).toBeVisible();
+    await page.goBack();
+    await expect(box, `${what}, after Back`).toBeHidden();
+    await expect(title(page), `${what}: the note stays`).toBeVisible();
+  }
+  await expect(panel(page), 'one Back closes one thing').toBeVisible();
+  await page.goBack();
+  await expect(panel(page)).toBeHidden();
+  await expect(title(page)).toBeVisible();
+  await page.goBack();
+  await expect(title(page), 'with nothing open it goes to the list').toBeHidden();
+  await expect(row(page, HARBOUR)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Back puts what was typed in a property into the note as it closes the field', async () => {
+  const { page } = await v.phone();
+  await open(page, HARBOUR);
+  await page.locator('.hoard-props-fold').tap();
+  await page.getByRole('button', { name: /^Change type, now/i }).tap();
+  await page.locator('#notes-page .hoard-prop-input').fill('harbour');
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /^Change type, now harbour/i })).toBeVisible();
+  await expect.poll(() => v.read(HARBOUR)).toContain('<meta name="type" content="harbour">');
+});
+
+// Rule: on a phone the outline and the backlinks are two sheets, one in sight at a time, each a
+// press from the other; the panel's button opens at the outline and the count at the backlinks.
+test('the outline and the backlinks are two sheets on a phone', async () => {
+  const { page } = await v.phone({ device: 'iPhone SE' });
+  await open(page, HARBOUR);
+  const sheet = (name) => panel(page).getByRole('button', { name, exact: true });
+  const lamps = heading(page, 'Lamps');
+  const wren = panel(page).locator('.hoard-backlink', { hasText: 'Wren' });
+  const isAt = async (here, there, seen, unseen) => {
+    await expect(sheet(here)).toHaveAttribute('aria-current', 'true');
+    await expect(sheet(there)).not.toHaveAttribute('aria-current');
+    await expect(seen).toBeInViewport();
+    await expect(unseen).toBeHidden();
+  };
+  await show(page);
+  await isAt('Outline', 'Backlinks 1', lamps, wren);
+  await shot(page, 'sheet-outline');
+  await sheet('Backlinks 1').tap();
+  await isAt('Backlinks 1', 'Outline', wren, lamps);
+  await shot(page, 'sheet-backlinks');
+  await sheet('Outline').tap();
+  await isAt('Outline', 'Backlinks 1', lamps, wren);
+  await page.goBack();
+  await page.locator('.hoard-note-count').tap();
+  await isAt('Backlinks 1', 'Outline', wren, lamps);
+  await page.goBack();
+  await show(page);
+  await isAt('Outline', 'Backlinks 1', lamps, wren);
+  expect(await small(page, '.hoard-note-panel')).toEqual([]);
+
+  // turned on its side there is room for both, and the keyboard goes along both ways
+  await sheet('Backlinks 1').tap();
+  await sheet('Backlinks 1').focus();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect(sheet('Outline')).toBeHidden();
+  await expect(panel(page).getByRole('heading', { name: 'Backlinks 1' })).toBeFocused();
+  await expect(lamps).toBeVisible();
+  await expect(wren).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(sheet('Backlinks 1')).toBeFocused();
+  await isAt('Backlinks 1', 'Outline', wren, lamps);
+});
+
+// Rule: a bar at the foot of a note has only to say how tall it is (--note-foot, web/web.css) for
+// the text, the panel and the buttons over the text to end above it, with the keyboard up or not.
+test('a note leaves the room that a bar at its foot will ask for', async () => {
+  const { page } = await v.phone();
+  await open(page, HARBOUR);
+  await page.locator('.hoard-note-count').tap();
+  const feet = () => page.evaluate(() => ['#notes-page', '.hoard-note-panel', '#notes-page .hoard-col-scroll'].map((at) => Math.round(document.querySelector(at).getBoundingClientRect().bottom)));
+  const { height } = page.viewportSize();
+  expect(await feet()).toEqual([height, height, height]);
+  await page.evaluate(() => document.documentElement.style.setProperty('--note-foot', '56px'));
+  expect(await feet()).toEqual([height - 56, height - 56, height - 56]);
+  await page.evaluate(() => document.documentElement.style.setProperty('--kb', '300px'));
+  expect(await feet()).toEqual([height - 356, height - 356, height - 356]);
 });
 
 // Rule: on every phone each control of the note's top line is a full 44px target that lies on the
