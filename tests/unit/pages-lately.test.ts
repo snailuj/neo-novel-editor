@@ -4,8 +4,10 @@
 // - Librarian-Gets-Three: a note whose newest change is the librarian's takes one of three
 //   places; any other stands where the writer last changed it;
 // - Renamed-Notes-Keep-Their-Place, and one that is gone or not served is not listed;
-// - From-Memory: only the first question waits for a look; one that fails is told and tried again;
-// - with no history it goes by the files' dates and names nobody.
+// - From-Memory: only the first question waits for a look, which waits for the history to be ready; a
+//   change made while one runs is not forgotten; one that fails is told and tried again;
+// - with no history, or none that can be read, it goes by the files' dates and names nobody, and what
+//   git said is for the log alone; so does a note only the cut end of a shallow copy knows.
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { rmSync, utimesSync } from 'node:fs';
@@ -113,19 +115,78 @@ test('only the first question waits, and one look at a time follows an answer', 
   assert.deepEqual(await ids(), ['lore/Coast.html', 'lore/Tide.html']);
 });
 
-test('a read that fails is told, at the first question and after, and the next one tries again', async (t) => {
-  const { list, ids, history, logged } = lately(t, { 'lore/Tide.html': { writer: ago(60) } });
-  history.fail = new Error('git could not start');
-  await assert.rejects(list.list(), /git could not start/);
-  await assert.rejects(list.list(), /git could not start/);
-  assert.equal(history.looks, 2);
-  history.fail = null;
-  assert.deepEqual(await ids(), ['lore/Tide.html']);
-  await list.look();
-  history.fail = new Error('gone');
-  await list.look().catch(() => {});
-  await assert.rejects(list.list(), /gone/);
+test('files that cannot be read are told of, at the first question and after, and the next one tries again', async (t) => {
+  const { store, list, ids, history, logged, log } = lately(t, { 'lore/Tide.html': { writer: ago(60) } });
+  let fail: Error | null = new Error('the disk is gone');
+  const files = { has: (id: string) => store.has(id), onChange: () => {}, entries: () => { if (fail) throw fail; return store.entries(); } };
+  const other = new Lately(files as never, async () => ({ times: new Map(history.times), open: history.open }), Promise.resolve(), log);
+  await assert.rejects(other.list(), /the disk is gone/);
+  await assert.rejects(other.list(), /the disk is gone/);
+  fail = null;
+  assert.equal((await other.list()).length, 1);
+  await other.look();
+  fail = new Error('gone again');
+  await other.look().catch(() => {});
+  await assert.rejects(other.list(), /gone again/);
   assert.ok(logged('pages.lately: when the notes changed could not be read').length);
+  assert.deepEqual([await ids(), (await list.list()).length], [['lore/Tide.html'], 1]);
+});
+
+test('a history that cannot be read leaves the files\' dates, with nobody named, and one read before stays; what git said is logged', async (t) => {
+  const { list, ids, date, history, lines } = lately(t, { 'lore/Tide.html': { writer: ago(60) }, 'lore/Coast.html': { librarian: ago(5) } });
+  date('lore/Tide.html', ago(20)); date('lore/Coast.html', ago(30));
+  history.fail = new Error('git status ...: exit 128: fatal: not a git repository');
+  assert.deepEqual(await list.list(), [{ id: 'lore/Tide.html', at: ago(20), by: null }, { id: 'lore/Coast.html', at: ago(30), by: null }]);
+  assert.match(JSON.stringify(lines.filter((l) => l.message.startsWith('pages.lately: the history could not be read'))), /fatal: not a git repository/);
+  await list.look();
+  history.fail = null;
+  await list.look();
+  const known = [{ id: 'lore/Coast.html', at: ago(30), by: 'librarian' }, { id: 'lore/Tide.html', at: ago(60), by: 'writer' }];
+  assert.deepEqual(await list.list(), known);
+  history.fail = new Error('gone');
+  await list.look();
+  assert.deepEqual(await list.list(), known);
+  assert.equal((await ids()).length, 2);
+});
+
+test('a change made while a look runs is not forgotten by it', async (t) => {
+  const { list, store, history } = lately(t, { 'lore/Tide.html': { writer: ago(60) }, 'lore/Coast.html': { writer: ago(90) }, 'lore/Moss.html': { writer: ago(95) } });
+  await list.list();
+  await list.look();
+  let go = () => {};
+  history.wait = new Promise((resolve) => { go = resolve; });
+  const looking = list.look();
+  while (history.looks < 3) await new Promise((resolve) => setImmediate(resolve));
+  await store.rename('lore/Coast.html', 'Shore.html', null);
+  await store.create('lore', 'New.html', '<p>x</p>');
+  go(); // it read the files and the history as they were before
+  await looking;
+  history.wait = new Promise(() => {});
+  assert.deepEqual((await list.list()).map((n) => [n.id, n.by]), [['lore/New.html', 'writer'], ['lore/Tide.html', 'writer'], ['lore/Shore.html', 'writer'], ['lore/Moss.html', 'writer']]);
+});
+
+test('the first look waits till the history is ready to be read', async (t) => {
+  const { store, log, history } = lately(t, { 'lore/Tide.html': { writer: ago(60) } });
+  let ready = false;
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => { open = () => { ready = true; resolve(); }; });
+  const list = new Lately(store, async () => (ready ? { times: new Map(history.times), open: history.open } : null), opened, log);
+  const asked = list.list();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  open();
+  assert.deepEqual((await asked).map((n) => n.by), ['writer']);
+});
+
+test('a note known only from the cut end of a shallow copy goes by its file\'s date, no later than the cut, and names nobody', async (t) => {
+  const { list, date } = lately(t, {
+    'lore/Tide.html': { cut: ago(60) }, 'lore/Coast.html': { cut: ago(60) }, 'lore/Moss.html': { cut: ago(60), writer: ago(10) },
+    ...Object.fromEntries([1, 2, 3, 4].map((n) => [`lore/S${n}.html`, { cut: ago(60), librarian: ago(n) }])),
+  });
+  date('lore/Coast.html', ago(90));
+  assert.deepEqual((await list.list()).map((n) => [n.id, n.at, n.by]), [
+    ...[1, 2, 3].map((n) => [`lore/S${n}.html`, ago(n), 'librarian']), ['lore/Moss.html', ago(10), 'writer'],
+    ['lore/S4.html', ago(60), null], ['lore/Tide.html', ago(60), null], ['lore/Coast.html', ago(90), null],
+  ]);
 });
 
 test('with no history it goes by the files\' dates, names nobody, and has no three', async (t) => {

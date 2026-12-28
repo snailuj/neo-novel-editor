@@ -5,7 +5,8 @@ import type { Git } from './runner.ts';
 
 export { RECORD, type Converted };
 
-async function pagesOf(git: Git, top: string, commit: string): Promise<ConvertedPages> {
+/** The pages a commit turned into HTML, by its own record. */
+export async function pagesOf(git: Git, top: string, commit: string): Promise<ConvertedPages> {
   const [{ stdout: record }, { stdout: before }] = await Promise.all([
     git.run(top, ['show', `${commit}:${RECORD}`]),
     git.run(top, ['ls-tree', '-r', '-z', '--name-only', `${commit}^`]),

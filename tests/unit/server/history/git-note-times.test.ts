@@ -3,6 +3,12 @@
 //   librarian's, by the author's email;
 // - Renamed-Notes-Keep-Their-Place: a move alone changes no time, and neither do the links NEO
 //   rewrites in other notes for one; a deleted note has no times;
+// - Turned-To-HTML-Is-No-Change: a note keeps its times as its file goes from .md to .html, however
+//   little of it is alike, and only .html notes are told of; nor does the librarian change a note by
+//   moving it, whatever they rewrite in passing;
+// - an edit made under the old name on another branch is the renamed note's;
+// - Cut-Tells-Nothing: the oldest commit of a shallow copy says who and when of no note, only that
+//   none changed after it but those another commit names;
 // - an uncommitted file is told of, in the folders asked for only;
 // - Bounded-History: it reads the newest commits, and further back only while it knows of too few
 //   notes of the writer's; a later read reads only what was committed since;
@@ -15,6 +21,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../../server/folders.ts';
 import { SUBJECTS } from '../../../../server/history/commit.ts';
+import { RECORD } from '../../../../server/history/converted.ts';
 import { noteTimes } from '../../../../server/history/note-times.ts';
 import { toRepo, type LibraryRepo } from '../../../../server/history/pathspec.ts';
 import { createGit, GitError, type Git } from '../../../../server/history/runner.ts';
@@ -48,7 +55,7 @@ function repo(t: { after(fn: () => void): void }, extra: Partial<LibraryRepo> = 
   const read = noteTimes({ git, repo: { ...toRepo(top), ...extra, top, library }, librarian: SHELF, ...limits });
   const move = (from: string, to: string) => renameSync(path.join(library, from), path.join(library, to));
   const gone = (rel: string) => rmSync(path.join(library, rel));
-  return { read, write, commit, move, gone, asked, run, logs: () => asked.filter((a) => a.includes('log')) };
+  return { top, read, write, commit, move, gone, asked, run, logs: () => asked.filter((a) => a.includes('log')) };
 }
 const LONG = '<p>The ferry leaves the quay at noon, and the tide turns an hour later.</p>\n'.repeat(8);
 
@@ -90,6 +97,118 @@ test('a rename by hand keeps the times, and one with words changed is a change',
   write('lore/Fern.html', `${LONG}fern`);
   commit(2);
   assert.deepEqual(Object.fromEntries((await read()).times), { 'lore/Ebb.html': { writer: at(1) }, 'lore/Fern.html': { writer: at(2) } });
+});
+
+test('a commit with an older date takes no note back in time', async (t) => {
+  const { read, write, commit } = repo(t);
+  write('lore/Tide.html', 'one');
+  commit(9);
+  write('lore/Tide.html', 'two');
+  commit(4);
+  assert.deepEqual(Object.fromEntries((await read()).times), { 'lore/Tide.html': { writer: at(9) } });
+});
+
+test('a note turned from .md to .html keeps its writer\'s date, and is not the librarian\'s for it', async (t) => {
+  const { read, write, commit, move, gone } = repo(t);
+  write('lore/Tide.md', LONG); write('inbox/Kelp.md', 'weed'); write('lore/Never.md', 'x');
+  commit(1);
+  write('lore/Tide.md', `${LONG}more`);
+  commit(2);
+  write('lore/Coast.md', LONG.replaceAll('ferry', 'skiff'));
+  commit(3, SHELF);
+  // alike, as one with a line added; and one that is nothing like
+  move('lore/Tide.md', 'lore/Tide.html'); write('lore/Tide.html', `${LONG}more\n<p>more</p>`);
+  gone('inbox/Kelp.md'); write('inbox/Kelp.html', '<!doctype html>\n<title>Kelp</title>\n<body><h1>Kelp</h1><p>weed</p></body>');
+  move('lore/Coast.md', 'lore/Coast.html');
+  write('lore/New.html', 'the librarian\'s own');
+  commit(4, SHELF);
+  const want = { 'lore/Tide.html': { writer: at(2) }, 'inbox/Kelp.html': { writer: at(1) }, 'lore/Coast.html': { librarian: at(3) }, 'lore/New.html': { librarian: at(4) } };
+  assert.deepEqual(Object.fromEntries((await read()).times), want);
+  // the twin: a change after that is one
+  write('lore/Tide.html', 'two');
+  commit(5, SHELF);
+  write('lore/Open.md', 'x');
+  const { times, open } = await read();
+  assert.deepEqual(Object.fromEntries(times), { ...want, 'lore/Tide.html': { writer: at(2), librarian: at(5) } });
+  assert.deepEqual([...open], []);
+});
+
+test('a note given another name as it was turned to HTML is known by the record of that commit, and by no later one', async (t) => {
+  const { read, write, commit, gone } = repo(t);
+  const { read: again, ...other } = repo(t, { prefix: 'library/' });
+  for (const lib of [{ read, write, commit, gone, prefix: '' }, { read: again, ...other, prefix: 'library/' }]) {
+    const record = (name: string, from: string) => JSON.stringify({ path: `${lib.prefix}${name}`, from: `${lib.prefix}${from}`, owners: [] });
+    const recorded = (...rows: string[]) => { lib.write(`${lib.prefix && '../'}${RECORD}`, `${rows.join('\n')}\n`); };
+    lib.write('lore/tide-20260101.md', 'short'); lib.write('lore/moss.md', 'green');
+    lib.commit(1);
+    lib.gone('lore/tide-20260101.md'); lib.write('lore/The Tide.html', '<h1>The Tide</h1>');
+    recorded(record('lore/The Tide.html', 'lore/tide-20260101.md'));
+    lib.commit(2, SHELF);
+    assert.deepEqual(Object.fromEntries((await lib.read()).times), { 'lore/The Tide.html': { writer: at(1) } }, lib.prefix);
+    lib.gone('lore/moss.md'); lib.write('lore/Moss Green.html', '<h1>Moss</h1>'); lib.write('lore/The Tide.html', '<h1>The Tide</h1>more');
+    recorded(record('lore/The Tide.html', 'lore/tide-20260101.md'), record('lore/Moss Green.html', 'lore/moss.md'));
+    lib.commit(3, SHELF);
+    assert.deepEqual(Object.fromEntries((await lib.read()).times), { 'lore/The Tide.html': { writer: at(1), librarian: at(3) }, 'lore/Moss Green.html': { writer: at(1) } }, lib.prefix);
+  }
+});
+
+test('the librarian changes no note by moving it, and one that is changed after is', async (t) => {
+  const { read, write, commit, move } = repo(t);
+  write('inbox/Tide.html', LONG); write('inbox/Moss.html', `${LONG}moss`); write('lore/Kept.html', 'x');
+  commit(1);
+  move('inbox/Tide.html', 'lore/Tide.html'); write('lore/Tide.html', `<meta name="type" content="lore">\n${LONG}`);
+  move('inbox/Moss.html', 'lore/Moss.html');
+  commit(2, SHELF);
+  write('lore/Moss.html', LONG);
+  commit(3, SHELF);
+  assert.deepEqual(Object.fromEntries((await read()).times), { 'lore/Kept.html': { writer: at(1) }, 'lore/Tide.html': { writer: at(1) }, 'lore/Moss.html': { writer: at(1), librarian: at(3) } });
+});
+
+test('an edit under the old name, on a branch where the note was not renamed yet, is the renamed note\'s', async (t) => {
+  const { read, write, commit, move, run } = repo(t);
+  write('lore/Old.html', LONG); write('lore/Coast.md', LONG.replaceAll('ferry', 'skiff')); write('lore/Kept.html', 'x');
+  commit(1);
+  run(['checkout', '-q', '-b', 'side']);
+  move('lore/Old.html', 'lore/New.html'); move('lore/Coast.md', 'lore/Coast.html');
+  commit(2, SHELF);
+  move('lore/New.html', 'lore/Newer.html');
+  commit(3, SHELF);
+  run(['checkout', '-q', 'main']);
+  const before = read();
+  assert.deepEqual((await before).times.get('lore/Old.html'), { writer: at(1) });
+  write('lore/Old.html', `${LONG}more`); write('lore/Coast.md', `${LONG.replaceAll('ferry', 'skiff')}more`);
+  commit(4);
+  run(['-c', 'user.name=x', '-c', `user.email=${SHELF}`, 'merge', '-q', '--no-edit', 'side']);
+  const want = { 'lore/Newer.html': { writer: at(4) }, 'lore/Coast.html': { writer: at(4) }, 'lore/Kept.html': { writer: at(1) } };
+  assert.deepEqual(Object.fromEntries((await read()).times), want);
+  // a note made anew under the old name is its own
+  write('lore/Old.html', 'another');
+  commit(6);
+  write('lore/Old.html', 'another one');
+  commit(7);
+  assert.deepEqual(Object.fromEntries((await read()).times), { ...want, 'lore/Old.html': { writer: at(7) } });
+});
+
+test('the oldest commit of a shallow copy names nobody, and the newer ones tell what they do in a full one', async (t) => {
+  const full = repo(t);
+  for (const n of [1, 2, 3]) { full.write(`lore/N${n}.html`, 'x'); full.commit(n); }
+  full.write('lore/N1.html', 'y'); full.write('lore/N3.md', 'x');
+  full.commit(9, SHELF);
+  full.write('lore/N2.html', 'z');
+  full.commit(10, SHELF);
+  const cloned = async (depth: number) => {
+    const { read, top, run } = repo(t);
+    run(['fetch', '-q', '--depth', String(depth), `file://${full.top}`, 'main']);
+    run(['checkout', '-q', '-B', 'main', 'FETCH_HEAD']);
+    return { run, read, told: async () => Object.fromEntries((await read()).times), top };
+  };
+  const { told, run } = await cloned(2);
+  assert.deepEqual(await told(), { 'lore/N1.html': { cut: at(9) }, 'lore/N2.html': { cut: at(9), librarian: at(10) }, 'lore/N3.html': { cut: at(9) } });
+  // the rest of it fetched later
+  run(['fetch', '-q', '--unshallow', `file://${full.top}`, 'main']);
+  const all = { 'lore/N1.html': { writer: at(1), librarian: at(9) }, 'lore/N2.html': { writer: at(2), librarian: at(10) }, 'lore/N3.html': { writer: at(3) } };
+  assert.deepEqual(await told(), all);
+  assert.deepEqual(Object.fromEntries((await full.read()).times), all);
 });
 
 test('a deleted note has no times, and one made again starts afresh', async (t) => {

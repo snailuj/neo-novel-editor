@@ -3,8 +3,9 @@
 // The library's history says when (server/history/note-times.ts), because a sync gives every
 // file it writes a new date. A note whose newest change is the librarian's takes one of three
 // places, the newest three; every other note stands where the writer last changed it, so one
-// large run of the librarian's neither fills the list nor empties it. A library with no history
-// goes by its files' dates, and nobody is named.
+// large run of the librarian's neither fills the list nor empties it. A library with no history, or
+// one that cannot be read, goes by its files' dates, and nobody is named; so does a note that only
+// the cut end of a shallow copy knows.
 //
 // A question is answered from memory, and followed by a look for what a sync or another program
 // changed. Only the first waits for one, or the first after a look that failed. A change made
@@ -96,7 +97,10 @@ export class Lately {
       await this.#ready;
       const files = new Map<string, number>();
       for await (const { id, mtime } of this.#store.entries()) files.set(id, Math.round(mtime));
-      this.#history = await this.#read();
+      this.#history = await this.#read().catch((err: unknown) => {
+        this.#log('error', 'pages.lately: the history could not be read, so the notes go by what was known, or by their files\' dates', String(err));
+        return this.#history;
+      });
       this.#files = files;
       for (const [change, at] of this.#meanwhile) this.#take(change, at);
       this.#placed = null;
@@ -129,13 +133,13 @@ export class Lately {
   #byHistory({ times, open }: NoteTimes): LatelyNote[] | null {
     const known = [...this.#files].map(([id, date]) => {
       const newest = (who: keyof Times) => Math.max(times.get(id)?.[who] ?? 0, this.#told.get(id)?.[who] ?? 0);
-      return { id, date, librarian: newest('librarian'), writer: Math.max(newest('writer'), open.has(id) ? date : 0) };
+      return { id, date, cut: newest('cut'), librarian: newest('librarian'), writer: Math.max(newest('writer'), open.has(id) ? date : 0) };
     });
     const theirs = new Set(known.filter((n) => n.librarian > 0 && n.librarian >= n.writer).sort((a, b) => b.librarian - a.librarian).slice(0, LIBRARIANS));
-    const placed = known.filter((n) => n.writer > 0 || theirs.has(n)).map((n): LatelyNote => {
-      const by = theirs.has(n) ? 'librarian' : 'writer';
+    const placed = known.filter((n) => n.writer > 0 || n.cut > 0 || theirs.has(n)).map((n): LatelyNote => {
+      const by = theirs.has(n) ? 'librarian' : n.writer > 0 ? 'writer' : null;
       // committed a while after it was saved, so an older date of the file's is the nearer one
-      return { id: n.id, at: Math.min(n[by], n.date), by };
+      return { id: n.id, at: Math.min(n[by ?? 'cut'], n.date), by };
     });
     return placed.length ? placed : null;
   }

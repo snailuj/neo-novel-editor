@@ -1,6 +1,6 @@
 // Rules for pages.lately where it is asked for:
 // - on the server it goes by the clone's history, and an edit not committed yet is the writer's;
-//   it is a read, so a key sent with it is not kept;
+//   it is a read, so a key sent with it is not kept; git failing leaves the list as it was;
 // - on a desktop it goes by the library's own history where one is kept, from the moment it is,
 //   and by the files' dates where none is.
 // Every name here is made up.
@@ -40,7 +40,7 @@ test('on the server it goes by the clone\'s history, not by the dates a sync gav
   commit(h.repo, 1, 'wren@example.invalid');
   write('lore/Tide.html', '<p>two</p>');
   commit(h.repo, 2, LIBRARIAN.email);
-  const { log } = captureLog();
+  const { log, lines } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
   t.after(async () => { await ops.close(); await library.close(); });
@@ -64,6 +64,14 @@ test('on the server it goes by the clone\'s history, not by the dates a sync gav
   assert.ok(kelp!.at >= now && coast!.at >= now - 1000);
   const kept = path.join(h.state, 'ops-keys.jsonl');
   assert.ok(!existsSync(kept) || !readFileSync(kept, 'utf8').includes('asked-1'));
+  // git failing from now on is for the log: the list is still there
+  writeFileSync(path.join(h.repo, '.git', 'HEAD'), 'spoilt\n');
+  while (!lines.some(({ msg }) => String(msg).startsWith('pages.lately: the history could not be read'))) {
+    assert.ok(Date.now() - now < 20_000, 'the failure is logged');
+    assert.equal((await lately()).length, 3);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual((await lately()).map((n) => n.id), ['inbox/Kelp.html', 'lore/Coast.html', 'lore/Tide.html']);
 });
 
 test('on a desktop it goes by the files\' dates until a history is kept, and by that from then on', async (t) => {
