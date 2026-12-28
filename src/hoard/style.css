@@ -279,8 +279,8 @@ body.light .hoard-tree-input[aria-invalid='true'] { border-color: var(--red); }
 .hoard-tree-input[aria-busy='true'] { opacity: 0.6; }
 .hoard-tree-hint, .hoard-tree-error { margin-block: 4px 0; font-size: 12px; }
 .hoard-tree-hint { color: var(--muted); }
-.hoard-tree-error { color: color-mix(in srgb, var(--red) 70%, var(--paper)); }
-body.light .hoard-tree-error { color: var(--red); }
+:is(.hoard-tree-error, #notes-section .hoard-alert) { color: color-mix(in srgb, var(--red) 60%, white); }
+body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--red); }
 .hoard-tree-error:empty { display: none; }
 .hoard-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .hoard-tree .hoard-tree-submit { color: var(--accent); font-weight: 600; }
@@ -315,6 +315,36 @@ body.light .hoard-tree-error { color: var(--red); }
 #notes-list .hoard-tree-new { flex: 1; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
 #notes-list .hoard-tree-new:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
+/* Search and Ripple over that list (notes-sections.ts), lined up with it. They are something to go
+   through rather than the margin of a page, so their type is the list's, which a phone makes larger
+   (web/web.css), and what can be done to a card shows without hovering. What was pressed to open the
+   note shown is marked as the note's own row is. */
+#notes-section .plugin-side { margin: 0; padding-block-start: 14px; padding-inline: var(--notes-indent) var(--notes-out, 5px); }
+#notes-section .plugin-side-title { margin-inline: 0; }
+#notes-section .plugin-side-body, #notes-section .plugin-side-body :is(.hoard-status, .hoard-alert, .sticky) { margin-inline: 0; }
+#notes-section .plugin-side-body :is(p, li, h4, button, blockquote, ins, del, .hoard-who) { font-size: var(--notes-letters, 13px); line-height: 1.45; }
+#notes-section :is(.hoard-label, .hoard-search-label, .hoard-search-where, .hoard-typed-note-count) { font-size: 12px; }
+#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-ripple-head button) {
+  min-block-size: 44px; min-inline-size: 0; border: 1px solid var(--muted); border-radius: 6px; background: transparent; color: inherit;
+}
+#notes-section .hoard-search-field { flex-basis: 8em; padding-inline: 10px; }
+#notes-section .hoard-search-scope { padding-inline: 6px; background: var(--pane); }
+#notes-section .hoard-search .hoard-status { margin-block: 10px; }
+#notes-section .hoard-ripple-head button { padding-inline: 14px; }
+#notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
+#notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
+#notes-section .hoard-ripple-card .s-actions { display: flex; gap: 8px; margin-inline: -8px; }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: inherit; }
+#notes-section .hoard-ripple-card .s-actions button:hover { color: var(--accent); }
+/* a row's words start where the headings do, and its ground reaches past them */
+#notes-section :is(.hoard-search-hit, .hoard-typed-note) { inline-size: calc(100% + 8px); margin-inline: -4px; }
+#notes-section .hoard-typed-refresh { margin-inline-end: -4px; padding-inline-end: 4px; }
+#notes-section [aria-current='page'] { position: relative; font-weight: 600; }
+#notes-section [aria-current='page'] :is(.hoard-search-words, .hoard-typed-note-title .hoard-search-where, .hoard-typed-note-count) { font-weight: normal; }
+#notes-section [aria-current='page']::before {
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -8px; inline-size: 3px; border-radius: 2px; background: var(--accent);
+}
+
 /* Editing in the column (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
    do, with no outline of its own; an empty line keeps a line's height so the caret can
    go in. The librarian's mode line reads as the column's meta does. */
@@ -345,15 +375,17 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-note-mode button[hidden], .hoard-note-mode p[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
 /* where the note is on its way to being written, said once when that changes and not at each word */
 .hoard-note-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The notes that have words and no file: above any page, and on the Notes screen at the head of the list. */
+/* The notes that have words and no file: above any page, and on the Notes screen above
+   the list or the section in its place. */
 .hoard-unmade-note {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-block-end: 12px; padding-inline-start: 12px;
   border-inline-start: 3px solid var(--accent); font-size: 13px;
 }
 .hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 6px; overflow-wrap: anywhere; }
 .hoard-unmade-open { min-block-size: 44px; min-inline-size: 44px; padding-inline: 8px; background: none; border: 0; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.hoard-tree .hoard-unmade-note { color: var(--hoard-row-hi); margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); margin-block-start: 12px; }
-#notes-list .hoard-unmade-note { margin-inline: var(--notes-indent) 8px; }
+#notes-left .hoard-unmade { flex: none; max-block-size: 40%; overflow-y: auto; }
+#notes-left .hoard-unmade-note { color: #eee; margin-inline: var(--notes-indent) 8px; margin-block-start: 12px; }
+body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 /* the note itself says it, where it is in sight */
 .hoard-unmade-note.shown { display: none; }
 /* Words typed that the note or page may lack, shown with it until they are removed. */
@@ -569,7 +601,8 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple-group { margin-block: 12px 4px; font-size: 12px; font-weight: 600; }
 .hoard-ripple-jobs { margin: 0; padding-inline-start: 1.2em; font-size: 12px; }
 .hoard-ripple-problem { display: block; margin: 2px 0 0; }
-.hoard-ripple-card { cursor: default; }
+/* the pane's muted is made for the pane, and a card is a shade lighter */
+.hoard-ripple-card { cursor: default; --muted: color-mix(in srgb, currentColor 72%, transparent); }
 .hoard-ripple-card[data-status="deferred"] { opacity: 0.75; border-inline-start-style: dashed; }
 .hoard-ripple-change { margin-block: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hoard-ripple-change del { text-decoration: line-through; color: var(--muted); }
@@ -578,6 +611,7 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
 .hoard-ripple-card .s-actions { opacity: 0; }
 .hoard-ripple-card:hover .s-actions, .hoard-ripple-card:focus-within .s-actions { opacity: 1; }
+.hoard-ripple button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .hoard-ripple button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The window that turns a page into a book (book/window.ts), in NEO's .modal, .fr-choice,

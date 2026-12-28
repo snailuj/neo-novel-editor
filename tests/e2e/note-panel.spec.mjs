@@ -752,6 +752,8 @@ test('a note begun from a link says why nothing is listed, and lists the note th
     await expect(panel(page)).toContainText('This note is made once you write in it.');
     await expect(panel(page).getByRole('button', { name: 'Try again' })).toBeHidden();
     await expect(countButton(page)).toBeHidden();
+    // past the panel's second look, which would find the file on its own
+    await page.waitForTimeout(3000);
     await page.keyboard.type('Tarred black.');
     await expect(backlink(page, 'The pier')).toContainText('The pier ends at the Signal hut nobody has seen.');
     await expect(panel(page)).not.toContainText('This note is made once');
