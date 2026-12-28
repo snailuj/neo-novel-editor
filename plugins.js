@@ -55,6 +55,12 @@
 // and, for a plugin written for API 8:
 //   addBook(draft)            a whole book made in one step, on the shelf
 //                             that new books go to (see addBook)
+// and, for a plugin written for API 9:
+//   setHub(id)                the open book's hub named, the page of the
+//                             library that keeps its facts, or taken off
+//                             with null (see setHub). book-change tells of
+//                             it, and of any other change to the book's own
+//                             facts (its title, its goal)
 // None of them writes a file of the open book: replace edits the page as
 // typing does, and a chapter reaches the disk through persistChapter alone.
 // That is no wall.
@@ -71,10 +77,11 @@
 'use strict';
 
 (() => {
-  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
+  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   // column-open and column-close come from the page column (see column), notes-open and
-  // notes-close from the Notes screen, and all four are API 7's
-  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close', 'notes-open', 'notes-close'];
+  // notes-close from the Notes screen, and all four are API 7's; book-change is API 9's
+  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close', 'notes-open', 'notes-close', 'book-change'];
+  const known = (event, apiVersion) => EVENTS.includes(event) && (apiVersion >= 7 || !/^(?:column|notes)-/.test(event)) && (apiVersion >= 9 || event !== 'book-change');
 
   // One entry per plugin that registered: { id, listeners, panes, commands,
   // highlights, status, told, disposed }. listeners maps an event name to a
@@ -1163,7 +1170,7 @@
         }
       },
       on(event, fn) {
-        if (!EVENTS.includes(event) || (apiVersion < 7 && /^(?:column|notes)-/.test(event))) throw new TypeError(`no plugin event is called ${event}`);
+        if (!known(event, apiVersion)) throw new TypeError(`no plugin event is called ${event}`);
         if (typeof fn !== 'function') throw new TypeError(`on('${event}') needs a function`);
         if (entry.disposed) return () => {};
         if (!entry.listeners.has(event)) entry.listeners.set(event, new Set());
@@ -1203,6 +1210,8 @@
     }
     // nor makes a book
     if (apiVersion >= 8) api.addBook = (draft) => addBook(entry, draft);
+    // nor changes one
+    if (apiVersion >= 9) api.setHub = (id) => setHub(entry, id);
     return Object.freeze(api);
   }
 
@@ -1231,6 +1240,27 @@
     try {
       const { id, shelved } = await get.addBook(draft);
       return { id, shelved };
+    } catch (err) {
+      throw madeFor(entry.id, err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  // a page under projects/ whose path stays there, as the page store takes one (src/hoard/pages/identity.ts)
+  function isHub(id) {
+    if (typeof id !== 'string' || !id.endsWith('.html') || /[\\\p{Cc}]/u.test(id)) return false;
+    const [tree, ...path] = id.split('/');
+    return tree === 'projects' && path.length > 0 && path.every((s) => s && !s.startsWith('.'));
+  }
+
+  // Names the open book's hub, or takes it off with null, and resolves once
+  // the book is saved so. It is the one field of a book a plugin can set.
+  // Rejects, with the book as it was, when no book is open or it did not save.
+  async function setHub(entry, id) {
+    if (id !== null && !isHub(id)) throw madeFor(entry.id, new TypeError(`setHub takes a page under projects/, or null, not ${shown(id)}`));
+    if (entry.disposed) throw madeFor(entry.id, new Error('setHub: the plugin failed to activate'));
+    if (!openedBook()) throw madeFor(entry.id, new Error('setHub: no book is open'));
+    try {
+      await get.setHub(id);
     } catch (err) {
       throw madeFor(entry.id, err instanceof Error ? err : new Error(String(err)));
     }

@@ -20,7 +20,7 @@
 // (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
 // (wiki/places.ts), and the Search and Ripple sections stand over that list, one at a time
 // (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
-// needs API 8.
+// needs API 8. A book has a hub, the note that keeps its facts (book/hub-row.ts), which needs API 9.
 import { startMadeLine } from './book/made.ts';
 import { startBookWindow } from './book/window.ts';
 import { startCompanion } from './companion/window.ts';
@@ -36,7 +36,7 @@ import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
   id: 'hoard',
-  apiVersion: 8,
+  apiVersion: 9,
   async activate(neo) {
     const ping = (payload: unknown) => neo.invoke('ping', payload);
     const sent = { n: 1 };

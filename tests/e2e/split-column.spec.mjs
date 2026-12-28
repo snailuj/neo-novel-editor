@@ -433,7 +433,7 @@ async function eventPlugins(versions) {
 }
 
 test('the column\'s events are API 7\'s: on() refuses them to a plugin written for 1 to 6, as before', async () => {
-  const versions = [1, 2, 3, 4, 5, 6, 7, 8];
+  const versions = [1, 2, 3, 4, 5, 6, 7, 8, 9];
   const dir = await eventPlugins(versions);
   try {
     const { page, close } = await launchProfile(undefined, { env: { NEO_PLUGIN_DIRS: dir, NEO_BUNDLED_PLUGINS: '0' } });
