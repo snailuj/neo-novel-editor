@@ -88,11 +88,6 @@ test('plain words pass over the bookkeeping, but not the author, the publication
   assert.deepEqual(['provenance.author', 'provenance.published', 'provenance.url', 'setting', 'typed'].map(kept), [1, 1, 1, 1, 1]);
 });
 
-test('told not to, a search does not look in properties', () => {
-  const found = searchChapters(pages, 'harbour', { limit: 10, cap: 100, inProperties: false });
-  assert.deepEqual(found.hits.map((h) => h.kind), ['title', 'text']);
-});
-
 test('pages picked by filters give one hit each with the value that matched, or with none for a filter that looks for no value', () => {
   const bound = (text: string) => bind(parseQuery(text).filters, new Set(['setting', 'tags', 'type', 'created', 'provenance.origin']));
   const listed = listPages(pages, bound('setting:old'), { limit: 10, cap: 10 });

@@ -199,7 +199,7 @@ export class LibraryIndex {
       .filter((p) => p.tree === tree && holds(p.properties, filters))
       .sort((a, b) => (a.page < b.page ? -1 : 1));
     if (filters.length && !words) return listPages(pages, filters, space);
-    return searchChapters(pages, words, { ...space, foldOf: (p, pIdx) => p.folded[pIdx]!, inProperties: !filters.length });
+    return searchChapters(pages, words, { ...space, foldOf: (p, pIdx) => p.folded[pIdx]! });
   }
 
   // Every name a page of the library gives a property, which is what a typed key can mean.

@@ -220,14 +220,23 @@ test('a filter turned round, or asking only that a property is there, lists note
   assert.deepEqual(listed(await asked(root, '-[draft_status]')), ['sources/Plain.html property  ']);
 });
 
-test('filters and words give the words\' own hits among those notes, and no book is searched', async (t) => {
+test('a filter only narrows the plain search: whatever the words alone find in a note it holds for is found with it, and no book is searched', async (t) => {
   const { root } = noted(t);
   const found = await asked(root, 'draft_status:revising revising');
-  assert.deepEqual(listed(found), ['lore/Ferry.html text  revising']);
+  assert.deepEqual(listed(found), ['lore/Ferry.html property draft_status revising', 'lore/Ferry.html text  revising']);
   assert.deepEqual(found.groups.map((g) => 'tree' in g), [true]);
   // without the filter the same words reach the other notes and the book
   assert.deepEqual(listed(await asked(root, 'revising')), ['lore/Ferry.html property draft_status revising', 'lore/Ferry.html text  revising', 'sources/Plain.html text  revising', 'Chapter 1 text  revising']);
   assert.deepEqual(listed(await asked(root, '-[nothing] harbour')), ['lore/Quay.html text  harbour', 'sources/Plain.html text  harbour']);
+});
+
+test('words found only in a property value are found with a filter too, turned round or not', async (t) => {
+  const { root, page } = library(t);
+  page('lore/Jetty.html', note([meta('aliases', 'The Quay'), meta('tags', 'sea')].join('\n')));
+  page('lore/Mole.html', note([meta('aliases', 'Old Quay'), meta('tags', 'land')].join('\n')));
+  assert.deepEqual(listed(await asked(root, 'quay')), ['lore/Jetty.html property aliases Quay', 'lore/Mole.html property aliases Quay']);
+  assert.deepEqual(listed(await asked(root, 'quay tag:sea')), ['lore/Jetty.html property aliases Quay']);
+  assert.deepEqual(listed(await asked(root, 'quay -tag:sea')), ['lore/Mole.html property aliases Quay']);
 });
 
 test('a filter key no note has is named, and a key some note has is not', async (t) => {

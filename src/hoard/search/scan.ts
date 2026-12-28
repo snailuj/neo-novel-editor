@@ -75,8 +75,6 @@ export interface ScanOptions<T extends Text = Text> {
   cap: number;
   /** A paragraph folded; a caller that keeps folded text hands it over here. */
   foldOf?: (item: T, pIdx: number) => Folded;
-  /** false to leave properties out, when filters have already picked the pages. */
-  inProperties?: boolean;
 }
 
 const BEFORE = 40;
@@ -149,7 +147,7 @@ export function searchChapters<T extends Text>(items: Iterable<T>, query: string
   const { found, add } = tally<T>(options);
   if (!q) return found;
   const list = [...items];
-  const named = (options.inProperties === false ? [] : list).filter((item) => 'properties' in item) as (T & PageText)[];
+  const named = list.filter((item) => 'properties' in item) as (T & PageText)[];
 
   for (const item of list) {
     if (found.capped) return found;
