@@ -4,13 +4,15 @@
 //
 // An empty new note that was begun with no name is begun again (new-note.ts), under the template's
 // name and the day, for a note is named as it is begun; the template is read first, so that one that
-// can't be leaves the note there is. Everywhere else the template goes where the caret was when it was
-// picked, however long the read takes: what the writer has done since stays theirs (held-place.ts).
+// can't be leaves the note there is. Not one begun with a type: a book waits for its hub. Everywhere
+// else the template goes where the caret was when it was picked, however long the read takes: what
+// the writer has done since stays theirs (held-place.ts).
 //
 // One-At-A-Time: while a template is on its way into the note shown, or a note is being begun for one,
 // another picked goes nowhere, and the writer is told. One that has failed, or was picked in a note
 // the writer has gone from, is in no one's way.
 import { key } from '../../librarian/links.ts';
+import { noteValues } from '../../librarian/note-values.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { LOCKED } from '../../note-editor/filled.ts';
 import { editorAtCaret } from '../../note-editor/cell-state.ts';
@@ -186,7 +188,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     const [page, at] = [pane.shown(), editor()];
     if (!page || !at) return tell(t('Put the caret in a note first.'));
     if (coming?.still()) return tell(t('“{name}” is still on its way in. Pick again once it is in.', { name: coming.name }));
-    if (untouched(page) && !page.unmade!.name) {
+    if (untouched(page) && !page.unmade!.name && !noteValues(page.html)['type']) {
       const still = () => editor() === at && untouched(pane.shown()) && !at.view.dom.contains(document.activeElement);
       return oneAtATime(row.title, still, () => beginAs(row, page));
     }

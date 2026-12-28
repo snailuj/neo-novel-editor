@@ -467,6 +467,21 @@ it('{{title}} is no heading in a comment', async () => {
   expect(neo.text).toContain('<h2>Bags for New Remarked</h2>');
 });
 
+it('a note begun for something, as a hub is for its book, takes the template itself, and keeps what it was begun with', async () => {
+  const filed: string[] = [];
+  neo.pane.onFiled((id) => { filed.push(id); });
+  await neo.pane.start({ type: 'project', folder: 'projects' });
+  await turns();
+  const begun = neo.shown;
+  await pick('Sign off');
+  expect([neo.shown, told]).toEqual([begun, []]);
+  await after(800);
+  expect(filed.length).toBe(1);
+  const file = library.files.get(filed[0]!)!;
+  expect(file).toContain('<meta name="type" content="project">');
+  expect(file).toContain('Yours, the keeper');
+});
+
 // ---- beside what is said of the note's saving ----
 
 const seen = (selector: string) => {
