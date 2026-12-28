@@ -289,8 +289,11 @@ test('an undo that puts nothing back puts no name on the list, and one that puts
     await entry(page, 'Harbor Master').getByRole('button').click();
     await expect(title(page)).toHaveText('Not written yet (4)');
     await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('[[Harbour Master|Harbor Master]]', '[[Harbour Master|the master]]'));
+    // the list is read with that in it, so what is read after the undo is nothing new
+    await comeBack(page);
     await button(page, 'Undo Harbor Master').click();
     await expect(entry(page, 'Harbor Master')).toContainText('1 note was changed since, so its links still lead to Harbour Master.');
+    await expect(title(page)).toHaveText('Not written yet (4)');
     await comeBack(page);
     await expect(title(page)).toHaveText('Not written yet (4)');
     await expect(way(page)).toHaveAccessibleName('Not written yet, 4 names');
