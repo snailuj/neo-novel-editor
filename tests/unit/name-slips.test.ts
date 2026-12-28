@@ -57,6 +57,8 @@ test('names that differ in a number are not slips, however it is written', () =>
     ['The Sixtieth Tide', 'The Fiftieth Tide'], ['Chapter Thirteenth', 'Chapter Thirtieth'], ['Low Water XL', 'Low Water XLI'],
     ['Chapter \u0663', 'Chapter \u0664'], ['Chapter \u0968', 'Chapter \u0969'], ['Chapter \u0661\u0662', 'Chapter \u0661\u0663'], ['Quay\u06f1 Log', 'Quay\u06f2 Log'],
     ['Version A (Time and Bell)', 'Version B (Time and Bell)'], ['Plan A of the Quay', 'Plan B of the Quay'], ['2 Bells Ring', '3 Bels Ring'],
+    ['Plan A Quayside', 'Plan B Quay side'], ['The Million Lamps', 'The Billion Lamps'], ['The Millionth Tide', 'The Billionth Tide'],
+    ['時と鐘の物語第一章', '時と鐘の物語第二章'], ['時と鐘の物語第十章', '時と鐘の物語第十一章'],
   ] as const) {
     assert.deepEqual([near(a, b), near(b, a)], [[], []], `${a} and ${b}`);
   }
@@ -65,7 +67,8 @@ test('names that differ in a number are not slips, however it is written', () =>
     assert.deepEqual(near(a, b), [b], `${a} for ${b}`);
   }
   // the same number, and a letter that differs elsewhere
-  for (const [a, b] of [['Chaptre 2', 'Chapter 2'], ['Low Watr III', 'Low Water III'], ['Nine Bels', 'Nine Bells'], ['Net Roon B', 'Net Room B'], ['Civic Lamp', 'Civil Lamp'], ['Marels Oar', 'Marel\'s Oar']] as const) {
+  for (const [a, b] of [['Chaptre 2', 'Chapter 2'], ['Low Watr III', 'Low Water III'], ['Nine Bels', 'Nine Bells'], ['Net Roon B', 'Net Room B'], ['Civic Lamp', 'Civil Lamp'], ['Marels Oar', 'Marel\'s Oar'],
+    ['Plan A Quayside', 'Plan A Quay side'], ['The Milion Lamps', 'The Million Lamps'], ['時と鐘の物語第一章', '時と鈴の物語第一章']] as const) {
     assert.deepEqual(near(a, b), [b], `${a} for ${b}`);
   }
 });

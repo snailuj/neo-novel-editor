@@ -6,16 +6,20 @@ type Note = Near & { aliases: readonly string[] };
 
 const ONES = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen';
 const TENS = '(?:twen|thir|for|fif|six|seven|eigh|nine)t';
-const ORDINAL = `first|second|third|fifth|eighth|ninth|twelfth|(?:${ONES}|hundred|thousand)th|${TENS}ieth`;
+const BIG = 'hundred|thousand|(?:m|b|tr)illion';
+const ORDINAL = `first|second|third|fifth|eighth|ninth|twelfth|(?:${ONES}|${BIG})th|${TENS}ieth`;
 const ROMAN = 'm{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})';
+/** The digits of Chinese and Japanese, which stand among other letters with no space. */
+const HAN = '零一二三四五六七八九十百千';
 /** A word that is a number: digits of any script, Roman, or an English word. */
-const NUMBER = new RegExp(`^(?:\\p{N}+|${ROMAN}|(?:${TENS}y)?(?:${ONES}|${ORDINAL})|${TENS}y|zero|hundred|thousand)$`, 'u');
+const NUMBER = new RegExp(`^(?:[\\p{N}${HAN}]+|${ROMAN}|(?:${TENS}y)?(?:${ONES}|${ORDINAL})|${TENS}y|zero|${BIG})$`, 'u');
 
 /** A name's letters without what a writer may leave out: capitals, accents, curls. A mark that makes another letter, as in Hindi, stays. */
 const lettersOf = (name: string): string[] => [...name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[‘’ʼ]/g, '\'').replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim()];
 
-const wordsOf = (letters: readonly string[]): string[] => letters.join('').match(/\p{N}+|[\p{L}\p{M}]+/gu) ?? [];
+const WORD = new RegExp(`[\\p{N}${HAN}]+|(?:(?![${HAN}])[\\p{L}\\p{M}])+`, 'gu');
+const wordsOf = (letters: readonly string[]): string[] => letters.join('').match(WORD) ?? [];
 const isLetter = (word: string) => [...word].length === 1;
 /** What numbers a name off from others like it: its numbers, and a letter that ends it. */
 const numbersIn = (words: readonly string[]): string => words.filter((word, i) => NUMBER.test(word) || (i > 0 && i === words.length - 1 && isLetter(word))).join(' ');
@@ -24,7 +28,8 @@ const numbersIn = (words: readonly string[]): string => words.filter((word, i) =
 function numberedApart(a: readonly string[], b: readonly string[]): boolean {
   const numbers = (word: string) => isLetter(word) || NUMBER.test(word);
   if (a.length === b.length) return a.some((word, i) => word !== b[i] && numbers(word) && numbers(b[i]!));
-  return numbersIn(a) !== numbersIn(b);
+  const [one, other] = [a.filter(isLetter), b.filter(isLetter)];
+  return numbersIn(a) !== numbersIn(b) || (one.length === other.length && one.some((letter, i) => letter !== other[i]));
 }
 
 /** How many letters may differ, by how many there are. */
