@@ -450,3 +450,13 @@ it('a writer back in the empty note may pick again, and only the second goes in'
   expect(neo.text).not.toContain('Socks');
   expect(closing()).toEqual([CHANGED]);
 });
+
+it('{{title}} is no heading in a comment', async () => {
+  library.files.set('templates/Bags.html', note('Bags', '<h2>Bags for {{title}}</h2>'));
+  library.files.set('inbox/Remarked.html', note('Remarked', '<p>x</p>').replace('<h1>', '<!-- was <h1>Old name</h1> -->\n<h1>New <!-- <b> --> '));
+  await neo.pane.open('inbox/Remarked.html');
+  await turns();
+  caretAfter('<p>x');
+  await pick('Bags');
+  expect(neo.text).toContain('<h2>Bags for New Remarked</h2>');
+});
