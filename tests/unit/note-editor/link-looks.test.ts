@@ -1,7 +1,7 @@
 // The four looks of a link: to a note with something in it, to one only started, to none yet, and to a page of the web.
+import { describe, expect, it } from './kit.ts';
 import { noteSigns } from '../../../src/hoard/marks/note-signs.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
-import { describe, expect, it } from './kit.ts';
 import { cellWithCaret, inCell, select, tableCell } from './mount.ts';
 import { hostOf, keys, offered, TOWN, write, type Known, type Town, type Written } from './link-draft.ts';
 
@@ -160,4 +160,17 @@ describe('a note only started says so where a link is chosen and where one leads
       editor.destroy();
     }
   });
+});
+
+it('a name that finds no note is not said to have none until the notes are known by all their names', () => {
+  const there = town();
+  let known = false;
+  const { editor } = write('<p>by [[Night Ferry]] and <a href="Gone.html">gone</a></p>', { host: { ...hostOf(there), namesKnown: () => known }, extensions: [noteSigns('Harbour', () => {})] });
+  select(editor, 9);
+  const lead = () => editor.view.dom.ownerDocument.querySelector('.hne-link-strip .hne-strip-lead')!.textContent;
+  // an address needs no name
+  expect([linksIn(editor.view.contentDOM).map((l) => l.look), lead()]).toEqual([['', 'missing'], 'Leads to Night Ferry']);
+  known = true;
+  editor.notesChanged();
+  expect([linksIn(editor.view.contentDOM).map((l) => l.look), lead()]).toEqual([['missing', 'missing'], 'Leads to Night Ferry, no note yet']);
 });

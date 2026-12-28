@@ -201,7 +201,10 @@ function commandList({ box, field, list, spot, chosen, choose, hint, say, readLa
     why: (index: number) => rows[index]?.command.blocked ?? '',
     enter(e: KeyboardEvent) {
       if (plain(e)) run(rows[chosen()]);
-      else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) record(rows[chosen()]?.command);
+      else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        hush(['Enter']); // or a second quick one is the key that is set
+        record(rows[chosen()]?.command);
+      }
     },
     stops: () => (recording ? [recording.input, ...recording.el.querySelectorAll('button')] : [field, ...list.querySelectorAll<HTMLElement>('[aria-selected="true"] button')]),
     inner: () => recording,

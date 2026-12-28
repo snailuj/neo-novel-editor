@@ -56,6 +56,29 @@ test('a tap on it opens the note, what is typed is in its file, and Back is the 
   expect(errors).toEqual([]);
 });
 
+test('the first letter typed moves no text', async () => {
+  const { context, page } = await served();
+  await begin(page);
+  const top = () => page.evaluate(() => Math.round(document.querySelector('.hoard-note-editor .cm-line').getBoundingClientRect().top));
+  const before = await top();
+  await page.keyboard.type('F');
+  await expect(line(page)).toHaveText('Making this note in inbox…');
+  expect(await top()).toBe(before);
+  await expect(line(page)).toHaveText('In inbox, only started: 1 of 40 words.');
+  expect(await top()).toBe(before);
+  // with no connection too, once the page has said that there is none
+  await page.goBack();
+  v.remove(FERRY);
+  await page.reload();
+  await begin(page);
+  await context.setOffline(true);
+  await expect(page.locator('#web-net.on')).toBeVisible({ timeout: 15_000 });
+  const offline = await top();
+  await page.keyboard.type('F');
+  await expect(line(page)).toHaveText('Making this note in inbox…');
+  expect(await top()).toBe(offline);
+});
+
 test('with no connection it opens as well, and its words are kept, offered on the list, and made when there is one', async () => {
   const { context, page } = await served();
   await row(page, 'lore').tap();
@@ -126,3 +149,113 @@ test('one made somewhere else as the writer types stands beside its file until o
   await button(page, 'Keep what I typed').tap();
   await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog on the water.']);
 });
+
+// Reading first on a phone, and a note with no file: there is nothing to read in one, so it is typed in.
+const content = (page) => page.locator('.hoard-note-editor .cm-content').first();
+const inText = (page) => page.evaluate(() => !!document.activeElement?.closest('.hoard-note-editor .cm-content'));
+async function typedIn(page, what) {
+  await expect(content(page), what).toHaveAttribute('contenteditable', 'true');
+  await expect(button(page, 'Done'), what).toBeVisible();
+  await expect(button(page, 'Edit'), what).toHaveCount(0);
+  expect(await inText(page), `${what}: the keyboard is in the text`).toBe(true);
+}
+async function reads(page, what) {
+  await expect(content(page), what).toHaveAttribute('contenteditable', 'false');
+  await expect(button(page, 'Edit'), what).toBeVisible();
+  expect(await inText(page), what).toBe(false);
+}
+
+for (const [how, body] of [
+  ['a name typed in brackets', '<p>The last boat is the [[Night Ferry]] of the week.</p>'],
+  ['an address', '<p>The last boat is the <a href="../inbox/Night%20Ferry.html">Night Ferry</a> of the week.</p>'],
+]) {
+  test(`one begun by a tap on ${how}, in a note that is read, is typed in from the start and stays so once its file is made`, async () => {
+    const { page, errors } = await served();
+    v.write(QUAY, note('Quay', body));
+    await row(page, 'lore').tap();
+    await row(page, QUAY).tap();
+    await reads(page, 'the note the link is in');
+    await page.locator('.hoard-note-editor .hne-link-missing', { hasText: 'Night Ferry' }).tap();
+    await expect(line(page)).toContainText('Nothing is saved until you type');
+    await typedIn(page, 'not made yet');
+    await page.keyboard.type('Fog on the water.');
+    await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.');
+    // past the second read of the notes, which the new file sets off
+    await page.waitForTimeout(1500);
+    await typedIn(page, 'once its file is made');
+    // with nothing tapped since, so the caret is where the typing left it
+    await page.keyboard.type(' Still typing.');
+    await expect.poll(() => wordsOf(read(FERRY))).toEqual(['Fog on the water. Still typing.']);
+    // like any note from then on: opened again after another, it is read
+    await page.goBack();
+    await row(page, QUAY).tap();
+    await reads(page, 'another note after it');
+    await page.goBack();
+    await row(page, FERRY).tap();
+    await expect(content(page)).toContainText('Still typing.');
+    await reads(page, 'opened again');
+    expect(errors).toEqual([]);
+  });
+}
+
+test('in a note that is read, a tap on the last word of a link to a web page, which the arrow follows, opens it', async () => {
+  const { page, errors } = await served();
+  v.write(QUAY, note('Quay', '<p>The boats keep <a href="https://example.com/tides">the tide tables</a> by heart.</p>'));
+  // the page opens an empty tab and sends it on, so the address is where the tab is sent
+  await page.evaluate(() => { window.opened = []; window.open = () => { const tab = { location: {} }; window.opened.push(tab); return tab; }; });
+  await row(page, 'lore').tap();
+  await row(page, QUAY).tap();
+  await reads(page, 'the note');
+  await page.locator('.hoard-note-editor .hne-link-web .hne-link-arrow', { hasText: 'tables' }).tap();
+  await expect.poll(() => page.evaluate(() => window.opened.map((tab) => tab.location.href))).toEqual(['https://example.com/tides']);
+  await reads(page, 'the link opened');
+  expect(errors).toEqual([]);
+});
+
+// The Edit and Done button shares the toolbar with the way back, and under the toolbar come the title, the state line and the text.
+for (const width of [412, 320]) {
+  test(`at ${width} pixels, Edit and Done cover no other control nor the title under them, and move no text`, async () => {
+    const { page, errors } = await served();
+    await page.setViewportSize({ width, height: 800 });
+    await row(page, 'lore').tap();
+    await row(page, QUAY).tap();
+    await expect(line(page)).toHaveText('In lore, only started: 10 of 40 words.');
+    const layout = () => page.evaluate(() => {
+      const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
+      const controls = [...document.querySelectorAll('#notes-all, #notes-page .hoard-col-bar button, #notes-page .hoard-crumbs')]
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }));
+      const covered = [];
+      for (const [i, a] of controls.entries()) {
+        for (const b of controls.slice(i + 1).filter((other) => !a.contains(other) && !other.contains(a))) {
+          const [p, q] = [box(a), box(b)];
+          if (p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) covered.push(`${a.className || a.id} over ${b.className || b.id}`);
+        }
+      }
+      return {
+        covered,
+        toggle: box(document.querySelector('#notes-page .hoard-note-toggle')),
+        title: box(document.querySelector('#notes-page .hoard-wiki-title')),
+        state: box(document.querySelector('#notes-page .hoard-note-state')),
+        text: box(document.querySelector('#notes-page .hoard-note-editor .cm-line')),
+      };
+    });
+    const read = await layout();
+    for (const [press, what] of [['Edit', 'typed in'], ['Done', 'read again']]) {
+      // a second press soon after the first is taken for one double press
+      await page.waitForTimeout(700);
+      await button(page, press).tap();
+      await expect(content(page), what).toHaveAttribute('contenteditable', press === 'Edit' ? 'true' : 'false');
+      const now = await layout();
+      expect(now.covered, what).toEqual([]);
+      expect(now.toggle.right, what).toBeLessThanOrEqual(width);
+      expect(now.toggle.bottom, what).toBeLessThanOrEqual(now.title.top);
+      expect(now.title, what).toEqual(read.title);
+      expect(now.state, what).toEqual(read.state);
+      expect(now.text, what).toEqual(read.text);
+    }
+    expect(read.covered).toEqual([]);
+    expect(read.toggle.bottom).toBeLessThanOrEqual(read.title.top);
+    expect(read.title.bottom).toBeLessThanOrEqual(read.state.top);
+    expect(errors).toEqual([]);
+  });
+}

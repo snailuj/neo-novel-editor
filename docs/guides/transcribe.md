@@ -4,7 +4,7 @@ Scribe watches one folder. When you put a recording in it, scribe writes the wor
 
 It does the same for [photos of handwriting](#photos-of-handwriting) if you ask it to. Those are read by Claude, so **each photo is sent to Anthropic**.
 
-It has not been run on Windows, nor with a full-size model. Its tests run on Linux, with the real ffmpeg and stand-ins for whisper-cli and claude. A real whisper-cli has been run through it by hand on Linux, with the tiny model whisper.cpp uses for its own tests, which hears no words. A real claude (2.1.358) has been run by hand against a stand-in for Anthropic's service, so no photo has been read through scribe by the real model.
+It has been run on Windows 11 with whisper.cpp on a graphics card and the large-v3-turbo model, over 15 voice memos, and with the real Claude over two photos of handwriting. Its tests run on Linux and Windows, with the real ffmpeg where it is installed and stand-ins for whisper-cli and claude.
 
 ## What to install
 
@@ -24,6 +24,8 @@ node src/scribe/main.ts --drop "C:\Recordings" --store "C:\ScribeStore" --model 
 ```
 
 It runs until you press Ctrl+C. A piece it was part way through is done again at the next start. `npm run transcribe -- <options>` starts the same program.
+
+To have it always running on Windows, start it from a scheduled task that runs when you sign in, for your account only. Set the task's priority to normal: Windows gives scheduled tasks a low one, and a clip that took 3.5 seconds at normal priority took 82 at the low one. Scribe ends with an error if the drop folder is not there yet, as when Google Drive is still starting, so let the task try again after a few minutes.
 
 | Option | What it does |
 | --- | --- |

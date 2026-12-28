@@ -61,14 +61,26 @@ test('what the writer is in already is left out while nothing is typed, unless t
   assert.deepEqual(list('', { here, library: one }).map(({ id }) => id), ['inbox/Rope.html']);
 });
 
-test('the row that makes a note is there for every name but a note\'s own, and never before the notes are known', () => {
+test('the row that makes a note is there for every name but one that a note or a book goes by, and never before the notes are known', () => {
   const makes = (typed: string, library = LIBRARY) => list(typed, { library }).filter(({ kind }) => kind === 'make').length;
-  for (const typed of ['zzz', 'rop', 'Low water times', 'Harbour lights', 'Ropé']) assert.equal(makes(typed), 1, typed);
-  for (const typed of ['Rope', ' ROPE ', 'low water', '', ' ']) assert.equal(makes(typed), 0, typed);
+  for (const typed of ['zzz', 'rop', 'Low water time', 'Harbour light', 'Ropé']) assert.equal(makes(typed), 1, typed);
+  for (const typed of ['Rope', ' ROPE ', 'low water', 'Low water TIMES', 'harbour lights', '', ' ']) assert.equal(makes(typed), 0, typed);
   const unread = all(null, BOOKS, SHELVES, key);
   assert.equal(makes('zzz', unread), 0);
   assert.deepEqual(list('low', { library: unread }).map(({ kind }) => kind), ['book'], 'the books that are known are there all the same');
   assert.deepEqual(list('low', { library: all(NOTES, null, [], key) }).map(({ kind }) => kind), ['note', 'note', 'note', 'make']);
+});
+
+test('who goes by a name: a note by its title before one by an old name, and either before a book; a page of a bound book is none', () => {
+  const library = all([note('inbox/Quay.html', { aliases: ['Rope', 'Harbour lights'] }), ...NOTES], [...BOOKS, { id: 'book-back', title: 'Back cover', kind: 'cover' }], SHELVES, key);
+  const by = (name: string) => { const owner = library.owner!(name); return owner && [owner.by, owner.id, owner.title]; };
+  assert.deepEqual(by('ROPE'), ['title', 'inbox/Rope.html', 'Rope']);
+  assert.deepEqual(by('low water'), ['title', 'projects/Low Water.html', 'Low Water']);
+  assert.deepEqual(by('low water times'), ['old name', 'lore/Coast/Tide tables.html', 'Tide tables']);
+  assert.deepEqual(by('harbour lights'), ['old name', 'inbox/Quay.html', 'Quay']);
+  assert.deepEqual(LIBRARY.owner!('harbour lights'), { id: 'book:book-loose', by: 'book', title: 'Harbour lights' });
+  assert.equal(by('Back cover'), undefined);
+  assert.equal(by('zzz'), undefined);
 });
 
 test('two notes of one name each say their folder, and a name that reads as HTML is its own letters', () => {

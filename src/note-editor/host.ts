@@ -27,6 +27,8 @@ export interface NoteHost {
   openLink(href: string, newTab: boolean): void;
   /** The note a name stands for, as a typed [[link]] asks for it: by its title, or by another name that only it has. */
   noteNamed(name: string): NoteHit | null;
+  /** False while notes are known by their titles alone: a name that finds none may yet be another name of one. */
+  namesKnown?(): boolean;
   /** The note at an address, whatever heading the address goes on to. */
   noteAt(href: string): NoteRef | null;
   openName(name: string, newTab: boolean): void;
@@ -68,6 +70,9 @@ export const notesSeen = StateField.define<number>({
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
+/** Whether a name that finds no note has none. */
+export const isUnused = (host: NoteHost): boolean => host.namesKnown?.() ?? true;
+
 /** What a link leads to, when that is not simply a note with something in it. */
 type Kind = "started" | "missing" | "web";
 
@@ -81,7 +86,7 @@ function kindOf(host: NoteHost, to: { href: string } | { name: string }): Kind |
     if (!host.linkExists(to.href)) return "missing";
   }
   const note = "href" in to ? host.noteAt(to.href) : host.noteNamed(to.name);
-  if (!note) return "name" in to ? "missing" : null;
+  if (!note) return "name" in to && isUnused(host) ? "missing" : null;
   return note.started ? "started" : null;
 }
 

@@ -138,11 +138,13 @@ const TITLE = /(<title\b[^>]*>)([\s\S]*?)(<\/title\s*>)/i;
 /**
  * A note as it is to be once its file has gone from `from` to `to`: its addresses lead
  * where they led, those of itself to where it now is, and its <title>, where that was the
- * file's name, is the new name. Its heading is the writer's words, so it stays.
+ * file's name, is the new name. Its heading is the writer's words, so it stays. The words of
+ * its links to itself go through `reword` while they still have the old address, which tells
+ * those not done yet: were they left for a write after, one done again would reword them twice.
  */
-export function movedNote(html: string, from: string, to: string): string {
-  const own = readdress(from, html, from, to).html;
-  const led = folderOf(from) === folderOf(to) ? own : mapAddresses(html, (address) => {
+export function movedNote(html: string, from: string, to: string, reword: Reword | null = null): string {
+  const worded = reword ? rewordLinks(from, html, from, reword).html : html;
+  const led = folderOf(from) === folderOf(to) ? readdress(from, worded, from, to).html : mapAddresses(worded, (address) => {
     const [file, tail] = parts(address);
     const steps = stepsTo(from, file);
     if (steps.map(undo).join('/') === from) return route(to, written(to)) + tail;

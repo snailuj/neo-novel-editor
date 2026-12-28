@@ -8,8 +8,9 @@
 // - Put-Back-Exactly: closed, the focus, the caret and what was chosen are where they were. While the
 //   dialog is open its keys, its letters and where its caret is are its own.
 // - One-Press-One-Thing: a key that was down as the dialog closed does nothing more until it is let
-//   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter, or
-//   the second click of a double click. All else is the writer's from the first key on, a space too.
+//   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter,
+//   whatever is held with either, or the second click of a double click. All else is the writer's from
+//   the first key on, a space too.
 // - One-Answer-At-A-Time: it does not open over a dialog that waits for an answer, and one that comes
 //   up while it is open closes it, with nothing done, and has the keyboard.
 import { t, why } from '../hoard/say.ts';
@@ -128,7 +129,7 @@ export function failed(what: string, command: string, err: unknown, who = 'palet
 const LAST_WORD = /\S*\s*$/;
 const NEXT_WORD = /^\s*\S*/;
 /** What each kind of delete takes from before the caret, and from after it. */
-const DELETES: Record<string, (before: string, after: string) => [string, string]> = {
+const DELETES: Partial<Record<string, (before: string, after: string) => [string, string]>> = {
   deleteByCut: () => ['', ''],
   deleteContentBackward: (before) => [Array.from(before).at(-1) ?? '', ''],
   deleteContentForward: (_before, after) => ['', Array.from(after)[0] ?? ''],
@@ -137,6 +138,19 @@ const DELETES: Record<string, (before: string, after: string) => [string, string
   deleteSoftLineBackward: (before) => [before, ''],
   deleteHardLineBackward: (before) => [before, ''],
 };
+
+/** Types in a field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text the writer was in. False for what is the browser's to do. */
+export function typeIn(field: HTMLInputElement | HTMLTextAreaElement, e: InputEvent): boolean {
+  const [from, to] = [field.selectionStart!, field.selectionEnd!];
+  const taken = DELETES[e.inputType];
+  if (e.isComposing || (!taken && !e.inputType.startsWith('insert'))) return false;
+  e.preventDefault();
+  const typed = taken ? '' : e.data ?? '';
+  const words = field instanceof HTMLTextAreaElement ? typed || (/^insert(?:LineBreak|Paragraph)$/.test(e.inputType) ? '\n' : '') : typed.replace(/\s+/g, ' ');
+  const [before, after] = from === to && taken ? taken(field.value.slice(0, from), field.value.slice(to)) : ['', ''];
+  field.setRangeText(words, from - before.length, to + after.length, 'end');
+  return true;
+}
 
 const isTab = (e: KeyboardEvent) => e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey;
 /** A button with the keyboard has these two to itself. */
@@ -195,6 +209,8 @@ export interface Frame {
   keepHeld(): void;
   /** Closes it, and puts the writer back. */
   close(): void;
+  /** Puts the writer back once more, after it has closed. */
+  back(): void;
 }
 
 interface Open extends Pick<Frame, 'box' | 'close'> { look: Look; inner(): Inner | null; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void }
@@ -301,17 +317,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     stops()[0]!.focus({ preventScroll: true });
   }
 
-  /** Types in the field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text under the dialog. */
-  function edit(e: InputEvent) {
-    const [from, to] = [field.selectionStart!, field.selectionEnd!];
-    const taken = DELETES[e.inputType];
-    const typed = e.inputType.startsWith('insert') ? (e.data ?? '').replace(/\s+/g, ' ') : null;
-    if (e.isComposing || (typed === null && !taken)) return;
-    e.preventDefault();
-    const [before, after] = from === to && taken ? taken(field.value.slice(0, from), field.value.slice(to)) : ['', ''];
-    field.setRangeText(typed ?? '', from - before.length, to + after.length, 'end');
-    part.typed();
-  }
+  const edit = (e: InputEvent) => { if (typeIn(field, e)) part.typed(); };
 
   const page = () => Math.max(1, Math.floor(list.clientHeight / (list.querySelector<HTMLElement>('.palette-row')?.offsetHeight ?? 44)) - 1);
   const MOVES: Record<string, (size: number) => number> = {
@@ -350,7 +356,7 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
     else if (e.target === field && part.inner?.()) part.leaveInner?.();
   }
 
-  const part = make_({ box, field, list, spot, chosen: () => chosen, choose, hint, say, readLater, readNow, keepHeld, close });
+  const part = make_({ box, field, list, spot, chosen: () => chosen, choose, hint, say, readLater, readNow, keepHeld, close, back: () => { here.back(); } });
   leave.addEventListener('click', close);
   document.body.append(box);
   try {
@@ -368,12 +374,12 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
 // ---- the keys -------------------------------------------------------------------------------
 /** How soon after a dialog closed a key is still the one that closed it, pressed twice, or was meant for it. */
 const QUICK = 300;
-/** The keys that do nothing until then. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
+/** The keys that do nothing until then, whatever is held with them. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
 let quiet: { until: number; keys: readonly string[]; whatever: boolean } = { until: 0, keys: [], whatever: false };
 export const hush = (keys: readonly string[], whatever = false) => { quiet = { until: performance.now() + QUICK, keys, whatever }; };
 function isQuiet(e: KeyboardEvent): boolean {
   if (e.timeStamp >= quiet.until) return false;
-  if (plain(e) && quiet.keys.includes(e.key)) return true;
+  if (quiet.keys.includes(e.key)) return true;
   if (!quiet.whatever) quiet.until = 0;
   return false;
 }

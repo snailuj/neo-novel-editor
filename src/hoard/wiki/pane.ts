@@ -684,22 +684,25 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
    * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
    * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
    * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
-   * well as a tree. A name that a note has already, or one being started, opens that one.
+   * well as a tree. A name that a note has already, or one being started, opens that one. `shown` is
+   * waited for once the note shows, before it takes the keyboard.
    */
-  const start = async (ask: { title?: string; folder?: string } = {}): Promise<void> => {
+  const start = async (ask: { title?: string; folder?: string; shown?: () => Promise<void> } = {}): Promise<void> => {
     if (listedFor !== moves) {
       const mine = ++moves;
       library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
       if (mine !== moves) return;
     }
     const pages = resolverOf(library);
+    // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
     const starts = noteView?.starts() ?? [];
     const name = ask.title?.trim() ?? '';
     const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
     const there = (name && pages.get(name)) || same?.id;
-    if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || starts.some((s) => key(titleOf(s.id)) === key(title)));
+    if (!there) starting = startOf(ask, (title) => pages.get(title) !== undefined || noteView!.isOtherName(title) || starts.some((s) => key(titleOf(s.id)) === key(title)));
     const id = there ?? starting!.id;
     await open(id);
+    if (stored?.id === id) await ask.shown?.();
     if (stored?.id === id) noteView?.focus();
   };
   const went = (to: string | null) => {
@@ -802,6 +805,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** The page a [[link]] names, by title, opened here: 'missing' when no page has it. */
     follow: (target: string) => follow(target),
     go,
+    /** Counts the pages the writer has gone to: what waited for an answer gives way when it has moved on. */
+    moves: () => moves,
     start,
     /** The list read with the page shown. */
     library: () => library,

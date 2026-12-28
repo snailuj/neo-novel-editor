@@ -12,9 +12,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
+import { findingWords } from '../../src/hoard/companion/finding.ts';
+import type { WikiPage } from '../../src/hoard/companion/mentions.ts';
 import { pathFrom } from '../../src/librarian/html-note.ts';
 import { applyToText } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
+import { diskWriter, type LibraryWriter } from '../../src/hoard/writer.ts';
 import { pagesLibrary } from './pages-support.ts';
 import { isolateGitConfig, log, tempDir, tempLibrary } from './server/history/git-support.ts';
 
@@ -99,8 +102,8 @@ function link(pick: (n: number) => number, at: string, inNote: boolean, was: Nam
     ['code', () => ({ before: `<code>${typed(oldT, w)}</code>`, after: `<code>${typed(newT, w)}</code>`, back: `<code>${typed(oldT, w)}</code>`, leads: null, counted: renamed })],
   ];
   if (inNote) {
-    // the note's own addresses follow it without being counted, unless their words change too
-    const lead = (): Link => ({ before: a(at, ids.from, w), after: a(here, ids.to, after), back: a(at, ids.from, back), leads: ids.to, counted: !self || (renamed && after !== w) });
+    // the note's own addresses follow it without being counted
+    const lead = (): Link => ({ before: a(at, ids.from, w), after: a(here, ids.to, after), back: a(at, ids.from, back), leads: ids.to, counted: !self });
     kinds.push(['a', lead], ['a', lead], ['a', lead], ['a', lead],
       ['a-other', () => ({ before: a(at, ids.other, w), after: a(here, ids.other, w), back: a(at, ids.other, w), leads: ids.other, counted: false })],
       ['a-code', () => ({ before: `<code>${a(at, ids.from, w)}</code>`, after: `<code>${a(here, ids.to, w)}</code>`, back: `<code>${a(at, ids.from, w)}</code>`, leads: ids.to, counted: !self })]);
@@ -263,6 +266,88 @@ for (const who of ['author', 'librarian'] as const) {
     assert.equal(half.get('wiki/Kelp.html'), who === 'author' ? '<p>[[Quay|Quay]]</p>' : '<p>[[Quay|Harbour]]</p>');
   });
 }
+
+// An-Interrupted-Rename-Ends-The-Same: wherever a rename is cut short, running it again leaves the
+// bytes that one left alone does. The names are chosen so that one rename's new words are its old ones.
+const [GUILD, OLD] = ['Guild (Tidewake)', 'Guild (Tidewake) (old)'];
+for (const [was, now, folder, reads] of [
+  [GUILD, OLD, '', [OLD, GUILD]], [OLD, GUILD, '', [GUILD, 'Guild']], [OLD, GUILD, 'Deep/', [GUILD, 'Guild']],
+  [GUILD, 'Guild (Saltmarsh)', '', ['Guild (Saltmarsh)', 'Guild']], ['Guild', GUILD, '', ['Guild', 'Guild']],
+] as const) {
+  test(`cut short before any one write or move, a rename run again ends the same: ${was} to ${folder}${now}`, async (t) => {
+    const link = (at: string, words: string) => `<a href="${at}${encodeURIComponent(was)}.html">${words}</a>`;
+    const words = [was, was.replace(/ \([^()]*\)$/, ''), 'the guild'];
+    const lines = (at: string) => `<p>${words.map((w) => `${link(at, w)} [[${was}|${w}]]`).join(' ')}</p>`;
+    const files = { [`lore/${was}.html`]: note(was, lines('')), 'lore/Bay.html': note('Bay', lines('')), 'wiki/Kelp.html': `<p>[[${was}|${was}]]</p>` };
+    const ends = [`lore/${folder}${now}.html`, 'lore/Bay.html', 'wiki/Kelp.html'];
+    const go = (store: PageStore) => store.rename(`lore/${was}.html`, `${folder}${now}.html`, null);
+    let [left, cut] = [Infinity, false];
+    const step = () => { if (--left < 0) { cut = true; throw new Error('stopped'); } };
+    const writer: LibraryWriter = {
+      write: (...a) => { step(); return diskWriter.write(...a); },
+      move: (...a) => { step(); return diskWriter.move(...a); },
+      remove: (...a) => { step(); return diskWriter.remove(...a); },
+    };
+    const lib = () => {
+      const made = pagesLibrary(t, { writer });
+      for (const [rel, text] of Object.entries(files)) made.put(rel, text);
+      return made;
+    };
+    const whole = lib();
+    await go(whole.store);
+    for (const at of ends.slice(0, 2)) assert.deepEqual([...whole.get(at).matchAll(/>([^<]*)<\/a>/g)].map((m) => m[1]), [...reads, 'the guild'], `the words of the links in ${at}`);
+    let cuts = 0;
+    for (; ; cuts++) {
+      const half = lib();
+      [left, cut] = [cuts, false];
+      await go(half.store).catch(() => {});
+      left = Infinity;
+      if (!cut) break;
+      if (cuts % 2) await half.store.recover(null);
+      if (half.has(`lore/${was}.html`)) await go(half.store);
+      await half.store.recover(null);
+      for (const rel of ends) assert.equal(half.get(rel), whole.get(rel), `${rel}, cut before step ${cuts + 1}`);
+      assert.ok(!half.has('.neo/pages/.rename.json'), 'nothing is left to finish');
+    }
+    assert.ok(cuts >= 6, 'every step was cut');
+  });
+}
+
+// Every-Comment-Keeps-Its-Words: a comment finds its place by its quote, which no rename rewrites.
+test('a name the librarian has guessed at is reworded, until the writer answers it', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  fill(put);
+  const page: WikiPage = { id: 'lore/Harbour.html', title: 'Harbour', aliases: [], pantsing: false };
+  const guess = { id: 'g', who: 'librarian', body: findingWords({ page, text: 'Harbour', pIdx: 0, off: 0, len: 7 }) };
+  const guessed = (...replies: object[]) => JSON.stringify({ version: 1, marks: [{
+    id: 'g', kind: 'comment', state: 'open', created: { who: 'librarian' }, anchor: { exact: 'Harbour' }, thread: [guess, ...replies],
+  }] });
+  for (const at of ['Bay', 'Cove']) put(`lore/${at}.html`, note(at, '<p>By <a href="Harbour.html">Harbour</a>.</p>'));
+  put('.neo/marks/lore/Bay.html.json', guessed());
+  put('.neo/marks/lore/Cove.html.json', guessed({ id: 'r', who: 'author', body: 'Yes, that one.' }));
+  await rename(store);
+  assert.equal(get('lore/Bay.html'), note('Bay', '<p>By <a href="Quay.html">Quay</a>.</p>'), 'a guess');
+  assert.equal(get('lore/Cove.html'), note('Cove', '<p>By <a href="Quay.html">Harbour</a>.</p>'), 'a guess answered');
+});
+
+test('a link among the words a comment quotes keeps its words, and the others in the note do not', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  fill(put);
+  const body = (to: string, name: string) => `<p>Past the <a href="${to}.html">Harbour</a> light.</p>\n<p><a href="${to}.html">${name}</a></p>`;
+  const quoting = (exact: string, state = 'open') => JSON.stringify({ version: 1, marks: [{ id: 'm', state, anchor: { exact }, created: { who: 'author' }, thread: [] }] });
+  put('lore/Cove.html', note('Cove', body('Harbour', 'Harbour').replace('light', 'light, by day')));
+  put('lore/Bay.html', note('Bay', body('Harbour', 'Old Harbour')));
+  put('.neo/marks/lore/Bay.html.json', quoting('the Harbour light'));
+  put('.neo/marks/lore/Cove.html.json', quoting('the Harbour light', 'resolved'));
+  put('.neo/marks/lore/Harbour.html.json', quoting('I am Harbour'));
+  put('.neo/book-fox-1/chapters/c1.json', quoting('Harbour'));
+  await rename(store);
+  assert.equal(get('lore/Bay.html'), note('Bay', body('Quay', 'Old Harbour')), 'quoted');
+  assert.equal(get('lore/Quay.html'), note('Quay', '<p>I am <a href="Quay.html">Harbour</a>.</p>'), 'quoted in the note renamed');
+  assert.equal(get('lore/Cove.html'), note('Cove', body('Quay', 'Quay').replace('>Harbour<', '>Quay<').replace('light', 'light, by day')), 'quoted by none that is open');
+  assert.match(get('book-fox-1/chapters/c1.html'), /\[\[Quay\|Harbour\]\] at/, 'quoted in a chapter');
+  assert.equal(get('wiki/Kelp.html'), '<p>[[Quay|Quay]]</p>');
+});
 
 test('the open book\'s chapters are handed back with the same words as a closed book\'s', async (t) => {
   const closed = pagesLibrary(t);
