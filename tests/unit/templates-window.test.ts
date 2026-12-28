@@ -166,7 +166,7 @@ async function slowly(choose: () => void, meanwhile: () => void | Promise<void>)
   await neo.pane.open('inbox/Harbour.html');
   await turns();
   choose();
-  const go = library.hold('pages.read');
+  const go = library.hold('pages.read', 'templates/Bags.html');
   await pick('Bags', async () => {
     await turns();
     await meanwhile();
@@ -307,4 +307,76 @@ it('a slow one goes in the note it was picked for when that has got its name and
     await go();
   });
   expect(neo.text).toContain('<h1>Night boat</h1>\n<h2>Bags for Night boat</h2>\n<p>Oars</p>');
+});
+
+// ---- one at a time, and what is said last ----
+
+const COMING = '“Bags” is still on its way in. Pick again once it is in.';
+const LEFT = '“Bags” did not go in.';
+const rowOf = async (title: string) => { pickTemplate(); return (await picking.read()).find((r) => r.title === title)!; };
+
+it('a second one picked while one is on its way into the note goes nowhere, says so, and goes in once the first has', async () => {
+  await slowly(() => { caretAfter('bee'); }, async () => {
+    await pick('Sign off');
+    expect(told).toEqual([COMING]);
+    caretAfter('last');
+    await pick('Bags');
+    expect(told).toEqual([COMING, COMING]);
+  });
+  expect(neo.text).toBe(HARBOUR.replace('<p>bee ant</p>', `<p>bee</p>\n${BAGS}\n<p> ant</p>`));
+  caretAfter('last');
+  await pick('Sign off');
+  expect(neo.text).toContain('<p>lastYours, the keeper</p>');
+  expect(told).toEqual([COMING, COMING]);
+});
+
+it('nor does one picked while a note is being begun for another', async () => {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  await neo.pane.start();
+  await turns();
+  const [bags, sign] = [await rowOf('Bags'), await rowOf('Sign off')];
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  const first = picking.pick(bags);
+  await turns();
+  await picking.pick(sign);
+  await picking.pick(bags);
+  expect(told).toEqual([COMING, COMING]);
+  await go();
+  await first;
+  await turns();
+  expect(neo.shown).toBe('inbox/Bags 2026-12-24.html');
+  expect(neo.text).toContain(`<h1>Bags 2026-12-24</h1>\n${BAGS}\n`);
+  expect(neo.text).not.toContain('keeper');
+  caretAfter('Socks');
+  await pick('Sign off');
+  expect(neo.text).toContain('<li>SocksYours, the keeper</li>');
+});
+
+it('one can be picked again after one that could not be read or was refused, and in another note while the first is read', async () => {
+  library.files.set('templates/Half.html', note('Half', '<p>oar</p>\n<!-- mast'));
+  await slowly(() => { caretAfter('bee'); }, () => { library.broken.add('pages.read'); });
+  library.broken.clear();
+  await pick('Half');
+  expect(told.length).toBe(2);
+  await pick('Sign off');
+  expect(neo.text).toContain('<p>beeYours, the keeper ant</p>');
+  await neo.pane.start();
+  await turns();
+  library.broken.add('pages.read');
+  await pick('Sign off');
+  library.broken.clear();
+  await pick('Sign off');
+  expect(neo.shown).toBe('inbox/Sign off 2026-12-24.html');
+
+  told = [];
+  await slowly(() => { caretAfter('bee'); }, async () => {
+    await neo.pane.open('inbox/Log.html');
+    await turns();
+    caretAfter('plain');
+    await pick('Sign off');
+  });
+  await turns();
+  expect(neo.text).toBe(LOG.replace('plain', 'plainYours, the keeper'));
+  expect(library.files.get('inbox/Harbour.html')).toBe(HARBOUR);
+  expect(told).toEqual([`The note changed, so ${LEFT}`]);
 });

@@ -6,6 +6,10 @@
 // name and the day, for a note is named as it is begun; the template is read first, so that one that
 // can't be leaves the note there is. Everywhere else the template goes where the caret was when it was
 // picked, however long the read takes: what the writer has done since stays theirs (held-place.ts).
+//
+// One-At-A-Time: while a template is on its way into the note shown, or a note is being begun for one,
+// another picked goes nowhere, and the writer is told. One that has failed, or was picked in a note
+// the writer has gone from, is in no one's way.
 import { key } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { LOCKED } from '../../note-editor/filled.ts';
@@ -25,7 +29,7 @@ import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
 import { isNowhere } from './typed-ahead.ts';
 
-type Pane = Pick<ReturnType<typeof startWikiPane>, 'onShown' | 'root' | 'shown' | 'start'>;
+type Pane = Pick<ReturnType<typeof startWikiPane>, 'letGo' | 'onShown' | 'root' | 'shown' | 'start'>;
 interface Notes {
   editor(): HtmlEditor | null;
   say(text: string): void;
@@ -96,12 +100,30 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     return !refused;
   }
 
+  /** The template on its way, if one is. `still`: it can go in yet. */
+  let coming: { name: string; still(): boolean } | null = null;
+  async function oneAtATime(name: string, still: () => boolean, work: () => Promise<void>) {
+    // a note awaited for one that the writer went on from is not to show over the next
+    if (coming) pane.letGo();
+    const mine = { name, still };
+    coming = mine;
+    try {
+      await work();
+    } finally {
+      if (coming === mine) coming = null;
+    }
+  }
+
   const changed = (row: NameRow) => { tell(t('The note changed, so “{name}” did not go in.', { name: row.title })); };
 
-  async function intoShown(row: NameRow, at: HtmlEditor) {
+  function intoShown(row: NameRow, at: HtmlEditor): Promise<void> {
     const place = at.holdPlace();
     // a note shown has an editor of its own; its id is another once it is named
     const still = () => editor() === at && !!pane.shown() && !place.lost;
+    return oneAtATime(row.title, still, () => readInto(row, at, place, still));
+  }
+
+  async function readInto(row: NameRow, at: HtmlEditor, place: HeldPlace, still: () => boolean) {
     let told = false;
     try {
       const html = await source(row, () => {
@@ -167,7 +189,11 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     pick(row) {
       const [page, at] = [pane.shown(), editor()];
       if (!page || !at) return tell(t('Put the caret in a note first.'));
-      if (untouched(page) && !page.unmade!.name) return beginAs(row, page);
+      if (coming?.still()) return tell(t('“{name}” is still on its way in. Pick again once it is in.', { name: coming.name }));
+      if (untouched(page) && !page.unmade!.name) {
+        const still = () => editor() === at && untouched(pane.shown()) && !at.view.dom.contains(document.activeElement);
+        return oneAtATime(row.title, still, () => beginAs(row, page));
+      }
       return intoShown(row, at);
     },
     last: {
