@@ -191,6 +191,25 @@ test('Ctrl+Z takes back words and properties in the order they were changed, whe
   });
 });
 
+test('two changes made one straight after the other are taken back one at a time', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'tags').click();
+    // in the one moment, for the editor makes one step of what is typed within half a second
+    await page.clock.setFixedTime(new Date());
+    await page.keyboard.type('bells');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('boats');
+    await page.keyboard.press('Enter');
+    const tags = block(page).locator('.hoard-prop-chip');
+    await expect(tags).toHaveText(['tide×', 'harbour×', 'bells×', 'boats×']);
+    await page.keyboard.press('Control+z');
+    await expect(tags).toHaveText(['tide×', 'harbour×', 'bells×']);
+    await page.keyboard.press('Control+z');
+    await expect(tags).toHaveText(['tide×', 'harbour×']);
+  });
+});
+
 const WAYS = {
   'presses another note': async ({ page }) => {
     await row(page, 'The old wall').click();
