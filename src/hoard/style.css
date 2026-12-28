@@ -720,7 +720,7 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
 .hoard-note-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-block-size: 44px; margin-block: -4px 8px; font-size: 12px; color: var(--pc-muted); }
 .hoard-note-count {
   min-block-size: 44px; min-inline-size: 44px; padding: 0; background: none; border: none; border-radius: 4px; font-size: 12px; text-align: start; color: var(--pc-muted);
-  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 40%, var(--paper)); text-underline-offset: 3px;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 50%, var(--paper)); text-underline-offset: 3px;
 }
 .hoard-note-count:hover { color: var(--pc-accent); }
 

@@ -165,6 +165,7 @@ test('a comment and a suggestion show on their words as those move, and are the 
     await expect.poll(() => marked(page, 'hoard-pane-comment')).toEqual(['mended']);
     expect(readMarks(library, WALL).map((m) => m.anchor.exact)).toEqual(['mended']);
     // typed before both: they go along, in the same breath
+    await lineWith(page, 'The wall is').scrollIntoViewIfNeeded(); // the box for a comment took the page down to it
     await clickOn(page, 'The wall is');
     await page.keyboard.press('Home');
     await page.keyboard.type('Look: ');
@@ -207,6 +208,7 @@ test('choosing marked words shows their card, and choosing a card shows its word
     const [said, asked] = [page.locator(MARKS), page.locator(TYPED)];
     await expect(said).toHaveCount(1);
     // the words, with a click and with the keys
+    await lineWith(page, 'lamp house').scrollIntoViewIfNeeded(); // the box for a comment took the page down to it
     await clickOn(page, 'lamp house');
     await expect(asked).toHaveAttribute('aria-current', 'true');
     await expect.poll(() => marked(page, 'hoard-pane-active')).not.toEqual([]);
