@@ -1,5 +1,5 @@
-// Which note is to be the open book's hub: one of those under projects/, asked for in the command
-// palette's window (src/palette/choose.ts), or a new one with the book's name. What the row over the
+// Which note is to be the open book's hub: one of those under projects/, asked for in a list
+// like "Go to a note or book" (src/palette/choose.ts), or a new one with the book's name. What the row over the
 // pages makes of the answer is hub-row.ts's.
 import type { NameRow, Names } from '../names/types.ts';
 import { t, why } from '../say.ts';
@@ -23,7 +23,7 @@ async function notesNow(neo: NeoApiV9): Promise<NameRow[]> {
   return listed.map(({ id, title }) => known.get(id) ?? { id, title, folder: id.split('/').slice(0, -1).join('/'), aliases: [], words: null, mtime: 0 });
 }
 
-const WHY = { page: () => t('Named in this book’s page'), title: () => t('Has this book’s name') };
+const WHY = { page: (folder: string) => t('Named in this book’s page, in {folder}', { folder }), title: (folder: string) => t('Has this book’s name, in {folder}', { folder }) };
 
 export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () => void): Promise<Picked | null> => {
   const book = neo.book();
@@ -43,9 +43,9 @@ export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () =>
   const chosen = await palette.chooseNote({
     name: t('Choose this book’s hub'),
     rows: rows.filter(({ id }) => id.startsWith('projects/')),
-    first: guess && guess.id !== book.hub ? { id: guess.id, why: WHY[guess.by]() } : null,
-    now: book.hub ? { id: book.hub, why: t('This book’s hub now') } : null,
-    make: name ? t('Make a new hub named “{name}”', { name }) : t('Make a new hub'),
+    first: guess && guess.id !== book.hub ? { id: guess.id, place: WHY[guess.by] } : null,
+    hub: book.hub ?? null,
+    make: { words: name ? t('Make a new hub named “{name}”', { name }) : t('Make a new hub'), place: t('In Projects') },
   });
   if (!chosen || neo.book()?.id !== book.id) return null;
   if (chosen.id) {

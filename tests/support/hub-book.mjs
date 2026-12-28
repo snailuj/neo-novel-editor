@@ -48,6 +48,10 @@ export async function showTab(page) {
 /** NEO's own tallies move with every save, so they say nothing of what a hub changed. */
 export const facts = ({ modified, lastPosition, wordCount, dailyCounts, ...rest }) => rest;
 
+/** The list a hub is chosen from (src/palette/choose.ts), which is drawn as "Go to a note or book" is. */
+export const CHOOSE = '#choose-note';
+export const CHOOSE_FIELD = '#choose-field';
+
 const HUB_BOX = '#nav-pane .hoard-hub';
 export const hubBox = (page) => page.locator(HUB_BOX);
 export const hubRow = (page) => page.locator(`${HUB_BOX} .hoard-hub-name`);

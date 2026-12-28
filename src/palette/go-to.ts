@@ -150,8 +150,9 @@ const ICONS = {
   make: svg('<path d="M8 3v10M3 8h10"/>'),
 };
 
-function drawItem({ kind, name, ranges, under, place }: Item, index: number): HTMLElement {
-  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `go-row-${index}`, role: 'option', 'aria-selected': 'false' });
+/** `of`: what the ids of the dialog's parts begin with. */
+export function drawItem({ kind, name, ranges, under, place }: Item, index: number, of = 'go'): HTMLElement {
+  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `${of}-row-${index}`, role: 'option', 'aria-selected': 'false' });
   const icon = make('span', 'go-icon');
   icon.innerHTML = ICONS[kind];
   const words = make('span', 'palette-words');

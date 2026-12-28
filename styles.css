@@ -687,7 +687,7 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
   box-shadow: 0 18px 60px rgba(0,0,0,0.35); zoom: var(--ui-zoom);
 }
 .palette-top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 0; font-size: 13px; color: var(--places-ink); }
-.palette-top label { flex: 1; }
+.palette-top label { flex: 1; line-height: 18px; } /* as tall as the key beside it, which not every one has */
 .palette-top .m-cancel.btn-quiet { display: none; min-height: 44px; min-width: 44px; color: var(--places-ink-hi); }
 .palette-field {
   flex: none; height: 44px; margin: 8px 16px 12px; padding: 0 12px; font-size: 16px;
@@ -705,9 +705,6 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-words { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 200px); overflow-wrap: anywhere; }
 .palette-words b { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .palette-place { flex: none; font-size: 12px; color: var(--places-ink); }
-/* the row that makes a note, under those there are */
-.palette-row[data-id="make"] { border-top: 1px solid var(--places-line); }
-.palette-row[data-id="make"] .palette-words::before { content: '+' / ''; display: inline-block; width: 18px; font-weight: 600; }
 .palette kbd {
   flex: none; font-family: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
 }
@@ -745,7 +742,7 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 /* what is typed while a new note is on its way (src/hoard/wiki/typed-ahead.ts) */
 .typed-ahead { position: fixed; inset: 40% auto auto 50%; width: 1px; height: 1px; padding: 0; border: none; opacity: 0; pointer-events: none; resize: none; font-size: 16px; white-space: pre; }
 .palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-/* "Go to a note or book" (src/palette/go-to.ts): the name, whose it is where it is an old one, and the place at the end */
+/* "Go to a note or book" (src/palette/go-to.ts) and the choice of a book's hub (choose.ts): the name, whose it is where it is an old one, and the place at the end */
 .go-tell { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; font-size: 13px; line-height: 1.5; border-top: 1px solid var(--places-line); }
 .go-tell[hidden] { display: none; }
 .go-tell p { flex: 1; min-width: 200px; }
@@ -766,11 +763,11 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 }
 /* with no keys to tell of, the foot is there only while it says something */
 @media (pointer: coarse), (max-width: 640px) {
-  #go-to .palette-foot:has(.palette-why:empty) { min-height: 0; padding-block: 0; border-top: none; }
+  :is(#go-to, #choose-note) .palette-foot:has(.palette-why:empty) { min-height: 0; padding-block: 0; border-top: none; }
 }
 @media (pointer: coarse) {
-  #go-to .palette-top .m-cancel.btn-quiet { display: block; }
-  #go-to :is(.palette-top kbd, .palette-hints) { display: none; }
+  :is(#go-to, #choose-note) .palette-top .m-cancel.btn-quiet { display: block; }
+  :is(#go-to, #choose-note) :is(.palette-top kbd, .palette-hints) { display: none; }
 }
 @media (max-width: 640px) {
   .palette { width: 100%; max-width: none; height: calc((100dvh - var(--kb, 0px)) / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }

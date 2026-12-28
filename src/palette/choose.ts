@@ -1,68 +1,77 @@
-// Choosing one note of a few, a book's hub say, in a dialog as the command palette's (over.ts), with
-// notes for rows.
+// Choosing a book's hub: a list like "Go to a note or book" (go-to.ts), which draws its rows, over the
+// page the same way (over.ts). What it lists, and in what order, is choose-list.ts.
 //
-//   it has         | letters         | Enter, a click      | Esc, outside, Close, | a dialog that
-//                  |                 |                     | Ctrl+P               | comes up
-//   notes, and the | the best one is | that note is chosen | nothing is chosen    | the same as Esc
-//     row to make  | chosen          |                     |                      |
-//   only that row  | the same        | a new one is asked  | the same             | the same
-//                  |                 | for                 |                      |
+//   it has         | letters         | Enter, a click      | Shift+Enter     | Esc, outside, Close, Ctrl+O or
+//                  |                 |                     |                 | Ctrl+P, a dialog that comes up
+//   notes, and the | the best one is | that note is chosen | a new one is    | nothing is chosen
+//     row to make  | chosen          |                     | asked for, from |
+//     one          |                 |                     | any row         |
+//   only that row, | the same        | a new one is asked  | the same        | the same
+//     and says why |                 | for                 |                 |
 import { t } from '../hoard/say.ts';
-import { choicesFor, type Choice, type Chosen, type NoteChoice } from './choose-list.ts';
+import { withKeys } from './commands.ts';
+import { choicesFor, type NoteChoice } from './choose-list.ts';
+import type { Item } from './go-list.ts';
+import { drawItem } from './go-to.ts';
 import { plain } from './keys.ts';
-import { make as element } from './make.ts';
+import { make } from './make.ts';
 import { ask, hush, openOver, type Frame } from './over.ts';
+import { MAC } from './sources.ts';
 
-/** The rows, in the dialog (over.ts). */
-function chooseList({ field, list, chosen, choose, hint, readLater, close }: Frame, choice: NoteChoice, done: (chosen: Chosen | null) => void) {
-  let shown: Choice[] = [];
+/** What was chosen: a note, or `null` in its place for one to be made. */
+export interface Chosen { id: string | null }
+
+const ID = 'choose';
+
+function chooseList({ field, list, chosen, choose, hint, readLater, close }: Frame, choice: NoteChoice, answer: (chosen: Chosen | null) => void) {
+  let items: Item[] = [];
+  const tell = make('div', 'go-tell');
+  const told = make('p', '', '', { role: 'status' });
+  tell.append(told);
+  list.before(tell);
+
   function draw() {
-    shown = choicesFor(choice, field.value);
-    const group = element('div', 'palette-group', '', { role: 'rowgroup', 'aria-label': choice.name });
-    group.append(...shown.map((one, index) => {
-      const el = element('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': one.id ?? 'make', role: 'row', 'aria-selected': 'false' });
-      const words = element('span', 'palette-words', '', { role: 'gridcell' });
-      let at = 0;
-      for (const [from, to] of one.ranges) {
-        words.append(one.words.slice(at, from), element('b', '', one.words.slice(from, to)));
-        at = to;
-      }
-      words.append(one.words.slice(at));
-      el.append(words, ...(one.place ? [' ', element('span', 'palette-place', one.place, { role: 'gridcell' })] : []));
-      return el;
-    }));
-    const some = shown.length > 1;
-    const none = field.value.trim() ? t('No note here has those letters. Try fewer.') : t('There is no note to choose yet.');
-    list.replaceChildren(...(some ? [] : [element('p', 'palette-none', none)]), group);
+    items = choicesFor(choice, field.value);
+    const group = make('div', 'palette-group', '', { role: 'group', 'aria-label': choice.name });
+    group.append(...items.map((item, index) => drawItem(item, index, ID)));
+    list.replaceChildren(group);
     choose(0);
-    readLater(() => (some ? t('{n} found', { n: shown.length - 1 }) : none));
+    const none = field.value.trim() ? t('No note here has those letters. Try fewer, or make a new hub.') : t('There are no notes in Projects yet. Make a new hub.');
+    const text = items.length > 1 ? '' : none;
+    tell.hidden = !text;
+    if (told.textContent !== text) told.textContent = text;
+    readLater(() => t('{n} found', { n: items.length - 1 }));
   }
-  function pick(one: Choice | undefined) {
-    if (!one) return;
-    done({ id: one.id });
+  function pick(item: Item | undefined) {
+    if (!item) return;
+    answer({ id: item.kind === 'make' ? null : item.id }); // the first answer counts, and closing gives one too
     close();
     hush(['Enter']);
   }
+
   list.addEventListener('click', (e) => {
     const el = (e.target as Element).closest('.palette-row');
-    if (el && e.detail < 2) pick(shown[[...list.querySelectorAll('.palette-row')].indexOf(el)]);
+    if (el && e.detail < 2) pick(items[[...list.querySelectorAll('.palette-row')].indexOf(el)]);
   });
-  hint([['↑ ↓', t('Move')], ['Enter', t('Choose')], ['Esc', t('Close')]]);
+  hint([['↑ ↓', t('Move')], ['Enter', t('Choose')], [withKeys('Shift+Enter', MAC), t('Make a new hub')], ['Esc', t('Close')]]);
   return {
     typed: draw,
-    size: () => shown.length,
-    enter(e: KeyboardEvent) { if (plain(e)) pick(shown[chosen()]); },
-    gone: () => { done(null); }, // of two answers the first counts
+    size: () => items.length,
+    enter(e: KeyboardEvent) {
+      if (plain(e)) pick(items[chosen()]);
+      else if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) pick(items.at(-1));
+    },
+    gone: () => { answer(null); },
   };
 }
 
-/** Asks the writer for one note of a few, or for a new one; null where they leave it, or a dialog has their answer first. */
+/** Asks the writer for one of the notes, or for a new one; null where they leave it, or a dialog has their answer first. */
 export const chooseNote = (choice: NoteChoice): Promise<Chosen | null> => new Promise((resolve) => {
   let up = false;
   ask({
-    id: 'choose', words: () => choice.name,
+    id: ID, words: () => choice.name,
     show() {
-      openOver({ id: 'palette', box: 'command-palette', name: choice.name, key: null, list: 'grid' }, (frame) => chooseList(frame, choice, resolve));
+      openOver({ id: ID, box: 'choose-note', name: choice.name, key: null, list: 'listbox' }, (frame) => chooseList(frame, choice, resolve));
       up = true;
     },
   });
