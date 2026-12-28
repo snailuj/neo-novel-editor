@@ -1,0 +1,58 @@
+// Which note is to be the open book's hub: one of those under projects/, asked for in the command
+// palette's window (src/palette/choose.ts), or a new one with the book's name. What the row over the
+// pages makes of the answer is hub-row.ts's.
+import type { NameRow, Names } from '../names/types.ts';
+import { t, why } from '../say.ts';
+import type { StartAsk } from '../wiki/note-start.ts';
+import type { Listed } from '../wiki/tree.ts';
+import { guessOf, hubName } from './hub.ts';
+import type { Picked } from './hub-row.ts';
+import { log } from './made.ts';
+
+export interface ChoosePane {
+  open(id: string): Promise<void>;
+  start(ask: StartAsk): Promise<void>;
+  shown(): { id: string } | null;
+  isBegun(id: string): boolean;
+}
+
+/** The notes there are now, with their other names. The names are told from memory, which a file gone or come just now is not in yet. */
+async function notesNow(neo: NeoApiV9): Promise<NameRow[]> {
+  const [listed, { rows }] = await Promise.all([neo.invoke('pages.list') as Promise<Listed[]>, neo.invoke('pages.names', {}) as Promise<Names>]);
+  const known = new Map(rows.map((row) => [row.id, row]));
+  return listed.map(({ id, title }) => known.get(id) ?? { id, title, folder: id.split('/').slice(0, -1).join('/'), aliases: [], words: null, mtime: 0 });
+}
+
+const WHY = { page: () => t('Named in this book’s page'), title: () => t('Has this book’s name') };
+
+export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () => void): Promise<Picked | null> => {
+  const book = neo.book();
+  const palette = window.NeoPalette;
+  if (!book || !palette) return null;
+  // the page the book was made from says which project it is of; without it there is still the title
+  const madeFrom = typeof book['madeFrom'] === 'string' ? book['madeFrom'] : null;
+  const readPage = async (id: string) => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null;
+  const [rows, html] = await Promise.all([
+    notesNow(neo),
+    madeFrom && readPage(madeFrom).catch((err: unknown) => { log(`${madeFrom}: the page the book was made from did not read, so its hub is guessed by the title: ${why(err)}`); return null; }),
+  ]);
+  read();
+  const title = book.title ?? '';
+  const guess = guessOf({ html: html || null, title }, rows);
+  const name = hubName(title, rows);
+  const chosen = await palette.chooseNote({
+    name: t('Choose this book’s hub'),
+    rows: rows.filter(({ id }) => id.startsWith('projects/')),
+    first: guess && guess.id !== book.hub ? { id: guess.id, why: WHY[guess.by]() } : null,
+    now: book.hub ? { id: book.hub, why: t('This book’s hub now') } : null,
+    make: name ? t('Make a new hub named “{name}”', { name }) : t('Make a new hub'),
+  });
+  if (!chosen || neo.book()?.id !== book.id) return null;
+  if (chosen.id) {
+    await pane.open(chosen.id);
+    return { id: chosen.id, begun: false };
+  }
+  await pane.start({ title: name, folder: 'projects', type: 'project' });
+  const id = pane.shown()?.id;
+  return id ? { id, begun: pane.isBegun(id) } : null;
+};

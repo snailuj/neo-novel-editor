@@ -43,7 +43,7 @@ import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import type { NoteView } from './note-edit.ts';
-import { startOf, type Unmade } from './note-start.ts';
+import { startOf, type StartAsk, type Unmade } from './note-start.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
 import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
@@ -655,9 +655,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
    * it (note-edit.ts), and one gone from untouched leaves nothing. `title` is its name as it was asked
    * for, letter for letter; with none the caret is in its heading, and that names it. `folder` is where
    * its file goes, from the library's top (lore, or lore/Harbours): a link's address names a folder as
-   * well as a tree. A name that a note has already, or one being started, opens that one.
+   * well as a tree. `type` is the kind of note it is from the first. A name that a note has already, or one being started, opens that one.
    */
-  const start = async (ask: { title?: string; folder?: string } = {}): Promise<void> => {
+  const start = async (ask: StartAsk = {}): Promise<void> => {
     if (listedFor !== moves) {
       const mine = ++moves;
       library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });

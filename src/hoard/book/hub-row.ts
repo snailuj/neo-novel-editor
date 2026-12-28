@@ -18,6 +18,8 @@
 //   …once it is made     | opens it again      | Choose another hub;     | follows         | the hub's name (3)
 //                        |                     | Don't make it the hub   |                 |
 //   and, over any of them:
+//   asking which: the    | nothing: it is      | nothing                 | the same        | the same
+//     notes are read     | asked once          |                         |                 |
 //   saving               | nothing: it is on   | nothing                 | waits its turn  |
 //                        | its way             |                         |                 |
 //   not saved: why, and  | as the row says     | the same                | the same        |
@@ -28,7 +30,12 @@
 //   (3) and the hub's id is then the book's. A note begun and left with nothing in it never is one.
 //
 // Repeats: opening the hub that is shown changes nothing; the list of hubs is one dialog, so a second
-// press cannot reach the row; a second choice of the hub it has saves nothing.
+// press cannot reach the row, and one made while its notes are still read is not heard; a second
+// choice of the hub it has saves nothing.
+//
+// The palette has one command for it, "Go to this book's hub", or "Choose this book's hub" where there
+// is none to go to: what a press on the row does. A failure is said in the row, which comes into sight for it.
+import type { Source } from '../../palette/sources.ts';
 import { t, why } from '../say.ts';
 import { notesMenu } from '../wiki/notes-parts.ts';
 import type { ShownPage } from '../wiki/pane.ts';
@@ -62,9 +69,11 @@ export type Picked = { id: string; begun: boolean };
 
 export interface HubRowOptions {
   pane: HubPane;
-  /** Asks the writer which note is to be the hub, and shows it beside the book. Null where none was picked. */
-  choose(): Promise<Picked | null>;
+  /** Asks the writer which note is to be the hub, and shows it beside the book. Null where none was picked. `read` is called once the notes to pick from are read. */
+  choose(read: () => void): Promise<Picked | null>;
 }
+
+const SLOW = 1000;
 
 const asksMenu = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey);
 
@@ -95,6 +104,7 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
   // the hub begun for each book, till it has its file and the book has its id
   const begun = new Map<string, string>();
   let saving = false;
+  let asking = false;
   // what Try again does
   let retry: (() => Promise<void>) | null = null;
 
@@ -123,6 +133,7 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
     status.textContent = text;
     alert.textContent = failed;
     retry = then;
+    if (failed && !box.checkVisibility()) pane.place.openList();
     // the button goes from under the keyboard, so the row takes it
     if (!then && document.activeElement === again) row.focus();
     again.hidden = !then;
@@ -161,11 +172,23 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
     else draw();
   };
 
+  /** What was picked; notes that are long in coming are spoken of. */
+  const pick = async () => {
+    asking = true;
+    const slow = setTimeout(() => { say(t('Reading your notes…')); }, SLOW);
+    const read = () => { clearTimeout(slow); say(''); };
+    try {
+      return await choose(read);
+    } finally {
+      read();
+      asking = false;
+    }
+  };
   const ask = async () => {
-    if (saving) return;
+    if (saving || asking) return;
     say('');
     const bookId = neo.book()?.id;
-    const picked = await choose();
+    const picked = await pick();
     if (!picked || !bookId || neo.book()?.id !== bookId) return;
     if (picked.begun) {
       begun.set(bookId, picked.id);
@@ -278,6 +301,16 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
   neo.on('rendered', draw);
   neo.on('book-change', draw);
   draw();
+
+  const command: Source = () => {
+    const state = facts()?.row.state;
+    const goes = state === 'here' || state === 'begun';
+    return [{
+      id: 'hoard/hub', words: goes ? t('Go to this book’s hub') : t('Choose this book’s hub'), key: null, place: 'book',
+      blocked: state ? null : t('Open a book first.'), run: go,
+    }];
+  };
+  window.NeoPalette?.add(command);
 
   return { go, ask };
 }

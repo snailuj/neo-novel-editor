@@ -18,10 +18,22 @@ export function hubOf(html: string, pages: readonly Pick<Listed, 'id'>[]): strin
     console.warn('hoard: book: the page\'s properties do not read, so its book has no project page', err);
     return undefined;
   }
-  const names = [property].flat().filter((name) => typeof name === 'string').map((name) => fold(name.trim()));
-  const wanted = new Set(names.flatMap((name) => [`projects/${name}.html`, `projects/${name}-(project).html`]));
+  return named([property].flat().filter((name) => typeof name === 'string'), pages);
+}
+
+/** The one project page these names lead to, with or without its suffix. */
+function named(names: readonly string[], pages: readonly Pick<Listed, 'id'>[]): string | undefined {
+  const wanted = new Set(names.map((name) => fold(name.trim())).flatMap((name) => [`projects/${name}.html`, `projects/${name}-(project).html`]));
   const found = pages.filter((page) => wanted.has(fold(page.id)));
   return found.length === 1 ? found[0]!.id : undefined;
+}
+
+/** The hub a book most likely has: the one the page it was made from names, or else the one with its title. `html` is null for a book made from no page. */
+export function guessOf({ html, title }: { html: string | null; title: string }, pages: readonly Pick<Listed, 'id'>[]): { id: string; by: 'page' | 'title' } | null {
+  const ofPage = html === null ? undefined : hubOf(html, pages);
+  if (ofPage) return { id: ofPage, by: 'page' };
+  const ofTitle = named([title], pages);
+  return ofTitle ? { id: ofTitle, by: 'title' } : null;
 }
 
 /** What a new hub is called: the book's title, or that and what it is where another note has the name; '' for a book with no title. */

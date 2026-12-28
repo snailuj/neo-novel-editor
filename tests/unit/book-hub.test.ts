@@ -3,7 +3,7 @@
 // page that is there, and only one.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hubName, hubOf, hubRow } from '../../src/hoard/book/hub.ts';
+import { guessOf, hubName, hubOf, hubRow } from '../../src/hoard/book/hub.ts';
 
 const page = (...projects: string[]) => `<!doctype html>\n<title>Tin Harbour</title>\n${projects.map((p) => `<meta name="project" content="${p}">`).join('\n')}\n<body><p>a</p></body>\n`;
 const PAGES = ['projects/tin-harbour.html', 'projects/salt-road-(project).html', 'projects/moths.html', 'projects/moths-(project).html', 'lore/rope.html', 'projects/old/wax.html'].map((id) => ({ id }));
@@ -54,4 +54,11 @@ test('a new hub has the book\'s name, or that and what it is where another note 
   assert.equal(hubName(' ', PAGES), '', 'and a book with no title leaves the name to the note\'s heading');
   assert.equal(hubName('Moths: a play', [...PAGES, { id: 'lore/Moths a play.html' }]), 'Moths: a play-(project)', 'by the name its file can have');
   assert.equal(hubOf(page('rope'), [...PAGES, { id: `projects/${hubName('rope', PAGES)}.html` }]), 'projects/rope-(project).html', 'and is found by the project\'s name');
+});
+
+test('the hub guessed for a book is the one its page names, or else the one with the book\'s name', () => {
+  assert.deepEqual(guessOf({ html: page('salt-road'), title: 'Tin-Harbour' }, PAGES), { id: 'projects/salt-road-(project).html', by: 'page' });
+  assert.deepEqual(guessOf({ html: page('no-such-project'), title: 'Tin-Harbour' }, PAGES), { id: 'projects/tin-harbour.html', by: 'title' });
+  assert.deepEqual(guessOf({ html: null, title: ' salt-road ' }, PAGES), { id: 'projects/salt-road-(project).html', by: 'title' });
+  for (const title of ['', 'moths', 'rope', 'No such book']) assert.equal(guessOf({ html: null, title }, PAGES), null, title);
 });

@@ -37,6 +37,10 @@ test('whatever name is asked for, a link by it reaches the note, which says it a
   assert.equal(startOf({ title: 'Who holds the lamp?' }, (t) => t === 'Who holds the lamp', NOW).title, 'Who holds the lamp 2');
   assert.equal(startOf({ title: 'Night Ferry', folder: 'lore/Harbours' }, none, NOW).id, 'lore/Harbours/Night Ferry.html');
   assert.equal(startOf({ title: '???' }, none, NOW).title, 'Note 2026-12-24 22.47');
+  const hub = startOf({ title: 'Low Water', folder: 'projects', type: 'project' }, none, NOW);
+  assert.equal(hub.id, 'projects/Low Water.html');
+  assert.match(hub.html, /<title>Low Water<\/title>\n<meta name="type" content="project">\n<meta name="created" content="2026-12-24">\n<body>/);
+  assert.equal(typedOver(hub.html, hub.html), false, 'the type it began with is nothing the writer set');
 });
 
 test('a note begun with no name is named by its heading once it has one, and like a Quick note while it has none', () => {

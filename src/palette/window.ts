@@ -25,6 +25,7 @@
 //   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter, or
 //   the second click of a double click. All else is the writer's from the first key on, a space too.
 import { t, why } from '../hoard/say.ts';
+import { askFor, type Asks, type Chosen, type NoteChoice } from './choose.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
 import { make } from './make.ts';
@@ -180,7 +181,7 @@ function drawKey({ words, key, own, ...command }: Keyed): HTMLElement {
   return cell;
 }
 
-function drawRow({ command, ranges }: Row<Keyed>, index: number): HTMLElement {
+function drawRow({ command, ranges }: Row<Keyed>, index: number, asks: Asks | null): HTMLElement {
   const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': command.id, role: 'row', 'aria-selected': 'false' });
   const words = make('span', 'palette-words', '', { role: 'gridcell', ...(command.blocked && { 'aria-disabled': 'true' }) });
   let at = 0;
@@ -190,6 +191,11 @@ function drawRow({ command, ranges }: Row<Keyed>, index: number): HTMLElement {
   }
   words.append(command.words.slice(at));
   el.append(words);
+  if (asks) {
+    const place = asks.place(command.id);
+    if (place) el.append(' ', place);
+    return el;
+  }
   const where = placeWords(command);
   if (where) el.append(' ', make('span', 'palette-place', where, { role: 'gridcell' }));
   el.append(' ', drawKey(command));
@@ -220,7 +226,8 @@ const isMenus = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !
 interface Open { close(): void; key(e: KeyboardEvent): void; recording(): Recorder | null; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void; box: HTMLElement }
 let open: Open | null = null;
 
-function openPalette(): Open {
+/** The window, on the commands, or on something else that is asked (choose.ts). */
+function openPalette(asks: Asks | null = null): Open {
   let here = hereNow();
   const { spot } = here;
   let commands = commandsAt(spot);
@@ -228,7 +235,7 @@ function openPalette(): Open {
   const dialog = make('div', 'palette', '', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'palette-name' });
   const top = make('div', 'palette-top');
   const leave = make('button', 'm-cancel btn-quiet', t('Close'), { type: 'button' });
-  top.append(make('label', '', t('Run a command'), { id: 'palette-name', for: 'palette-field' }), make('kbd', '', withKeys('CmdOrCtrl+P', MAC)), leave);
+  top.append(make('label', '', asks?.name ?? t('Run a command'), { id: 'palette-name', for: 'palette-field' }), ...(asks ? [] : [make('kbd', '', withKeys('CmdOrCtrl+P', MAC))]), leave);
   const field = make('input', 'palette-field', '', {
     id: 'palette-field', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list', 'aria-haspopup': 'grid',
     'aria-describedby': 'palette-why', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
@@ -237,7 +244,7 @@ function openPalette(): Open {
   const foot = make('div', 'palette-foot');
   const reason = make('p', 'palette-why', '', { id: 'palette-why', role: 'status' });
   const hints = make('p', 'palette-hints', '', { 'aria-hidden': 'true' });
-  const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', t('Run')], [withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')], ['Esc', t('Close')]];
+  const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', asks?.act ?? t('Run')], ...(asks ? [] : [[withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')] satisfies Hint]), ['Esc', t('Close')]];
   const hint = (now: Hint[]) => {
     hints.replaceChildren(...now.flatMap(([pressed, does]) => {
       const one = make('span', '');
@@ -276,22 +283,23 @@ function openPalette(): Open {
   }
 
   function draw() {
-    const groups = listed(commands, field.value, readLately());
+    const groups = asks?.listed(field.value) ?? listed(commands, field.value, readLately());
     rows = groups.flatMap((group) => group.rows);
     list.replaceChildren(...groups.map((group) => {
       const name = GROUPS[group.name]();
-      const el = make('div', 'palette-group', '', { role: 'rowgroup', 'aria-label': name || t('All commands') });
+      const el = make('div', 'palette-group', '', { role: 'rowgroup', 'aria-label': name || (asks?.name ?? t('All commands')) });
       if (name) el.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
-      el.append(...group.rows.map((row) => drawRow(row, rows.indexOf(row))));
+      el.append(...group.rows.map((row) => drawRow(row, rows.indexOf(row), asks)));
       return el;
     }));
-    if (!rows.length) list.append(make('p', 'palette-none', t('No command has those letters. Try fewer.')));
+    const none = asks ? asks.none(field.value) : rows.length ? '' : t('No command has those letters. Try fewer.');
+    if (none) list.prepend(make('p', 'palette-none', none));
     hint(LIST);
     if (told) tellIn(rowOf(told.id));
     choose(0);
     // once the typing stops, so each letter is not read over by a number
     clearTimeout(saying);
-    saying = setTimeout(() => { count.textContent = rows.length ? t('{n} commands', { n: rows.length }) : list.textContent; }, SAY_AFTER);
+    saying = setTimeout(() => { count.textContent = none || (asks?.counted(rows.length) ?? t('{n} commands', { n: rows.length })); }, SAY_AFTER);
   }
 
   /** What was done in a row, and the way back. */
@@ -351,7 +359,7 @@ function openPalette(): Open {
     if (!row) return;
     const { command } = row;
     if (command.blocked) { say(command.blocked); return; }
-    keepLately(command.id);
+    if (!asks) keepLately(command.id);
     close();
     hush(['Enter']);
     carryOut(command);
@@ -365,6 +373,7 @@ function openPalette(): Open {
     keepHeld();
     untellPage();
     box.remove();
+    asks?.gone();
   }
   function close() {
     goAway();
@@ -424,7 +433,7 @@ function openPalette(): Open {
     Enter: (e) => {
       if (e.repeat) return;
       if (plain(e)) run(rows[chosen]);
-      else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) record(rows[chosen]?.command);
+      else if (!asks && (MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) record(rows[chosen]?.command);
     },
   };
 
@@ -634,6 +643,16 @@ for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 
   }, true);
 }
 
+/** Asks the writer for one note of a few, or for a new one; null where they leave it, or a dialog has their answer first. */
+function chooseNote(choice: NoteChoice): Promise<Chosen | null> {
+  const { asks, answer } = askFor(choice);
+  open?.close();
+  closeMenus();
+  if (asked()) asks.gone();
+  else open = openPalette(asks);
+  return answer;
+}
+
 /** For a plugin: more commands, asked for each time the palette opens, and the keys of those it declares in its plugin.json. */
 export interface NeoPalette {
   add(source: Source, keysById?: Record<string, string>): void;
@@ -643,9 +662,10 @@ export interface NeoPalette {
   inShortcuts: typeof inShortcuts;
   /** For words that name a command's key. */
   keyOf: typeof keyOf;
+  chooseNote: typeof chooseNote;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf };
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf, chooseNote };
 window.NeoPalette = Object.freeze(palette);

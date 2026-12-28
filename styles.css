@@ -705,6 +705,9 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .palette-words { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 200px); overflow-wrap: anywhere; }
 .palette-words b { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .palette-place { flex: none; font-size: 12px; color: var(--places-ink); }
+/* the row that makes a note, under those there are */
+.palette-row[data-id="make"] { border-top: 1px solid var(--places-line); }
+.palette-row[data-id="make"] .palette-words::before { content: '+' / ''; display: inline-block; width: 18px; font-weight: 600; }
 .palette kbd {
   flex: none; font-family: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
 }
