@@ -633,7 +633,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   // ---- links --------------------------------------------------------------------------
-  /** The link clicked last, and whether the writer was told that it waits. A later click or Esc takes its place. */
+  /** The link clicked last, and whether the writer was told that it waits. A later click, Esc or typing takes its place. */
   let clicked = 0;
   let toldToWait = false;
   function letGo() {
@@ -643,6 +643,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
   window.addEventListener('mousedown', (e) => { if (e.detail < 2) letGo(); }, true);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') letGo(); }, true);
+
+  // the writer has gone on in the note, and what is typed next is for that one
+  const letGoTyping = EditorView.updateListener.of(({ transactions }) => {
+    if (transactions.some((tr) => tr.isUserEvent('input') || tr.isUserEvent('delete'))) letGo();
+  });
 
   /** The notes' names read for a link clicked: until they are, one that finds no note may be another name of one. False when nothing is to come of it. */
   async function namesFor(): Promise<boolean> {
@@ -1100,7 +1105,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
       doc: base || typed, host, mode, label: `Text of ${page.title}`, readOnly: mode === 'live' && onPhone.matches && !page.unmade,
-      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard],
+      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard, letGoTyping],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);
         else if (session) later();

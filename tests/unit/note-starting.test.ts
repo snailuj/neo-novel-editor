@@ -168,6 +168,8 @@ it('while a link waits for the names, what the writer does next takes its place'
     ['a click', () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 })), HOME],
     ['another link', () => neo.follow('[[Night Ferry]]'), FERRY],
     ['a page opened', () => neo.pane.open('sources/Tollen.html'), 'sources/Tollen.html'],
+    ['a letter typed', () => neo.type('F'), HOME],
+    ['a letter taken out', () => neo.view.dispatch({ changes: { from: neo.view.state.selection.main.head - 1, to: neo.view.state.selection.main.head }, userEvent: 'delete.backward' }), HOME],
     // the second press of a double click is no new one
     ['nothing', () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2 })), MOON],
   ];
