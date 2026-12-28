@@ -73,6 +73,15 @@ export interface Backlink {
 /** For each property, the values notes hold and how many notes hold each: the most used first, then by text. */
 export type UsedValues = Record<string, { value: string; count: number }[]>;
 
+/** What pages.properties answers: what a note may carry, and what the notes do carry. */
+export interface KnownProperties {
+  /** The property names the library's scheme knows. */
+  keys: string[];
+  /** The values of each property that has a set list of them. */
+  fixed: Record<string, string[]>;
+  used: UsedValues;
+}
+
 /**
  * A name that links use and no note answers to, by title, in any tree. An address that
  * leads nowhere while a note of its name exists is left out: it is a wrong address, and a

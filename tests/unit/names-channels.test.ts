@@ -4,7 +4,9 @@
 // - Asking-Looks-Outside: each question is answered from memory, and the disk is looked at
 //   after it, so a change made outside NEO is in the next answer;
 // - Names-Only-When-Changed: a caller who names the revision it holds gets no rows while it stands;
-// - on the server all three are reads: a key sent with one is not kept.
+// - Properties-Come-From-The-Scheme: pages.properties answers the library's own scheme where it
+//   has one that reads and the neutral one where it does not, with the values its notes hold;
+// - on the server all four are reads: a key sent with one is not kept.
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,7 +73,7 @@ test('a malformed ask for backlinks is refused', async (t) => {
 });
 
 test('each question is answered from memory and then finds what changed outside', async (t) => {
-  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', undefined]] as const) {
+  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', undefined], ['pages.properties', undefined]] as const) {
     const { library, put } = pagesLibrary(t);
     put('wiki/Tide.html', '<p>one</p>');
     const h = host(library);
@@ -79,7 +81,7 @@ test('each question is answered from memory and then finds what changed outside'
     const first = await h.call(channel, payload);
     // the look the first question began has ended, so what follows is not in it
     await h.until(1);
-    put('wiki/Quay.html', '<p>[[Tide]] [[Kelp]]</p>');
+    put('wiki/Quay.html', '<meta name="tags" content="stone">\n<p>[[Tide]] [[Kelp]]</p>');
     assert.deepEqual(await h.call(channel, payload), first, channel);
     await h.until(2);
     assert.notDeepEqual(await h.call(channel, payload), first, channel);
@@ -119,7 +121,49 @@ test('names asked for with the revision held come without rows until something c
   }
 });
 
-test('on the server the three channels are reads: a key sent with one is not kept', async (t) => {
+const NEUTRAL = {
+  keys: ['type', 'project', 'setting', 'draft_status', 'pipeline', 'provenance', 'created', 'modified', 'aliases', 'topics', 'tags', 'role', 'format', 'stage', 'wg-word-goal', 'wg-daily-word-goal'],
+  fixed: {
+    type: ['source', 'writing', 'lore', 'subject', 'project', 'meta'],
+    draft_status: ['pantsing', 'downdraft', 'updraft', 'revising', 'revised', 'submitted', 'published', 'evergreen'],
+    stage: ['baby', 'child', 'adult', 'elder', 'evergreen'],
+  },
+};
+const OWN = {
+  vocabulary: ['type', 'mood', 'role'], types: ['chart', 'log'], draftStatuses: ['rough', 'fair'], roles: ['keeper', 'pilot'], stages: ['ebb', 'flow'],
+};
+const scheme = (library: string, text: string) => {
+  mkdirSync(path.join(library, '.neo'), { recursive: true });
+  writeFileSync(path.join(library, '.neo', 'scheme.json'), text);
+};
+
+test('properties are answered from the library\'s scheme, else the neutral one, with the values in use', async (t) => {
+  const { library, put } = pagesLibrary(t);
+  put('wiki/Tide.html', '<!doctype html>\n<meta name="type" content="log">\n<body>\n<p>one</p>\n</body>\n');
+  const h = host(library);
+  startPages(h.fake, undefined);
+  const used = { type: [{ value: 'log', count: 1 }] };
+  const unloaded = () => h.logs.filter((l) => l === 'warn pages.properties: the scheme will not load, so the neutral one is used').length;
+
+  // a library with no scheme of its own is nothing to warn of
+  assert.deepEqual(await h.call('pages.properties'), { ...NEUTRAL, used });
+  assert.equal(unloaded(), 0);
+
+  scheme(library, JSON.stringify(OWN));
+  assert.deepEqual(await h.call('pages.properties'), {
+    keys: ['type', 'mood', 'role'],
+    fixed: { type: ['chart', 'log'], draft_status: ['rough', 'fair'], stage: ['ebb', 'flow'], role: ['keeper', 'pilot'] },
+    used,
+  });
+
+  for (const [n, broken] of ['{ not json', JSON.stringify({ ...OWN, moods: [] }), '[]'].entries()) {
+    scheme(library, broken);
+    assert.deepEqual(await h.call('pages.properties'), { ...NEUTRAL, used }, broken);
+    assert.equal(unloaded(), n + 1, broken);
+  }
+});
+
+test('on the server the channels are reads: a key sent with one is not kept', async (t) => {
   const h = tempHoard(t);
   const file = path.join(h.repo, 'library', 'wiki', 'Tide.html');
   mkdirSync(path.dirname(file), { recursive: true });
@@ -131,7 +175,7 @@ test('on the server the three channels are reads: a key sent with one is not kep
   const ops = await openOps(library, { log, state: h.state });
   t.after(async () => { await ops.close(); await library.close(); });
 
-  for (const [channel, payload] of [['pages.names', null], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', null]] as const) {
+  for (const [channel, payload] of [['pages.names', null], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', null], ['pages.properties', null]] as const) {
     assert.ok('result' in await ops.run(channel, payload, undefined, `read-${channel}`), channel);
   }
   await ops.run('pages.create', { tree: 'wiki', path: 'Kelp.html', html: '<p>weed</p>' }, undefined, 'make-1');
