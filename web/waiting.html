@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- resizes-content: the on-screen keyboard shrinks the page, so Keep stays above it; waiting.ts does the same where a browser does not -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="light dark" />
+  <!-- --bg of each colour set in capture.css: a meta tag cannot read a variable -->
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#efede8" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191919" />
+  <title>Waiting in Neohoard</title>
+  <!-- the quick note's look, and over it what only the tray has -->
+  <link rel="stylesheet" href="capture.css" />
+  <link rel="stylesheet" href="waiting.css" />
+</head>
+<body>
+  <div id="scroll">
+    <header>
+      <h1 id="name">Waiting</h1>
+      <button id="back" type="button" hidden>Back</button>
+      <nav><a href="/capture">Quick note</a> <a href="/">Open Neohoard</a></nav>
+    </header>
+
+    <main id="tray">
+      <p id="tray-wrong" role="alert"></p>
+      <p id="tray-about">Looking for what is waiting&hellip;</p>
+      <button id="again" type="button" class="plain" hidden>Try again</button>
+      <section id="in-waiting" aria-label="Ready to read" hidden><ul class="rows" role="list"></ul></section>
+      <section id="in-working" aria-labelledby="working-name" hidden><h2 id="working-name">Being worked on</h2><ul class="rows quiet" role="list"></ul></section>
+      <section id="in-failed" aria-labelledby="failed-name" hidden><h2 id="failed-name">No text could be made</h2><ul class="rows quiet" role="list"></ul></section>
+      <section id="in-set-aside" aria-labelledby="aside-name" hidden><h2 id="aside-name">Set aside</h2><ul class="rows quiet" role="list"></ul></section>
+      <section id="in-kept" aria-labelledby="kept-name" hidden><h2 id="kept-name">Kept in the last 30 days</h2><ul class="rows quiet" role="list"></ul></section>
+      <p id="unreadable"></p>
+    </main>
+
+    <main id="one" hidden>
+      <div id="media">
+        <audio id="audio" controls preload="metadata" aria-label="The recording" aria-details="text" hidden></audio>
+        <div id="photo" hidden>
+          <div id="pane" tabindex="0" role="region" aria-label="The photo. Scroll to move round it."><img id="image" alt="" /></div>
+          <div id="zoom" role="group" aria-label="Size of the photo">
+            <button id="smaller" type="button" class="plain">Zoom out</button>
+            <button id="whole" type="button" class="plain">Fit</button>
+            <button id="bigger" type="button" class="plain">Zoom in</button>
+          </div>
+        </div>
+        <p id="cannot" role="alert" hidden><span id="cannot-about"></span> <a id="file" target="_blank" rel="noopener"></a></p>
+      </div>
+
+      <div id="side">
+        <h2 id="heading" tabindex="-1"></h2>
+        <p id="facts" dir="auto"></p>
+        <p id="note" dir="auto"></p>
+        <a id="open-note" hidden>Open the note</a>
+        <form id="compose" hidden>
+          <label for="note-title">Title</label>
+          <input id="note-title" type="text" dir="auto" autocomplete="off" aria-describedby="title-about" />
+          <p id="title-about"></p>
+          <div id="check" hidden><p id="marked" role="status"></p><button id="next" type="button" class="plain">Next word to check</button></div>
+          <label for="text">Text</label>
+          <div id="sheet">
+            <div id="margin" aria-hidden="true"></div>
+            <textarea id="text" rows="1" dir="auto" autocomplete="off" aria-describedby="text-about"></textarea>
+          </div>
+          <p id="text-about"></p>
+        </form>
+        <section id="left" aria-labelledby="left-name" hidden>
+          <h3 id="left-name">Your words on this device</h3>
+          <p>These may not be in the note. Copy anything you need.</p>
+          <p id="left-title" dir="auto"></p>
+          <p id="left-text" dir="auto"></p>
+        </section>
+        <section id="remarks" aria-labelledby="remarks-name" hidden><h3 id="remarks-name">About this text</h3><ul role="list"></ul></section>
+      </div>
+    </main>
+  </div>
+
+  <div id="dock">
+    <p id="wrong" role="alert"></p>
+    <p id="said" role="status"></p>
+    <div id="dock-one" hidden>
+      <button id="aside" type="button" class="plain"></button>
+      <button id="keep" type="submit" form="compose" class="main">Keep</button>
+    </div>
+  </div>
+  <script src="waiting.js"></script>
+</body>
+</html>

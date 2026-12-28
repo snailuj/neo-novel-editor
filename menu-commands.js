@@ -8,7 +8,7 @@
 //   words   as the menu shows them, a submenu's name before its item's, and the Window menu's before
 //           those of its own that don't say what they act on: "Window: Close"
 //   place   'book' (one has to be open), 'books' (a book or the shelf), 'text' (the caret is in some), ''
-//   key     the accelerator, or null
+//   key     the accelerator NEO gives it, or null; the writer may have given it another (withKeys)
 //   run     what a click does (main process only)
 
 // Electron's own items, which a click handler can't run: a Mac hands them to the system
@@ -53,6 +53,15 @@ function named(items, english, bookItems, above = []) {
   });
 }
 
+/** The template with the writer's keys, by id: an accelerator, or null where it was taken off. The window
+    answers those itself (src/palette/own-keys.ts), so here they are only shown, and an old key goes. */
+const withKeys = (items, keys) => items.map((item) => {
+  if (item.submenu) return { ...item, submenu: withKeys(item.submenu, keys) };
+  return Object.hasOwn(keys, item.id) ? { ...item, first: item.accelerator, accelerator: keys[item.id] || '', registerAccelerator: false } : item;
+});
+const keyOf = (item, built) => ('first' in item ? item.first : item.accelerator)
+  || (built && built.getDefaultRoleAccelerator && built.getDefaultRoleAccelerator()) || null;
+
 /** What the built menu offers, in its order. A role with no way to run it here is left out: a Mac's
     Services, and its own About, for Help has NEO's. */
 function commandsOf(items, menu, { app, Menu }) {
@@ -61,15 +70,13 @@ function commandsOf(items, menu, { app, Menu }) {
     .flatMap((item) => {
       const on = enabled && item.enabled !== false;
       if (item.submenu) return list(item.submenu, [...above, words(item)], on, item.role === 'windowMenu');
-      const built = menu && menu.getMenuItemById && menu.getMenuItemById(item.id);
-      const roleKey = built && built.getDefaultRoleAccelerator && built.getDefaultRoleAccelerator();
       return [{
         id: item.id, words: [...above.slice(inWindow && UNCLEAR.has(item.role) ? 0 : 1), words(item)].join(': '), place: item.place, enabled: on,
-        key: item.accelerator || roleKey || null, ...(item.role && { role: item.role }),
+        key: keyOf(item, menu && menu.getMenuItemById && menu.getMenuItemById(item.id)), ...(item.role && { role: item.role }),
         run: (win) => (item.role ? ROLES[item.role]({ win, app, Menu }) : item.click({}, win, {}))
       }];
     });
   return list(items, [], true);
 }
 
-module.exports = { named, commandsOf };
+module.exports = { named, withKeys, commandsOf };

@@ -5,7 +5,7 @@ import { launchVault, note, openNote, placeButton } from './notes-vault.mjs';
 
 export const PALETTE = '#command-palette';
 export const FIELD = '#palette-field';
-export const CHOSEN = `${PALETTE} [role="option"][aria-selected="true"]`;
+export const CHOSEN = `${PALETTE} .palette-row[aria-selected="true"]`;
 
 export async function openPalette(page) {
   await page.keyboard.press('Control+p');
@@ -13,9 +13,9 @@ export async function openPalette(page) {
 }
 
 /** The rows shown: their words, where each works, its key, and whether it can run here. */
-export const rows = (page) => page.locator(`${PALETTE} [role="option"]`).evaluateAll((els) => els.map((el) => ({
+export const rows = (page) => page.locator(`${PALETTE} .palette-row`).evaluateAll((els) => els.map((el) => ({
   words: el.querySelector('.palette-words').textContent, place: el.querySelector('.palette-place')?.textContent ?? '',
-  key: el.querySelector('kbd')?.textContent ?? '', works: el.getAttribute('aria-disabled') !== 'true',
+  key: el.querySelector('kbd')?.textContent ?? '', works: el.querySelector('.palette-words').getAttribute('aria-disabled') !== 'true',
 })));
 
 /** A command run as a writer runs one: by the palette, its words and Enter. */

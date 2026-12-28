@@ -1,9 +1,10 @@
 # Neohoard in your phone's browser
 
-A small server on your computer serves two pages to your phone's browser:
+A small server on your computer serves three pages to your phone's browser:
 
 - Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens ready to type in, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
 - Quick note, for jotting a note or a tick list into the inbox, at `/capture`.
+- Waiting texts, for reading, mending and keeping the texts made from your recordings and photos, at `/waiting`. It is off until you [turn it on](#turn-on-waiting-texts).
 
 Your library stays on the computer. [Tailscale](https://tailscale.com) gives the server an https address that only your own private network (your tailnet) can reach. The https address is what lets the phone open Quick note with no connection.
 
@@ -79,6 +80,41 @@ If the repository is a notes vault with folders of its own, name those folders i
 - If the vault holds hoard's tools, `--repo` must be a full clone and `--librarian` the identity that the vault's rules name.
 
 The list decides which folders reach your devices. It is not a promise of privacy. [Serve a notes vault](serve-a-vault.md) tells what else is served and what is not.
+
+## Turn on waiting texts
+
+[Scribe](transcribe.md) makes a text from each recording or photo you drop into a folder. The waiting page shows those texts on your phone or your computer. Nothing goes into your library until you press Keep.
+
+Add one more flag to the command that starts the server, with the folder you gave scribe as `--store`:
+
+```
+--scribe-store "C:\ScribeStore"
+```
+
+- The environment variable `NEO_SERVER_SCRIBE_STORE` does the same.
+- The folder must be outside the repository and outside `--state`, and neither may be inside it.
+- The server only reads it. It never writes, moves or deletes anything there.
+- If the server runs in a virtual machine and scribe runs on the computer itself, share the store folder with the virtual machine as read-only. Give `--scribe-store` the path that the virtual machine sees.
+- If you use `--folders`, keep `inbox` in the list. Keep is refused without it.
+- Run `npm run web` again, then stop the server and start it again.
+
+Then open `https://<machine>.<tailnet>.ts.net/waiting`, or tap "Waiting texts" at the top of Quick note.
+
+- The newest text is first. Tap one to play the recording, or to look at the photo, while you mend the words.
+- A word that Claude was unsure of has [?] after it, and one it could not read is [illegible]. "Next word to check" goes to each in turn.
+- Keep makes a note in your library's `inbox`, and the page says what it is called. The recording or photo stays in scribe's folder. To change the note after that, open it in Neohoard.
+- Set aside moves a text out of the way. Put back returns it.
+- Your changes stay on the device until you press Keep, through a reload or a lost connection. The page itself does not open without a connection.
+- A kind of file the browser cannot play or show has a link to open it instead.
+- With no title, the note is named by its date and time, as the clock of the server's computer has it.
+
+What nobody has run yet:
+
+- The page has been tried only in Chromium on Linux, at a phone's and a computer's size. It has not been run on a real phone, on an iPhone or in Safari, in Firefox, or with a screen reader.
+- Its tests put made-up recordings and photos into a store with scribe's own code. It has not been tried on a store filled by a running scribe.
+- The server and scribe have not been run together on Windows.
+- A scribe store reached over a network share, or from a virtual machine, has not been tried.
+- It has not been tried over a Tailscale https address.
 
 ## Put both pages on the phone's home screen
 

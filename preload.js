@@ -118,6 +118,7 @@ contextBridge.exposeInMainWorld('neo', {
   // the menu's items as commands, for the command palette (menu-commands.js). Running one hands onMenu
   // what a click on it would have, and answers once that is done, or fails as it did
   menuCommands: () => ipcRenderer.sendSync('menu:commands'),
+  menuKeys: (keys) => ipcRenderer.send('menu:keys', keys),
   runMenuCommand: async (id) => { for (const msg of await ipcRenderer.invoke('menu:run', id)) await heard(msg); },
   onMenu: (cb) => { heard = cb; ipcRenderer.on('menu', (_e, msg) => cb(msg)); }
 });

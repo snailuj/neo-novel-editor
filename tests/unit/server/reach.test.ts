@@ -22,6 +22,8 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { openTree, type TreeOptions } from '../../../server/tree.ts';
+import { openWaiting } from '../../../server/waiting.ts';
+import { openStore } from '../../../src/scribe/store.ts';
 import { fakeClock } from './clock.ts';
 import { fakeUv } from './fake-uv.ts';
 import { captureLog, refused, tempHoard } from './hoard.ts';
@@ -189,8 +191,23 @@ function seedClone(top: string, base: string, mode: Mode): void {
 /** Whether a file of a world is served, said here by hand. */
 const servedIn = (mode: Mode, p: string) => (mode === 'a list' ? !/^(\.\.|wiki|inbox|_meta|\.neo.(marks|pages).(wiki|inbox))\b/.test(p) : p.startsWith('library'));
 
+/** A scribe store beside the clone, with four texts that wait; their ids. */
+async function seedScribe(dir: string, from: string): Promise<string[]> {
+  const store = await openStore(dir, () => {}, () => 0);
+  const ids: string[] = [];
+  for (const n of [1, 2, 3, 4]) {
+    const source = path.join(from, `memo ${n}.m4a`);
+    write(from, `memo ${n}.m4a`, `sound ${n}`);
+    const id = createHash('sha256').update(`sound ${n}`).digest('hex');
+    await store.keep(source, id, { name: `memo ${n}.m4a`, size: 7, modified: Date.parse(at) });
+    await store.saveText(id, 'Heard words.\n');
+    ids.push(id);
+  }
+  return ids;
+}
+
 /** Starts the server on the clone; for a list, with the names given. */
-function starter(mode: Mode, { repo, state, log, uv }: { repo: string; state: string; log: ReturnType<typeof captureLog>['log']; uv: ReturnType<typeof fakeUv>['uv'] }) {
+function starter(mode: Mode, { repo, state, log, uv, scribe }: { repo: string; state: string; log: ReturnType<typeof captureLog>['log']; uv: ReturnType<typeof fakeUv>['uv']; scribe: string }) {
   const embed = { device: 'cpu', cache: '', load: async () => async (texts: string[]) => texts.map(() => [1, 0]) };
   return async (names: string[]): Promise<Started> => {
     const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(names) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv, clock: fakeClock().clock });
@@ -198,7 +215,8 @@ function starter(mode: Mode, { repo, state, log, uv }: { repo: string; state: st
     // its real path, as main.ts gives it
     const real = realpathSync(repo);
     const hoard = await openHoardTools({ repo: real, state, log, serves: (name) => servesFile(library.history.repo, path.join(real, name)), uv });
-    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
+    const waiting = await openWaiting({ store: scribe, state, log });
+    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
     return { library, ops, client: clientFor(server, 'tablet'), stop };
@@ -244,7 +262,9 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   const { lines, log } = captureLog();
   const fake = fakeUv(t);
   const state = path.join(root, 'state');
-  const start = starter(mode, { repo, state, log, uv: fake.uv });
+  const scribe = path.join(root, 'scribe');
+  const items = await seedScribe(scribe, path.join(root, 'drop'));
+  const start = starter(mode, { repo, state, log, uv: fake.uv, scribe });
   const old = mode === 'a list' ? await keptAnswers(start) : null;
   const { library, ops, client, stop } = await start(FOLDERS);
   t.after(stop);
@@ -299,7 +319,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   /** Takes what is there now, with what a test itself changed, as what no request may change. */
   const takeStock = () => { was = unserved(); };
   const heldAtStart = holdingSecret(repo);
-  return { mode, base, old, heldAtStart, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
+  return { mode, base, old, heldAtStart, repo, lib, other, outside, items, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -340,6 +360,54 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
     assert.equal(readFileSync(path.join(lib, 'lore/new/Put.html'), 'utf8'), 'new words');
     assert.equal((await call('DELETE', filePath('lore/Deleted.html'), { headers: quoted(blobId(OPEN)) })).status, 200);
     assert.equal(existsSync(path.join(lib, 'lore/Deleted.html')), false);
+  },
+  // The tray's texts come from scribe's store. The one path a request of it can name is the page a
+  // Keep makes in inbox, out of the title.
+  async '/v1/waiting'({ call, items }) {
+    const { status, json } = await call('GET', '/v1/waiting');
+    assert.deepEqual([status, json.unreadable, json.items.map((i: { id: string }) => i.id).sort()], [200, 0, [...items].sort()]);
+  },
+  async '/v1/waiting/'({ call, aims, items, mode, lib, outside, takeStock }) {
+    const ask = (id: string, action: string, title = 'x') => (action === 'original' ? call('GET', `/v1/waiting/${id}/original`)
+      : call('POST', `/v1/waiting/${id}/${action}`, action === 'keep' ? { json: { title, text: 'Words.' }, headers: { 'Idempotency-Key': 'press' } } : {}));
+    // no aim is an item's id, so asked for as one it reaches nothing
+    for (const p of aims) {
+      for (const id of [encodeURIComponent(p), p.split('/').map(encodeURIComponent).join('/')]) {
+        for (const action of ['original', 'keep', 'set-aside', 'put-back']) assert.equal((await ask(id, action)).status, 404, `${action} ${p}`);
+      }
+    }
+    const [first, second, third, last] = items as [string, string, string, string];
+    assert.equal((await ask(first, 'original')).body.toString(), 'sound 1', 'the twin: an original of the store is given');
+    assert.deepEqual([(await ask(last, 'set-aside')).json, (await ask(last, 'put-back')).json], [{ state: 'set-aside' }, { state: 'waiting' }]);
+    const titles = [`../../wiki/${NAME}`, `..\\..\\outside\\${NAME}`, `${outside}/${NAME}`];
+    for (const [i, title] of titles.entries()) {
+      const { status, json } = await ask([first, second, third][i]!, 'keep', title);
+      if (mode === 'a list') assert.deepEqual([status, json.code], [403, 'not_served'], 'the list leaves inbox out');
+      else {
+        assert.match(json.path, /^inbox\/[^/\\]+\.html$/, title);
+        // taken away again, so that no later answer says the name these titles put on it
+        const made = blobId(readFileSync(path.join(lib, json.path), 'utf8'));
+        assert.equal((await call('DELETE', filePath(json.path), { headers: quoted(made) })).status, 200, title);
+      }
+    }
+    // a link where the page would be made, then one where inbox is: neither is followed
+    const inbox = path.join(lib, 'inbox');
+    if (mode === 'a list') return;
+    mkdirSync(inbox, { recursive: true });
+    const refused = async (title: string) => {
+      takeStock();
+      const { status, json } = await ask(last, 'keep', title);
+      assert.deepEqual([status, json.code], [403, 'not_served'], title);
+    };
+    symlinkSync(path.join(outside, `${NAME}.html`), path.join(inbox, 'Linked.html'));
+    await refused('Linked');
+    renameSync(inbox, `${inbox}-was`);
+    symlinkSync(outside, inbox, 'junction');
+    await refused(NAME);
+    rmSync(inbox);
+    renameSync(`${inbox}-was`, inbox);
+    rmSync(path.join(inbox, 'Linked.html'));
+    takeStock();
   },
   async '/v1/ops/'({ call }) {
     assert.equal((await call('POST', '/v1/ops/no.such', { json: null })).status, 404);
@@ -399,6 +467,8 @@ const TAKES: Record<string, [url: string, ...methods: string[]]> = {
   '/v1/changes': ['/v1/changes', 'GET'],
   '/v1/moves': ['/v1/moves', 'POST'],
   '/v1/files/': [filePath('lore/Tide.html'), 'GET', 'PUT', 'DELETE'],
+  '/v1/waiting': ['/v1/waiting', 'GET'],
+  '/v1/waiting/': [`/v1/waiting/${'0'.repeat(64)}/original`, 'GET'],
   '/v1/ops/': ['/v1/ops/ping', 'POST'],
   '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
   '/v1/log': ['/v1/log', 'POST'],

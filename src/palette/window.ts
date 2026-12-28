@@ -26,20 +26,21 @@
 //   the second click of a double click. All else is the writer's from the first key on, a space too.
 import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
-import { MAC, ownSources, type Source, type Spot } from './sources.ts';
+import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
+import { make } from './make.ts';
+import { addSource, anyOwn, commandsAt, inShortcuts, onKeys, setKeys, tellKeys } from './own-keys.ts';
+import { recorder, type Hint, type Recorder, type Told } from './recorder.ts';
+import { MAC, placeWords, type Source, type Spot } from './sources.ts';
 
 const app = window as unknown as {
   neo?: { logError?(text: string): void };
   popMenu?: { close?: (() => void) | null };
+  NeoSplit?: { contains(node: Node | null): boolean };
   toast?(text: string, ms: number): void;
 };
 const LATELY = 'neo.palette.lately';
 const SAY_AFTER = 400;
 const TELL_FOR = 8000;
-
-const sources: Source[] = [...ownSources];
-/** The keys of commands whose own list has none, by id. */
-const keys = new Map<string, string>();
 
 // ---- what was used lately, on this computer -----------------------------------------------
 function readLately(): string[] {
@@ -106,21 +107,36 @@ function atLetter(el: HTMLElement, letters: number): [Node, number] {
   return [last, last === el ? 0 : (last as Text).length];
 }
 
-interface Here { spot: Spot; back(): void }
-function hereNow(): Here {
+function placeOf(node: Node | null): KeyPlace {
+  const element = node instanceof Element ? node : node?.parentElement ?? null;
+  if (element?.closest('#chapters .chapter-body')) return 'words';
+  return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
+}
+
+function spotNow(): Spot {
   const active = focused();
   const element = active instanceof HTMLElement && active !== document.body ? active : null;
+  const field = isField(element);
+  return {
+    element,
+    typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
+    chosen: field ? element.selectionStart !== element.selectionEnd : !getSelection()!.isCollapsed,
+    inChapter: placeOf(getSelection()!.anchorNode) === 'words',
+    styled: !!element?.isContentEditable && document.queryCommandEnabled('bold'),
+  };
+}
+
+interface Here { spot: Spot; back(): void }
+function hereNow(): Here {
+  const spot = spotNow();
+  const { element } = spot;
   const field = isField(element);
   const selection = getSelection()!;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   const inside = !field && element?.isContentEditable && element.contains(anchorNode) && element.contains(focusNode);
   const letters = inside ? [lettersTo(element, anchorNode!, anchorOffset), lettersTo(element, focusNode!, focusOffset)] as const : null;
   return {
-    spot: {
-      element,
-      typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
-      chosen: field ? element.selectionStart !== element.selectionEnd : !selection.isCollapsed,
-    },
+    spot,
     back() {
       const to = element && asDrawnNow(element);
       to?.focus({ preventScroll: true });
@@ -139,24 +155,34 @@ function failed(what: string, command: string, err: unknown) {
   app.toast?.(t('{command} did not work: {why}. Try again.', { command, why: why(err) }), TELL_FOR);
 }
 
-// ---- the dialog -----------------------------------------------------------------------------
-const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '', attributes: Record<string, string> = {}): HTMLElementTagNameMap[K] => {
-  const el = document.createElement(tag);
-  el.className = className;
-  el.textContent = text;
-  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
-  return el;
-};
-
-function placeWords({ place }: Command): string {
-  if (place === 'book') return t('In a book');
-  if (place === 'books') return t('In Books');
-  return place === 'note' ? t('In a note') : '';
+const tell = ({ words }: Command, what: string) => { app.toast?.(`${words}: ${what}`, TELL_FOR); };
+/** Does what a command does. The writer has to be where it works. */
+function carryOut(command: Command) {
+  (async () => {
+    const said = await command.run();
+    if (typeof said === 'string') tell(command, said);
+  })().catch((err: unknown) => { failed(command.id, command.words, err); });
 }
 
-function drawRow({ command, ranges }: Row, index: number): HTMLElement {
-  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, role: 'option', 'aria-selected': 'false', ...(command.blocked && { 'aria-disabled': 'true' }) });
-  const words = make('span', 'palette-words');
+// ---- the dialog -----------------------------------------------------------------------------
+/** Its key, which is also the way to another; plain, where it keeps the one it has. */
+function drawKey({ words, key, own, ...command }: Keyed): HTMLElement {
+  const cell = make('span', 'palette-key-cell', '', { role: 'gridcell' });
+  const keys = key && withKeys(key, MAC);
+  if (fixed({ key: command.first }, MAC)) {
+    cell.append(make('kbd', '', keys!));
+    return cell;
+  }
+  const button = make('button', 'palette-key', keys ? '' : t('Set key'), { type: 'button', tabindex: '-1' });
+  if (keys) button.append(make('kbd', '', keys), own ? ` ${t('(yours)')}` : '');
+  button.setAttribute('aria-label', keys ? t('Change the key of {command}, now {keys}', { command: words, keys: button.textContent }) : t('Set key: {command}', { command: words }));
+  cell.append(button);
+  return cell;
+}
+
+function drawRow({ command, ranges }: Row<Keyed>, index: number): HTMLElement {
+  const el = make('div', 'palette-row', '', { id: `palette-row-${index}`, 'data-id': command.id, role: 'row', 'aria-selected': 'false' });
+  const words = make('span', 'palette-words', '', { role: 'gridcell', ...(command.blocked && { 'aria-disabled': 'true' }) });
   let at = 0;
   for (const [from, to] of ranges) {
     words.append(command.words.slice(at, from), make('b', '', command.words.slice(from, to)));
@@ -165,8 +191,8 @@ function drawRow({ command, ranges }: Row, index: number): HTMLElement {
   words.append(command.words.slice(at));
   el.append(words);
   const where = placeWords(command);
-  if (where) el.append(' ', make('span', 'palette-place', where));
-  if (command.key) el.append(' ', make('kbd', '', withKeys(command.key, MAC)));
+  if (where) el.append(' ', make('span', 'palette-place', where, { role: 'gridcell' }));
+  el.append(' ', drawKey(command));
   return el;
 }
 
@@ -185,38 +211,49 @@ const DELETES: Record<string, (before: string, after: string) => [string, string
   deleteHardLineBackward: (before) => [before, ''],
 };
 
-const plain = (e: KeyboardEvent) => !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+const isTab = (e: KeyboardEvent) => e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey;
+/** A button with the keyboard has these two to itself. */
+const isButtons = (e: KeyboardEvent) => e.target instanceof HTMLButtonElement && plain(e) && (e.key === 'Enter' || e.key === ' ');
 /** A key of the menu's, which would work on what is under the palette: any but those of the field's text, and to close NEO. */
 const isMenus = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !/^(?:[acvxqw]|Backspace|Delete|Home|End|Arrow.*)$/i.test(e.key);
 
-interface Open { close(): void; key(e: KeyboardEvent): void; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void; box: HTMLElement }
+interface Open { close(): void; key(e: KeyboardEvent): void; recording(): Recorder | null; edit(e: InputEvent): void; typed(): void; taken(): void; pressed(e: MouseEvent): void; box: HTMLElement }
 let open: Open | null = null;
 
 function openPalette(): Open {
   let here = hereNow();
   const { spot } = here;
-  const commands = sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? keys.get(command.id) ?? null }));
+  let commands = commandsAt(spot);
   const box = make('div', 'modal-backdrop', '', { id: 'command-palette' });
   const dialog = make('div', 'palette', '', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'palette-name' });
   const top = make('div', 'palette-top');
   const leave = make('button', 'm-cancel btn-quiet', t('Close'), { type: 'button' });
   top.append(make('label', '', t('Run a command'), { id: 'palette-name', for: 'palette-field' }), make('kbd', '', withKeys('CmdOrCtrl+P', MAC)), leave);
   const field = make('input', 'palette-field', '', {
-    id: 'palette-field', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list',
+    id: 'palette-field', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list', 'aria-haspopup': 'grid',
     'aria-describedby': 'palette-why', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
   });
-  const list = make('div', 'palette-list', '', { id: 'palette-list', role: 'listbox', 'aria-labelledby': 'palette-name' });
+  const list = make('div', 'palette-list', '', { id: 'palette-list', role: 'grid', 'aria-labelledby': 'palette-name' });
   const foot = make('div', 'palette-foot');
   const reason = make('p', 'palette-why', '', { id: 'palette-why', role: 'status' });
   const hints = make('p', 'palette-hints', '', { 'aria-hidden': 'true' });
-  for (const [pressed, does] of [['↑ ↓', t('Move')], ['Enter', t('Run')], ['Esc', t('Close')]]) hints.append(make('kbd', '', pressed), ` ${does} `);
+  const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', t('Run')], [withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')], ['Esc', t('Close')]];
+  const hint = (now: Hint[]) => {
+    hints.replaceChildren(...now.flatMap(([pressed, does]) => {
+      const one = make('span', '');
+      one.append(make('kbd', '', pressed), ` ${does}`);
+      return [one, ' '];
+    }));
+  };
   const count = make('p', 'palette-count', '', { role: 'status' });
   foot.append(reason, hints);
   dialog.append(top, field, list, foot, count);
   box.append(dialog);
 
-  let rows: Row[] = [];
+  let rows: Row<Keyed>[] = [];
   let chosen = -1;
+  let recording: Recorder | null = null;
+  let told: Told | null = null;
   let saying: ReturnType<typeof setTimeout> | undefined;
 
   function choose(index: number) {
@@ -231,45 +268,99 @@ function openPalette(): Open {
     else field.removeAttribute('aria-activedescendant');
     reason.textContent = rows[chosen]?.command.blocked ?? '';
   }
+  const rowOf = (id: string) => list.querySelector<HTMLElement>(`.palette-row[data-id="${CSS.escape(id)}"]`);
+  /** Says it in the foot, again though it says the same. */
+  function say(text: string) {
+    reason.textContent = '';
+    requestAnimationFrame(() => { reason.textContent = text; });
+  }
 
   function draw() {
     const groups = listed(commands, field.value, readLately());
     rows = groups.flatMap((group) => group.rows);
     list.replaceChildren(...groups.map((group) => {
       const name = GROUPS[group.name]();
-      const el = make('div', 'palette-group', '', { role: 'group', 'aria-label': name || t('All commands') });
+      const el = make('div', 'palette-group', '', { role: 'rowgroup', 'aria-label': name || t('All commands') });
       if (name) el.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
       el.append(...group.rows.map((row) => drawRow(row, rows.indexOf(row))));
       return el;
     }));
     if (!rows.length) list.append(make('p', 'palette-none', t('No command has those letters. Try fewer.')));
+    hint(LIST);
+    if (told) tellIn(rowOf(told.id));
     choose(0);
     // once the typing stops, so each letter is not read over by a number
     clearTimeout(saying);
     saying = setTimeout(() => { count.textContent = rows.length ? t('{n} commands', { n: rows.length }) : list.textContent; }, SAY_AFTER);
   }
 
+  /** What was done in a row, and the way back. */
+  function tellIn(row: HTMLElement | null) {
+    const undo = make('button', '', t('Undo'), { type: 'button', tabindex: '-1' });
+    undo.addEventListener('click', (e) => { if (e.detail < 2) putBack(); });
+    const cell = make('p', 'palette-told', told!.text, { role: 'gridcell' });
+    cell.append(' ', undo);
+    row?.append(cell);
+  }
+  function putBack() {
+    const { id, before } = told!;
+    setKeys(before).then(() => { back(id, null, t('Undone.')); }, (err: unknown) => { failed('undo of a key', t('Undo'), err); });
+  }
+
+  /** The part of a row that gives it a key. A row that keeps the one it has says so. */
+  function record(command: Keyed | undefined) {
+    if (!command) return;
+    const kept = fixed({ key: command.first }, MAC);
+    if (kept) { say(kept); return; }
+    const row = rowOf(command.id)!;
+    const now = recorder(command, commands, {
+      cancel: () => { back(command.id); },
+      set: (done) => { if (recording === now) back(command.id, done, done.text); },
+      state(hints, taken) {
+        hint(hints);
+        for (const el of list.querySelectorAll('.palette-clash')) el.classList.remove('palette-clash');
+        for (const { id } of taken) rowOf(id)?.classList.add('palette-clash');
+      },
+    });
+    recording = now;
+    reason.textContent = '';
+    row.querySelector('.palette-told')?.remove();
+    const button = row.querySelector('.palette-key')!;
+    if (!command.key) button.textContent = t('No key yet');
+    row.append(now.el);
+    now.input.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+    keepHeld();
+  }
+  /** The list again, on the same row, with the keys as they are now. */
+  function back(id: string | undefined, done = told, said = '') {
+    if (!box.isConnected) return; // closed before the disk had answered
+    const top = list.scrollTop;
+    if (recording) field.focus({ preventScroll: true });
+    recording = null;
+    told = done;
+    commands = commandsAt(spot);
+    draw();
+    list.scrollTop = top;
+    choose(Math.max(0, rows.findIndex(({ command }) => command.id === id)));
+    if (said) { clearTimeout(saying); count.textContent = said; }
+    keepHeld();
+  }
+
   function run(row: Row | undefined) {
     if (!row) return;
     const { command } = row;
-    if (command.blocked) {
-      // said again, though it says the same
-      reason.textContent = '';
-      requestAnimationFrame(() => { reason.textContent = command.blocked; });
-      return;
-    }
+    if (command.blocked) { say(command.blocked); return; }
     keepLately(command.id);
     close();
     hush(['Enter']);
-    (async () => {
-      const said = await command.run();
-      if (typeof said === 'string') app.toast?.(`${command.words}: ${said}`, TELL_FOR);
-    })().catch((err: unknown) => { failed(command.id, command.words, err); });
+    carryOut(command);
   }
 
   function goAway() {
     clearTimeout(saying);
     dialogs.disconnect();
+    onKeys(() => {});
     open = null;
     keepHeld();
     untellPage();
@@ -300,7 +391,7 @@ function openPalette(): Open {
     if (box.contains(focused()) || asked(box)) return; // a dialog is given way to, and at once
     here = hereNow();
     tellPage(here.spot.element);
-    field.focus({ preventScroll: true });
+    (recording?.input ?? field).focus({ preventScroll: true });
   }
 
   /** Types in the field without the browser: it has one history for the whole page, where a letter typed here would end the redo of the text under the palette. */
@@ -321,17 +412,32 @@ function openPalette(): Open {
     Home: () => 0, End: () => rows.length - 1,
     PageDown: () => Math.min(rows.length - 1, chosen + page()), PageUp: () => Math.max(0, chosen - page()),
   };
+  /** The next of the palette's controls, or the one before. */
+  function tab({ shiftKey }: KeyboardEvent) {
+    const stops = (recording ? [recording.input, ...recording.el.querySelectorAll('button')] : [field, ...list.querySelectorAll<HTMLElement>('[aria-selected="true"] button')]).concat(leave.offsetParent ? leave : []);
+    const at = stops.indexOf(focused() as HTMLElement);
+    stops[(at + (shiftKey ? stops.length - 1 : 1)) % stops.length]!.focus();
+  }
   const ACTS: Record<string, (e: KeyboardEvent) => void> = {
-    Tab: (e) => { (e.target === field && leave.offsetParent ? leave : field).focus(); },
+    Tab: tab,
     Escape: close,
-    Enter: (e) => { if (!e.repeat && plain(e)) run(rows[chosen]); },
+    Enter: (e) => {
+      if (e.repeat) return;
+      if (plain(e)) run(rows[chosen]);
+      else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) record(rows[chosen]?.command);
+    },
   };
 
   function key(e: KeyboardEvent) {
-    if (e.target === leave && (e.key === 'Enter' || e.key === ' ')) { hush(['Enter', e.key]); return; }
+    if (isButtons(e)) { hush(['Enter', e.key]); return; }
+    if (recording && !isTab(e)) {
+      if (e.key === 'Enter') hush(['Enter']);
+      recording.key(e);
+      return;
+    }
     const to = plain(e) ? MOVES[e.key] : undefined;
     const act = ACTS[e.key];
-    if (to && rows.length) choose(to());
+    if (to && rows.length) { field.focus(); choose(to()); }
     act?.(e);
     if (e.key in ACTS || to || isMenus(e)) e.preventDefault();
   }
@@ -340,15 +446,26 @@ function openPalette(): Open {
   function pressed(e: MouseEvent) {
     e.stopImmediatePropagation();
     if (e.target !== field) e.preventDefault();
-    if (e.target === box) close();
+    if (e.target === box && e.detail < 2) close(); // the panel may have shrunk from under the first click of two
+    else if (e.target === field && recording) back(recording.id);
   }
 
   leave.addEventListener('click', close);
   list.addEventListener('click', (e) => {
-    const el = (e.target as Element).closest('.palette-row');
-    if (!el) return;
-    choose([...list.querySelectorAll('.palette-row')].indexOf(el));
-    run(rows[chosen]);
+    const on = e.target as Element;
+    const el = on.closest('.palette-row');
+    // the second click of a double click is on what the first one brought
+    if (!el || e.detail > 1 || on.closest('.palette-record, .palette-told')) return;
+    const at = [...list.querySelectorAll('.palette-row')].indexOf(el);
+    const forKey = on.closest('.palette-key');
+    if (recording) {
+      const same = recording.id === rows[at]!.command.id;
+      if (!same) back(recording.id);
+      if (same || !forKey) return;
+    }
+    choose(at);
+    if (forKey) record(rows[at]!.command);
+    else run(rows[at]);
   });
   document.body.append(box);
   try {
@@ -359,8 +476,9 @@ function openPalette(): Open {
     close(); // with no keys of its own yet, it would stay
     throw err;
   }
+  onKeys(() => { if (!recording) back(rows[chosen]?.command.id); });
   dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
-  return { close, key, edit, typed: draw, taken, pressed, box };
+  return { close, key, recording: () => recording, edit, typed: draw, taken, pressed, box };
 }
 
 // ---- the keys -------------------------------------------------------------------------------
@@ -369,9 +487,9 @@ const QUICK = 300;
 /** The keys that do nothing until then. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
 let quiet: { until: number; keys: readonly string[]; whatever: boolean } = { until: 0, keys: [], whatever: false };
 const hush = (keys: readonly string[], whatever = false) => { quiet = { until: performance.now() + QUICK, keys, whatever }; };
-function isQuiet({ key, timeStamp }: KeyboardEvent): boolean {
-  if (open || timeStamp >= quiet.until) return false;
-  if (quiet.keys.includes(key)) return true;
+function isQuiet(e: KeyboardEvent): boolean {
+  if (e.timeStamp >= quiet.until) return false;
+  if (plain(e) && quiet.keys.includes(e.key)) return true;
   if (!quiet.whatever) quiet.until = 0;
   return false;
 }
@@ -400,13 +518,17 @@ const asked = (but: Element | null = null) => [...document.querySelectorAll('.mo
 /** What NEO gives the keyboard to in a dialog (app/startup.js, dialogify). */
 const FIRST_STOP = 'input:not([type=hidden]), select, textarea, .m-ok, button, [tabindex="0"]';
 
-function ask(e: KeyboardEvent) {
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  if (e.repeat) return;
-  if (open) { open.close(); return; }
+/** The menus at the caret go, as for a press elsewhere. */
+function closeMenus() {
   app.popMenu?.close?.();
   document.querySelector('.spell-menu')?.remove();
+}
+
+function ask(e: KeyboardEvent) {
+  stop(e);
+  if (e.repeat) return;
+  if (open) { open.close(); return; }
+  closeMenus();
   if (asked()) return;
   try {
     open = openPalette();
@@ -415,21 +537,62 @@ function ask(e: KeyboardEvent) {
   }
 }
 
+// ---- the writer's own keys ------------------------------------------------------------------
+/** A press no command could have: a letter, or a key that moves the caret, with nothing held. */
+const isTyping = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:F\d+|Enter)$/.test(e.key);
+/** Vim's two for half a screen, while its keys move about (app/vim.js): what they did for a command they never did there. */
+const isVims = (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && /^[du]$/i.test(e.key) && document.body.classList.contains('vim-nav');
+/** Why a command can't run just now. Under a dialog nothing can, but on words in the dialog itself. */
+function whyNot(command: Command): string | null {
+  const inDialog = command.place === 'text' || (command.onWords && !command.blocked);
+  return !inDialog && asked() ? t('Close the window that is open first.') : command.blocked;
+}
+
+/**
+ * Does what a key of the writer's own asks for, as choosing the command in the palette does: where
+ * the caret is, and saying why where it can't be done. The key a command had is swallowed, so that
+ * neither NEO, the browser nor the menu acts on it. False for any other key, which goes on.
+ * While Vim keys move about it is the same, as it is for NEO's own keys with Ctrl: they are a command's.
+ */
+function ownKey(e: KeyboardEvent): boolean {
+  if (!e.isTrusted || isTyping(e) || !anyOwn()) return false; // one the code presses is a command at work
+  const spot = spotNow();
+  const asks = answer(commandsAt(spot), namesOf(e, MAC), placeOf(spot.element), MAC);
+  if (!asks || (asks === 'dead' && isVims(e))) return false;
+  stop(e);
+  const once = () => { held.add(codeOf(e)); }; // till it is let go
+  if (asks === 'dead') { once(); return true; }
+  closeMenus();
+  // what stood in the way may have been one of them
+  const command = commandsAt(spotNow()).find(({ id }) => id === asks.id) ?? asks;
+  const why = whyNot(command);
+  // held down, a command with a key of NEO's goes on, as it does by that one; no other ever did
+  if (why || !command.first) once();
+  if (why) tell(command, why);
+  else carryOut(command);
+  return true;
+}
+
 window.addEventListener('keydown', (e) => {
   if (isLeftOver(e)) { stop(e); return; }
   if (composing(e)) { if (open) e.stopImmediatePropagation(); return; }
-  if (isPaletteKey(e)) { ask(e); return; }
-  if (!open) return;
+  if (isPaletteKey(e) && !open?.recording()) { ask(e); return; }
+  if (!open) { ownKey(e); return; }
   e.stopImmediatePropagation();
   open.key(e);
 }, true);
 
 window.addEventListener('keyup', (e) => {
+  open?.recording()?.held(e);
   down.delete(codeOf(e));
   if (held.delete(codeOf(e))) stop(e);
 }, true);
 // let go in another window, a key is not heard of here
-window.addEventListener('blur', (e) => { if (e.target === window) down.clear(); });
+window.addEventListener('blur', (e) => {
+  if (e.target !== window) return;
+  down.clear();
+  open?.recording()?.held(e);
+});
 
 // ---- the focus ------------------------------------------------------------------------------
 for (const name of ['focus', 'blur', 'focusin', 'focusout']) {
@@ -472,14 +635,15 @@ for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 
 }
 
 /** For a plugin: more commands, asked for each time the palette opens, and the keys of those it declares in its plugin.json. */
-export interface NeoPalette { add(source: Source, keysById?: Record<string, string>): void }
+export interface NeoPalette {
+  add(source: Source, keysById?: Record<string, string>): void;
+  /** NEO's page has read the library anew (app/shelf.js, app/saving.js). */
+  readKeys(): void;
+  /** What the shortcuts window shows (app/menu.js), with the writer's keys in it. */
+  inShortcuts: typeof inShortcuts;
+}
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = {
-  add(source, keysById = {}) {
-    sources.push(source);
-    for (const [id, key] of Object.entries(keysById)) keys.set(id, key);
-  },
-};
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts };
 window.NeoPalette = Object.freeze(palette);
