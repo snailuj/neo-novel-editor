@@ -112,6 +112,32 @@ test('a word is found in the notes with no book open, and its note opens at it w
   });
 });
 
+test('words typed in a note are in its file though a search result is clicked straight after, another note\'s or a book\'s', async () => {
+  await withVault(async ({ library, page }) => {
+    await placeButton(page, 'books').click();
+    await seedBook(page, '<p>They came past the shoal at noon.</p>');
+    await page.locator('#back-to-shelf').click();
+    await placeButton(page, 'notes').click();
+    await tab(page, 'Search').click();
+    await page.keyboard.type('shoal');
+    const [chapel, buoy, book] = ['under the chapel', 'Buoy 7 marks', 'past the shoal'].map((words) => hits(page).filter({ hasText: words }));
+    await chapel.click();
+    await expect(title(page)).toHaveText('Shoals');
+
+    await editAt(page, 'under the chapel');
+    await page.keyboard.type(' Typed before a note.');
+    await buoy.click();
+    await expect(title(page)).toHaveText('Buoy 7');
+    await expect.poll(() => onDisk(library, 'writing/Shoals.html')).toContain('under the chapel. Typed before a note.</p>');
+
+    await editAt(page, 'Buoy 7 marks');
+    await page.keyboard.type(' Typed before a book.');
+    await book.click();
+    await expect.poll(() => showing(page)).toBe('book');
+    await expect.poll(() => onDisk(library, 'lore/Buoys/Buoy 7.html')).toContain('marks the shoal. Typed before a book.</p>');
+  });
+});
+
 test('Search Library… on the Notes screen leads to the field, with the words chosen in the note in it', async () => {
   await withVault(async ({ app, page }) => {
     await openNote(page, 'Shoals', 'Writing');
