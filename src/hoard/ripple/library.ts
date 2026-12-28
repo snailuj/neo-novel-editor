@@ -1,4 +1,4 @@
-// The pages ripple reads, on the main side: every page of every tree from the page store,
+// The pages ripple reads, on the main side: every page of the trees of notes from the page store,
 // each with its title, aliases, owner and words. A page of an author's tree (sources/,
 // say) is the author's always; any other is whoever its sidecar or its own properties
 // say, the author's when those do not read.
@@ -11,7 +11,7 @@ import { key } from '../../librarian/links.ts';
 import { isHtmlNote, noteProperties } from '../../librarian/html-note.ts';
 import { linkedTexts } from '../html.ts';
 import type { PageStore } from '../pages/store.ts';
-import { AUTHOR_TREES, byPreference, type Tree } from '../pages/identity.ts';
+import { AUTHOR_TREES, byPreference, type Tree, UNREAD_TREES } from '../pages/identity.ts';
 import type { OwnerOf, Owner } from './ports.ts';
 import { corpusOf, type Corpus } from './shortlist.ts';
 
@@ -82,6 +82,7 @@ export function pageText(html: string): string {
 export async function readLibrary(o: { root: string; store: Pick<PageStore, 'list' | 'read'>; ownerOf: OwnerOf; log: Log }): Promise<PageLibrary> {
   const pages: RipplePage[] = [];
   for (const entry of await o.store.list()) {
+    if (UNREAD_TREES.has(entry.tree)) continue;
     const file = await o.store.read(entry.id);
     if (!file) continue; // gone since the listing
     let owner: Owner = 'author';

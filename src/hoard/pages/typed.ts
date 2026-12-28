@@ -4,6 +4,7 @@
 // reads every note, one at a time.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
+import { isUnread } from './identity.ts';
 import type { PageStore } from './store.ts';
 
 export interface TypedNote {
@@ -33,6 +34,7 @@ export function typedNotes(store: Pick<PageStore, 'list' | 'read'>, log: Log): (
     const found: TypedNote[] = [];
     let read = 0;
     for (const { id, title, size, mtime } of await store.list()) {
+      if (isUnread(id)) continue;
       const stamp = `${mtime}:${size}`;
       const was = known.get(id);
       if (was?.stamp !== stamp) read++;
