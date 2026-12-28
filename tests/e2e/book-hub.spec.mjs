@@ -37,12 +37,12 @@ test('the row over the pages names the book\'s hub, opens it beside the book, an
     // over the list, under the filter
     const tops = await page.evaluate(() => ['.hoard-tree-filter', '.hoard-hub', '.hoard-tree-list'].map((name) => document.querySelector(`#nav-pane ${name}`).getBoundingClientRect().top));
     expect(tops).toEqual([...tops].sort((a, b) => a - b));
-    const before = [bookOnDisk(), onDisk(library, HUB)];
+    const before = [facts(bookOnDisk()), onDisk(library, HUB)];
     await openHub(page);
     await expect(row).toHaveAttribute('aria-current', 'page');
     // the book stays, and neither file is touched
     expect(await page.evaluate(() => book.id)).toBe(bookId);
-    expect([bookOnDisk(), onDisk(library, HUB)].map((one) => JSON.stringify(one))).toEqual(before.map((one) => JSON.stringify(one)));
+    expect([facts(bookOnDisk()), onDisk(library, HUB)].map((one) => JSON.stringify(one))).toEqual(before.map((one) => JSON.stringify(one)));
     // another page takes the light, and a key brings the hub back
     await rowOf(tree(page))('Lore').click();
     await rowOf(tree(page))('Harbour').click();
