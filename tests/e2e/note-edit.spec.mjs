@@ -146,7 +146,7 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
     await elsewhere(theirs);
     await page.keyboard.type('!!');
     await expect(page.getByRole('button', { name: 'Keep what I typed' })).toBeVisible();
-    await expect(page.locator('.hoard-pane-marks .hoard-alert')).toContainText('Nothing has been written over');
+    await expect(page.locator('.hoard-note-card').getByRole('alert')).toContainText('Nothing has been written over');
     expect(file(library)).toBe(theirs);
     // gone to another page and back, what was typed is still here
     await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));

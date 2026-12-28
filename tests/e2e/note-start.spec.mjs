@@ -241,7 +241,7 @@ for (const [name, ready] of Object.entries({
         }
         const look = async (state, buttons = []) => {
           const what = `${name}, ${place}, ${state}`;
-          for (const root of ['.hoard-note-mode', '.hoard-unmade']) {
+          for (const root of ['.hoard-note-mode', '.hoard-note-card', '.hoard-unmade']) {
             expect((await contrast(page, root)).faint, what).toEqual([]);
             expect(await small(page, root), what).toEqual([]);
           }
@@ -255,10 +255,10 @@ for (const [name, ready] of Object.entries({
         await answers(fixture.app, { 'pages.create': 'fail' });
         await page.keyboard.type('Fog on the water. ');
         await expect(alert(page)).toBeVisible();
-        await look('not made', ['Try again']);
+        await look('not made', ['Save again']);
         // it stays in sight however far down the note the writer is
         for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
-        await expect(button(page, 'Try again')).toBeInViewport({ ratio: 1 });
+        await expect(button(page, 'Save again')).toBeInViewport({ ratio: 1 });
         for (let i = 0; i < 30; i++) await page.keyboard.press('Backspace');
         await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'inbox/Rope.html');
         await expect(title(page)).toHaveText('Rope');
@@ -284,10 +284,10 @@ for (const [name, ready] of Object.entries({
         await rm(path.join(library, FERRY));
         await page.locator(EDITOR).click();
         await page.keyboard.type('More fog.');
-        await expect(button(page, 'Make it again')).toBeVisible();
-        await look('gone', ['Make it again']);
+        await expect(button(page, 'Save as a new note')).toBeVisible();
+        await look('gone', ['Save as a new note']);
         expect(existsSync(path.join(library, FERRY))).toBe(false);
-        await button(page, 'Make it again').click();
+        await button(page, 'Save as a new note').click();
         await expect.poll(() => existsSync(path.join(library, FERRY))).toBe(true);
         expect(pageFile(library, FERRY)).toContain('More fog.');
       });

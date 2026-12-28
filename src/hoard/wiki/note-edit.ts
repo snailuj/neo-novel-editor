@@ -802,10 +802,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The phone's page has no way to its server. */
   let offline = false;
   const cutOff = () => onServer && !navigator.onLine;
-  if (onServer) for (const way of ['online', 'offline']) window.addEventListener(way, () => {
+  function lineChanged() {
     if (session?.stuck) session.stuck = cutOff();
     drawState();
-  });
+  }
+  if (onServer) for (const way of ['online', 'offline']) window.addEventListener(way, lineChanged);
   const factsOf = (at: Session) => ({
     conflict: at.conflict !== null, gone: !!at.unmade?.gone, begun: isBegun(at), waits: !nothingToSave(at), same: at.editor.getDoc() === at.base,
     failed: !!at.failed, offline: offline || cutOff(), slow: !!at.slow, saved: at.savedAt !== undefined,
