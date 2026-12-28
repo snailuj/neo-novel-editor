@@ -1027,7 +1027,7 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
 }
 
 /* a phone draws the flash of a tap over everything, and so over the panel that the tap has just opened */
-.hoard-panel-toggle, .hoard-note-count { -webkit-tap-highlight-color: transparent; }
+.hoard-panel-toggle, .hoard-note-count, .hoard-panel-tab { -webkit-tap-highlight-color: transparent; }
 .hoard-panel-scroll { position: relative; block-size: 100%; overflow-y: auto; padding-inline-end: 12px; padding-block-end: 32px; scroll-padding-block-start: 48px; }
 /* Close stays in its corner, over the name of the part that is scrolled to */
 .hoard-panel-close { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 12px; }
@@ -1066,4 +1066,18 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
 
 /* a phone: letters as large as its other lists have, and on a narrow one no sliver of the page beside it */
 @media (max-width: 699.98px) { .hoard-outline-row, .hoard-backlink, .hoard-panel-line { font-size: 15px; } }
-@media (max-width: 479.98px) { .hoard-note-panel { inline-size: 100%; } }
+/* there its two parts are sheets, one at a time, under a line with their names (wiki/note-panel.ts) */
+.hoard-panel-tabs { display: none; }
+@media (max-width: 479.98px) {
+  .hoard-note-panel { display: flex; flex-direction: column; inline-size: 100%; }
+  .hoard-panel-tabs { display: flex; flex: none; gap: 8px; padding-inline: 12px 60px; border-block-end: 1px solid var(--pc-rule); }
+  .hoard-panel-tab { min-block-size: 48px; min-inline-size: 44px; padding-inline: 12px; background: none; border: none; box-shadow: none; font-size: 15px; color: var(--pc-muted); }
+  .hoard-panel-tab span { font-weight: 400; font-variant-numeric: tabular-nums; }
+  .hoard-panel-tab[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--pc-accent); }
+  .hoard-page-column .hoard-panel-tab:focus-visible { outline-offset: -4px; }
+  .hoard-panel-close { inset-block-start: 2px; }
+  .hoard-panel-line { padding-block-start: 10px; }
+  .hoard-panel-scroll { flex: 1; min-block-size: 0; padding-block-start: 8px; scroll-padding-block-start: 8px; }
+  .hoard-panel-name, .hoard-panel-part.hoard-panel-away { display: none; }
+  .hoard-panel-part + .hoard-panel-part { margin-block-start: 0; }
+}

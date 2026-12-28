@@ -107,6 +107,6 @@ NeoPlugins.register({
     const line = startMadeLine(neo, wiki.pane, wiki.say);
     const book = startBookWindow(neo, { pane: wiki.pane, typed: paneMarks, say: wiki.say, madeFrom: line.madeFrom, made: () => line.ask() });
     const hub = startHubRow(neo, { pane: wiki.pane, choose: chooseHub(neo, wiki.pane) });
-    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, sections, book, hub }) });
+    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, sections, book, hub, panel }) });
   },
 });
