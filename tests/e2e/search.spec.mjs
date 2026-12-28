@@ -481,7 +481,7 @@ test('a writer who asks for the properties is told what became of them, and can 
     await expect(said).toContainText('Press By property to try again');
     expect(await axe(page)).toEqual([]);
     expect((await contrast(page, '.hoard-search-form')).faint).toEqual([]);
-    expect(await cut(page)).toEqual({ ...WHOLE, covered: null });
+    await expect.poll(() => cut(page)).toEqual({ ...WHOLE, covered: null });
     // whoever types on is not kept from what the words find
     await answers(app, { 'pages.properties': 'fail' });
     await page.keyboard.type('timber');
@@ -553,7 +553,7 @@ test('a value composed letter by letter is left alone until it is done', async (
 
 // ---- as drawn -------------------------------------------------------------------------
 
-/** What of the list is off the window or the pane it is in, and whether something lies over its lit row, if one is lit. */
+/** What of the list is off the window or the pane it is in, and whether something lies over its lit row, if one is lit. The list is fitted a moment after it opens, so ask until it is. */
 const cut = (page) => page.evaluate(() => {
   const box = (el) => el.getBoundingClientRect();
   const tray = box(document.querySelector('.hoard-search-tray'));
@@ -600,7 +600,7 @@ for (const [name, { library, size = [1280, 800], rtl }] of Object.entries(LOOKS)
         const { faint, seen } = await contrast(page, '.hoard-search-form');
         expect(faint).toEqual([]);
         expect(seen).toBeGreaterThanOrEqual(rows);
-        expect(await cut(page)).toEqual(WHOLE);
+        await expect.poll(() => cut(page)).toEqual(WHOLE);
         expect(await axe(page)).toEqual([]);
       };
       const open = async () => {
