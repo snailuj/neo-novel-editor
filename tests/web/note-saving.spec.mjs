@@ -155,7 +155,8 @@ for (const [chosen, back, inIt, out] of [
     const { page, before } = await typing();
     change('The last line.', 'No line is the last.');
     await page.keyboard.type(' And a tenth.');
-    await expect(word(page)).toHaveText(/^Not saved/);
+    // no more than fits a phone's toolbar, for the card says the rest
+    await expect(word(page)).toHaveText('Not saved');
     await expect(card(page).locator('.hoard-note-text')).toHaveText(['The last line. And a tenth.', 'No line is the last.']);
     await inSight(page, card(page));
     await stands(page, before);
@@ -173,7 +174,7 @@ test('a note removed elsewhere keeps its text on the page, and Save as a new not
   const { page, before } = await typing();
   v.remove(HARBOUR);
   await page.keyboard.type(' And a tenth.');
-  await expect(word(page)).toHaveText('No longer in your vault');
+  await expect(word(page)).toHaveText('Not saved');
   await expect(card(page)).toContainText('This is the last text NEO read, with anything you typed since.');
   await inSight(page, card(page));
   await stands(page, before);
@@ -185,14 +186,13 @@ test('a note removed elsewhere keeps its text on the page, and Save as a new not
 });
 
 test('offline, the note says so and the page says what becomes of the words, which are saved when it is back', async () => {
-  const { page, context } = await typing();
+  const { page, context, before } = await typing();
   await context.setOffline(true);
   await page.keyboard.type(' And a tenth.');
   await expect(word(page)).toHaveText('Offline');
   await expect(top(page)).toHaveText('Offline. Your words are kept on this phone and saved when it is back online with the note open.');
   await expect(card(page)).toBeHidden();
-  const { clear, above, typing: up } = await typed(page);
-  expect({ clear, above, up }).toEqual({ clear: true, above: true, up: true });
+  await stands(page, before);
   await page.keyboard.type(' An eleventh.');
   await page.waitForTimeout(7000); // the save has given up by now, and it is told once
   await expect(word(page)).toHaveText('Offline');
@@ -201,6 +201,7 @@ test('offline, the note says so and the page says what becomes of the words, whi
   await context.setOffline(false);
   await expect(word(page)).toHaveText(/^Saved/, { timeout: 20_000 });
   await expect(top(page)).toBeHidden();
+  await stands(page, before);
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth. An eleventh.'));
 });
 

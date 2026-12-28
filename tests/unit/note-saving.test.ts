@@ -160,7 +160,8 @@ for (const mine of [true, false]) {
     elsewhere(library, theirs);
     neo.typeAtEnd(' Twice.');
     await after(800);
-    assert.equal(word(), 'Not saved: choose which text to keep');
+    assert.equal(word(), 'Not saved');
+    assert.match(alert(), /Nothing has been written over\. Choose which text to keep\.$/);
     assert.match(alert(), /Nothing has been written over\. Choose which text to keep\.$/);
     assert.deepEqual([...document.querySelectorAll('.hoard-note-text')].map((at) => at.textContent), [typed, theirs]);
     assert.ok(inFile(library).includes(theirs), 'nothing is written until the choice');
@@ -218,7 +219,7 @@ test('a note moved or removed elsewhere keeps its text here, and Save as a new n
     if (to) library.files.set(to, HTML);
     neo.typeAtEnd(' Twice.');
     await after(800);
-    assert.equal(word(), 'No longer in your vault', what);
+    assert.equal(word(), 'Not saved', what);
     assert.match(card(), /^This note was deleted or moved somewhere else\. This is the last text NEO read, with anything you typed since\./, what);
     assert.ok(neo.lines.includes('Bells ring. Twice.'), what);
     await neo.press('Save as a new note');
@@ -274,7 +275,8 @@ for (const [what, during, asks] of [
     const again = await open(library, 'server');
     assert.ok(again.neo.lines.includes('Bells ring. Twice.'));
     await after(800);
-    assert.match(word(), asks ? /^Not saved: choose/ : /^Saved/);
+    assert.match(word(), asks ? /^Not saved$/ : /^Saved/);
+    assert.equal(/Choose which text to keep\.$/.test(alert()), asks);
     assert.equal(inFile(library).includes('Twice.'), !asks);
   });
 }

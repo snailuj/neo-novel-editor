@@ -46,6 +46,8 @@
 // - Left-Out-Is-Kept: the lines of a text not chosen stand beside the note, past a restart, and each
 //   goes only when that very line is found in the file, counted, or the writer removes it;
 // - Text-Stands-Still: nothing said here moves the text while the keyboard is in it (save-card.ts);
+// - Composed-Word-First: a change made elsewhere comes into the text once a word being composed is
+//   done; a note left with one half composed takes it as it stands;
 // - Heard-Once: a failure, a choice, a note gone or joined, and a save that goes through after one
 //   failed are told to a screen reader once each. The rest is there to be read.
 import { textOf } from '../../librarian/html-note.ts';

@@ -47,20 +47,24 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
   const isOver = () => !card.hidden && card.classList.contains('over');
 
   // ---- the word ---------------------------------------------------------------------------
+  let words = '';
+  let shorter = '';
   let inSight = true;
   let line: Element | null = null;
   let watch: IntersectionObserver | null = null;
   const isUp = () => word.nextSibling === bar;
   function place() {
     // the line under the title is another part's (note-panel.ts), and comes after this
-    const now = inner().querySelector('.hoard-note-meta');
-    if (now !== line) {
+    const meta = inner().querySelector('.hoard-note-meta');
+    if (meta !== line) {
       watch?.disconnect();
-      line = now;
+      line = meta;
       watch = new IntersectionObserver((seen) => { inSight = seen.at(-1)!.isIntersecting; place(); }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px` });
       if (line) watch.observe(line);
     }
     const up = !line || !inSight || at.typedIn() || (isOver() && !card.classList.contains('foot'));
+    const says = up ? shorter : words;
+    if (word.textContent !== says) word.textContent = says;
     if (up && !isUp()) bar.before(word);
     else if (!up && word.parentElement !== line) line!.append(word);
   }
@@ -164,12 +168,13 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     still,
     /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from, as they read. */
     draw(state: SaveState, now: { saved: string; remark: string; both: readonly (readonly string[])[] | null }) {
-      const words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
-      if (word.textContent !== words) word.textContent = words;
+      const isAsking = ['failed', 'choose', 'gone'].includes(state);
+      words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
+      // a toolbar has little room, and the card says the rest: a file that is gone, or two texts
+      shorter = isAsking ? WORDS.failed!() : words;
       const next = now.both ? [...part(t('You typed'), now.both[0]!), ...part(t('The file says'), now.both[1]!)] : [];
       if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
       texts.hidden = !next.length;
-      const isAsking = ['failed', 'choose', 'gone'].includes(state);
       say(isAsking || state === 'offline' ? '' : now.remark);
       const what = isAsking ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
       card.hidden = !what;

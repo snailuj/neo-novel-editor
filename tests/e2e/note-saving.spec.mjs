@@ -146,7 +146,7 @@ test('a note moved elsewhere keeps its text here, and Save as a new note makes a
   rmSync(path.join(library, ...TIDES.split('/')));
   put(library, 'lore/Tide tables.html', NOTES[TIDES]);
   await page.keyboard.type(' Bells ring.');
-  await expect(word(page)).toHaveText('No longer in your vault');
+  await expect(word(page)).toHaveText('Not saved');
   await expect(card(page)).toContainText('This is the last text NEO read, with anything you typed since.');
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
   await button(page, 'Save as a new note').click();
