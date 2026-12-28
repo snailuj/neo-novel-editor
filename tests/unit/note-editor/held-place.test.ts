@@ -68,6 +68,18 @@ describe('words from before the pick', () => {
     expect(read('<p>We sail| soon.</p>', meanwhile, BAGS, aye)).toMatch(/<p>We sail Aye<\/p>\n<h2>Bags<\/h2>\n<ul>\n<li>Socks<\/li>\n<\/ul>\n<p>(?: more)?(?: words)? soon\.<\/p>/);
   });
 
+  it('and so do words typed since that are taken out all at once and given back', () => {
+    const meanwhile = (editor: HtmlEditor) => {
+      type(editor, ' more words');
+      const { head } = editor.view.state.selection.main;
+      select(editor, head - ' more words'.length, head);
+      editor.view.dispatch({ ...editor.view.state.replaceSelection(''), userEvent: 'delete.selection' });
+      expect(editor.getDoc()).not.toContain('more');
+      undo(editor.view);
+    };
+    expect(read('<p>We sail| soon.</p>', meanwhile, BAGS, aye)).toBe(note(`<p>We sail Aye</p>\n${BAGS}\n<p> more words soon.</p>`));
+  });
+
   it('come back on the side the writer took them from, where they were taken out before it', () => {
     const { source } = marked(note('<p>We sail soon.</p>'));
     for (const [event, caret, want] of [['delete.backward', ' soon', '<p>We sail soon</p>\nT\n<p>.</p>'], ['delete.forward', 'sail', '<p>We sail</p>\nT\n<p> soon.</p>']] as const) {
@@ -272,6 +284,8 @@ describe('at random: typing, pasting, undo, redo and another hand while a templa
       expect(isRunIn ? rest.join('') : rest, about).toEqual(isRunIn ? kept.join('') : kept);
       if (chosen) went.add(goes);
       expect(now, about).toContain(given === SPACED ? ' signed <em>off</em> ' : given);
+      // a browser reads the same tags: none was put in another that can't hold it
+      expect(new DOMParser().parseFromString(now, 'text/html').body.innerHTML.trim(), about).toBe(now.slice(now.indexOf('<body>') + 6, now.indexOf('</body>')).trim());
       expect(before.filter((w) => all.indexOf(w) > at), about).toEqual([]);
       // but in a heading, which a template goes after whole
       const headed = wordsOf(`<body>${was.match(/<h2>.*<\/h2>/g)?.join('') ?? ''}`);
