@@ -6,7 +6,9 @@
 // - Names-Only-When-Changed: a caller who names the revision it holds gets no rows while it stands;
 // - Properties-Come-From-The-Scheme: pages.properties answers the library's own scheme where it
 //   has one that reads and the neutral one where it does not, with the values its notes hold;
-// - on the server all four are reads: a key sent with one is not kept.
+// - Tags-Are-Looked-For: pages.tags looks at the disk before each answer, and one it could not look
+//   for is a failure, for the window to tell of, and never the old numbers;
+// - on the server all five are reads: a key sent with one is not kept.
 // Every name here is made up.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -114,6 +116,23 @@ test('the names with no note are looked for on the disk before each answer, and 
   assert.equal(get('sources/Log.html'), '<p>[[Kelp Beds|Kelp Bed]]</p>');
 });
 
+test('the tags are looked for on the disk before each answer, and a look that fails is told of', async (t) => {
+  const { library, put } = pagesLibrary(t);
+  const tagged = (...tags: string[]) => `${tags.map((tag) => `<meta name="tags" content="${tag}">\n`).join('')}<p>one</p>`;
+  put('wiki/Tide.html', tagged('sea'));
+  let gone = false;
+  const h = host(() => { if (gone) throw new Error('no library'); return library; });
+  startPages(h.fake, undefined);
+  assert.deepEqual(await h.call('pages.tags'), [{ value: 'sea', count: 1 }]);
+  put('wiki/Quay.html', tagged('sea', 'stone'));
+  assert.deepEqual(await h.call('pages.tags'), [{ value: 'sea', count: 2 }, { value: 'stone', count: 1 }]);
+  gone = true;
+  await assert.rejects(h.call('pages.tags'), /no library/);
+  gone = false;
+  put('wiki/Quay.html', tagged('stone', 'more'));
+  assert.deepEqual(await h.call('pages.tags'), [{ value: 'stone', count: 1 }, { value: 'more', count: 1 }, { value: 'sea', count: 1 }]);
+});
+
 test('a look at the disk that fails is logged, and the old answer given', async (t) => {
   const { library, put } = pagesLibrary(t);
   put('wiki/Tide.html', '<p>one</p>');
@@ -200,7 +219,7 @@ test('on the server the channels are reads: a key sent with one is not kept', as
   const ops = await openOps(library, { log, state: h.state });
   t.after(async () => { await ops.close(); await library.close(); });
 
-  for (const [channel, payload] of [['pages.names', null], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', null], ['pages.properties', null]] as const) {
+  for (const [channel, payload] of [['pages.names', null], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', null], ['pages.properties', null], ['pages.tags', null]] as const) {
     assert.ok('result' in await ops.run(channel, payload, undefined, `read-${channel}`), channel);
   }
   await ops.run('pages.create', { tree: 'wiki', path: 'Kelp.html', html: '<p>weed</p>' }, undefined, 'make-1');

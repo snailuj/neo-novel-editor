@@ -55,6 +55,11 @@ export function startPages(
     await look();
     return notes.deadNames(since);
   });
+  // a search looks at the disk before each answer, and the numbers are what it finds
+  host.handle('pages.tags', async () => {
+    await notes.refresh();
+    return notes.tags();
+  });
   /** What a note's properties may be, and the values the notes hold. */
   const properties = async (): Promise<KnownProperties> => {
     const scheme = await libraryScheme(host.paths.library(), (why) => host.log('warn', 'pages.properties: the scheme will not load, so the neutral one is used', { path: SCHEME_FILE, why }));
