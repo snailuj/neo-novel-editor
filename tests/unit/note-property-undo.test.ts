@@ -162,7 +162,7 @@ it('at random, leaves whole tags, the bytes of every other tag, and all that was
     const { editor, said, set, type } = opened(note(HEAD), of(['live', 'source']));
     let [done, undone]: [Step[], Step[]] = [[], []];
     let made = 0;
-    const word = () => `w${seed}x${made += 1}z`;
+    const word = () => { made += 1; return `w${seed}x${made}z`; };
     const day = () => `2026-12-${10 + below(9)}`;
 
     const property = () => {

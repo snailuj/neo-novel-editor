@@ -591,7 +591,7 @@ test('Ctrl+Z on a property leaves the page where the writer has scrolled it, whe
     await column.evaluate((el) => { el.scrollTop = 0; });
     await field(page, 'draft status').click();
     await offer(page, 'revised').click();
-    const top = () => column.evaluate((el) => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)))); }));
+    const top = () => column.evaluate((el) => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(el.scrollTop)))); }));
     expect(await top()).toBe(0);
     for (const [key, now] of [['Control+z', 'updraft'], ['Control+y', 'revised']]) {
       await page.keyboard.press(key);
