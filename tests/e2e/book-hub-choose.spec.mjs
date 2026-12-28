@@ -284,6 +284,28 @@ test('"Go to a note or book" says which note is the open book\'s hub, as soon as
   }, { book: {} });
 });
 
+test('chosen with the left pane shut, a hub that does not save brings the pane out to say so; left, nothing opens that was not', async () => {
+  await withBook(async ({ app, page, bookOnDisk }) => {
+    await page.evaluate(() => { pinPane('nav', false); document.getElementById('nav-pane').classList.remove('open'); });
+    await page.locator('#chapters .chapter-body p').first().click();
+    await expect(hubRow(page)).not.toBeInViewport();
+    await run(page, 'Choose this book’s hub');
+    await expect(page.locator(CHOOSE_FIELD)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await page.waitForTimeout(300);
+    await expect(hubRow(page)).not.toBeInViewport();
+    await app.evaluate(({ ipcMain }) => { ipcMain._invokeHandlers.set('book:writeMeta', async () => { throw new Error('no room on the disk'); }); });
+    await run(page, 'Choose this book’s hub');
+    await page.keyboard.type('low');
+    await page.keyboard.press('Enter');
+    const alert = page.locator('.hoard-hub').getByRole('alert');
+    await expect(alert).toHaveText('The book’s hub was not saved: no room on the disk.');
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    expect(bookOnDisk().hub).toBe(undefined);
+  });
+});
+
 for (const [typed, made] of [['', false], ['Where the terns nest.', true]]) {
   test(`a new hub gone from before it shows, ${made ? 'with words typed for it, is the note those are in' : 'with nothing typed, is none: nor is the note that shows the hub'}`, async () => {
     await withBook(async ({ app, page, library, bookOnDisk, there }) => {

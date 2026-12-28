@@ -129,11 +129,19 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
     more.hidden = state === 'none';
   };
 
+  /** Whether the row is in sight. A left pane that is shut stands off the screen, and the browser counts it as visible there. */
+  const inSight = () => box.checkVisibility() && !!box.closest('.open');
+  /** The row in sight, with the keyboard, after something that shut the left pane over it. */
+  const backToRow = () => {
+    pane.place.openList();
+    row.focus();
+  };
+
   const say = (text: string, failed = '', then: typeof retry = null) => {
     status.textContent = text;
     alert.textContent = failed;
     retry = then;
-    if (failed && !box.checkVisibility()) pane.place.openList();
+    if (failed && !inSight()) pane.place.openList();
     // the button goes from under the keyboard, so the row takes it
     if (!then && document.activeElement === again) row.focus();
     again.hidden = !then;
@@ -188,8 +196,13 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
     if (saving || asking) return;
     say('');
     const bookId = neo.book()?.id;
+    const seen = inSight();
     const picked = await pick();
-    if (!picked || !bookId || neo.book()?.id !== bookId) return;
+    if (!bookId || neo.book()?.id !== bookId) return;
+    if (!picked) {
+      if (seen && !inSight()) backToRow(); // on a phone the pane goes as the list comes up over it
+      return;
+    }
     if (picked.begun) {
       begun.set(bookId, picked.id);
       draw();
@@ -236,8 +249,7 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
       { label: now.row.state === 'begun' ? t('Don’t make it the hub') : t('Take the hub off this book'), value: 'off' },
     ], { from });
     if (choice === null) return;
-    pane.place.openList();
-    row.focus();
+    backToRow();
     if (choice === 'choose') await ask();
     else await takeOff();
   };
