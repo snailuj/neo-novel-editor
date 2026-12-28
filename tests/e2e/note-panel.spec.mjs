@@ -47,7 +47,9 @@ async function onVault(run, options = {}) {
   }
 }
 async function size({ app, page }, width, height = 900) {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
+  await app.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height])
+    // on a busy machine Electron can lose the answer to a call it has carried out; the width is asked for next
+    .catch((err) => { if (!/promise was garbage collected/.test(err.message)) throw err; });
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
   // drawn at that width
   await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
