@@ -24,6 +24,9 @@ export function findingWords(mention: Mention): string {
   return mention.page.pantsing ? `${link}: ${OFFERING}; ${GUESS}.` : `${link}: ${GUESS}.`;
 }
 
+/** Whether a mark is the librarian's word that a bare name may be a page's, whatever has been said to it since. */
+export const isGuess = ({ created, thread }: Mark) => created.who === 'librarian' && !!thread[0]?.body.includes(GUESS);
+
 /**
  * The ids of the pages this chapter has been told about: those the librarian's findings
  * link to, in any state, so a resolved one is not made again. Its other comments (a
@@ -34,9 +37,8 @@ export function reported(marks: readonly Mark[], pages: readonly WikiPage[]): Se
   for (const page of pages) if (!byKey.has(key(page.title))) byKey.set(key(page.title), page.id);
   const out = new Set<string>();
   for (const mark of marks) {
-    const first = mark.thread[0];
-    if (mark.created.who !== 'librarian' || !first?.body.includes(GUESS)) continue;
-    const link = linksIn([first.body])[0];
+    if (!isGuess(mark)) continue;
+    const link = linksIn([mark.thread[0]!.body])[0];
     const id = link && byKey.get(key(link.target));
     if (id) out.add(id);
   }
