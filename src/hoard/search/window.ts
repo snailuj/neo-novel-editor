@@ -2,9 +2,10 @@
 // in its field, holding the words selected on the page if there are some. A search runs
 // once typing pauses, from two letters: the open book here, on its paragraphs as they
 // stand (which can be ahead of its file), and every page and other book through the main
-// half's worker, from their files. Results come in groups: the Wiki pages, then the
-// Sources pages, then the open book, then the other books by title, titles that hold the
-// phrase first in each. With no book open, on a phone's Notes screen, there is none to choose.
+// half's worker, from their files. Results come in groups: one for each tree of pages (Wiki,
+// Lore, Projects and so on, as TREES orders them), then the open book, then the other books
+// by title, titles that hold the phrase first in each. With no book open, on a phone's Notes
+// screen, there is none to choose.
 //
 // A key and a value, such as draft_status:revising, asks about a page's properties
 // (query.ts). Books have none, so a search with one leaves them out, the open book too.

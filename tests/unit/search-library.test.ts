@@ -1,8 +1,8 @@
 // Rules for searching the library's files:
 // - every book's chapters are searched, in their order, the books by title, each book its
 //   own group; the open book is left to the window;
-// - every page in wiki/ and sources/ is searched too, each tree its own group ahead of
-//   the books, and a hit names its page by id;
+// - every page of every tree is searched too, each tree its own group ahead of the books,
+//   and a hit names its page by id;
 // - before each search only chapters whose files changed are read again, and one gone
 //   from a book, or a book gone, is gone from the results;
 // - an iCloud placeholder is never read, and a book.json that does not read is passed
