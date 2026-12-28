@@ -91,7 +91,11 @@ test('a list that is slow is said to be, a second press is the same note, and al
     await page.keyboard.type('Rope', { delay: 40 });
     await expect(page.locator(HINT)).toHaveText('The note is taking a while to show. What you type goes in it.', { timeout: 4500 });
     await newNote(page).click();
-    await page.keyboard.type(' and tar', { delay: 40 });
+    await page.keyboard.type(' and', { delay: 40 });
+    // a press on nothing that is typed in is no going elsewhere
+    await page.locator(`${PAGE} .hoard-wiki-title`).click();
+    await page.waitForTimeout(40);
+    await page.keyboard.type(' tar', { delay: 40 });
     await answer(vault);
     await expect(page.locator(EDITOR)).toBeFocused();
     await page.keyboard.type('.\nTwo');
