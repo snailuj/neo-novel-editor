@@ -35,6 +35,7 @@ const word = () => seen('.hoard-note-save');
 const card = () => seen('.hoard-note-card');
 const alert = () => seen('.hoard-note-problem');
 const beside = () => seen('.hoard-note-beside-words');
+const texts = () => [...document.querySelectorAll('.hoard-note-text')].map((at) => at.textContent);
 const inFile = (library: Library, id = ID) => library.files.get(id) ?? '';
 
 async function open(library = new Library({ [ID]: HTML }), vault = 'v') {
@@ -46,7 +47,7 @@ async function open(library = new Library({ [ID]: HTML }), vault = 'v') {
   return { neo, library };
 }
 /** The file's second line written elsewhere, whole. */
-const elsewhere = (library: Library, line: string) => { library.files.set(ID, inFile(library).replace(/<p>Bells.*<\/p>/, `<p>${line}</p>`)); };
+const elsewhere = (library: Library, line: string) => { library.files.set(ID, inFile(library).replace(/<p>[^<]*<\/p>(?=\n<\/body>)/, `<p>${line}</p>`)); };
 
 test('"Saved" and the time show once the file has the words, and go with the next letter', async () => {
   const { neo, library } = await open();
@@ -191,6 +192,78 @@ for (const mine of [true, false]) {
     assert.equal(beside(), '', 'the very line in the file does');
   });
 }
+
+for (const again of [false, true]) {
+  test(`the file changed once more${again ? ', and the note shown again' : ''}: its newest text is what is asked about, and then what is on the screen`, async () => {
+    const { neo, library } = await open();
+    elsewhere(library, 'No bell rings.');
+    neo.typeAtEnd(' Twice.');
+    await after(800);
+    elsewhere(library, 'Newest bell.');
+    if (again) await neo.pane.reload();
+    else await neo.press('Use the file\'s text');
+    await turns();
+    assert.deepEqual(texts(), ['Bells ring. Twice.', 'Newest bell.'], 'the choice is shown with the newest text');
+    assert.equal(word(), 'Not saved');
+    assert.equal(neo.lines.at(-1), 'Bells ring. Twice.', 'and what was typed is there');
+    await neo.press('Use the file\'s text');
+    assert.equal(neo.lines.at(-1), 'Newest bell.');
+    assert.equal(neo.text, inFile(library));
+    assert.match(word(), /^Saved/);
+    assert.equal(beside(), 'Bells ring. Twice.');
+    await neo.press('Put back what I typed');
+    await after(800);
+    assert.match(inFile(library), /Bells ring\. Twice\./);
+  });
+}
+
+test('a file that came to say what was typed, or to be as it was before, needs no choice once the note is shown again', async () => {
+  for (const line of ['Bells ring. Twice.', 'Bells ring.']) {
+    localStorage.clear();
+    const { neo, library } = await open();
+    elsewhere(library, 'No bell rings.');
+    neo.typeAtEnd(' Twice.');
+    await after(800);
+    assert.equal(word(), 'Not saved');
+    elsewhere(library, line);
+    await neo.pane.reload();
+    await after(800);
+    assert.equal(card(), '', line);
+    assert.match(inFile(library), /<p>Bells ring\. Twice\.<\/p>/, line);
+    assert.equal(neo.text, inFile(library), line);
+    await shut(neo);
+  }
+});
+
+test('a file that cannot be read as it is chosen leaves the choice and what was typed; one that has gone is said to be', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  library.broken.add('pages.read');
+  await neo.press('Use the file\'s text');
+  assert.match(alert(), /^The text you chose could not be shown: .*Nothing has been written over/);
+  assert.equal(neo.lines.at(-1), 'Bells ring. Twice.');
+  assert.equal(word(), 'Not saved');
+  library.broken.clear();
+  library.files.delete(ID);
+  await neo.press('Use the file\'s text');
+  assert.ok(neo.button('Save as a new note'));
+  assert.equal(neo.lines.at(-1), 'Bells ring. Twice.');
+});
+
+test('what is typed while the file is read for a choice is among the lines kept', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  const go = library.hold('pages.read');
+  neo.button('Use the file\'s text')!.click();
+  neo.typeAtEnd(' More.');
+  await go();
+  assert.equal(neo.lines.at(-1), 'No bell rings.');
+  assert.equal(beside(), 'Bells ring. Twice. More.');
+});
 
 test('words typed after a choice stay as the other text is put back', async () => {
   const { neo, library } = await open();

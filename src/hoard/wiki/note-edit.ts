@@ -1322,10 +1322,37 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (draft && isBegun(at)) flush();
   }
 
+  /** The file has come to hold another text while the writer is asked: the choice is of that one, or there is none to make any more. */
+  function renew(at: Session, html: string) {
+    if (at.unmade) {
+      if (found(at, html)) flush();
+    } else if (at.sent !== undefined) askAgain(at, html);
+    else {
+      at.conflict = null;
+      warning.saved();
+      take(at, at.base, html);
+    }
+  }
+
+  /** Whether the file still holds the text the writer has just chosen. Where it does not, what it holds is shown to choose from, and what was typed stays. */
+  async function isThere(at: Session, none: boolean): Promise<boolean> {
+    const asked = at.conflict;
+    const file = await neo.invoke('pages.read', { id: at.id }) as { html: string } | null;
+    if (session !== at || asked === null || at.conflict !== asked || (none && hasWords(at))) return false;
+    cutShort(at);
+    if (!file) noFileFor(at, { name: at.title });
+    else if (none) at.conflict = file.html;
+    else if (file.html === asked) return true;
+    else if (at.unmade || at.sent !== undefined || file.html === at.editor.getSettled()) renew(at, file.html);
+    else stand(at, file.html);
+    return none && !!file;
+  }
+
   /** `none`: nothing was typed, so nothing is left out. */
   async function choose(useMine: boolean, none = false) {
     const at = session;
     if (!at || at.conflict === null) return;
+    if (!useMine && !await isThere(at, none)) return;
     cutShort(at);
     const [typed, theirs] = [at.editor.getDoc(), at.conflict];
     const lines = none ? [] : bothOf(at)[useMine ? 1 : 0]!;
@@ -1410,12 +1437,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     isOtherName: (name) => isOtherName(name),
     focus: () => { session?.editor.focus(); },
   });
-  const chosen = (useMine: boolean, none = false) => () => {
+  const chosen = (useMine: boolean, none = false) => () => (
     choose(useMine, none).catch((err: unknown) => {
       console.warn('hoard: page column: the text chosen for a note did not open', err);
       problem.replaceChildren(t('The text you chose could not be shown: {why}. Nothing has been written over. Try again.', { why: why(err) }));
-    });
-  };
+    })
+  );
   /** A press leaves the keyboard where it was. One made by a key goes on in the text when its button has gone. */
   function onAsked(b: HTMLButtonElement, act: () => unknown) {
     b.addEventListener('mousedown', (e) => { e.preventDefault(); });
@@ -1507,9 +1534,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (at.title !== page.title) at.editor.view.dispatch({ effects: titled.of(page.title) });
     at.title = page.title;
     if (page.unmade) noFileFor(at, page.unmade);
-    else if (at.unmade) { if (found(at, page.html)) flush(); }
+    else if (at.unmade || (at.conflict !== null && page.html !== at.conflict)) renew(at, page.html);
     else if (at.conflict === null) take(at, at.base, page.html);
-    else if (at.sent !== undefined && page.html !== at.conflict) askAgain(at, page.html);
   }
 
   /** The pane shows a page, or none: the same note takes in what the file now holds; another closes it. */
