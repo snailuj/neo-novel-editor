@@ -105,7 +105,7 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
 }
 #notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
-#notes-list { flex: 1; min-height: 0; }
+#notes-list { flex: 1; min-height: 0; overflow-y: auto; } /* it scrolls only where its own rows have no room, as at a large Interface size */
 /* a plugin's section, in the list's place while the bar at the foot has it chosen (src/hoard/notes-sections.ts) */
 :is(#notes-list, #notes-section, #notes-tabs)[hidden] { display: none; }
 #notes-section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 20px; }

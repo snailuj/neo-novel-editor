@@ -204,6 +204,24 @@ for (const side of ['Notes', 'Search', 'Ripple']) {
   });
 }
 
+test('an offer leaves the bar at the foot of the Notes screen in reach at twice the size', async () => {
+  await IN_BOTH['on the Notes screen'](async ({ page, fixture }) => {
+    await fixture.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1000, 800); });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1000);
+    await answers(fixture.app, { 'pages.create': 'fail' });
+    await WAYS['a click in the text'](page);
+    await page.keyboard.type('Fog on the water.');
+    await page.evaluate(() => { window.hoard.wiki.pane.open('inbox/Rope.html'); });
+    await expect(offer(page)).toHaveCount(1);
+    await page.evaluate(() => { document.documentElement.style.setProperty('--ui-zoom', 2); });
+    const covered = await page.locator('#notes-tabs button').evaluateAll((all) => all.filter((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) !== el;
+    }).map((el) => el.textContent));
+    expect(covered).toEqual([]);
+  });
+});
+
 for (const [name, ready] of Object.entries({
   dark: () => {},
   light: () => { document.body.classList.replace('night', 'light'); },
