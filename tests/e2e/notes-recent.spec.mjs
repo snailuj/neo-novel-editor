@@ -218,6 +218,35 @@ test('"New note" asks nothing, makes no file until a word is typed, and then one
   });
 });
 
+test('the command starts one from the shelf and over a book, and a folder\'s menu still makes a named one there', async () => {
+  await onVault(async ({ page, library }) => {
+    await placeButton(page, 'books').click();
+    const command = async () => {
+      await page.keyboard.press('Control+p');
+      await page.keyboard.type('new note');
+      await page.keyboard.press('Enter');
+    };
+    await command();
+    await expect.poll(() => showing(page)).toBe('notes');
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type('From the shelf');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Two');
+    await expect.poll(() => inbox(library)).toContain('From the shelf.html');
+    await topRow(page).click();
+    await row(page, 'Lore').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'New page here' }).click();
+    await page.keyboard.type('Tide bell');
+    await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveText('Tide bell');
+    expect(readdirSync(path.join(library, 'lore'))).toContain('Tide bell.html');
+    await seedBook(page, '<p>A line of the book.</p>');
+    await command();
+    await expect(page.locator('#split-column .hoard-note-editor .cm-content')).toBeFocused();
+    expect(await showing(page)).toBe('book');
+  });
+});
+
 test('a device left on Books whose library has no books opens on Notes, on the front page', async () => {
   const { profile } = await datedProfile();
   const first = await launchVault({ profile });
