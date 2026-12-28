@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { answers, EDITOR, editAt, holding, launchVault, note, onDisk, openNote, PAGE, release } from '../support/notes-vault.mjs';
 import { CHOSEN, FIELD, openPalette, PALETTE, rows as paletteRows } from '../support/palette.mjs';
@@ -124,11 +124,12 @@ test('no match says why and takes nothing; the last row makes a new template, wi
     await expect(page.locator(PICKER)).toHaveCount(1);
     await page.locator(`${PICKER} .palette-row`, { hasText: 'Make a new template' }).click();
     await expect(page.locator(PICKER)).toHaveCount(0);
+    await expect(page.locator(COLUMN)).toContainText('then it goes in templates');
+    await expect(page.locator(LINE)).toHaveCount(0); // a template is not started from one
     await page.keyboard.type('Tide card', { delay: 30 });
     await page.keyboard.press('Enter'); // out of the heading, which names it
     await page.keyboard.type('High and low.', { delay: 30 });
     await file(library, 'templates/Tide card.html').toContain('<h1>Tide card</h1>\n<p>High and low.</p>');
-    await expect(page.locator(LINE)).toHaveCount(0); // a template is not started from one
     expect(read(library, 'inbox/Trip.html')).toBe(TRIP);
   } finally {
     await fixture.close();
@@ -232,6 +233,11 @@ test('an empty new note offers a template above it, never takes the keyboard for
     await file(library, 'inbox/Night boat.html').toContain('<p>Oars</p>');
     await openNote(page, 'Trip', 'Inbox');
     await expect(page.locator(LINE)).toHaveCount(0);
+    // asked for again after its file has gone, with nothing typed over it
+    rmSync(path.join(library, 'inbox/Trip.html'));
+    await openNote(page, 'Trip', 'Inbox');
+    await expect(page.locator(COLUMN)).toContainText('This note was deleted or moved somewhere else.');
+    await expect(page.locator(LINE)).toHaveCount(0); // nothing typed there is saved
   } finally {
     await fixture.close();
   }
