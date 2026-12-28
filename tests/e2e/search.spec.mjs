@@ -9,8 +9,8 @@ import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 // book (as it stands on the page) and in other books, in groups, the Wiki pages first
 // and then the Sources pages; a page result shows that page in the page column with its
 // words marked, the book's caret left where it was; a result in the open book selects its words; one in another book opens
-// it at the words; the pages scope keeps a search to the two page folders; and nothing
-// found says where it looked.
+// it at the words; the pages scope keeps a search to the page folders; nothing found says
+// where it looked; and a property filter finds a page by its head and leaves the books out.
 
 async function profileWithPages() {
   const profile = await mkdtemp(path.join(tmpdir(), 'neo-test-'));
@@ -101,6 +101,38 @@ test('a phrase is found in the pages, the open book and other books, and each re
     await pane.locator('.hoard-search-field').fill('gull');
     await pane.locator('.hoard-search-field').press('Enter');
     await expect.poll(() => page.evaluate(() => getSelection().toString())).toBe('gull');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a property filter finds a note beside a book, and leaves the books out, the open one too', async () => {
+  const profile = await profileWithPages();
+  await writeFile(path.join(profile, 'documents', 'NEO Library', 'wiki', 'Quay.html'),
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Quay</title>\n<meta name="draft_status" content="revising">\n</head>\n<body>\n<p>Stone steps.</p>\n</body>\n</html>\n');
+  const fixture = await launchProfile(profile);
+  try {
+    const { app, page } = fixture;
+    await page.waitForFunction(() => !!window.hoard);
+    // the book holds the filter's own letters, which a filter does not look for
+    const novel = await seedBook(page, '<p>Set draft_status:revising on it.</p>', { title: 'Novel' });
+    await menu(app, 'Search Library…');
+    const pane = page.locator('.hoard-search');
+    await expect(pane.locator('.hoard-status')).toHaveText('Type words, or a property such as draft_status:revising.');
+    await page.keyboard.type('draft_status:revising');
+    await expect.poll(() => groups(pane)).toEqual(['Wiki · 1']);
+    await expect(pane.locator('.hoard-status')).toHaveText('1 match in 1 group. Books have no properties, so only notes were searched.');
+    await expect(pane.locator('.hoard-search-hit .hoard-search-words')).toHaveText('draft status: revising');
+    await pane.locator('.hoard-search-hit').click();
+    await expect(page.locator('#split-column .hoard-wiki-title')).toHaveText('Quay');
+    expect(await page.evaluate(() => book.id)).toBe(novel);
+
+    await pane.locator('.hoard-search-scope').selectOption('book');
+    await expect(pane.locator('.hoard-status')).toHaveText('This book has no properties to search. Choose Pages or Everything.');
+    await expect(pane.locator('.hoard-search-hit')).toHaveCount(0);
+    // in quotes they are words, which the book has
+    await pane.locator('.hoard-search-field').fill('"draft_status:revising"');
+    await expect.poll(() => groups(pane)).toEqual(['Novel (open) · 1']);
   } finally {
     await fixture.close();
   }
