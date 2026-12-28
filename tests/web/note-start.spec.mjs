@@ -257,7 +257,8 @@ for (const [whose, folder, id, comes] of [['the librarian\'s', 'lore', QUAY, tru
     await row(page, id).tap();
     await expect(content(page)).toBeVisible({ timeout: 1500 });
     await button(page, 'Edit').tap();
-    await content(page).locator('.cm-line').last().tap();
+    // at its start: a link is in the middle of the line, and a tap there opens it
+    await content(page).locator('.cm-line').last().tap({ position: { x: 4, y: 8 } });
     await page.keyboard.press('End');
     await page.keyboard.type(' Still typing');
     await expect.poll(() => read(id)).toContain('Still typing');
