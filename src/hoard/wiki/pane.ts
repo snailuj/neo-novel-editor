@@ -40,6 +40,7 @@ import { key } from '../../librarian/links.ts';
 import { rivalsOf, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
+import { keysFree } from '../stayed.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { FRONT, startFront } from './front.ts';
@@ -986,7 +987,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
         said.id = `hoard-unmade-${n}`;
         const openIt = button('hoard-unmade-open', t('Open it'));
         openIt.setAttribute('aria-describedby', said.id);
-        openIt.addEventListener('click', () => { open(id).then(() => noteView?.focus()).catch(warn('a note not made yet did not open')); });
+        openIt.addEventListener('click', () => {
+          const free = keysFree(root);
+          open(id).then(() => { if (stored?.id === id && free()) noteView?.focus(); }).catch(warn('a note not made yet did not open'));
+        });
         row.append(said, openIt);
         return row;
       }));

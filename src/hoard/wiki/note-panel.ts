@@ -25,6 +25,18 @@
 // the side widened            -               -                  Hidden or Shown   Shown
 // the side narrowed           Put away        Put away (3)       -                 -
 //
+// A phone's Back is Close, for a panel that is Over (src/web/bridge.ts).
+//
+// Where the panel is as wide as a narrow phone, its two parts are Sheets, one in sight at a time;
+// everywhere else both are, and which sheet it would be changes nothing.
+//
+// event                       Outline             Backlinks
+// its button, the command     opens at Outline, whichever was last in sight
+// the count                   Backlinks           same
+// a sheet's name              same                the other way, each at its top
+// the panel made wider        both parts in sight; the focus goes from a sheet's name to the part's
+// and narrower again          the sheet that has the focus, or else the last one
+//
 // The palette opened over the page and closed again changes none of it, and leaves the focus in the
 // panel where it was.
 //
@@ -80,6 +92,8 @@ const LOOK_AGAIN = 1000;
 const LOOKING_AFTER = 300;
 /** How long typing in the raw HTML has stopped before the whole of it is read. */
 const RAW_AFTER = 300;
+/** Where the panel fills the page's side and shows its parts as sheets (style.css has the same width). */
+const NARROW = '(max-width: 479.98px)';
 /** Where the choice is kept, for each of the page's places. */
 const KEPT = { notes: 'neo.notePanel', book: 'neo.notePanelBook' } as const;
 
@@ -94,14 +108,22 @@ const frames = () => new Promise<void>((resolve) => { requestAnimationFrame(() =
 /** Whether a caret put in the page would bring up a keyboard over it. */
 const byTouch = () => PHONE || matchMedia('(pointer: coarse)').matches;
 
-/** A part of the panel: its name, then what it lists. */
+/** A part of the panel: its name, then what it lists. As a sheet it is named by `tab` instead. */
 function part(name: string) {
   const element = el('section', 'hoard-panel-part');
   const heading = el('h3', 'hoard-panel-name', name);
   heading.tabIndex = -1;
   const list = el('ul');
   element.append(heading, list);
-  return { element, heading, list };
+  const tab = button('hoard-panel-tab', name);
+  return {
+    element,
+    heading,
+    list,
+    tab,
+    /** Its name as it now stands takes the focus. */
+    focus() { (heading.checkVisibility() ? heading : tab).focus({ preventScroll: true }); },
+  };
 }
 
 // ---- the outline ---------------------------------------------------------------------------
@@ -124,7 +146,8 @@ function lastAbove(headings: readonly Heading[], line: number, view: EditorView 
 
 /** `picked` is told of a heading picked, before it is gone to. */
 function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(): void }) {
-  const { element, heading, list } = part(t('Outline'));
+  const named = part(t('Outline'));
+  const { element, list } = named;
   const none = el('p', 'hoard-panel-line');
   element.append(none);
   const bar = pane.root.firstElementChild as HTMLElement;
@@ -169,7 +192,7 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
     stale = false;
     headings = read();
     const less = rows.splice(headings.length);
-    if (less.some((row) => row === document.activeElement)) heading.focus({ preventScroll: true });
+    if (less.some((row) => row === document.activeElement)) named.focus();
     for (const row of less) row.parentElement!.remove();
     for (const [i, { words, depth }] of headings.entries()) {
       const row = (rows[i] ??= addRow());
@@ -270,10 +293,13 @@ function startOutline(pane: Pane, o: { editor: Editor; shows(): boolean; picked(
   });
 
   return {
-    element,
-    heading,
-    /** Where the focus goes as the panel opens over the page. */
-    first: () => rows[Math.max(current, 0)] ?? heading,
+    ...named,
+    /** The focus goes in as the panel opens over the page: to the heading being read. */
+    enter() {
+      const row = rows[Math.max(current, 0)];
+      if (row) row.focus({ preventScroll: true });
+      else named.focus();
+    },
     /** Drawn at once, as the panel shows or another note does. */
     now() {
       draw();
@@ -324,9 +350,11 @@ function backlinkRow(link: Backlink): HTMLElement {
 
 /** `open` is asked for a note picked, `counted` for the panel at the backlinks. */
 function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; counted(from: HTMLElement): void }) {
-  const { element, heading, list } = part(t('Backlinks'));
-  const number = el('b');
-  heading.append(' ', number);
+  const named = part(t('Backlinks'));
+  const { heading, list } = named;
+  const numbers = [el('b'), el('span')] as const;
+  heading.append(' ', numbers[0]);
+  named.tab.append(' ', numbers[1]);
   const said = el('p', 'hoard-panel-line');
   said.setAttribute('role', 'status');
   const trouble = el('p', 'hoard-panel-line');
@@ -346,18 +374,19 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
   /** What is said beside the list: words, or trouble with the way to ask again. */
   function say(words: string, how: 'words' | 'slow' | 'failed' = 'words') {
     for (const [line, text] of [[said, how === 'failed' ? '' : words], [trouble, how === 'failed' ? words : '']] as const) if (line.textContent !== text) line.textContent = text;
-    if (how === 'words' && document.activeElement === again) heading.focus({ preventScroll: true });
+    if (how === 'words' && document.activeElement === again) named.focus();
     if (again.hidden !== (how === 'words')) again.hidden = !again.hidden;
   }
   function draw() {
     const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.id : undefined;
     list.replaceChildren(...(known?.links ?? []).map(backlinkRow));
-    number.textContent = known ? count(known.links.length) : '';
+    for (const number of numbers) number.textContent = known ? count(known.links.length) : '';
     countButton.textContent = known ? t('{n} backlinks', { n: known.links.length }) : '';
     countButton.hidden = !known;
     if (had === undefined) return;
     const row = [...list.querySelectorAll<HTMLElement>('button')].find(({ dataset }) => dataset.id === had);
-    (row ?? heading).focus({ preventScroll: true });
+    if (row) row.focus({ preventScroll: true });
+    else named.focus();
   }
   function take(id: string, links: readonly Backlink[]) {
     if (JSON.stringify(known) !== JSON.stringify({ id, links })) {
@@ -394,7 +423,7 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
   }
 
   again.addEventListener('click', () => {
-    heading.focus({ preventScroll: true });
+    named.focus();
     say(known ? t('Reading the list again…') : t('Looking for notes that link here…'));
     look();
   });
@@ -404,8 +433,7 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
   pane.onRenamed((from, to) => { if (known?.id === from) known = { ...known, id: to }; });
 
   return {
-    element,
-    heading,
+    ...named,
     line,
     countButton,
     shown(page: ShownPage | null) {
@@ -451,7 +479,9 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
   const outline = startOutline(pane, { editor, shows, picked: () => { if (over) hide(); } });
   const links = startBacklinks(neo, pane, { open: openNote, counted: (from) => { show(from); toLinks(); } });
   inner.append(outline.element, links.element);
-  panel.append(closeButton, inner);
+  const tabs = el('div', 'hoard-panel-tabs');
+  tabs.append(outline.tab, links.tab);
+  panel.append(tabs, closeButton, inner);
   frame.append(panel);
 
   /** Whether the text's whole measure and the panel go side by side. All of it in the page's own pixels, which NEO's zoom scales. */
@@ -460,6 +490,29 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
     const text = parseFloat(getComputedStyle(root).maxInlineSize) + parseFloat(style.paddingInlineStart) + parseFloat(style.paddingInlineEnd);
     return frame.clientWidth >= text + (scroller.offsetWidth - scroller.clientWidth) + parseFloat(side.getPropertyValue('--panel-side'));
   }
+
+  /** The sheet in sight, where there is room for one alone. */
+  let sheet: typeof outline | typeof links = outline;
+  function turnTo(to: typeof sheet) {
+    if (to !== sheet) inner.scrollTop = 0;
+    sheet = to;
+    for (const one of [outline, links]) {
+      one.element.classList.toggle('hoard-panel-away', one !== to);
+      if (one === to) one.tab.setAttribute('aria-current', 'true');
+      else one.tab.removeAttribute('aria-current');
+    }
+  }
+  turnTo(outline);
+  for (const one of [outline, links]) one.tab.addEventListener('click', () => { turnTo(one); });
+  /** The width has made sheets of the parts, or parts of the sheets: what had the focus is in sight, or its name has it. */
+  function refit() {
+    const had = document.activeElement;
+    const one = [outline, links].find(({ element, tab }) => tab === had || element.contains(had));
+    if (!one || !shows()) return;
+    turnTo(one);
+    if (!had!.checkVisibility()) one.focus();
+  }
+  matchMedia(NARROW).addEventListener('change', refit);
 
   const focusBack = () => { (opener?.isConnected && opener.checkVisibility() ? opener : toggle).focus({ preventScroll: true }); };
 
@@ -503,12 +556,14 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
   const hide = () => { choose(false); };
   function flip(from: HTMLElement) {
     if (shows()) { hide(); return; }
+    turnTo(outline);
     show(from);
-    if (over) outline.first().focus({ preventScroll: true });
+    if (over) outline.enter();
   }
   function toLinks() {
+    turnTo(links);
     inner.scrollTop = links.element.offsetTop;
-    links.heading.focus({ preventScroll: true });
+    links.focus();
   }
 
   async function openNote(id: string) {
@@ -572,5 +627,11 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
     saved: links.saved,
     /** The line under the title. It has nothing in it for a note with no file, and keeps its room. */
     line: links.line,
+    /** Puts away the panel that lies over the page; false when none does. */
+    close(): boolean {
+      if (!over || !shows()) return false;
+      hide();
+      return true;
+    },
   };
 }

@@ -79,6 +79,7 @@ import { isUnread, parseId, rivalsOf, titleOf } from '../pages/identity.ts';
 import { otherNames } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
+import { keysFree } from '../stayed.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -87,7 +88,7 @@ import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { linesHold, merge, pickUp } from './note-merge.ts';
 import { noteProperties } from './note-properties.ts';
-import { namedBy, startLine, startOf, typedOver, wordsOver, type Unmade } from './note-start.ts';
+import { namedBy, startLine, startOf, typedOver, wordsOver, type StartAsk, type Unmade } from './note-start.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 import { startSaveCard } from './save-card.ts';
@@ -120,6 +121,7 @@ export interface NoteView {
 }
 
 interface Pane {
+  root: HTMLElement;
   body: HTMLDivElement;
   /** A link followed: a stored page by its address, or a page by its title. */
   go(target: string, missing: () => void): Promise<void>;
@@ -797,42 +799,50 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   }
 
   /** A note that words are kept for shown, with a file or without. */
-  async function openKept(id: string) {
+  async function openKept(id: string, free: () => boolean) {
     await pane.open(id);
-    if (session?.id === id) session.editor.focus();
+    if (session?.id === id && free()) session.editor.focus();
   }
   // the names read last may still have one that has gone since
-  const openNote = (id: string) => { pane.go(id, () => { if (kept.get(id)) openKept(id); else o.tell(noNote()); }); };
+  const openNote = (id: string, free = keysFree(pane.root)) => { pane.go(id, () => { if (kept.get(id)) openKept(id, free); else o.tell(noNote()); }); };
+  /** A note begun, or gone on with, once the list has been read for it. */
+  function startOnceRead(link: string, ask: StartAsk, free: () => boolean) {
+    pane.go(link, () => {
+      if (free()) pane.start(ask);
+      else o.tell(t('No new note was started, as you went on in another text.'));
+    });
+  }
   const shared = () => t('Two notes or more go by that name, so the link cannot tell which one to open.');
 
   /** A link that finds no note begins one where it can: by any name, and at an address only the note it names. */
   async function startFrom(link: DeadLink) {
+    const free = keysFree(pane.root);
     const title = 'id' in link ? titleOf(link.id) : pageName(link.name.replace(/\/+$/, '')).trim();
     if ('name' in link && namesFile(title)) o.tell(t('That link names a file, not a note.'));
     else if (!title) o.tell(noNote());
-    else if ('id' in link && kept.get(link.id)) await openKept(link.id);
+    else if ('id' in link && kept.get(link.id)) await openKept(link.id, free);
     else if (await namesFor()) {
-      if ('id' in link) startAt(link.id, title);
-      else startBy(link.name, title);
+      if ('id' in link) startAt(link.id, title, free);
+      else startBy(link.name, title, free);
     }
   }
 
-  function startBy(name: string, title: string) {
+  function startBy(name: string, title: string, free: () => boolean) {
     const other = otherNames(names).get(key(name));
     const id = resolverOf(pages).get(name) ?? other?.id;
-    if (id) openNote(id);
+    if (id) openNote(id, free);
     else if (other === null) o.tell(shared());
-    else pane.go(name, () => { pane.start({ title }); });
+    else startOnceRead(name, { title }, free);
   }
 
-  function startAt(id: string, title: string) {
+  function startAt(id: string, title: string, free: () => boolean) {
     const folder = folderFor(id);
     const twin = resolverOf(rivalsOf(pages, id)).get(title);
     const other = otherNames(rivalsOf(names, id)).get(key(title));
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
     else if (other === null) o.tell(shared());
-    else if (folder) pane.go(id, () => { pane.start({ title, folder }); });
+    else if (folder) startOnceRead(id, { title, folder }, free);
     else o.tell(noNote());
   }
 
