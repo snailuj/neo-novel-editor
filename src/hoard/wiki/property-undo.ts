@@ -13,8 +13,8 @@ import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import { ChangeSet, StateEffect, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { headOf, moveProperty, type PropertyChange } from '../../librarian/note-props.ts';
+import { differences } from '../../note-editor/patch.ts';
 import { trusted } from '../../note-editor/state.ts';
-import { difference } from './note-merge.ts';
 
 /** The property a transaction changes, and the head on each side of it. */
 const changed = StateEffect.define<PropertyChange>();
@@ -24,8 +24,9 @@ export interface Taken { key: string; kept: boolean }
 
 /** The note's text from `was` to `now`, which differ in one property, as one step of its history; null for none. */
 export function propertyChange(key: string, was: string, now: string): TransactionSpec | null {
-  const changes = difference(was, now);
-  return changes && {
+  // each tag by itself: what the history holds of the tags between is not to be moved by it
+  const changes = differences(was, now);
+  return changes.length === 0 ? null : {
     changes, effects: changed.of({ key, from: headOf(was), to: headOf(now) }),
     annotations: [trusted.of(true), isolateHistory.of('full')],
   };
@@ -55,7 +56,8 @@ function judged({ transactions, state }: ViewUpdate): { step: Taken; right: Tran
   if (state.sliceDoc() === (want ?? was)) return { step, right: null };
   // by way of the text before the step, so that no word but the step's is touched
   const undoing = transactions.slice(i).map((tr) => tr.changes).reduce((all, next) => all.compose(next)).invert(startState.doc);
-  const changes = undoing.compose(ChangeSet.of(difference(was, want ?? was) ?? [], was.length));
+  // the editor splits lines by \n only, and with no word of that a \r\n put in would lose its \r
+  const changes = undoing.compose(ChangeSet.of(differences(was, want ?? was), was.length, '\n'));
   return { step, right: { changes, annotations: [trusted.of(true), Transaction.addToHistory.of(false)], ...(want === null && { selection: startState.selection }) } };
 }
 

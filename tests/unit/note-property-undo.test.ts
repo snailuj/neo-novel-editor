@@ -109,6 +109,35 @@ it('takes back letters typed in the raw HTML of a tag before and after the same 
   }
 });
 
+for (const eol of ['\n', '\r\n']) {
+  it(`leaves letters taken out of the raw HTML of one tag to that tag, when another was set and a third changed outside (${JSON.stringify(eol)})`, () => {
+    const first = note(HEAD).replaceAll('\n', eol);
+    const { editor, set, type } = opened(first, 'source');
+    const at = first.indexOf('updraft') + 5;
+    editor.view.dispatch({ changes: { from: at, to: at + 2 }, userEvent: 'delete.backward' });
+    set('type', { set: 'writing' });
+    editor.update(swap(editor.getDoc(), ['"tide"', '"rope"']));
+    type('floods.', ' Kelp.');
+    const outside = first.replace('"tide"', '"rope"');
+    for (const want of [swap(outside, ['updraft', 'updra'], ['"lore"', '"writing"'], ['2026-11-14', '2026-12-28']), swap(outside, ['updraft', 'updra']), outside]) {
+      editor.run('undo');
+      expect(editor.getDoc()).toBe(want);
+    }
+  });
+
+  it(`touches no line end that is not the property's own in putting a step right (${JSON.stringify(eol)})`, () => {
+    const { editor, set } = opened(note(HEAD).replaceAll('\n', eol));
+    set('tags', { set: '' });
+    editor.update(swap(editor.getDoc(), ['2026-12-28', '2026-12-29'], [`${meta('type', 'lore')}${eol}`, `${meta('type', 'lore')}${eol}${meta('mood', 'grey')}${eol}`]));
+    const taken = editor.getDoc();
+    editor.run('undo');
+    expect(editor.getDoc().replace(/\r\n|\n/g, '|')).toContain('content="tide"');
+    expect([...editor.getDoc().matchAll(/\r?\n/g)].every(([end]) => end === eol)).toBe(true);
+    editor.run('redo');
+    expect(editor.getDoc()).toBe(taken);
+  });
+}
+
 it('puts back tags taken off where they stood among those changed outside meanwhile', () => {
   const { editor, set } = opened(note([meta('type', 'lore'), meta('tags', 'tide'), meta('mood', 'grey'), meta('tags', 'rope'), meta('modified', '2026-11-14')]));
   set('tags', { set: '' });
