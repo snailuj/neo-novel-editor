@@ -85,7 +85,7 @@ import { namedBy, startLine, startOf, typedOver, type Unmade } from './note-star
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 import { startSaveCard } from './save-card.ts';
-import { lostLines, savedAt, saveState, stillOut, type LostLine } from './save-line.ts';
+import { lostLines, SAME_WORDS, savedAt, saveState, shownAs, stillOut, type LostLine } from './save-line.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, that there is no file any more, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { gone: true } | { why: string };
@@ -232,7 +232,7 @@ function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
 interface Draft { base: string; typed: string; sent?: string; unmade?: Unmade }
 
 /** A line typed in one of NEO's own pages, and how many that read like it the page has once it has this one. `out`: one of a text not chosen for a note. */
-export type TypedLine = { text: string; of: number; out?: undefined } | LostLine;
+export type TypedLine = { text: string; of: number; out?: undefined; html?: undefined } | LostLine;
 
 /** The lines that a page's file does not have, each looked for by itself. Of two alike, one there is enough for one. */
 function missingFrom(html: string, lines: readonly TypedLine[]): TypedLine[] {
@@ -573,7 +573,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   /** The words to show beside a page. */
-  const besideNow = (id: string) => [...linesBeside(id), ...(refused && typedIn.get(id) || [])].map(({ text }) => text).join('\n');
+  const besideNow = (id: string) => [...linesBeside(id), ...(refused && typedIn.get(id) || [])].map(shownAs).join('\n');
 
   /** The state the line above the text says, and what can be done about it. */
   let state = '';
@@ -624,7 +624,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     card.draw(says, {
       saved: at?.savedAt === undefined ? '' : savedAt(at.savedAt, Date.now()),
       remark: at?.remark?.words ?? '',
-      both: at && says === 'choose' ? bothOf(at).map((lines) => lines.map(({ text }) => text)) : null,
+      both: at && says === 'choose' ? bothOf(at) : null,
     });
   }
 
@@ -693,10 +693,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       return;
     }
     const page = o.page();
-    if (page && linesBeside(page.id).some(({ out }) => out)) {
-      asideWhy.textContent = beside.stored(page.id)
+    const lines = page ? linesBeside(page.id) : [];
+    if (page && lines.some(({ out }) => out)) {
+      const why = beside.stored(page.id)
         ? t('These lines were left out when you chose which text to keep. They stay here until the note has them, or you remove them.')
         : t('These lines were left out when you chose which text to have. They are only in this window, so keep it open or copy them.');
+      asideWhy.textContent = lines.some(({ html }) => html) ? `${why} ${SAME_WORDS()}` : why;
       return;
     }
     asideWhy.textContent = !isHtmlNote(page?.html ?? '')
@@ -886,7 +888,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** Kept beside the note, each once. */
   function leaveOut(at: Session, lines: LostLine[]) {
     const beside = linesBeside(at.id);
-    keepBeside(at.id, [...beside, ...lines.filter((line) => !beside.some(({ text, of, out }) => out && text === line.text && of === line.of))]);
+    keepBeside(at.id, [...beside, ...lines.filter((line) => !beside.some((had) => had.out && shownAs(had) === shownAs(line) && had.of === line.of))]);
   }
 
   const CHANGED = () => t('This note was changed somewhere else, in the same place you were typing. Nothing has been written over. Choose which text to keep.');

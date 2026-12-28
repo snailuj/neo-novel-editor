@@ -9,7 +9,7 @@
 // column cannot be scrolled so far, until another note is shown.
 import { EditorView } from '@codemirror/view';
 import { t } from '../say.ts';
-import type { SaveState } from './save-line.ts';
+import { SAME_WORDS, shownAs, type LostLine, type SaveState } from './save-line.ts';
 
 const el = (tag: string, className: string, words = '') => Object.assign(document.createElement(tag), { className, textContent: words });
 /** Pixels of the page's side that its toolbar covers. */
@@ -141,14 +141,19 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     for (let n = 0; n < 2 && Math.abs(top() - was) >= 0.5; n++) bringBack((top() - was) / zoom());
   }
 
-  const part = (name: string, lines: readonly string[]) => {
-    const words = el('div', 'hoard-note-text', lines.join('\n') || t('Nothing: the lines were taken out.'));
+  const part = (name: string, lines: readonly LostLine[]) => {
+    const words = el('div', 'hoard-note-text', lines.map(shownAs).join('\n') || t('Nothing: the lines were taken out.'));
     // it scrolls when long, which a keyboard is to do too
     words.tabIndex = 0;
     words.setAttribute('role', 'group');
     words.setAttribute('aria-label', name);
     return [el('p', 'hoard-pane-mode-text', name), words];
   };
+  function bothTexts(both: readonly (readonly LostLine[])[] | null): HTMLElement[] {
+    if (!both) return [];
+    const same = both.flat().some(({ html }) => html) ? [el('p', 'hoard-pane-mode-text', SAME_WORDS())] : [];
+    return [...same, ...part(t('You typed'), both[0]!), ...part(t('The file says'), both[1]!)];
+  }
   const read = (parts: Iterable<Element>) => [...parts].map(({ textContent }) => textContent).join('\n');
 
   /** Said where the word is as it comes, for that has no room for it in a toolbar. */
@@ -170,13 +175,13 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     card,
     typing,
     still,
-    /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from, as they read. */
-    draw(state: SaveState, now: { saved: string; remark: string; both: readonly (readonly string[])[] | null }) {
+    /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from. */
+    draw(state: SaveState, now: { saved: string; remark: string; both: readonly (readonly LostLine[])[] | null }) {
       const isAsking = ['failed', 'choose', 'gone'].includes(state);
       words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
       // a toolbar has little room, and the card says the rest: a file that is gone, or two texts
       shorter = isAsking ? WORDS.failed!() : words;
-      const next = now.both ? [...part(t('You typed'), now.both[0]!), ...part(t('The file says'), now.both[1]!)] : [];
+      const next = bothTexts(now.both);
       if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
       texts.hidden = !next.length;
       say(isAsking || state === 'offline' ? '' : now.remark);

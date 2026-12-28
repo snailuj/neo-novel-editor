@@ -335,6 +335,32 @@ test('what is typed while the file is read for a choice is among the lines kept'
   assert.equal(beside(), 'Bells ring. Twice. More.');
 });
 
+test('two texts that read the same show their HTML and say so, and the one not chosen is there past a restart until its HTML is in the file', async () => {
+  const [bold, italic] = ['<p><strong>Bells ring.</strong></p>', '<p><em>Bells ring.</em></p>'];
+  const { neo, library } = await open();
+  library.files.set(ID, HTML.replace('<p>Bells ring.</p>', italic));
+  const at = neo.view.state.sliceDoc().indexOf('Bells');
+  neo.view.dispatch({ selection: { anchor: at, head: at + 11 } });
+  neo.marks.editor()!.run('bold');
+  await after(800);
+  assert.deepEqual(texts(), [bold, italic]);
+  assert.match(card(), /Where HTML is shown, the words are the same: only the formatting, a link or a tag differs\./);
+  await neo.press('Use the file\'s text');
+  assert.equal(neo.text, inFile(library));
+  assert.match(word(), /^Saved/);
+  assert.equal(beside(), bold);
+  assert.ok(neo.button('Put back what I typed'));
+  await shut(neo);
+  const { neo: again } = await open(library);
+  assert.equal(beside(), bold);
+  again.typeAtEnd(' On.');
+  await after(800);
+  assert.equal(beside(), bold);
+  library.files.set(ID, inFile(library).replace('</body>', `${bold}\n</body>`));
+  await again.pane.reload();
+  assert.equal(beside(), '');
+});
+
 test('words typed after a choice stay as the other text is put back', async () => {
   const { neo, library } = await open();
   elsewhere(library, 'No bell rings.');

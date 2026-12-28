@@ -44,7 +44,9 @@
 // Rules:
 // - Saved-Means-On-Screen: "Saved" is said only while the file holds just what is on the screen;
 // - Left-Out-Is-Kept: the lines of a text not chosen stand beside the note, past a restart, and each
-//   goes only when that very line is found in the file, counted, or the writer removes it;
+//   goes only when that very line is found in the file, counted, or the writer removes it. A line
+//   whose words the other text has too differs in formatting, a link or a tag: it is shown and
+//   looked for as its HTML;
 // - Text-Stands-Still: nothing said here moves the text while the keyboard is in it, but for a card
 //   with no room on the screen beside the line being typed (save-card.ts);
 // - Composed-Word-First: a change made elsewhere comes into the text once a word being composed is
@@ -109,27 +111,38 @@ export function savedAt(at: number, now: number, locale = clockOf()): string {
 }
 
 // ---- the text that was not chosen ---------------------------------------------------------
-/** A line of a text not chosen, as it reads, and how many like it the file has once it has this one. */
-export interface LostLine { text: string; of: number; out: true }
+/** A line of a text not chosen, as it reads, and how many like it the file has once it has this one. `html`: only that tells it from a line the other text has. */
+export interface LostLine { text: string; html?: string; of: number; out: true }
+/** A line as the writer is shown it. */
+export const shownAs = ({ text, html }: { text: string; html?: string }) => html ?? text;
+export const SAME_WORDS = () => t('Where HTML is shown, the words are the same: only the formatting, a link or a tag differs.');
 
 const SHOWS = /<(?:img|hr|input|audio|video|object|embed|iframe|svg|meta|link)\b/i;
 /** A line of a note as it reads; a picture or a property, which has no words, as its HTML; '' for the end of a list. */
 const asRead = (html: string) => textOf(html).trim() || (SHOWS.test(html) ? html.trim() : '');
 
-function counted(html: string): Map<string, number> {
+const asWritten = (html: string) => html.trim();
+
+function counted(html: string, as: (line: string) => string): Map<string, number> {
   const lines = new Map<string, number>();
-  for (const line of noteLines(html).map(asRead)) lines.set(line, (lines.get(line) ?? 0) + 1);
+  for (const line of noteLines(html).map(as)) lines.set(line, (lines.get(line) ?? 0) + 1);
   return lines;
 }
 
+type Counts = Record<'won' | 'lost', Map<string, number>>;
 /** The lines of `lost` that `won` has not, or has fewer of. */
 export function lostLines(won: string, lost: string): LostLine[] {
-  const all = counted(lost);
-  return linesAdded(won, lost).map(asRead).filter(Boolean).map((text) => ({ text, of: all.get(text) ?? 1, out: true }));
+  const [read, written] = [asRead, asWritten].map((as) => ({ won: counted(won, as), lost: counted(lost, as) })) as [Counts, Counts];
+  const has = ({ won, lost }: Counts, line: string) => (won.get(line) ?? 0) >= lost.get(line)!;
+  return linesAdded(won, lost).flatMap((line): LostLine[] => {
+    const [text, html] = [asRead(line), asWritten(line)];
+    if (!text || has(written, html)) return [];
+    return [has(read, text) ? { text, html, of: written.lost.get(html)!, out: true } : { text, of: read.lost.get(text)!, out: true }];
+  });
 }
 
 /** Those the file still has not, each looked for by itself. */
-export function stillOut<L extends { text: string; of: number }>(file: string, lines: readonly L[]): L[] {
-  const there = counted(file);
-  return lines.filter(({ text, of }) => (there.get(text) ?? 0) < of);
+export function stillOut<L extends { text: string; html?: string; of: number }>(file: string, lines: readonly L[]): L[] {
+  const [read, written] = [counted(file, asRead), counted(file, asWritten)];
+  return lines.filter(({ text, html, of }) => ((html === undefined ? read.get(text) : written.get(html)) ?? 0) < of);
 }

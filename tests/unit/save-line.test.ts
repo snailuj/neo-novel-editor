@@ -56,3 +56,18 @@ test('a text not chosen leaves the lines that the other has not, each as often a
   assert.deepEqual(stillOut(lost, lines), []);
   assert.deepEqual(lostLines(won, won.replace('<p>Bell.</p>', '<p><img src="bell.png"></p>')).map(({ text }) => text), ['<p><img src="bell.png"></p>'], 'a picture has no words, and is said as its HTML');
 });
+
+test('a line that reads the same but differs in its HTML is left out as its HTML, until that very HTML is there, counted', () => {
+  const plain = '<body>\n<h1>Quay</h1>\n<p>Low tide.</p>\n<p>Low tide.</p>\n</body>\n';
+  for (const line of ['<p>Low <b>tide</b>.</p>', '<p class="late">Low tide.</p>', '<p><a href="Tide.html">Low tide.</a></p>', '<h2>Low tide.</h2>']) {
+    const other = plain.replace('<p>Low tide.</p>', line);
+    const lines = lostLines(plain, other);
+    assert.deepEqual(lines, [{ text: 'Low tide.', html: line, of: 1, out: true }], line);
+    assert.deepEqual(stillOut(plain, lines), lines, line);
+    assert.deepEqual(stillOut(other, lines), [], line);
+    const twice = plain.replaceAll('<p>Low tide.</p>', line);
+    assert.equal(stillOut(other, lostLines(plain, twice)).length, 2, 'one there is not two');
+    assert.deepEqual(stillOut(twice, lostLines(plain, twice)), []);
+  }
+  assert.deepEqual(lostLines('<p>Low.</p>', '<p>Low <b>tide</b>.</p>'), [{ text: 'Low tide.', of: 1, out: true }], 'where the words differ they are what is said');
+});
