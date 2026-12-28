@@ -65,6 +65,7 @@ interface Pane {
   named(from: string, to: string): void;
   filed(id: string, html: string, unmade?: Unmade): void;
   offer(notes: readonly { id: string; words: string; shown: boolean }[]): void;
+  alsoOver(rows: HTMLElement): void;
   library(): readonly Listed[];
   noteView(view: NoteView): void;
   head(control: HTMLElement): void;

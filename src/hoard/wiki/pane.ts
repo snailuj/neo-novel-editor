@@ -201,9 +201,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   const emptyWords = el('p', '', at.words.empty);
   empty.append(emptyWords, showPagesButton);
   // the notes with words and no file, each to be opened
-  const offers = el('div', 'hoard-unmade');
+  const offers = el('div');
   offers.setAttribute('role', 'status');
-  root.append(bar, offers, title, status, againButton, body, empty);
+  // with them, whatever else is not saved
+  const over = el('div', 'hoard-unmade');
+  over.append(offers);
+  root.append(bar, over, title, status, againButton, body, empty);
   scroller.append(root);
   frame.append(scroller);
   const unwritten = startNotWritten(neo, {
@@ -627,8 +630,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     place.list.append(tree.element);
     front.stand(place === onNotes);
     // on the Notes screen they stand over the list or the section shown in its place (notes-sections.ts), and on a phone that side comes first
-    if (place === onNotes) onNotes.list.before(offers);
-    else bar.after(offers);
+    if (place === onNotes) onNotes.list.before(over);
+    else bar.after(over);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
     emptyWords.textContent = place.words.empty;
     actionsButton.title = place.words.actions;
@@ -987,6 +990,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
         return row;
       }));
     },
+    /** Rows of another kind that say what is not saved, put after those. */
+    alsoOver(rows: HTMLElement) { over.append(rows); },
     /** The page shown, as last drawn; null while none is. */
     shown: (): ShownPage | null => (stored ? { ...stored } : null),
     /** Told after each page is drawn in the column, with null when it is gone. */
