@@ -71,6 +71,7 @@ import { match } from '../names/match.ts';
 import { isStarted, type KnownProperties, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { folderFor, namesFile } from '../pages/file-name.ts';
 import { isUnread, parseId, rivalsOf, titleOf } from '../pages/identity.ts';
+import { otherNames } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -289,18 +290,6 @@ function onceFor<List, Made>(make: (list: List) => Made): (list: List) => Made {
   return (list) => (last?.list === list ? last : (last = { list, made: make(list) })).made;
 }
 
-/** The other names that only one note goes by, by their link key. */
-function aliasIndex(names: readonly NameRow[]): Map<string, { id: string; alias: string } | null> {
-  const byKey = new Map<string, { id: string; alias: string } | null>();
-  for (const { id, aliases } of names) {
-    for (const alias of aliases) {
-      const held = byKey.get(key(alias));
-      if (held?.id !== id) byKey.set(key(alias), held === undefined ? { id, alias } : null);
-    }
-  }
-  return byKey;
-}
-
 /** The notes by their titles alone, for as long as their other names are not read nor their words counted. */
 export const byTitle = (pages: readonly Listed[]): NameRow[] => pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: null, mtime: 0 }));
 
@@ -320,7 +309,7 @@ export function noteLinks(o: {
 }): NoteLinks {
   const titlesOf = onceFor((pages: readonly Listed[]) => resolverOf(pages));
   const idsOf = onceFor((pages: readonly Listed[]) => new Set(pages.map(({ id }) => id)));
-  const aliasesOf = onceFor(aliasIndex);
+  const aliasesOf = onceFor(otherNames);
   const startedOf = onceFor((names: readonly NameRow[]) => new Set(names.filter(isStarted).map(({ id }) => id)));
   const named = (name: string): { id: string; alias?: string } | null => {
     const id = titlesOf(o.pages()).get(name);
@@ -712,7 +701,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   function startBy(name: string, title: string) {
-    const other = aliasIndex(names).get(key(name));
+    const other = otherNames(names).get(key(name));
     const id = resolverOf(pages).get(name) ?? other?.id;
     if (id) openNote(id);
     else if (other === null) o.tell(shared());
@@ -722,7 +711,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function startAt(id: string, title: string) {
     const folder = folderFor(id);
     const twin = resolverOf(rivalsOf(pages, id)).get(title);
-    const other = aliasIndex(rivalsOf(names, id)).get(key(title));
+    const other = otherNames(rivalsOf(names, id)).get(key(title));
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
     else if (other === null) o.tell(shared());

@@ -17,7 +17,7 @@ import { key, pageName } from '../../librarian/links.ts';
 import { askedName, folderFor, namesFile } from '../pages/file-name.ts';
 import { isUnread, TREES, UNLINKABLE, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
-import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
+import { otherNames, titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
 import { slipsAmong } from './slips.ts';
 import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, Used, UsedValues } from './types.ts';
@@ -266,11 +266,8 @@ export class NoteIndex {
 
   /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */
   #otherNames(): Set<string> {
-    const by = new Map<string, number>();
-    for (const { note } of this.#notes.values()) {
-      for (const at of new Set(note.aliases.map(key))) by.set(at, (by.get(at) ?? 0) + 1);
-    }
-    return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
+    const by = otherNames([...this.#notes].map(([id, { note }]) => ({ id, aliases: note.aliases })));
+    return new Set([...by].flatMap(([at, one]) => (one ? [at] : [])));
   }
 
   /** Every link that waits for a note, with the name it waits for and that name's key. A template's are a blank's, and wait for none. */
@@ -326,7 +323,7 @@ export class NoteIndex {
       if (folder) dead.start = { title: name, folder };
     }
     // a link is pointed at a note by its title, which has to reach it
-    const reached = [...this.#notes].filter(([id, { note }]) => !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
+    const reached = [...this.#notes].filter(([id, { note }]) => !isUnread(id) && !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
     const near = slipsAmong(reached.map(([id, { note }]) => ({ id, title: note.title, aliases: note.aliases })));
     for (const dead of found.values()) if (!dead.file) dead.near = near(dead.name.slice(dead.name.lastIndexOf('/') + 1));
     return [...found].sort(([a, x], [b, y]) => y.notes.length - x.notes.length || y.count - x.count || byText(a, b)).map(([, dead]) => dead);

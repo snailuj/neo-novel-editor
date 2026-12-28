@@ -238,3 +238,31 @@ test('the [ list offers no template, not even by its whole name, and that name s
   assert.deepEqual(offered(completed), ['*none Sorrel']);
   assert.equal(links.noteNamed('Sorrel')!.href, '../templates/Sorrel.html');
 });
+
+test('the names not written yet take nothing from a template: not its links, its other names nor itself to point to', async (t) => {
+  const { names, store, put, get } = fixture(t);
+  const page = (body: string, head = '') => `<!doctype html>\n<title>x</title>\n${head}<body>\n${body}\n</body>\n`;
+  const alias = '<meta name="aliases" content="Kombu">\n';
+  put('templates/Bladderwrack.html', page('<p>[[Seagrass]]</p>', alias));
+  put('lore/Oarweed.html', page('<p>x</p>', alias));
+  put('writing/Shore.html', page('<p>[[Seagrass]], [[Bladderwrak]], [[Oarwed]] and [[Kombu]]</p>'));
+  const { names: dead } = await names.deadNames();
+  assert.deepEqual(dead.map((d) => [d.name, d.notes, d.near.map((n) => n.id)]).filter(([name]) => name !== 'Nowhere'), [
+    ['Bladderwrak', ['writing/Shore.html'], []],
+    ['Oarwed', ['writing/Shore.html'], ['lore/Oarweed.html']],
+    ['Seagrass', ['writing/Shore.html'], []],
+  ]);
+  const blank = get('templates/Bladderwrack.html');
+  const waiting = await names.waiting('Seagrass');
+  assert.deepEqual([...waiting.keys()], ['writing/Shore.html']);
+  await assert.rejects(store.point('Seagrass', 'templates/Bladderwrack.html', waiting), { code: 'missing' });
+  assert.equal((await store.point('Seagrass', 'lore/Oarweed.html', waiting)).notes, 1);
+  assert.equal(get('templates/Bladderwrack.html'), blank);
+  assert.match(get('writing/Shore.html'), /<a href="\.\.\/lore\/Oarweed\.html">Seagrass<\/a>|\[\[Oarweed\|Seagrass\]\]/);
+});
+
+test('another name that a note shares with a template is the note\'s', () => {
+  const rows = [['lore/Oarweed.html', 'Oarweed'], ['templates/Card.html', 'Card']].map(([id, title]) => ({ id: id!, title: title!, folder: '', aliases: ['Kombu'], words: 40, mtime: 0 }));
+  const links = noteLinks({ from: () => ANCHOR, pages: () => [], names: () => rows, recent: () => [], open() {}, missing() {}, outside() {} });
+  assert.equal(links.noteNamed('Kombu')?.href, 'Oarweed.html');
+});
