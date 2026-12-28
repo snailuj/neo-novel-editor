@@ -191,6 +191,7 @@ for (const side of ['Notes', 'Search', 'Ripple']) {
       await expect(page.locator(side === 'Notes' ? '#notes-list' : '#notes-section')).toBeVisible();
       await expect(offer(page)).toHaveCount(0);
       await WAYS['a click in the text'](page);
+      await expect(line(page)).toHaveText(EMPTY);
       await page.keyboard.type('Fog on the water.');
       await page.evaluate(() => { window.hoard.wiki.pane.open('inbox/Rope.html'); });
       await expect(title(page)).toHaveText('Rope');
@@ -210,6 +211,7 @@ test('an offer leaves the bar at the foot of the Notes screen in reach at twice 
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1000);
     await answers(fixture.app, { 'pages.create': 'fail' });
     await WAYS['a click in the text'](page);
+    await expect(line(page)).toHaveText(EMPTY);
     await page.keyboard.type('Fog on the water.');
     await page.evaluate(() => { window.hoard.wiki.pane.open('inbox/Rope.html'); });
     await expect(offer(page)).toHaveCount(1);
