@@ -67,7 +67,7 @@ Your books and notes need a connection to open. If it drops while you write, you
 ### And the rest
 
 - **Follow a link.** Ctrl+click a `[[link]]` in a chapter and its page opens beside the book. Rename a page and the links to it follow.
-- **Search everything.** One box looks through every book and every page. Type a property such as `draft_status:revising` to find notes by what their heads say of them.
+- **Search everything.** One box looks through every book and every page. Type a property such as `draft_status:revising` to find notes by what their heads say of them. The names and values your notes use are offered as you type one, and **By property** lists the names.
 - **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
 - **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
 - **Turn a page into a book.** A long page in your `writing` folder can be copied into a new book. You choose which headings start a chapter, and the page stays as it is.
