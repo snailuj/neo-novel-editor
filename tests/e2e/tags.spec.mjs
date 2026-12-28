@@ -14,7 +14,7 @@ const tagged = (title, tags, body = '<p>Low water at noon.</p>') => `<!doctype h
 const TIDES = 'lore/Coast/Tide tables.html';
 /** Sixty tags of one note each, some of more, and those that are hard to look for. */
 const NOTES = {
-  [TIDES]: tagged('Tide tables', ['tide', 'sea-glass']),
+  [TIDES]: tagged('Tide tables', ['tide', 'sea-glass']).replace('<body>', '<link rel="topic" href="Ferry.html">\n<body>'),
   'lore/Coast/Ferry.html': tagged('Ferry', ['Sea Glass', 'sea_glass', 'the "Tide" review']),
   'wiki/Quay.html': tagged('Quay', ['sea-glass', 'café', 'The “tide” Review 2']),
   'inbox/A thought about ropes.html': tagged('A thought about ropes', ['cafe', 'the “Tide” Review'], '<p>#rope is no tag here.</p>'),
@@ -237,6 +237,10 @@ const block = (page) => page.getByRole('region', { name: 'Properties' });
 test('a tag pressed in a note shows its notes beside it, and what was half typed there is in the note', async () => {
   await withTags(async ({ page, library }) => {
     await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    // a tag reads as something that leads on, as a topic's link does, and not as the text of a field to change
+    const colour = (at) => at.evaluate((el) => getComputedStyle(el).color);
+    expect(await colour(block(page).getByRole('button', { name: 'tide', exact: true }))).toBe(await colour(block(page).getByRole('link', { name: 'Ferry' })));
+    expect((await contrast(page, '.hoard-props')).faint).toEqual([]);
     await block(page).getByRole('button', { name: /^Change tags/i }).click();
     await page.keyboard.type('half ty');
     // the tags field is open, so the tag pressed is another way to it: the row's once the field is left

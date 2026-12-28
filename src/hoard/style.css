@@ -518,7 +518,7 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 .hoard-prop-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; overflow-wrap: anywhere; }
 .hoard-prop-value:empty { display: none; }
 .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { position: relative; z-index: 1; }
-.hoard-props .hoard-prop-value .hoard-wiki-link { color: var(--pc-accent); text-align: start; overflow-wrap: anywhere; }
+.hoard-props .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { color: var(--pc-accent); text-align: start; overflow-wrap: anywhere; }
 .hoard-props .hoard-prop-value .hoard-wiki-missing { color: var(--pc-muted); }
 .hoard-prop-odd { font-size: 12px; font-style: italic; white-space: nowrap; color: var(--pc-muted); }
 /* beside the first line of the value, however many there are */
