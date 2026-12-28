@@ -63,8 +63,11 @@ const reads = (html: string) => html
 /** A note's properties but for the day it was changed, which any of them moves. */
 const says = (html: string) => JSON.stringify({ ...noteValues(html), modified: null });
 
-/** Whether anything was typed in a note that began as `base`, or a property set: a space or an empty line is nothing. */
-export const typedOver = (base: string, now: string): boolean => now !== base && (reads(now) !== reads(base) || says(now) !== says(base));
+/** Whether a word was typed in a note that began as `base`: a space or an empty line is nothing. */
+export const wordsOver = (base: string, now: string): boolean => now !== base && reads(now) !== reads(base);
+
+/** Whether a word was typed in it, or a property set. */
+export const typedOver = (base: string, now: string): boolean => wordsOver(base, now) || (now !== base && says(now) !== says(base));
 
 /** Why the note's file has another name than the note, or ''. */
 function renamed(name: string, title: string): string {
