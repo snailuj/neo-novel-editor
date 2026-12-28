@@ -17,6 +17,10 @@ import { SAME_WORDS, shownAs, type LostLine, type SaveState } from './save-line.
 const el = (tag: string, className: string, words = '') => Object.assign(document.createElement(tag), { className, textContent: words });
 /** Pixels of the page's side that its toolbar covers. */
 const BAR = 44;
+/** How soon after the card came or moved a press on its buttons was meant for what was there before. */
+const JUST = 500;
+/** How much of the line under the title shows before the word goes back there. */
+const BACK = 0.9;
 /** Pixels to spare at the end: the editor keeps a column that is at its very end there, whatever changes. */
 const END = 8;
 
@@ -51,6 +55,19 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   const zoom = () => box.currentCSSZoom ?? 1;
   const isOver = () => !card.hidden && card.classList.contains('over');
 
+  let stoodAt = '';
+  let movedAt = 0;
+  /** Where its buttons are now, in what it is placed in, so that scrolling moves nothing. */
+  function stood() {
+    const where = card.hidden ? '' : `${card.className} ${card.offsetTop + asks.offsetTop}`;
+    if (where !== stoodAt) movedAt = performance.now();
+    stoodAt = where;
+  }
+  let isTooSoon = false;
+  asks.addEventListener('mousedown', (e) => { isTooSoon = e.timeStamp - movedAt < JUST; }, true);
+  // a key's click has no count
+  asks.addEventListener('click', (e) => { if (e.detail && isTooSoon) e.stopPropagation(); }, true);
+
   // ---- the word ---------------------------------------------------------------------------
   let words = '';
   let shorter = '';
@@ -64,7 +81,12 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     if (meta !== line) {
       watch?.disconnect();
       line = meta;
-      watch = new IntersectionObserver((seen) => { inSight = seen.at(-1)!.isIntersecting; place(); }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px` });
+      // gone once none of it shows, and back once nearly all does: the word itself makes the line taller, and would send it to and fro
+      watch = new IntersectionObserver((seen) => {
+        const { isIntersecting, intersectionRatio } = seen.at(-1)!;
+        inSight = isIntersecting && (inSight || intersectionRatio >= BACK);
+        place();
+      }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px`, threshold: [0, BACK] });
       if (line) watch.observe(line);
     }
   }
@@ -100,6 +122,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     isPlaced = true;
     if (isOver()) dodge();
     place();
+    stood();
   }
   const covers = (part: { top: number; bottom: number } | null) => {
     const { top, bottom } = card.getBoundingClientRect();
@@ -230,6 +253,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     about = what;
     if (!depth && !isPlaced) stand();
     else place();
+    stood();
   }
 
   /** The typing has ended, and nobody is at the card: it has no more reason to stand over the page. */
@@ -248,7 +272,10 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   // a moment later, by when it is known where the keyboard went
   inner().addEventListener('focusout', () => { setTimeout(settle); });
   // a card that came while the text was typed in may lie over the property gone to
-  inner().addEventListener('focusin', () => { if (isOver() && inBlock()) dodge(); });
+  inner().addEventListener('focusin', () => {
+    if (isOver() && inBlock()) dodge();
+    stood();
+  });
 
   return {
     /** Goes above all that is to stand still. */

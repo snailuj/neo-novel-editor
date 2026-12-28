@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { goTo } from '../support/go-to.mjs';
 import { answers, editAt, EDITOR, LAMPS, launchVault, LONG, onDisk, openNote, PAGE, release, TIDES, VAULT } from '../support/notes-vault.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // What the app tells the writer of a note's saving (wiki/save-line.ts, save-card.ts), with real keys.
 // Rules, for each thing that can come of a save:
@@ -21,6 +22,11 @@ const button = (page, name) => page.locator(PAGE).getByRole('button', { name, ex
 const beside = (page) => page.locator(`${PAGE} .hoard-note-beside-words`);
 const put = (library, id, text) => writeFileSync(path.join(library, ...id.split('/')), text);
 const change = (library, id, from, to) => put(library, id, onDisk(library, id).replace(from, to));
+
+const narrow = async ({ app, page }) => {
+  await app.evaluate(({ BrowserWindow }) => { const [w] = BrowserWindow.getAllWindows(); w.setMinimumSize(300, 300); w.setContentSize(420, 800); });
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(420);
+};
 
 /** The line the caret is in, on the screen, and whether anything but it is what a press there would hit. */
 const typedLine = (page) => page.evaluate((editor) => {
@@ -65,7 +71,7 @@ test('a save refused says why, with Save again, which leaves the keyboard in the
   await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are kept on this computer.');
   await expect(word(page)).toHaveText('Not saved');
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
-  await button(page, 'Save again').click();
+  await pressOnCard(button(page, 'Save again'));
   await expect(word(page)).toHaveText('Not saved');
   await page.keyboard.type(' Twice.');
   expect(onDisk(library, TIDES)).toBe(NOTES[TIDES]);
@@ -77,7 +83,7 @@ test('a save refused says why, with Save again, which leaves the keyboard in the
   // the last save went out as the window closed, and nobody heard what came of it, so the writer is asked
   await expect(card(page).locator('.hoard-note-text').first()).toHaveText('The harbour floods twice a day. Bells ring. Twice.');
   await expect(page.locator(EDITOR)).toContainText('floods twice a day. Bells ring. Twice.');
-  await button(page, 'Keep what I typed').click();
+  await pressOnCard(button(page, 'Keep what I typed'));
   await expect(word(page)).toHaveText('Not saved');
   await answers(app, {});
   await button(page, 'Save again').focus();
@@ -121,7 +127,7 @@ for (const [chosen, back, inIt, out] of [
     await expect(card(page).locator('.hoard-note-text')).toHaveText(['The harbour floods twice a day. Bells ring.', 'The harbour never floods.']);
     expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
     expect(onDisk(library, TIDES)).toContain('The harbour never floods.');
-    await button(page, chosen).click();
+    await pressOnCard(button(page, chosen));
     await expect.poll(() => onDisk(library, TIDES)).toContain(`<p>${inIt}</p>`);
     await expect(word(page)).toHaveText(/^Saved/);
     await expect(beside(page)).toHaveText(out);
@@ -152,12 +158,38 @@ test('a note moved elsewhere keeps its text here, and Save as a new note makes a
   await expect(word(page)).toHaveText('Not saved');
   await expect(card(page)).toContainText('This is the last text NEO read, with anything you typed since.');
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
-  await button(page, 'Save as a new note').click();
+  await pressOnCard(button(page, 'Save as a new note'));
   await expect(card(page)).toBeHidden();
   await expect.poll(() => { try { return onDisk(library, 'lore/Coast/Tide tables 2.html'); } catch { return ''; } }).toContain('floods twice a day. Bells ring.</p>');
   expect(onDisk(library, 'lore/Tide tables.html')).toBe(NOTES[TIDES]);
   // the column scrolls by whole pixels, so by less than one it may be off
   expect(Math.abs((await typedLine(page)).top - top)).toBeLessThanOrEqual(1);
+}));
+
+test('in a narrow window the word rests in one place, however far the line it stands in is scrolled under the toolbar', () => onVault(async (vault) => {
+  const { page } = vault;
+  await openNote(page, 'Long note', 'Lore');
+  await narrow(vault);
+  await editAt(page, 'Line 3 of');
+  await page.keyboard.type(' Bells.');
+  await expect(word(page)).toHaveText(/^Saved/);
+  const [places, restless] = await page.evaluate(async (column) => {
+    const frame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
+    const scroller = document.querySelector(`${column} .hoard-col-scroll`);
+    const now = () => { const { parentElement } = document.querySelector(`${column} .hoard-note-save`); return parentElement.closest('.hoard-col-bar') ? 'toolbar' : 'line'; };
+    const [seen, moving] = [new Set(), []];
+    for (let to = 0; to < 200; to++) {
+      scroller.scrollTop = to;
+      for (let n = 0; n < 4; n++) await frame();
+      const rests = [];
+      for (let n = 0; n < 6; n++) { await frame(); rests.push(`${now()} ${scroller.scrollTop}`); }
+      seen.add(now());
+      if (new Set(rests).size > 1) moving.push(to);
+    }
+    return [[...seen], moving];
+  }, PAGE);
+  expect(places).toEqual(['line', 'toolbar']);
+  expect(restless).toEqual([]);
 }));
 
 test('far down a long note the word is in the toolbar, and a card leaves the last line where it is and in sight', () => onVault(async (vault) => {
@@ -179,7 +211,7 @@ test('far down a long note the word is in the toolbar, and a card leaves the las
   await page.keyboard.type(' end.');
   await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
-  await button(page, 'Use the file\'s text').click();
+  await pressOnCard(button(page, 'Use the file\'s text'));
   // the lines left out are far above, so it is said where they are
   await expect(card(page)).toHaveText(/The lines you did not choose are above the text\.$/);
   expect((await typedLine(page)).typing).toBe(true);
@@ -252,11 +284,11 @@ for (const isShownAgain of [false, true]) {
     await expect(card(page).locator('.hoard-note-text')).toHaveCount(2);
     change(library, TIDES, 'The harbour never floods.', 'NEWEST TEXT.');
     if (isShownAgain) await reload(page);
-    else await button(page, 'Use the file\'s text').click();
+    else await pressOnCard(button(page, 'Use the file\'s text'));
     await expect(card(page).locator('.hoard-note-text')).toHaveText(['The harbour floods twice a day. Bells ring.', 'NEWEST TEXT.']);
     await expect(word(page)).toHaveText(/^Not saved/);
     await expect(page.locator(EDITOR)).toContainText('Bells ring.');
-    await button(page, 'Use the file\'s text').click();
+    await pressOnCard(button(page, 'Use the file\'s text'));
     await expect(word(page)).toHaveText(/^Saved/);
     expect(await screenIs(page)).toBe(onDisk(library, TIDES));
     expect(onDisk(library, TIDES)).toContain('<p>NEWEST TEXT.</p>');
@@ -273,7 +305,7 @@ test('two texts that differ in formatting alone show their HTML, and the one not
   await page.keyboard.press('ControlOrMeta+b');
   await expect(card(page).locator('.hoard-note-text')).toHaveText([/<strong>down\.<\/strong>/, /<em>the hours down\.<\/em>/]);
   await expect(card(page)).toContainText('only the formatting, a link or a tag differs');
-  await button(page, 'Use the file\'s text').click();
+  await pressOnCard(button(page, 'Use the file\'s text'));
   await expect(word(page)).toHaveText(/^Saved/);
   await expect(beside(page)).toHaveText(/<strong>down\.<\/strong>/);
   await restart(page);
@@ -304,7 +336,7 @@ test('undo after Use the file\'s text leaves that text whole, and so does undo a
   await tides(vault);
   change(library, TIDES, 'The harbour floods twice a day.', 'The harbour never floods at all.');
   await page.keyboard.type(' Bells ring.');
-  await button(page, 'Use the file\'s text').click();
+  await pressOnCard(button(page, 'Use the file\'s text'));
   await expect(word(page)).toHaveText(/^Saved/);
   const theirs = onDisk(library, TIDES);
   for (let n = 0; n < 3; n++) await undo(page);
@@ -331,7 +363,7 @@ test('undo after letters taken out leaves the word the file went on with, and un
   await editAt(page, 'floods twice a day.');
   change(library, TIDES, 'twice a day.', 'twice a day or so.');
   for (let n = 0; n < 4; n++) await page.keyboard.press('Backspace');
-  await button(page, 'Use the file\'s text').click();
+  await pressOnCard(button(page, 'Use the file\'s text'));
   await expect(word(page)).toHaveText(/^Saved/);
   const theirs = onDisk(library, TIDES);
   expect(theirs).toMatch(/twice a day or so\.<\/p>[^]*In ink\./);
@@ -403,7 +435,7 @@ for (const [place, { go, there }] of Object.entries(AWAY)) {
     await leave();
     await expect(offer(page)).toHaveText(/^Tide tables is not saved\./);
     await goTo(page, 'Tide tables');
-    await button(page, 'Keep what I typed').click();
+    await pressOnCard(button(page, 'Keep what I typed'));
     await expect(word(page)).toHaveText(/^Saved/);
     expect(onDisk(library, TIDES)).toContain('<p>The harbour floods twice a day. Bells ring. Twice.</p>');
     await expect(offer(page)).toHaveCount(0);

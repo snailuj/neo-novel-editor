@@ -5,6 +5,7 @@ import { GO, openGo } from '../support/go-to.mjs';
 import { contrast } from '../support/looks.mjs';
 import { EDITOR, PAGE, answers, editAt, holding, launchVault, onDisk, openNote, release, row, vaultOnDisk } from '../support/notes-vault.mjs';
 import { run } from '../support/palette.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // The properties of a note, over its words (wiki/note-properties.ts), with a real pointer and real
 // keys. Rules:
@@ -436,14 +437,14 @@ test('while a note waits for a choice of texts its properties are only read, and
     await expect(block(page).getByRole('button', { name: 'Add property' })).toBeHidden();
     await expect(block(page)).toContainText('Choose which text to keep first.');
     await expect(box(page)).toHaveValue('Moor');
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await press(page, 'Keep what I typed');
     await expect(field(page, 'type')).toBeVisible();
     await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['a day.', 'a day!'], [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
   });
 });
 
 const saveWord = (page) => page.locator(`${PAGE} .hoard-note-save`);
-const press = (page, name) => page.locator(PAGE).getByRole('button', { name, exact: true }).click();
+const press = (page, name) => pressOnCard(page.locator(PAGE).getByRole('button', { name, exact: true }));
 
 test('a property whose save fails says so with Save again, is there after a restart, and Saved is said once the file has it', async () => {
   await onNote(async (vault) => {
@@ -628,6 +629,46 @@ for (const width of [1440, 700]) {
   }
 }
 
+test('in a narrow window, a press that meets a choice of texts the moment it comes chooses nothing; one after that does, and a key does at once', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await app.evaluate(({ BrowserWindow }) => { const [w] = BrowserWindow.getAllWindows(); w.setMinimumSize(300, 300); w.setContentSize(420, 800); });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(420);
+    const card = page.locator(`${PAGE} .hoard-note-card`);
+    const theirs = card.getByRole('button', { name: 'Use the file\'s text' });
+    /** The choice comes while a property's list is open. */
+    const comes = async (picked, other) => {
+      await answers(app, { 'pages.edit': 'hold' });
+      await field(page, 'draft status').click();
+      await offer(page, picked).click();
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await elsewhere(vault, file(vault).replace(/(draft_status" content=")\w+/, `$1${other}`));
+      await field(page, 'draft status').click();
+      await expect(offers(page)).toHaveCount(8);
+      await answers(app, {});
+      await release(app);
+      await theirs.waitFor();
+    };
+    await comes('submitted', 'published');
+    const { x, y, width, height } = await theirs.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForTimeout(200);
+    await expect(theirs).toBeVisible();
+    await expect(card.locator('.hoard-note-text')).toHaveText([/submitted/, /published/]);
+    await press(page, 'Use the file\'s text');
+    await expect(theirs).toBeHidden();
+    await expect(field(page, 'draft status').or(box(page))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+
+    await comes('revised', 'downdraft');
+    await theirs.focus();
+    await page.keyboard.press('Enter');
+    await expect(theirs).toBeHidden({ timeout: 400 });
+    expect(file(vault)).toContain(meta('draft_status', 'downdraft'));
+  });
+});
+
 test('a choice of texts that comes with the keyboard on a property at rest leaves both where they are, though the card goes over the column', async () => {
   await onNote(async (vault) => {
     const { app, page } = vault;
@@ -799,7 +840,7 @@ test('after the file\'s own text is chosen, Ctrl+Z leaves the head whole and the
       await expect.poll(() => holding(app)).toBeGreaterThan(0);
       await answers(app, {});
       await release(app);
-      await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+      await pressOnCard(page.getByRole('button', { name: 'Use the file\'s text' }));
       await expect(page.locator(EDITOR)).toContainText('twice a day. None.');
       if (saved) {
         // what is left of the words typed comes before it

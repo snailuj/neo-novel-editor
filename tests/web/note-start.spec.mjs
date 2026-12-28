@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { note, vault } from './support.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
@@ -146,7 +147,7 @@ test('one made somewhere else as the writer types stands beside its file until o
   await inReach(page, 'Keep what I typed', 'Use the file\'s text');
   await shot(page, 'made elsewhere');
   expect(read(FERRY)).toBe(theirs);
-  await button(page, 'Keep what I typed').tap();
+  await pressOnCard(button(page, 'Keep what I typed'), 'tap');
   await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog on the water.']);
 });
 

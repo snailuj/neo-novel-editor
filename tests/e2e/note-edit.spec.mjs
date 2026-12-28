@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu } from '../support/library-pages.mjs';
 import { NOTE_LINES as LINES, PAGE, dragOver, pageAuthors, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // Typing in an ordinary HTML note in the page column (wiki/note-edit.ts), with real keys. Rules:
 // only the bytes the writer changed change; opening and leaving writes nothing; the change
@@ -162,13 +163,13 @@ test('a change made elsewhere is merged in, or waits for the writer when it is i
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
     await expect(page.locator(EDITOR)).toContainText('Boats!!!');
     expect(file(library)).toBe(theirs);
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Keep what I typed' }));
     await expect.poll(() => file(library)).toBe(both.replace('Boats!', 'Boats!!!'));
     // and the other way
     await elsewhere(HARBOUR);
     await caretAfter(page, 'Boats');
     await page.keyboard.type('?');
-    await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Use the file\'s text' }));
     await expect(page.locator(EDITOR)).not.toContainText('Boats!');
     expect(file(library)).toBe(HARBOUR);
     await leaveAndReturn(page);

@@ -7,6 +7,7 @@
 // - a note gone from leaves nothing in the toolbar of what comes in its place, and is said not to be saved if it is not.
 import { expect, test } from '@playwright/test';
 import { note, vault } from './support.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 const HARBOUR = 'lore/Lamp Harbour.html';
 const BELL = 'lore/Bell.html';
@@ -94,11 +95,11 @@ test('a save refused says why, with Save again, and the words are there after th
   await expect(word(page)).toHaveText('Not saved');
   await inSight(page, card(page));
   await stands(page, before);
-  await button(page, 'Save again').tap();
+  await pressOnCard(button(page, 'Save again'), 'tap');
   await expect(word(page)).toHaveText('Not saved');
   await stands(page, before);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
-  await button(page, 'Save again').tap();
+  await pressOnCard(button(page, 'Save again'), 'tap');
   await expect(word(page)).toHaveText(/^Saved/);
   await expect(card(page)).toBeHidden();
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
@@ -154,7 +155,7 @@ for (const [what, spoil] of [
       const remark = page.locator('#notes-page .hoard-note-remark');
       await expect(remark).toHaveText('A change made elsewhere was added.');
       await expect(remark).toBeHidden({ timeout: 12_000 });
-    } else await button(page, 'Keep what I typed').tap();
+    } else await pressOnCard(button(page, 'Keep what I typed'), 'tap');
     await expect(card(page)).toBeHidden();
     await expect.poll(() => v.read(HARBOUR)).toContain('The last line. And a tenth.');
   });
@@ -195,7 +196,7 @@ for (const [chosen, back, inIt, out] of [
     await expect(card(page).locator('.hoard-note-text')).toHaveText(['The last line. And a tenth.', 'No line is the last.']);
     await inSight(page, card(page));
     await stands(page, before);
-    await button(page, chosen).tap();
+    await pressOnCard(button(page, chosen), 'tap');
     await expect.poll(() => v.read(HARBOUR)).toContain(`<p>${inIt}</p>`);
     await expect(page.locator('#notes-page .hoard-note-beside-words')).toHaveText(out);
     await stands(page, before);
@@ -224,7 +225,7 @@ test('a note removed elsewhere keeps its text on the page, and Save as a new not
   await expect(card(page)).toContainText('This is the last text NEO read, with anything you typed since.');
   await inSight(page, card(page));
   await stands(page, before);
-  await button(page, 'Save as a new note').tap();
+  await pressOnCard(button(page, 'Save as a new note'), 'tap');
   await expect(card(page)).toBeHidden();
   await expect.poll(() => { try { return v.read(HARBOUR); } catch { return ''; } }).toContain('The last line. And a tenth.');
   expect(v.read(HARBOUR)).toContain('A harbour of nine lamps.');
@@ -393,7 +394,7 @@ for (const [what, spoil, mend] of [
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await offer(page).getByRole('button', { name: 'Open it' }).tap();
     // opened again, one that was refused is sent by itself
-    if (mend) await button(page, mend).tap();
+    if (mend) await pressOnCard(button(page, mend), 'tap');
     await expect.poll(() => v.read(HARBOUR)).toContain('The last line. Bells. Twice.');
     await allNotes(page);
     await expect(offer(page)).toHaveCount(0);
@@ -438,7 +439,7 @@ test('a note left unsaved is said to be each time the page is begun again, also 
   await expect(offer(page)).toHaveCount(1);
   await offer(page).getByRole('button', { name: 'Open it' }).tap();
   await expect(editor(page)).toContainText('The last line. Tenth.');
-  await button(page, 'Save as a new note').tap();
+  await pressOnCard(button(page, 'Save as a new note'), 'tap');
   await expect.poll(() => { try { return v.read(HARBOUR); } catch { return ''; } }).toContain('The last line. Tenth.');
   await expect(offer(page)).toHaveCount(0);
 });

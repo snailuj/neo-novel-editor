@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile } from '../support/electron-profile.mjs';
 import { NOTE_LINES, PAGE, caretAt, pageBeside, pageFile, columnSettled } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // Rule: what was typed in the pane before NEO closes is in the page's file, or is offered
 // when the page is next opened. NEO closes here the ways a writer closes it, by quitting
@@ -158,7 +159,7 @@ for (const [how, since] of Object.entries(GONE)) {
       // past the time a save would take
       await page.waitForTimeout(1200);
       expect(pageFile(library, NOTE)).toBe(since);
-      await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+      await pressOnCard(page.getByRole('button', { name: 'Use the file\'s text' }));
       await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [] });
       expect(pageFile(library, NOTE)).toBe(since);
     });
@@ -327,7 +328,7 @@ for (const [where, seen] of Object.entries({ 'before the pane has seen it': fals
       const newer = HARBOUR.replace('old.', 'old. It was moved.');
       await writeFile(path.join(library, ...NOTE.split('/')), newer);
       if (seen) await openPage(page, NOTE);
-      else await page.getByRole('button', { name: 'Keep what I typed' }).click();
+      else await pressOnCard(page.getByRole('button', { name: 'Keep what I typed' }));
       // with the file's own line, had the writer passed that over before it changed again
       await expect(page.locator(`${BESIDE}-words`)).toHaveText(seen ? `The wall is old.${TYPED}` : `The wall is old.\nThe wall is old.${TYPED}`);
       await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [], text: newer });
@@ -339,7 +340,7 @@ for (const [where, seen] of Object.entries({ 'before the pane has seen it': fals
 test('words put back by the writer leave what another device wrote on another line', async () => {
   const since = HARBOUR.replace('new.', 'new. They leak.');
   await sentThenChanged(since, async ({ page, library }) => {
-    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await pressOnCard(page.getByRole('button', { name: 'Keep what I typed' }));
     await expect.poll(() => pageFile(library, NOTE)).toBe(since.replace('old.', `old.${TYPED}`));
     await expect.poll(async () => (await noteState(page)).kept).toEqual([]);
   });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { answers, EDITOR as ON_NOTES, holding, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
 import { pageBeside, pageFile } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // A note begun from a link that leads nowhere (wiki/note-start.ts, note-edit.ts), with real keys
 // and a real pointer. What each state does with each thing that can happen is held by the unit
@@ -290,7 +291,7 @@ for (const [name, ready] of Object.entries({
         await expect(button(page, 'Keep what I typed')).toBeVisible();
         await look('made elsewhere', ['Keep what I typed', 'Use the file\'s text']);
         expect(pageFile(library, FERRY)).toBe(theirs);
-        await button(page, 'Keep what I typed').click();
+        await pressOnCard(button(page, 'Keep what I typed'));
         await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.');
         await answers(fixture.app, {});
         await expect.poll(() => pageFile(library, FERRY)).toContain('Fog on the water.');
@@ -302,7 +303,7 @@ for (const [name, ready] of Object.entries({
         await expect(button(page, 'Save as a new note')).toBeVisible();
         await look('gone', ['Save as a new note']);
         expect(existsSync(path.join(library, FERRY))).toBe(false);
-        await button(page, 'Save as a new note').click();
+        await pressOnCard(button(page, 'Save as a new note'));
         await expect.poll(() => existsSync(path.join(library, FERRY))).toBe(true);
         expect(pageFile(library, FERRY)).toContain('More fog.');
       });

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { small } from '../support/looks.mjs';
 import { vault } from './support.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
@@ -176,7 +177,7 @@ for (const [comes, theirs] of [['a save refused', null], ['a choice of texts', '
     await page.touchscreen.tap(x + width / 2, y + height / 2);
     if (theirs) {
       await expect(page.locator('#notes-page')).toContainText('Choose which text to keep first. Then these can be changed.');
-      await card.getByRole('button', { name: 'Use the file\'s text' }).tap();
+      await pressOnCard(card.getByRole('button', { name: 'Use the file\'s text' }), 'tap');
       await expect(box(page)).toHaveValue(theirs);
       await block(page).getByRole('option', { name: 'revised' }).tap();
     }
