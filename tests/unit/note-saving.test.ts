@@ -379,6 +379,25 @@ test('of two choices pressed one after the other the one that was made first sta
   assert.equal(beside(), 'No bell rings.');
 });
 
+test('a note begun with no name has its heading written as its title only once a word being composed is done', async () => {
+  const { neo, library } = await open();
+  await neo.pane.start({ folder: 'lore' });
+  await turns();
+  neo.type('Rope');
+  neo.typeAtEnd('Tar');
+  const compose = (kind: string) => neo.view.contentDOM.dispatchEvent(new CompositionEvent(kind, { bubbles: true, data: '' }));
+  compose('compositionstart');
+  const text = neo.text;
+  assert.match(text!, /<h1>Rope<\/h1>/, 'the state the case is about');
+  await after(800);
+  await after(500);
+  assert.equal(neo.text, text);
+  compose('compositionend');
+  for (let n = 0; n < 30; n++) await after(100);
+  assert.match(neo.text!, /<title>Rope<\/title>/);
+  assert.match(inFile(library, 'lore/Rope.html'), /Tar/);
+});
+
 test('as more is typed while the choice waits, it is shown there and kept', async () => {
   const { neo, library } = await open();
   elsewhere(library, 'No bell rings.');

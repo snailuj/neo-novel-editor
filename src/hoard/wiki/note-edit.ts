@@ -1074,12 +1074,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return false;
   }
 
+  /** A name still to be settled is written in the text, which a word being composed goes before. */
+  const toBeNamed = async (at: Session, fresh: boolean) => { if (at.unmade && (!at.unmade.name || isBeaten(at, fresh))) await composed(at); };
+
   /** Its file asked for, with all that is in it. */
   async function make(at: Session, now: boolean) {
     clearTimeout(retry);
     // its name may have been taken since the click; a window that closes has no time to ask
     keep(at);
     const fresh = !leaving && await readInTime(readNames(), 'the names of the notes');
+    await toBeNamed(at, fresh);
     if (session !== at || !isBegun(at) || at.conflict !== null) return;
     if (!hasWords(at)) { asBegun(at); return; }
     if (!settleName(at, now, fresh)) { keep(at); later(); return; }
@@ -1088,6 +1092,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     keep(at);
     drawState();
     const made = await o.create(at.id, at.sent);
+    if ('found' in made) await composed(at);
     if (session !== at) return;
     if ('why' in made) await notMade(at, made.why);
     else if ('html' in made) landed(at, made.html);
@@ -1200,11 +1205,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.stuck = cutOff();
     if (leaving) keep(at);
     const saved = await sayingWhenSlow(o.save(at.id, at.base, sent), () => { at.slow = true; drawSaved(); }, SLOW_SAVE).finally(() => { at.slow = false; });
-    if ('conflict' in saved && at.putBack) {
+    const isPutBack = 'conflict' in saved && !!at.putBack;
+    if (isPutBack || ('html' in saved && saved.html !== sent)) await composed(at);
+    if (isPutBack) {
       askAgain(at, saved.conflict);
       return;
     }
-    if ('html' in saved && saved.html !== sent) await composed(at);
     at.sent = undefined;
     if ('html' in saved) {
       at.putBack = false;
