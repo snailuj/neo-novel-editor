@@ -48,12 +48,11 @@ test('each way of writing a link leads to the note and shows what it did', () =>
     ['<p>[[Ferry Toll|the fare]]</p>', `<p>${a('the fare')}</p>`],
     ['<p>[[Ferry Toll|&ldquo;x&rdquo; &#38; <br><em>y</em>]]</p>', `<p>${a('&ldquo;x&rdquo; &#38; <br><em>y</em>')}</p>`],
     ['<td>[[Ferry Toll\\|the fare]]</td>', `<td>${a('the fare')}</td>`],
-    ['<p>[[Ferry Toll|]] [[Ferry Toll| ]]</p>', `<p>${a('Ferry Toll')} ${a('Ferry Toll')}</p>`],
     // the space at its ends is the sentence's
     ['<p>x[[ Ferry Toll ]]y[[Ferry Toll| the fare ]]</p>', `<p>x ${a('Ferry Toll')} y ${a('the fare')} </p>`],
     ['<p>[[Ferry Toll#Winter]] [[Ferry Toll^b1|x]] [[Ferry Toll#Low &amp; slow|x]]</p>', `<p>${a('Ferry Toll#Winter', '#Winter')} ${a('x', '#%5Eb1')} ${a('x', '#Low%20%26%20slow')}</p>`],
     ['<p>[[Ferry Toll.html]] [[lore/Ferry Toll.HTML|x]]</p>', `<p>${a('Ferry Toll.html')} ${a('x')}</p>`],
-    ['<p>[[Ferry\n  Toll]]</p>', `<p>${a('Ferry\n  Toll')}</p>`],
+    ['<p>[[Ferry &#84;oll]]\n[[Ferry Toll|&#91;x]]</p>', `<p>${a('Ferry &#84;oll')}\n${a('&#91;x')}</p>`],
     ['<p>![[Ferry Toll]]</p>', '<p>![[Ferry Tolls]]</p>'],
     ['<p><a href="Ferry%20Toll.html#Winter">the <b>fare</b></a></p>', '<p><a href="../lore/Ferry%20Tolls.html#Winter">the <b>fare</b></a></p>'],
     // code is words, and so is what stands inside another link
@@ -74,10 +73,13 @@ test('each way of writing a link leads to the note and shows what it did', () =>
   const split = to(note('<p>[[Ferry <b>Toll</b>|x]] [[Ferry Toll]]</p>'));
   assert.deepEqual([split.html, split.rewritten, split.skipped], [note(`<p>[[Ferry <b>Toll</b>|x]] ${a('Ferry Toll')}</p>`), 1, 1]);
   // and so is one whose words are not whole, or that the editor takes for text
-  for (const was of ['[[Ferry <b>Toll</b>]]', '[[<b>Ferry Toll</b>]]', '[[ <i>Ferry Toll</i>#Winter]]', '[[Ferry Toll#<i>Winter</i>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[Ferry Toll#<i>Winter</i>|x]]', '[<b>[Ferry Toll]]</b>', '[[Ferry Toll|the <b>fare]]</b>', '[[Ferry Toll|<a id="x"></a>the fare]]', '[[Ferry Toll|the [[fare]]']) {
+  for (const was of ['[[Ferry <b>Toll</b>]]', '[[<b>Ferry Toll</b>]]', '[[ <i>Ferry Toll</i>#Winter]]', '[[Ferry Toll#<i>Winter</i>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[Ferry Toll#<i>Winter</i>|x]]', '[<b>[Ferry Toll]]</b>', '[[Ferry Toll|the <b>fare]]</b>', '[[Ferry Toll|<a id="x"></a>the fare]]', '[[Ferry Toll|the [[fare]]',
+    '[[Ferry Toll|]]', '[[Ferry Toll| ]]', '[[Ferry\n  Toll]]', '[[Ferry Toll|the\nfare]]', '![[Ferry\nToll]]', '&#91;[Ferry Toll]]', '[&#x5b;Ferry Toll|x]]', '[[Ferry Toll&#93;]', '[[Ferry Toll]&#93;', '!&#91;[Ferry Toll]]', '[[Ferry Toll|a&#93;]]']) {
     const { html, rewritten, skipped } = to(note(`<p>${was}</p>`));
     assert.deepEqual([html, rewritten, skipped], [note(`<p>${was}</p>`), 0, 1], was);
   }
+  // no page of NEO's own shows one that is broken over two lines as a link either
+  assert.deepEqual([to('<p>[[Ferry\nToll]]</p>').html, to('<p>[[Ferry\nToll]]</p>').skipped], ['<p>[[Ferry\nToll]]</p>', 1]);
   assert.equal(to(note('<p><b>[[Ferry Toll]]</b> [[Ferry Toll|<b>the fare</b>]]</p>')).html, note(`<p><b>${a('Ferry Toll')}</b> ${a('<b>the fare</b>')}</p>`));
   assert.equal(point(at, note('<p>[[Ferry Toll]]</p>'), { name: 'Ferry Toll', to: 'lore/Salt &amp Oar.html', paths: [] }).html, note('<p><a href="../lore/Salt%20%26amp%20Oar.html">Ferry Toll</a></p>'));
 });
@@ -339,12 +341,14 @@ function seeded(seed: number) {
   };
 }
 
+/** What reads like a link to the name in a note, and shows as text there: the list may count it, and pointing leaves it. */
+const TEXT = ['&#91;[Ferry Toll]]', '[[Ferry\nToll]]', '[[Ferry Toll|the\nfare]]', '[[Ferry Toll|]]'];
 /** Pieces of a note: links to the name, links to others, and what only looks like one. */
 const PIECES = [
   '[[Ferry Toll]]', '[[ferry toll|the fare]]', '[[Ferry Toll#Stairs]]', '![[Ferry Toll]]', '[[Ferry Toll.html|x &amp; y]]', '[[ Ferry  Toll]]',
   '<a href="Ferry%20Toll.html">the <i>fare</i></a>', '<a href="../wiki/Ferry%20Toll.html">[[Ferry Toll]]</a>', '<a href=\'Ferry Toll.html\'></a>',
   '[[Ferry Toll| x ]]', '[[Ferry Toll|<b>x]]</b>', '[[Kelp]]', '[[Kelp|Ferry Toll]]', '[[Ferry Tolls]]', '<a href="Kelp.html">Ferry Toll</a>', '<a href="https://example.com/Ferry%20Toll.html">out</a>',
-  '<code>[[Ferry Toll]]</code>', '`[[Ferry Toll]]`', '[[Ferry Toll', 'Ferry Toll]]', '<b>[[Ferry Toll]]</b>', '[[<b>Ferry Toll</b>]]', '[[Ferry <b>Toll</b>]]', '[[Ferry Toll|<em>words</em>]]', '&#91;[Ferry Toll]]',
+  '<code>[[Ferry Toll]]</code>', '`[[Ferry Toll]]`', '[[Ferry Toll', 'Ferry Toll]]', '<b>[[Ferry Toll]]</b>', '[[<b>Ferry Toll</b>]]', '[[Ferry <b>Toll</b>]]', '[[Ferry Toll|<em>words</em>]]', ...TEXT,
   ' She paid. ', ' Fog &amp; rain; ', '<br>', '\n', ' ', '&nbsp;',
 ];
 const BLOCKS: ((words: string) => string)[] = [(w) => `<p>${w}</p>`, (w) => `<h2>${w}</h2>`, (w) => `<ul>\n<li>${w}</li>\n</ul>`, (w) => `<table><tr><td>${w}</td><td>x</td></tr></table>`, (w) => `<blockquote><p>${w}</p></blockquote>`, (w) => `<pre>${w}</pre>`];
@@ -416,9 +420,10 @@ function linksLead(id: string, html: string, now: string, strays: boolean): bool
   assert.deepEqual(words(same), words(before), html);
   const letters = (text: string) => noteTexts(text).map((p) => seenIn(p).map((s) => s.letter).join(''));
   assert.deepEqual(letters(now), letters(html), html);
+  for (const piece of TEXT) assert.equal(now.split(piece).length, html.split(piece).length, `text that was pointed: ${html}`);
   for (const [i, l] of before.entries()) {
     if (!waits(l)) assert.deepEqual([same[i]!.kind, same[i]!.name, same[i]!.path], [l.kind, l.name, l.path], html);
-    else if (after[i]!.name === l.name) assert.ok(strays || /\[\[(?:Ferry )?<b>|<b>x\]\]/.test(html), `left with nothing in the way: ${html}`);
+    else if (after[i]!.name === l.name) assert.ok(strays || /\[\[(?:Ferry )?<b>|<b>x\]\]/.test(html) || TEXT.some((piece) => html.includes(piece)), `left with nothing in the way: ${html}`);
     else assert.ok(after[i]!.path === TOLLS || after[i]!.name === 'Ferry Tolls', html);
   }
   return after.some(waits);

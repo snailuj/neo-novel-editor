@@ -9,7 +9,9 @@ import { escapeAttr, escapeHtml, hrefTo, isHtmlNote, noteBlocks, propertyTags, t
 import { key, maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
 import { readdress, rewordLinks, type Reword } from '../../librarian/note-address.ts';
 import { stuckBy } from '../../librarian/relink-html.ts';
+import { parseCell } from '../../note-editor/model.ts';
 import { plainName } from '../../note-editor/names.ts';
+import { WIKI } from '../../note-editor/wiki.ts';
 import { locate, type Anchor } from '../marks/anchor.ts';
 import { nameIn } from '../names/facts.ts';
 import { askedName } from './file-name.ts';
@@ -154,6 +156,13 @@ function open(inner: string, units: Units): string {
 /** The typed links of a block that a name can be read from. */
 const typedIn = (inner: string, units: Units): RegExpExecArray[] => [...open(inner, units).matchAll(new RegExp(WIKILINK.source, 'gud'))].filter((m) => !m[0].includes('\n'));
 
+/** Whether the reader is shown a link where one is typed, by where it starts and ends: in an ordinary note as its editor reads it, an embed by what is in its brackets, and on a page of NEO's own where it is on one line. */
+function showing(inner: string, note: boolean): (at: number, end: number) => boolean {
+  if (!note) return (at, end) => !inner.slice(at, end).includes('\n');
+  const shown = new Map(parseCell(inner.replaceAll('![[', ' [[')).elements.filter((e) => e.tag === WIKI).map((e) => [e.from, e.to]));
+  return (at, end) => shown.get(at) === end;
+}
+
 /**
  * What leads one typed link to the page `to`, or null where markup stands in the way. In an ordinary
  * note it becomes an <a> round the words it showed, their bytes as they were and any space at their
@@ -171,6 +180,8 @@ function led(rel: string, inner: string, units: Units, m: RegExpExecArray, to: s
   const start = units.end[piped ? units.text.indexOf('|', display![0]) : m.index + 1]!;
   const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner.slice(start, piped ? shut : bare))!;
   const [first, last] = [start + before!.length, start + before!.length + words!.length];
+  // one whose words are a space alone shows no words to keep
+  if (note && display && !piped) return null;
   // the editor takes a name with formatting in it, or one more "[[", for text
   if (words!.includes(piped ? '[[' : '<') || stuckBy(inner, at, end, first, words!)) return null;
   const heading = anchor ? units.text.slice(...anchor).trim() : '';
@@ -187,9 +198,12 @@ function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewrit
   for (const { innerAt, inner, code } of paragraphsOf(html)) {
     if (code) continue;
     const units = unitsOf(inner);
-    for (const m of typedIn(inner, units)) {
-      if (!leads(units.text.slice(...m.indices!.groups!['target']!))) continue;
-      const change = led(rel, inner, units, m, to, note);
+    const waiting = typedIn(inner, units).filter((m) => leads(units.text.slice(...m.indices!.groups!['target']!)));
+    if (!waiting.length) continue;
+    const shows = showing(inner, note);
+    for (const m of waiting) {
+      const [first, last] = [m.index + m.groups!['embed']!.length, m.index + m[0].length - 1];
+      const change = shows(units.start[first]!, units.end[last]!) ? led(rel, inner, units, m, to, note) : null;
       if (!change) { skipped++; continue; }
       rewritten++;
       splices.push(...change.map((s) => ({ at: innerAt + s.at, to: innerAt + s.to, with: s.with })));
