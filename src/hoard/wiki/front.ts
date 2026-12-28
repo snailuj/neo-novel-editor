@@ -65,7 +65,7 @@ export interface FrontHost {
   show(): void;
   /** What it stands after on the page's side. */
   after: HTMLElement;
-  tree: Pick<ReturnType<typeof startPagesTree>, 'again' | 'element' | 'filter' | 'head' | 'list'>;
+  tree: Pick<ReturnType<typeof startPagesTree>, 'again' | 'body' | 'element' | 'head' | 'list'>;
   /** The row of the names with no note, which goes between the notes changed lately and the folders. */
   unwritten: HTMLElement;
 }
@@ -238,7 +238,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
     if (here && !list) unwritten.before(top);
     else top.remove();
     if (list) tree.element.append(tree.head);
-    else tree.filter.after(tree.head);
+    else tree.body.before(tree.head); // under the filter, and under a book's hub
     draw();
     // what moved with the focus in it let go of it
     if (had !== document.activeElement && had?.isConnected && [element, tree.head, unwritten].some((moved) => moved.contains(had))) had.focus({ preventScroll: true });

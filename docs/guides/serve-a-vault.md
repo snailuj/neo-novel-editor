@@ -42,7 +42,7 @@ To serve pages that a link leads to, put the pages themselves in the served fold
 
 The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page, or on a card that would change one, stays in its log, unlisted and undecided, until the page is served again. Ripple's cards name their target by its title. So under a list it also leaves out a card whose target it cannot find among the served pages, or whose words that page no longer has.
 
-`/v1/hoard/projects` answers while `projects` is listed, and is refused (403 `not_served`) otherwise.
+`/v1/hoard/projects` lists the hubs, which are the web pages and Markdown files directly in `projects`. It answers while `projects` is listed, and is refused (403 `not_served`) otherwise.
 
 Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. What happens to one that somebody changed on the server's own disk is told [below](#do-not-edit-other-files-in-the-servers-clone).
 

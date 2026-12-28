@@ -8,8 +8,8 @@ import { CHOSEN, FIELD, openPalette, PALETTE, rows as paletteRows } from '../sup
 // a real pointer, the file read off the disk. Where each part of a template goes is held byte for
 // byte by tests/unit/note-editor/insert-template.test.ts.
 
-const PICKER = '#template-choose';
-const PICK = '#templates-field';
+const PICKER = '#choose-note';
+const PICK = '#choose-field';
 const CHOICE = `${PICKER} .palette-row[aria-selected="true"]`;
 const TELL = `${PICKER} .go-tell p`;
 const START = '.hoard-template-start';

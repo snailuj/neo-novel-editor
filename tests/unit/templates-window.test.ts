@@ -8,7 +8,7 @@ import { type as typeIn } from './note-editor/mount.ts';
 import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 import { pickTemplate, startTemplates } from '../../src/hoard/wiki/templates.ts';
 import { editorAtCaret } from '../../src/note-editor/cell-state.ts';
-import type { Choosing } from '../../src/palette/choose.ts';
+import type { NoteChoice, Reading } from '../../src/palette/choose-list.ts';
 
 const TABLE = '<table>\n<tr><td>plain</td><td><ul><li>oar</li></ul></td></tr>\n</table>';
 const LOG = note('Log', TABLE);
@@ -24,7 +24,8 @@ Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable
 
 let library: Library;
 let neo: NeoWindow;
-let picking: Choosing;
+let choice: NoteChoice;
+let answer: (chosen: { id: string | null }) => void;
 let told: string[];
 
 beforeEach(async () => {
@@ -33,7 +34,7 @@ beforeEach(async () => {
   neo = new NeoWindow(library);
   await neo.start();
   told = [];
-  Object.assign(window, { toast: (text: string) => { told.push(text); }, NeoPalette: { choose: (from: Choosing) => { picking = from; } } });
+  Object.assign(window, { toast: (text: string) => { told.push(text); }, NeoPalette: { chooseNote: (asked: NoteChoice) => new Promise((resolve) => { [choice, answer] = [asked, resolve]; }) } });
   startTemplates({ invoke: (channel: string, ask: never) => library.answer(channel, ask) } as never, neo.pane, { editor: neo.marks.editor, say: () => {}, line: document.createElement('div') });
 });
 afterEach(async () => {
@@ -44,11 +45,15 @@ afterEach(async () => {
   mock.timers.reset();
 });
 
-/** Picks a template from the line over a new note, or by the command, as the dialog does once it has closed. */
+/** Picks a template by the command, as the dialog answers once it has closed; done once it is in, or is not to be. */
+async function picking(title: string) {
+  const picked = pickTemplate();
+  const row = (await (choice.rows as Reading).read()).find((r) => r.title === title)!;
+  answer({ id: row.id });
+  return { picked };
+}
 async function pick(title: string, meanwhile = async () => {}) {
-  pickTemplate();
-  const row = (await picking.read()).find((r) => r.title === title)!;
-  const picked = picking.pick(row);
+  const { picked } = await picking(title);
   await meanwhile();
   await picked;
   await turns();
@@ -318,7 +323,6 @@ it('a slow one goes in the note it was picked for when that has got its name and
 const COMING = '“Bags” is still on its way in. Pick again once it is in.';
 const LEFT = '“Bags” did not go in.';
 const closing = () => told.filter((words) => !words.startsWith('Reading') && words !== COMING);
-const rowOf = async (title: string) => { pickTemplate(); return (await picking.read()).find((r) => r.title === title)!; };
 
 it('a second one picked while one is on its way into the note goes nowhere, says so, and goes in once the first has', async () => {
   await slowly(() => { caretAfter('bee'); }, async () => {
@@ -339,12 +343,10 @@ it('nor does one picked while a note is being begun for another', async () => {
   library.files.set('templates/Bags.html', note('Bags', BAGS));
   await neo.pane.start();
   await turns();
-  const [bags, sign] = [await rowOf('Bags'), await rowOf('Sign off')];
   const go = library.hold('pages.read', 'templates/Bags.html');
-  const first = picking.pick(bags);
+  const { picked: first } = await picking('Bags');
   await turns();
-  await picking.pick(sign);
-  await picking.pick(bags);
+  for (const title of ['Sign off', 'Bags']) await (await picking(title)).picked;
   expect(told).toEqual([COMING, COMING]);
   await go();
   await first;
@@ -443,7 +445,7 @@ it('a writer back in the empty note may pick again, and only the second goes in'
   await pick('Bags', async () => {
     await after(600);
     await typeInOld();
-    second = picking.pick(await rowOf('Sign off')) as Promise<unknown>;
+    second = (await picking('Sign off')).picked;
     await turns();
     (document.activeElement as HTMLElement).blur(); // the first must not take this for waiting
     await go();

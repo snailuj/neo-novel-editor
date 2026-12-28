@@ -146,29 +146,58 @@ test('gone back with nothing typed there is no note; gone to a third note, that 
   });
 });
 
-test('where that file cannot be made the words are kept, and offered when NEO next opens', async () => {
-  const first = await launchVault();
-  const { page, app, profile } = first;
-  await openNote(page, 'The old wall', 'Lore');
-  await editAt(page, 'Nobody knows');
-  await page.waitForTimeout(1500);
-  await slow(first, () => newNote(page).click());
-  await typeAt(page, 'Rope\nTwo coils.', 40);
-  await editAt(page, 'Nobody knows');
-  await answers(app, { 'pages.create': 'fail' });
-  await release(app);
-  await expect(page.locator(HINT)).toHaveText('The new note, “Rope”, was not made: the disk could not be reached. What you typed is kept, and is offered when NEO next opens.');
-  await first.fixture.close({ remove: false });
-  const next = await launchVault({ profile });
-  try {
-    await next.page.locator('.hoard-unmade').getByRole('button', { name: 'Open it' }).click();
-    await expect(next.page.locator(EDITOR)).toContainText('Two coils.');
-    await next.page.keyboard.type('x');
-    await expect.poll(() => read(next.library, 'inbox/Rope.html')).toContain('Two coils.');
-  } finally {
-    await next.fixture.close();
+/** All the room the browser has for words taken, till what is put there is taken out. */
+const fill = (page) => page.evaluate(() => {
+  for (let size = 2 ** 20; size >= 1; size /= 2) {
+    try { for (let n = 0; ; n++) localStorage.setItem(`filler ${size} ${n}`, 'x'.repeat(size)); } catch { /* full for this size */ }
   }
 });
+const empty = (page) => page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key); });
+const drafts = (page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('hoard-note-drafts')).map((key) => localStorage.getItem(key)).join());
+const offer = (page) => page.locator('.hoard-unmade-note');
+
+for (const [isFull, where] of [[false, 'What you typed is kept. Choose Open it, beside your notes, to go on with it.'], [true, 'What you typed is only in this window, so keep it open. Choose Open it, beside your notes, to go on with it.']]) {
+  test(`where that file cannot be made the words are offered at once, and it is said that they are ${isFull ? 'only in this window while there is no room to keep them' : 'kept, past a restart too'}`, async () => {
+    const first = await launchVault();
+    const { page, app, profile } = first;
+    let last = first;
+    try {
+      await openNote(page, 'The old wall', 'Lore');
+      await editAt(page, 'Nobody knows');
+      await page.waitForTimeout(1500);
+      if (isFull) await fill(page);
+      await slow(first, () => newNote(page).click());
+      await typeAt(page, 'Rope\nTwo coils.', 40);
+      await editAt(page, 'Nobody knows');
+      await answers(app, { 'pages.create': 'fail' });
+      await release(app);
+      await expect(page.locator(HINT)).toHaveText(`The new note, “Rope”, was not made: the disk could not be reached. ${where}`);
+      await expect(offer(page)).toHaveCount(1);
+      await expect(offer(page)).toContainText('Rope is not made yet.');
+      if (isFull) {
+        await expect(offer(page)).toContainText('Your words are only in this window, so keep it open until they are saved.');
+        expect(await drafts(page)).not.toContain('Two coils.');
+        await empty(page);
+      }
+      await expect(offer(page)).toContainText('What you typed is kept.');
+      expect(await drafts(page)).toContain('Two coils.');
+      await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The old wall');
+      if (isFull) await answers(app, {});
+      else {
+        await first.fixture.close({ remove: false });
+        last = await launchVault({ profile });
+      }
+      await offer(last.page).getByRole('button', { name: 'Open it' }).click();
+      await expect(last.page.locator(EDITOR)).toContainText('Two coils.');
+      await last.page.keyboard.type('x');
+      await expect.poll(() => read(last.library, 'inbox/Rope.html')).toContain('Two coils.x');
+      await expect(offer(last.page)).toHaveCount(0);
+      expect(await drafts(last.page)).not.toContain('Two coils.');
+    } finally {
+      await last.fixture.close();
+    }
+  });
+}
 
 test('beside a book: New Note takes no letter from the chapter, and gives the caret to one who goes back to it', async () => {
   const vault = await launchVault();

@@ -542,7 +542,7 @@ test('a note whose file is not UTF-8 is never written over, and what was typed i
     await clickOn(page, 'opens late');
     await page.keyboard.press('End');
     await page.keyboard.type(' Kept.');
-    await expect(page.locator('#notes-page .hoard-alert')).toContainText('Your change was not saved');
+    await expect(page.locator('#notes-page .hoard-note-card').getByRole('alert')).toContainText('Your change was not saved');
     await open('Sea wall');
     await expect(lineWith(page, 'The wall is')).toBeVisible();
     await open('Granite');

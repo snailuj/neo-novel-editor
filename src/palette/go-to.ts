@@ -36,7 +36,7 @@ import { withKeys } from './commands.ts';
 import { all, BOOK, listed, used, type All, type Book, type Item, type Shelf } from './go-list.ts';
 import { keepWords, type Kept } from './kept-words.ts';
 import { plain } from './keys.ts';
-import { asked, drawRow, telling, type Asked } from './listing.ts';
+import { asked, telling, type Asked } from './listing.ts';
 import { make } from './make.ts';
 import { failed, hush, openOver, toast, type Frame, type Opener } from './over.ts';
 import { MAC } from './sources.ts';
@@ -60,7 +60,7 @@ export interface Went { note(id: string): void; book(id: string): void; renamed(
 
 /** NEO's own (app/core.js, app/saving.js). */
 declare let library: { shelves?: Shelf[] } | null;
-declare let book: { id: string } | null;
+declare let book: { id: string; hub?: string } | null;
 declare function openForPlugin(id: string): Promise<boolean>;
 const app = window as unknown as { neo: { listBooks(): Promise<Book[]>; plugins?: { id: string }[]; logError?(text: string): void } };
 const shelves = () => (typeof library === 'undefined' ? null : library?.shelves) ?? [];
@@ -119,6 +119,30 @@ async function openBook(id: string) {
 }
 
 // ---- the dialog -----------------------------------------------------------------------------
+const svg = (path: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+const ICONS = {
+  note: svg('<path d="M9.5 1.8H4.2v12.4h7.6V4.1z"/><path d="M9.3 2v2.4h2.4"/>'),
+  book: svg('<path d="M12.8 11.2V1.8H4.6a1.4 1.4 0 0 0-1.4 1.4v9.6"/><path d="M12.8 11.2H4.6a1.5 1.5 0 0 0 0 3h8.2z"/>'),
+  make: svg('<path d="M8 3v10M3 8h10"/>'),
+};
+
+/** `of`: what the ids of the dialog's parts begin with. */
+export function drawItem({ kind, name, ranges, under, place }: Item, index: number, of = 'go'): HTMLElement {
+  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `${of}-row-${index}`, role: 'option', 'aria-selected': 'false' });
+  const icon = make('span', 'go-icon');
+  icon.innerHTML = ICONS[kind];
+  const words = make('span', 'palette-words');
+  let at = 0;
+  for (const [from, to] of ranges) {
+    words.append(name.slice(at, from), make('b', '', name.slice(from, to)));
+    at = to;
+  }
+  words.append(name.slice(at));
+  if (under) words.append(' ', make('small', '', under));
+  el.append(icon, words, ' ', make('span', 'palette-place', place));
+  return el;
+}
+
 /** The rows by the head they stand under: with nothing typed, those used lately and then those only changed. */
 function groupsOf(items: readonly Item[], typed: boolean, recent: readonly string[]): [string, readonly Item[]][] {
   if (typed) return [['', items]];
@@ -129,7 +153,7 @@ function drawList(items: readonly Item[], typed: boolean, recent: readonly strin
   return groupsOf(items, typed, recent).filter(([, rows]) => rows.length).map(([name, rows]) => {
     const group = make('div', 'palette-group', '', { role: 'group', 'aria-label': name || t('Notes and books') });
     if (name) group.append(make('div', 'palette-head', name, { 'aria-hidden': 'true' }));
-    group.append(...rows.map((item) => drawRow('go', item, items.indexOf(item))));
+    group.append(...rows.map((item) => drawItem(item, items.indexOf(item))));
     return group;
   });
 }
@@ -152,7 +176,8 @@ function none(typed: boolean): string {
 
 function goList({ field, list, chosen, choose, hint, say, readLater, close }: Frame) {
   const recent = readUsed();
-  const here = [source?.shown() ?? '', typeof book !== 'undefined' && book ? BOOK + book.id : ''];
+  const now = typeof book === 'undefined' ? null : book;
+  const here = [source?.shown() ?? '', now ? BOOK + now.id : ''];
   let everything: All = { rows: [], owner: null };
   let items: Item[] = [];
   /** What waits for a read: the best match to open, or a note to make, asked for on this row. */
@@ -179,7 +204,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   function draw(stay = false) {
     const before = items;
     const at = before[chosen()]?.id;
-    items = ready() ? listed(everything, field.value, recent, here) : [];
+    items = ready() ? listed(everything, field.value, recent, here, now?.hub ?? null) : [];
     if (!stay || JSON.stringify(items) !== JSON.stringify(before)) {
       list.replaceChildren(...drawList(items, !!field.value.trim(), recent));
       choose(stay ? Math.max(0, items.findIndex(({ id }) => id === at)) : 0);

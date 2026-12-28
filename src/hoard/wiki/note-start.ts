@@ -38,12 +38,14 @@ function free(name: string, taken: Taken): string {
 
 const reached = (title: string, name: string) => key(title) === key(name);
 
-/** A note to begin: `title` as it was asked for, and the folder it goes in, from the library's top. */
-export function startOf({ title: asked = '', folder = 'inbox' }: { title?: string; folder?: string }, taken: Taken, now = new Date()) {
+/** What is asked of a note to begin: its `title` letter for letter, the folder it goes in, from the library's top, and its `type`, where it is to have one from the first. */
+export interface StartAsk { title?: string; folder?: string; type?: string }
+
+export function startOf({ title: asked = '', folder = 'inbox', type }: StartAsk, taken: Taken, now = new Date()) {
   const name = asked.normalize('NFC').trim();
   const title = free(name ? linkedName(name) || datedName(now) : t('New note'), taken);
   const old: [string, string][] = !name || reached(title, name) ? [] : [['aliases', name]];
-  return { id: `${folder}/${title}.html`, title, html: newNote(name, [['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
+  return { id: `${folder}/${title}.html`, title, html: newNote(name, [...(type ? [['type', type] as const] : []), ['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
 }
 
 /** The first heading of a note, as it shows, so none in a comment; '' with no words in it. */
@@ -93,11 +95,9 @@ export type StartState = '' | 'empty' | 'making' | 'failed' | 'twin' | 'gone' | 
 
 /** The state a note is in, and the line above it that says so; '' for a note like any other. */
 export function startLine(note: {
-  id: string; title: string; unmade?: Unmade; typed: boolean; failed: boolean; twin: boolean;
+  id: string; title: string; unmade?: Unmade; typed: boolean; failed: boolean; kept: boolean; twin: boolean;
   /** Its words, while they are counted. */
   words: number | null;
-  /** In the phone's browser, which keeps words that have no file itself. */
-  phone: boolean;
 }): { state: StartState; text: string } {
   const folder = note.id.split('/').slice(0, -1).join(' / ');
   const { unmade, words } = note;
@@ -108,9 +108,9 @@ export function startLine(note: {
       : { state: 'written', text: t('In {folder}, written: {n} words.', { folder, n: count(words) }) };
   }
   if (note.twin) return { state: 'twin', text: t('This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.') };
-  if (unmade.gone) return { state: 'gone', text: t('This note was deleted or moved somewhere else. Nothing you type here is saved.') };
+  if (unmade.gone) return { state: 'gone', text: t('This note was deleted or moved somewhere else. This is the last text NEO read, with anything you typed since. None of it is saved until you choose Save as a new note.') };
   if (note.failed) {
-    return { state: 'failed', text: note.phone ? t('This note isn\'t made yet. What you typed is kept in this browser.') : t('This note isn\'t made yet. What you typed is kept on this computer.') };
+    return { state: 'failed', text: note.kept ? t('This note isn\'t made yet. What you typed is kept.') : t('This note isn\'t made yet, and what you typed is only in this window, so keep it open.') };
   }
   if (note.typed) return { state: 'making', text: t('Making this note in {folder}…', { folder }) };
   const why = renamed(unmade.name, note.title || titleOf(note.id));

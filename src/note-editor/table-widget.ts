@@ -14,6 +14,7 @@ import { dropRest, onDrag, onPress, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField, revealed } from './state.ts';
+import { buttonIn, CHOOSING, drawChoice, statusCells } from './status-cell.ts';
 import { showSource } from './widgets.ts';
 import { WIKI } from './wiki.ts';
 
@@ -22,11 +23,14 @@ export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; typed(): { v
 
 const isCell = (node: Element): node is HTMLElement => node.tagName === "TD" || node.tagName === "TH";
 
-/** A table's own cells in the order of its source, without those of a table inside one. */
+/** A table's own cells in the order of its source, without those of a table inside one, or of a row the page put in to choose from. */
 const cellsIn = (table: Element): HTMLElement[] =>
-  [...table.children].flatMap((group) => [...group.children].flatMap((row) => [...row.children].filter(isCell)));
+  [...table.children].flatMap((group) => [...group.children].flatMap((row) => (row.classList.contains(CHOOSING) ? [] : [...row.children].filter(isCell))));
 
 export const cellsOf = (box: HTMLElement): HTMLElement[] => cellsIn(box.querySelector("table")!);
+
+/** A day as the librarian writes it, which reads as one word and is not broken over lines. */
+const DAY = /^\s*\d{4}-\d\d-\d\d\s*$/;
 
 /** Draws source that is not typed into, with the links typed as [[Name]] in some cells of it. */
 function draw(view: EditorView, source: string, cells: readonly Range[]): DocumentFragment {
@@ -130,18 +134,20 @@ export class TableWidget extends WidgetType {
   readonly filled: Filled | null;
   readonly grid: Grid;
   private readonly seen: number;
+  private readonly readOnly: boolean;
 
   /** `seen` tells one list of notes from the next (host.ts): links lead elsewhere then. */
-  constructor(source: string, filled: Filled | null, seen: number) {
+  constructor(source: string, filled: Filled | null, seen: number, readOnly: boolean) {
     super();
     this.source = source;
     this.filled = filled;
     this.seen = seen;
+    this.readOnly = readOnly;
     this.grid = readGrid(source)!;
   }
 
   override eq(other: TableWidget): boolean {
-    return other.source === this.source && other.filled?.page === this.filled?.page && other.seen === this.seen;
+    return other.source === this.source && other.filled === this.filled && other.seen === this.seen && other.readOnly === this.readOnly;
   }
 
   private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
@@ -207,7 +213,7 @@ export class TableWidget extends WidgetType {
     frame.className = "hne-table-frame";
     frame.append(this.table(view));
     box.append(this.strip(view, box));
-    this.markLocks(box);
+    this.markLocks(box, view);
     openMore(box, false);
     showActs(box, null);
     frame.addEventListener("mousedown", (event) => press(view, box, event));
@@ -215,10 +221,23 @@ export class TableWidget extends WidgetType {
     return box;
   }
 
-  private markLocks(box: HTMLElement): void {
-    const locks = this.grid.cells.map((cell) => lockOf(cell, this.filled));
-    box.classList.toggle("hne-table-wordy", this.filled !== null || locks.some(Boolean));
-    for (const [i, el] of cellsOf(box).entries()) el.classList.toggle("hne-cell-locked", locks[i] === "name" || locks[i] === "heading");
+  private markLocks(box: HTMLElement, view: EditorView): void {
+    const { grid, filled } = this;
+    const page = view.state.facet(statusCells);
+    const locks = grid.cells.map((cell) => lockOf(cell, filled, grid, page !== null));
+    box.classList.toggle("hne-table-wordy", filled !== null || locks.some(Boolean));
+    for (const [i, el] of cellsOf(box).entries()) {
+      const cell = grid.cells[i]!;
+      el.classList.toggle("hne-cell-locked", locks[i] === "name" || locks[i] === "heading");
+      el.classList.toggle("hne-cell-day", filled !== null && DAY.test(this.content(cell)));
+      if (locks[i] !== "choice") buttonIn(el) && fillCell(el, this.content(cell), view);
+      // one still typed into is given its button as that ends (cells.ts)
+      else if (!el.querySelector(".cm-editor")) drawChoice(view, page!, el, { grid, cell, filled });
+    }
+    const words = page && filled && filled.status >= 0 ? page.foot(view.state, filled, grid.at.length - 1) : "";
+    const foot = box.querySelector(".hne-table-foot") ?? box.insertBefore(document.createElement("p"), box.lastElementChild);
+    foot.className = "hne-table-foot";
+    foot.textContent = words;
   }
 
   override updateDOM(box: HTMLElement, view: EditorView, was: TableWidget): boolean {
@@ -231,7 +250,7 @@ export class TableWidget extends WidgetType {
     else if (held && place?.grid !== this.grid) return false;
     // the strip stays, and with it the button that a key has pressed
     else if (!held || !this.redrawAround(box, view, held, place!.cell)) box.querySelector("table")!.replaceWith(this.table(view));
-    this.markLocks(box);
+    this.markLocks(box, view);
     return true;
   }
 
@@ -239,7 +258,7 @@ export class TableWidget extends WidgetType {
   private redraw(box: HTMLElement, view: EditorView, was: TableWidget, held: HTMLElement | undefined): void {
     const cells = cellsOf(box);
     for (const [i, cell] of this.grid.cells.entries()) {
-      if (cells[i] !== held && (this.seen !== was.seen || this.content(cell) !== was.content(was.grid.cells[i]!))) fillCell(cells[i]!, this.content(cell), view);
+      if (cells[i] !== held && !buttonIn(cells[i]!) && (this.seen !== was.seen || this.content(cell) !== was.content(was.grid.cells[i]!))) fillCell(cells[i]!, this.content(cell), view);
     }
   }
 
@@ -304,10 +323,19 @@ function enter(view: EditorView, { table }: Drawn, cell: Cell): void {
   view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
 }
 
+/** Gives the keyboard to a button in a cell, and the caret with it where the table is typed in. */
+export function toButton(view: EditorView, button: HTMLElement): void {
+  const box = button.closest<HTMLElement>(".hne-table")!;
+  const drawn = shownIn(view, box);
+  const cell = drawn?.grid.cells[cellsOf(box).findIndex((el) => el.contains(button))];
+  if (drawn && cell && typedInto(view.state, drawn.table)) enter(view, drawn, cell);
+  else button.focus({ preventScroll: true });
+}
+
 /** A press puts the caret in the cell where it landed. One on a link waits, and follows it unless it drags. */
 function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   const target = event.target as Element;
-  if (typingIn(box, target) || event.button > 2) return;
+  if (typingIn(box, target) || event.button > 2 || target.closest(`.${CHOOSING}`)) return;
   if (linkAt(target) && event.button < 2) {
     event.preventDefault();
     if (!event.button) onDrag(view, event, () => goTo(view, box, event));

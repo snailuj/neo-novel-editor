@@ -1,20 +1,22 @@
 // Tables the librarian fills in from other notes, between two comments of its own
 // (src/librarian/tables). It reads a changed cell back into the note it came from, but not
-// a heading or a page's name: one of those changed stops it from filling in the table.
+// a heading or a page's name: one of those changed stops it from filling in the table. A draft
+// status is chosen and not typed, where the page the note is on has one to give (status-cell.ts).
 
 import { isMapping, loadYaml } from '../librarian/frontmatter.ts';
-import type { Cell } from './grid.ts';
+import type { Cell, Grid } from './grid.ts';
 import type { Elem, Model, Range } from './model.ts';
 import type { Bar } from './shape.ts';
 
 /** Why a cell is not typed into. */
-export type Lock = "name" | "heading" | "blocks";
+export type Lock = "name" | "heading" | "blocks" | "choice";
 
 /** What the caret's cell has to say for itself, under the table. */
 export const LOCKED: Record<Lock, string> = {
   name: "This name comes from another note. Rename that note to change it.",
   heading: "The librarian writes these headings, so they are locked.",
   blocks: "This cell holds a list or paragraphs. Edit HTML is behind the dots.",
+  choice: "Pick another status here. It changes in that note.",
 };
 export const EMPTY = "Left empty, this cell changes nothing in the other note.";
 export const MARKED = "With bold or italic here, the librarian leaves this whole table alone. The other note keeps plain words.";
@@ -30,23 +32,38 @@ export const BARRED: Record<Bar | "filled", string> = {
 export interface Filled {
   /** The column of page names, or -1 where there is none to go by. */
   page: number;
+  /** The column of draft statuses, or -1 where there is none to go by, or a ruling is waited for. */
+  status: number;
+  /** How many columns there are to be. */
+  columns: number;
+  /** Which notes the table is filled in from. */
+  where: Record<string, unknown>;
 }
 
 const OPEN = /^<!-- hoard-table(?=\s)/;
 const CLOSE = /^<!-- \/hoard-table(?=\s)/;
+const PENDING = /\spending\s*-->$/;
 
-/** Where the spec in an opening marker puts the page names. */
-function pageColumn(marker: string): number {
+/** What the spec in an opening marker says. */
+function specOf(marker: string): { columns: unknown[]; where: Record<string, unknown> } {
   try {
     const spec = loadYaml(marker.slice(marker.indexOf("\n") + 1, -"-->".length));
-    return isMapping(spec) && Array.isArray(spec["columns"]) ? spec["columns"].indexOf("page") : -1;
+    const { columns, where } = isMapping(spec) ? spec : {};
+    return { columns: Array.isArray(columns) ? columns : [], where: isMapping(where) ? where : {} };
   } catch (err) {
     console.warn("hne: the settings of a filled-in table did not read, so its names are not locked", err);
-    return -1;
+    return { columns: [], where: {} };
   }
 }
 
-const seen = new Map<string, number>();
+function readMarkers(opening: string, pending: boolean): Filled {
+  const { columns, where } = specOf(opening);
+  const page = columns.indexOf("page");
+  return { page, status: page < 0 || pending ? -1 : columns.indexOf("draft_status"), columns: columns.length, where };
+}
+
+/** What each pair of markers said, so that a table whose markers are as they were is filled in as it was. */
+const seen = new Map<string, Filled>();
 
 const inHumanCallout = (elem: Elem | null): boolean =>
   !!elem && ((elem.tag === "blockquote" && elem.attrs["data-callout"]?.toLowerCase() === "human") || inHumanCallout(elem.parent));
@@ -65,14 +82,20 @@ export function filledRegion(model: Model, pos: number): Range | null {
 export function filledIn(model: Model, table: Elem): Filled | null {
   const marks = marksOf(model);
   const marker = textAt(model, marks.findLast((c) => c.to <= table.from));
-  if (!OPEN.test(marker) || !CLOSE.test(textAt(model, marks.find((c) => c.from >= table.to))) || inHumanCallout(table.parent)) return null;
-  let page = seen.get(marker);
-  if (page === undefined) seen.set(marker, (page = pageColumn(marker)));
-  return { page };
+  const close = textAt(model, marks.find((c) => c.from >= table.to));
+  if (!OPEN.test(marker) || !CLOSE.test(close) || inHumanCallout(table.parent)) return null;
+  const pending = PENDING.test(close);
+  const key = `${pending}${marker}`;
+  const filled = seen.get(key) ?? readMarkers(marker, pending);
+  seen.set(key, filled);
+  return filled;
 }
 
-export function lockOf(cell: Cell, filled: Filled | null): Lock | null {
+/** `chosen`: the page has a draft status to give, for a cell of plain words. */
+export function lockOf(cell: Cell, filled: Filled | null, grid: Grid, chosen = false): Lock | null {
   if (filled && cell.heading) return "heading";
   if (filled && cell.col === filled.page) return "name";
-  return cell.blocks ? "blocks" : null;
+  if (cell.blocks) return "blocks";
+  const plain = chosen && cell.col === filled?.status && grid.at[0]!.length === filled.columns;
+  return plain && !grid.source.slice(cell.from, cell.to).includes("<") ? "choice" : null;
 }

@@ -8,6 +8,7 @@
 //   typing     text goes to the note; Tab, Enter, the arrows and Esc move the caret on
 //   composing  as typing, and nothing redraws the cell until the word is done
 //   read-only  the same moves, no text; the strip says why (filled.ts)
+//   chosen     a draft status: its button has the keyboard, and the page what it does (status-cell.ts)
 //   cut short  the caret had to leave its cell in the middle of a word: the note's box has the
 //              keyboard for a second or so and the rest of the word goes nowhere (away)
 //   as HTML    the whole table as source, until the caret leaves it
@@ -36,6 +37,7 @@ import { difference } from './patch.ts';
 import { shownIn as typedIn } from './phone.ts';
 import { dropRest, printed } from './press.ts';
 import { modelField, rawChanges, reshape, throughCell, trusted } from './state.ts';
+import { buttonIn, CHOOSING, drawChoice, lookOf, statusCells, takesKey } from './status-cell.ts';
 import { cellsOf, fillCell, leaveStrip, openMore, say, seated, showActs, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
 
@@ -92,8 +94,9 @@ function laidOutAs(was: Layout, content: string): boolean {
 }
 
 /** What the strip says of the caret's cell. */
-function saying({ lock, filled }: Place, held: string): string {
-  if (lock) return LOCKED[lock];
+function saying(state: EditorState, place: Place, held: string): string {
+  const { lock, filled } = place;
+  if (lock) return (lock === "choice" && lookOf(state.facet(statusCells)!, place).fixed) || LOCKED[lock];
   if (!filled) return "";
   if (!held.trim()) return EMPTY;
   return /<(?!br\b|a\b)[a-z]/i.test(held) ? MARKED : "";
@@ -207,7 +210,10 @@ class Keeper implements PluginValue {
       && update.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false);
     // a word being composed would go on in the new row or column, if its editor went along
     if (this.seat?.view?.compositionStarted && reshapes(update).length) seated.delete(this.seat.box);
-    this.focused = this.asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
+    const { activeElement } = this.note.dom.ownerDocument;
+    // a status pressed in a note that is only read has the keyboard with no caret in its cell, and keeps it
+    const byItself = !!activeElement?.matches(".hne-choice") && activeElement.parentElement !== this.seat?.cell;
+    this.focused = this.asked || (!byItself && this.note.dom.contains(activeElement));
   }
 
   destroy(): void {
@@ -228,7 +234,7 @@ class Keeper implements PluginValue {
     const at = place && this.found(place);
     if (at && this.seat?.cell === at.cell && this.seat.lock === at.place.lock) this.take(this.seat, at.place);
     else this.change(at, reshapes(update).length > 0);
-    if (this.seat && at) this.tell(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))), at.place, update);
+    if (this.seat && at) this.tell(this.seat.box, saying(this.note.state, at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))), at.place, update);
     this.focus();
     if (this.seat && at) this.show(this.seat, at.place, !typed && update.transactions.some((tr) => tr.scrollIntoView));
   }
@@ -318,25 +324,26 @@ class Keeper implements PluginValue {
   };
 
   private target(): HTMLElement {
-    return this.seat ? (this.seat.view?.contentDOM ?? this.seat.cell) : this.note.contentDOM;
+    return this.seat ? (this.seat.view?.contentDOM ?? buttonIn(this.seat.cell) ?? this.seat.cell) : this.note.contentDOM;
   }
 
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (activeElement === this.note.dom && !this.asked) return;
-    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip, .cm-tooltip"))) return;
+    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(`.hne-table-strip, .cm-tooltip, .${CHOOSING}`))) return;
     const target = this.target();
     if (target === activeElement) return;
-    if (target === this.seat?.cell) target.focus({ preventScroll: true });
+    if (this.seat && !this.seat.view) target.focus({ preventScroll: true });
     else (this.seat?.view ?? this.note).focus();
   }
 
   private sit({ place, box, cell }: Found, stays: boolean): Seat {
     const content = this.note.state.sliceDoc(place.from, place.to);
     const seat: Seat = { box, cell, lock: place.lock, view: null, ...layoutOf(content) };
-    cell.classList.add(place.lock ? "hne-cell-read" : "hne-cell-on");
-    if (place.lock === "blocks") {
-      cell.tabIndex = -1;
+    cell.classList.add(place.lock && place.lock !== "choice" ? "hne-cell-read" : "hne-cell-on");
+    if (place.lock === "blocks" || place.lock === "choice") {
+      if (place.lock === "choice") drawChoice(this.note, this.note.state.facet(statusCells)!, cell, place);
+      else cell.tabIndex = -1;
       cell.addEventListener("keydown", this.key);
       cellEditors.delete(this.note);
     } else {
@@ -458,7 +465,7 @@ class Keeper implements PluginValue {
   }
 
   private readonly key = (event: KeyboardEvent): void => {
-    if (runScopeHandlers(this.note, event, "editor")) event.preventDefault();
+    if (!takesKey(event) && runScopeHandlers(this.note, event, "editor")) event.preventDefault();
   };
 
   /** The cell's editor, and where in the note what it holds begins. */
@@ -495,7 +502,7 @@ function forward(note: EditorView, event: KeyboardEvent): boolean {
 
 /** While a cell that is not typed into has the caret, there is no editor in it to answer its keys. */
 const blockKeys = keymap.compute([placeField], (state) =>
-  state.field(placeField)?.lock === "blocks" ? cellMoves.map(([key, run]) => ({ key, run })) : []);
+  /blocks|choice/.test(state.field(placeField)?.lock ?? "") ? cellMoves.map(([key, run]) => ({ key, run })) : []);
 
 export const cells: Extension = [
   placeField,

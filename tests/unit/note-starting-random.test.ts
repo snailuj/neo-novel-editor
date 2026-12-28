@@ -66,7 +66,7 @@ async function run(seed: number) {
     }
     for (const [word, id] of theirs) check(library.files.get(id)?.includes(word), `${word}, which somebody else wrote, is written over`);
     for (const [id, html] of first) check(library.files.get(id) === html, `${id} was written`);
-    for (const { channel, id, html } of library.asked) check(channel !== 'pages.create' || /\bw\d+\b/.test(html) || steps.includes('Make it again'), `${id} was made with nothing typed`);
+    for (const { channel, id, html } of library.asked) check(channel !== 'pages.create' || /\bw\d+\b/.test(html) || steps.includes('Save as a new note'), `${id} was made with nothing typed`);
   }
 
   function made() {
@@ -95,11 +95,11 @@ async function run(seed: number) {
   const aimed = () => (neo.shown && !first.has(neo.shown) && r() < 0.8 ? neo.shown : pick(IDS));
   /** One of a note's buttons pressed: the writer's word on which text stands. */
   const choose = async () => {
-    const button = ['Try again', 'Make it again', 'Keep what I typed', 'Use the file\'s text'].filter((words) => neo.button(words));
+    const button = ['Save again', 'Save as a new note', 'Keep what I typed', 'Use the file\'s text'].filter((words) => neo.button(words));
     if (!button.length) return;
     const words = pick(button);
     steps.push(words);
-    if (words === 'Make it again') deleted.delete(neo.shown!);
+    if (words === 'Save as a new note') deleted.delete(neo.shown!);
     if (words === 'Use the file\'s text') forget(onPage());
     if (words === 'Keep what I typed') for (const [word, id] of theirs) if (id === neo.shown) theirs.delete(word);
     seen.chose += Number(/^(?:Keep|Use) /.test(words));
@@ -198,7 +198,7 @@ async function run(seed: number) {
     seen.lost += Number(library.way === 'lost' && library.asked.at(-1)?.made === true);
     seen.failed += Number(!!neo.alert);
     seen.twin += Number(!!neo.button('Keep what I typed'));
-    seen.gone += Number(!!neo.button('Make it again'));
+    seen.gone += Number(!!neo.button('Save as a new note'));
     hold();
   }
 
@@ -207,7 +207,7 @@ async function run(seed: number) {
   library.way = 'through';
   const settle = async () => {
     for (let i = 0; i < 3; i++) await after(16_000);
-    while (neo.button('Keep what I typed') || neo.button('Make it again')) await choose();
+    while (neo.button('Keep what I typed') || neo.button('Save as a new note')) await choose();
     for (let i = 0; i < 3; i++) await after(1000);
     hold();
   };
