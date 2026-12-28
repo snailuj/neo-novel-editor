@@ -9,26 +9,33 @@
 // no blocks, on a Mac) is never read, since a read can wait on iCloud for ever; it is
 // counted, as is a book.json that does not read.
 //
-// Pages (the HTML files under wiki/ and sources/, listed by the page store) are kept the
-// same way, one stamp each, so a search reads only the pages that changed. Pages keep
-// their folded text in memory as chapters do; a library of a hundred thousand words of
-// pages costs about what a book of that length does.
+// Pages (the HTML files of every tree, listed by the page store) are kept the same way,
+// one stamp each, so a search reads only the pages that changed. Pages keep their folded
+// text in memory as chapters do; a library of a hundred thousand words of pages costs
+// about what a book of that length does.
+//
+// A page's properties are read from its head with its words, and folded then (query.ts).
+// A broken head gives the properties it can (note-values.ts); should reading them fail,
+// that is logged and the page searched by its words alone. A search with property filters
+// looks only at the pages they hold for: books have no properties, so they are left out.
 //
 // The open book is left out: the window searches its paragraphs as they stand, which
 // can be ahead of its files.
 import { readdir, readFile, stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
+import { noteValues } from '../../librarian/note-values.ts';
 import { paragraphTexts } from '../html.ts';
 import { PageStore, type PageEntry } from '../pages/store.ts';
 import { TREES, type Tree } from '../pages/identity.ts';
 import { fold, type Folded } from './fold.ts';
-import { searchChapters, type BookHit, type ChapterText, type PageHit, type PageText } from './scan.ts';
+import { bind, foldProperties, holds, parseQuery, type Bound, type Property } from './query.ts';
+import { listPages, searchChapters, type BookHit, type ChapterText, type PageHit, type PageText } from './scan.ts';
 
 type Stat = Awaited<ReturnType<typeof statFile>>;
 
 export interface LibraryQuery {
   text: string;
-  /** 'all': the pages and every book; 'pages': the pages of wiki/ and sources/ only. */
+  /** 'all': the pages and every book; 'pages': the pages of every tree (TREES) only. */
   scope: 'all' | 'pages';
   /** The book open in the window, left out. */
   open: string | null;
@@ -58,6 +65,8 @@ export interface LibraryFound {
   groups: Group[];
   total: number;
   capped: boolean;
+  /** The filter keys that no note in the library has, as typed. */
+  unknown: string[];
   /** Files passed over: iCloud placeholders, and book.json files that did not read. */
   cloud: number;
   unreadable: number;
@@ -85,6 +94,7 @@ interface Page extends PageText {
   tree: Tree;
   stamp: string;
   folded: Folded[];
+  properties: Property[];
 }
 
 interface Book {
@@ -107,6 +117,8 @@ export class LibraryIndex {
   readonly #platform: NodeJS.Platform;
   readonly #stat: (file: string) => Promise<Stat>;
   readonly #serves: (path: string) => boolean;
+  readonly #log: (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
+  readonly #values: (html: string) => Record<string, string[]>;
   #root = '';
   #books = new Map<string, Book>();
   #pages = new Map<string, Page>();
@@ -119,12 +131,14 @@ export class LibraryIndex {
   #looking: Promise<void> | null = null;
 
   /** `serves`: whether a path below the library may be read (the server's); absent, all of it. */
-  constructor(o: { platform?: NodeJS.Platform; stat?: (file: string) => Promise<Stat>; serves?: (path: string) => boolean; log?: (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void } = {}) {
+  constructor(o: { platform?: NodeJS.Platform; stat?: (file: string) => Promise<Stat>; serves?: (path: string) => boolean; values?: (html: string) => Record<string, string[]>; log?: (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void } = {}) {
     this.#platform = o.platform ?? process.platform;
     this.#stat = o.stat ?? ((file) => statFile(file));
     this.#serves = o.serves ?? (() => true);
     // the store only lists and reads here; it takes its root from the look in progress
-    this.#store = new PageStore({ library: () => this.#root, log: o.log ?? (() => {}), serves: this.#serves });
+    this.#log = o.log ?? (() => {});
+    this.#values = o.values ?? noteValues;
+    this.#store = new PageStore({ library: () => this.#root, log: this.#log, serves: this.#serves });
   }
 
   // A placeholder iCloud has taken off this Mac: a size, but no blocks on disk.
@@ -135,7 +149,7 @@ export class LibraryIndex {
   async search(root: string, query: LibraryQuery): Promise<LibraryFound> {
     await this.look(root);
     const start = performance.now();
-    const found: LibraryFound = { groups: [], total: 0, capped: false, cloud: this.#cloud, unreadable: this.#unreadable };
+    const found: LibraryFound = { groups: [], total: 0, capped: false, unknown: [], cloud: this.#cloud, unreadable: this.#unreadable };
     const shown = () => found.groups.reduce((n, g) => n + g.hits.length, 0);
     const room = (): { limit: number; cap: number } | null => {
       const cap = query.cap - found.total;
@@ -151,14 +165,18 @@ export class LibraryIndex {
       if (one.capped) found.capped = true;
     };
 
+    const { words, filters: typed } = parseQuery(query.text);
+    const filters = typed.length ? bind(typed, this.#propertyNames()) : [];
+    found.unknown = [...new Set(filters.filter((f) => !f.names.size).map((f) => f.name))];
+
     for (const tree of TREES) {
       const space = room();
       if (!space) break;
-      const pages = [...this.#pages.values()].filter((p) => p.tree === tree).sort((a, b) => (a.page < b.page ? -1 : 1));
-      const one = searchChapters(pages, query.text, { ...space, foldOf: (p, pIdx) => p.folded[pIdx]! });
+      const one = this.#searchTree(tree, words, filters, space);
       take(one, { tree, title: TREE_TITLES[tree], hits: one.hits, total: one.total });
     }
-    const books = query.scope === 'all'
+    // a book has no properties, so no filter holds for one
+    const books = query.scope === 'all' && !filters.length
       ? [...this.#books.values()]
         .filter((b) => b.id !== query.open)
         .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
@@ -167,11 +185,28 @@ export class LibraryIndex {
       const space = room();
       if (!space) break;
       const chapters = book.order.map((chId) => book.chapters.get(chId)).filter((c): c is Chapter => !!c);
-      const one = searchChapters(chapters, query.text, { ...space, foldOf: (c, pIdx) => c.folded[pIdx]! });
+      const one = searchChapters(chapters, words, { ...space, foldOf: (c, pIdx) => c.folded[pIdx]! });
       take(one, { bookId: book.id, bookTitle: book.title, hits: one.hits, total: one.total });
     }
     this.#searchMs = performance.now() - start;
     return found;
+  }
+
+  // One tree's pages that the filters hold for: their hits for the words, or, with filters
+  // and no words, one hit each.
+  #searchTree(tree: Tree, words: string, filters: readonly Bound[], space: { limit: number; cap: number }) {
+    const pages = [...this.#pages.values()]
+      .filter((p) => p.tree === tree && holds(p.properties, filters))
+      .sort((a, b) => (a.page < b.page ? -1 : 1));
+    if (filters.length && !words) return listPages(pages, filters, space);
+    return searchChapters(pages, words, { ...space, foldOf: (p, pIdx) => p.folded[pIdx]! });
+  }
+
+  // Every name a page of the library gives a property, which is what a typed key can mean.
+  #propertyNames(): Set<string> {
+    const names = new Set<string>();
+    for (const page of this.#pages.values()) for (const property of page.properties) names.add(property.name);
+    return names;
   }
 
   /** The library looked over, reading what changed; a look already running is joined. */
@@ -256,7 +291,16 @@ export class LibraryIndex {
     }
     this.#read++;
     const paragraphs = paragraphTexts(file.html);
-    this.#pages.set(entry.id, { page: entry.id, tree: entry.tree, title: entry.title, paragraphs, stamp, folded: paragraphs.map(fold) });
+    this.#pages.set(entry.id, { page: entry.id, tree: entry.tree, title: entry.title, paragraphs, stamp, folded: paragraphs.map(fold), properties: this.#propertiesOf(entry.id, file.html) });
+  }
+
+  #propertiesOf(id: string, html: string): Property[] {
+    try {
+      return foldProperties(this.#values(html));
+    } catch (err) {
+      this.#log('warn', 'search: a note\'s properties do not read, so only its words are searched', { page: id, why: String(err) });
+      return [];
+    }
   }
 
   // true when the book is there to search

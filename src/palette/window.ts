@@ -28,7 +28,7 @@ import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
 import { make } from './make.ts';
-import { addSource, anyOwn, commandsAt, inShortcuts, onKeys, setKeys, tellKeys } from './own-keys.ts';
+import { addSource, anyOwn, commandsAt, inShortcuts, keyOf, onKeys, setKeys, tellKeys } from './own-keys.ts';
 import { recorder, type Hint, type Recorder, type Told } from './recorder.ts';
 import { MAC, placeWords, type Source, type Spot } from './sources.ts';
 
@@ -641,9 +641,11 @@ export interface NeoPalette {
   readKeys(): void;
   /** What the shortcuts window shows (app/menu.js), with the writer's keys in it. */
   inShortcuts: typeof inShortcuts;
+  /** For words that name a command's key. */
+  keyOf: typeof keyOf;
 }
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts };
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts, keyOf };
 window.NeoPalette = Object.freeze(palette);

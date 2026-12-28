@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "A search of the library's files, version 1, from the Search pane. The open book is left out, as the window searches it itself; scope all is every page and every book, pages the pages of wiki/ and sources/ only.",
+  "description": "A search of the library's files, version 1, from the Search pane. Text is words and property filters such as draft_status:revising, parsed by the index (src/hoard/search/query.ts); books have no properties, so with a filter only pages are searched. The open book is left out, as the window searches it itself; scope all is every page and every book, pages the pages of every tree only.",
   "type": "object",
   "additionalProperties": false,
   "required": ["text", "scope", "open", "limit", "cap"],

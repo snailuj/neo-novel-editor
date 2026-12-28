@@ -571,3 +571,17 @@ test('Outside-Edits-Do-Not-Stop-A-Rename: a record changed between the rename\'s
   assert.equal(writes, 2, 'the first write met the change, the second had read it');
   assert.deepEqual((JSON.parse(readFileSync(path.join(lib, RECORD), 'utf8')) as { from: string }[]).map((x) => x.from), ['lore/Hand.html', 'lore/One.html']);
 });
+
+test('search.query reads property filters out of its text and answers with the notes they hold for and the keys no note has', async (t) => {
+  const { lib, op } = await started(t);
+  mkdirSync(path.join(lib, 'lore'), { recursive: true });
+  writeFileSync(path.join(lib, 'lore', 'Quay.html'), '<!doctype html>\n<title>Quay</title>\n<meta name="draft_status" content="revising">\n<body>\n<p>Stone.</p>\n</body>\n');
+  const asked = async (text: string) => {
+    const { status, json } = await op('search.query', { text, scope: 'all', open: null, limit: 50, cap: 100 });
+    assert.equal(status, 200, JSON.stringify(json));
+    return [json.result.groups.flatMap((g: { hits: { page: string; kind: string; property?: string; match: string }[] }) => g.hits.map((h) => `${h.page} ${h.kind} ${h.property} ${h.match}`)), json.result.unknown];
+  };
+  assert.deepEqual(await asked('status:revising'), [['lore/Quay.html property draft_status revising'], []]);
+  assert.deepEqual(await asked('status:published'), [[], []]);
+  assert.deepEqual(await asked('drat:revising'), [[], ['drat']]);
+});

@@ -39,6 +39,7 @@ export function startTypedNotes(neo: Pick<NeoApiV4, 'invoke'>, o: {
   const row = ({ id, title, count }: TypedNote) => {
     const folder = id.split('/').slice(0, -1).join(' / ');
     const go = button('hoard-typed-note');
+    go.dataset['page'] = id; // the row of the note shown, for the Notes screen (notes-sections.ts)
     go.setAttribute('aria-label', `${title}, ${plural(count, 'suggestion')}, in ${folder}`);
     const words = el('span', 'hoard-typed-note-title', title);
     words.append(el('span', 'hoard-search-where', folder));

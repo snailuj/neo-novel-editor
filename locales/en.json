@@ -2,6 +2,10 @@
   "_meta": {
     "name": "English"
   },
+  "{n} backlinks": {
+    "one": "{n} backlink",
+    "other": "{n} backlinks"
+  },
   "{n} books imported onto “{shelf}” — chapters and scene breaks detected": {
     "one": "{n} book imported onto “{shelf}” — chapters and scene breaks detected",
     "other": "{n} books imported onto “{shelf}” — chapters and scene breaks detected"

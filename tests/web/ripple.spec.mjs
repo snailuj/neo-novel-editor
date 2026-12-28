@@ -69,8 +69,8 @@ test('a note with suggestions is found, opened at them and ruled on, and the way
   await expect.poll(() => v.read(FERRY)).toContain('<p>The ferry is blue.</p>');
   await page.locator('#notes-all').tap();
   await expect(section(page)).toBeVisible();
-  await expect(section(page).getByRole('button', { name: /^Ferry, 1 suggestion,/ })).toBeVisible();
-  expect(await page.evaluate(() => document.querySelector('#notes-section').contains(document.activeElement))).toBe(true);
+  // drawn again since, for one is answered, and still the row the note was opened from
+  await expect(section(page).getByRole('button', { name: /^Ferry, 1 suggestion,/ })).toBeFocused();
   // Back goes to the notes before it leaves the page
   await page.goBack();
   await expect(section(page)).toBeHidden();
