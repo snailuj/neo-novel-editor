@@ -14,7 +14,7 @@ import { settledDoc } from './draft-edits.ts';
 import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
-import { HeldPlace } from './held-place.ts';
+import { HeldPlace, heldPlaces } from './held-place.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { templateSpec, type Refused, type Template } from './insert-template.ts';
 import { heldUncrossed } from './keep-place.ts';
@@ -133,7 +133,6 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
   const shown: { view: EditorView | null } = { view: null };
-  const held = new Set<HeldPlace>();
   const modes = new Compartment();
   const locks = new Compartment();
 
@@ -151,6 +150,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         shownIn.of(shown),
         theme,
         linkState,
+        heldPlaces,
         // in HTML view too, where an undo reaches the same edits
         cellGuard,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
@@ -158,7 +158,6 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
-          for (const place of held) for (const tr of update.transactions) place.follow(tr);
           if (update.docChanged || taken(update.state) !== taken(update.startState)) options.onChange?.(update.state.sliceDoc());
           if (update.selectionSet) options.onSelectionChange?.();
         }),
@@ -191,7 +190,6 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     setDoc(doc) {
       // A new state, so undo cannot reach back into the previous note.
       keepingFocus(() => { view.setState(newState(doc)); });
-      for (const place of held) place.lost = true;
     },
     update(doc, known) {
       const { state } = view;
@@ -238,11 +236,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       return at ? activeCommands(at) : new Set();
     },
     focus: () => editorAtCaret(view).focus(),
-    holdPlace() {
-      const place = new HeldPlace(view.state.selection.main, (gone) => { held.delete(gone); });
-      held.add(place);
-      return place;
-    },
+    holdPlace: () => new HeldPlace(view),
     insertTemplate(template, place) {
       if (mode !== "live") return "html";
       if (readOnly) return "reading";
