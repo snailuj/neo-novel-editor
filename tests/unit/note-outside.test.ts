@@ -41,7 +41,7 @@ async function open(html: string) {
     chose: () => {}, toCard: () => false, covered: () => null,
   };
   const neo = { book: () => null, invoke: async (name: string) => (({ 'pages.names': { revision: 1, rows: [] }, 'pages.read': { html: disk.file } }) as Record<string, unknown>)[name] ?? [], on: () => {} };
-  const held = { body: pane, root: pane, held: async () => {}, go: async () => {}, start: async () => {}, moves: () => 0, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {} };
+  const held = { body: pane, root: pane, held: async () => {}, go: async () => {}, start: async () => {}, moves: () => 0, named: () => {}, offer: () => {}, alsoOver: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {} };
   const at = startNoteEdit(neo as unknown as Args[0], held as unknown as Args[1], options);
   at.shown();
   // a note left open waits for midnight, to say which day it was saved

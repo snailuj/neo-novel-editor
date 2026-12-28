@@ -40,7 +40,7 @@ test('a save that landed with its answer lost, tried again, offers no Undo that 
     await expect.poll(() => file(HUB)).toContain(TYPED);
     await answers(app, { 'pages.edit': 'lost' });
     await pick(page, RING, 'revised');
-    await expect(said(page)).toContainText('was not changed: the disk could not be reached.');
+    await expect(said(page)).toContainText('was not changed to revised: the disk could not be reached.');
     expect(statusIn(file(RINGS))).toBe('revised');
     await answers(app, {});
     await act(page, 'Try again').click();
@@ -75,7 +75,7 @@ test('an undo that failed, tried again after more was typed, takes back the stat
     await at(vault, RING, RINGS, 'revised');
     await answers(app, { 'pages.edit': 'fail' });
     await act(page, 'Undo').click();
-    await expect(said(page)).toContainText('was not changed back: the disk could not be reached.');
+    await expect(said(page)).toContainText('was not changed to revising: the disk could not be reached.');
     await answers(app, {});
     await typeAfter(page, LINE, TYPED);
     await act(page, 'Try again').click();
@@ -131,7 +131,7 @@ test('Undo pressed while another row is being saved takes back its own status', 
 
 for (const [what, how, words] of [
   ['done', {}, `${RING} is revised now.`],
-  ['failed', { 'pages.edit': 'fail' }, 'was not changed: the disk could not be reached.'],
+  ['failed', { 'pages.edit': 'fail' }, 'was not changed to revised: the disk could not be reached.'],
 ]) {
   test(`what came of a save is said by the table though the table moved down meanwhile: ${what}`, async () => {
     await onHub(async (vault) => {
@@ -184,7 +184,7 @@ test('a hub left and come back to while a status is saved says what came of it b
     await expect(status(page, RING)).toBeVisible();
     await answers(app, {});
     await release(app);
-    await expect(said(page)).toContainText('was not changed: the disk could not be reached.');
+    await expect(said(page)).toContainText('was not changed to revised: the disk could not be reached.');
     await act(page, 'Try again').click();
     await at(vault, RING, RINGS, 'revised');
   });
