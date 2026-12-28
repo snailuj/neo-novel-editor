@@ -97,7 +97,7 @@ jobs:
   # Playwright's own Chromium, which npm ci does not bring.
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25 # the tests take about 12 (28 Dec 2026), and fetching the browser has taken 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
