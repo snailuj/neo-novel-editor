@@ -149,3 +149,51 @@ test('one made somewhere else as the writer types stands beside its file until o
   await button(page, 'Keep what I typed').tap();
   await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog on the water.']);
 });
+
+// Reading first on a phone, and a note with no file: there is nothing to read in one, so it is typed in.
+const content = (page) => page.locator('.hoard-note-editor .cm-content').first();
+const inText = (page) => page.evaluate(() => !!document.activeElement?.closest('.hoard-note-editor .cm-content'));
+async function typedIn(page, what) {
+  await expect(content(page), what).toHaveAttribute('contenteditable', 'true');
+  await expect(button(page, 'Done'), what).toBeVisible();
+  await expect(button(page, 'Edit'), what).toHaveCount(0);
+  expect(await inText(page), `${what}: the keyboard is in the text`).toBe(true);
+}
+async function reads(page, what) {
+  await expect(content(page), what).toHaveAttribute('contenteditable', 'false');
+  await expect(button(page, 'Edit'), what).toBeVisible();
+  expect(await inText(page), what).toBe(false);
+}
+
+for (const [how, body] of [
+  ['a name typed in brackets', '<p>The last boat is the [[Night Ferry]] of the week.</p>'],
+  ['an address', '<p>The last boat is the <a href="../inbox/Night%20Ferry.html">Night Ferry</a> of the week.</p>'],
+]) {
+  test(`one begun by a tap on ${how}, in a note that is read, is typed in from the start and stays so once its file is made`, async () => {
+    const { page, errors } = await served();
+    v.write(QUAY, note('Quay', body));
+    await row(page, 'lore').tap();
+    await row(page, QUAY).tap();
+    await reads(page, 'the note the link is in');
+    await page.locator('.hoard-note-editor .hne-link-missing', { hasText: 'Night Ferry' }).tap();
+    await expect(line(page)).toContainText('Nothing is saved until you type');
+    await typedIn(page, 'not made yet');
+    await page.keyboard.type('Fog on the water.');
+    await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.');
+    // past the second read of the notes, which the new file sets off
+    await page.waitForTimeout(1500);
+    await typedIn(page, 'once its file is made');
+    // with nothing tapped since, so the caret is where the typing left it
+    await page.keyboard.type(' Still typing.');
+    await expect.poll(() => wordsOf(read(FERRY))).toEqual(['Fog on the water. Still typing.']);
+    // like any note from then on: opened again after another, it is read
+    await page.goBack();
+    await row(page, QUAY).tap();
+    await reads(page, 'another note after it');
+    await page.goBack();
+    await row(page, FERRY).tap();
+    await expect(content(page)).toContainText('Still typing.');
+    await reads(page, 'opened again');
+    expect(errors).toEqual([]);
+  });
+}
