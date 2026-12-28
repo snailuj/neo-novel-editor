@@ -30,7 +30,9 @@ const win = window as unknown as {
   pocketBack?(): boolean;
   NeoNotes: { onlyPage(): boolean; back(): void };
   /** The plugin's window half: what was typed in a note, and the section over the list of notes (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void> }; sections: { close(): boolean } };
+  hoard?: { paneMarks: { flush(): Promise<void> }; sections: { close(): boolean }; panel: { close(): boolean } };
+  /** The small menu, whoever opened it (app/core.js); `close` is there while one is up. */
+  popMenu?: { close?: (() => void) | null };
   NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
@@ -68,16 +70,26 @@ function toList(): boolean {
   return true;
 }
 
+/** Closes what is open over a note or in it: the panel, or a property's field, which keeps what was typed. */
+function closeInNote(): boolean {
+  if (win.hoard?.panel.close()) return true;
+  const field = document.activeElement;
+  if (!(field instanceof HTMLInputElement) || !field.matches('.hoard-prop-input')) return false;
+  field.blur();
+  return true;
+}
+
 /** Closes the first thing that is open, as Back does; false when there is nothing to close. */
 function closeOne(): boolean {
   const shown = (id: string) => { const el = document.getElementById(id); return el && !el.hidden ? el : null; };
   if (shown('web-down') || shown('firstrun')) return false; // neither is something to be closed
   const menu = shown('pocket-menu');
   if (menu) { menu.hidden = true; return true; }
-  // the page beside the book lies under the panes, and over the book
-  if (win.NeoSplit?.isOpen() && !document.querySelector('#nav-pane.open, #side-pane.open, .modal-backdrop:not([hidden])')) {
-    win.NeoSplit.close();
-    return true;
+  if (win.popMenu?.close) { win.popMenu.close(); return true; }
+  // a note, and the page beside the book, lie under the panes, and over the book
+  if (!document.querySelector('#nav-pane.open, #side-pane.open, .modal-backdrop:not([hidden])')) {
+    if (closeInNote()) return true;
+    if (win.NeoSplit?.isOpen()) { win.NeoSplit.close(); return true; }
   }
   if (win.pocketBack?.()) return true;
   return toList() || win.hoard?.sections.close() === true;
