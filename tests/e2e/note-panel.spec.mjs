@@ -654,3 +654,37 @@ test('the palette hides the panel that lies over the page, and leaves it as it w
   await page.locator(EDITOR).focus();
   await expect(panel(page)).toBeHidden();
 }, { width: 1024 }));
+
+test('the page column closed puts away the panel over its page, and has no Esc of the book\'s', () => onVault(async ({ page }) => {
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await seedBook(page, '<p>A line of the book.</p>');
+  await page.evaluate((id) => window.hoard.wiki.pane.open(id), BELLS);
+  await expect(countButton(page)).toHaveText('3 backlinks');
+  await toggle(page).click();
+  await expect(panel(page)).toBeVisible();
+  const column = () => page.evaluate(() => NeoSplit.isOpen());
+  /** Whether an Esc pressed with nothing in focus was kept from the rest of NEO. */
+  const swallowed = () => page.evaluate(() => {
+    document.activeElement?.blur();
+    let heard = false;
+    const hear = (e) => { heard = true; e.stopPropagation(); }; // the book's own would go to the shelf
+    document.body.addEventListener('keydown', hear);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.body.removeEventListener('keydown', hear);
+    return !heard;
+  });
+  await page.keyboard.press('Control+\\');
+  await expect.poll(column).toBe(false);
+  await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
+  expect(await swallowed()).toBe(false);
+  await page.keyboard.press('Control+\\');
+  await expect.poll(column).toBe(true);
+  await expect(toggle(page)).toBeVisible();
+  await expect(panel(page)).toBeHidden();
+  await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
+  // it is there to be asked for, and then has its own Esc
+  await toggle(page).click();
+  await expect(panel(page)).toBeVisible();
+  expect(await swallowed()).toBe(true);
+  await expect(panel(page)).toBeHidden();
+}));

@@ -459,7 +459,8 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
 
   /** The panel put where it is to stand now. */
   function arrange() {
-    const none = shownId === null || !frame.clientWidth;
+    // a page column that is closed keeps its width, out of sight
+    const none = shownId === null || !pane.place.shows() || !frame.clientWidth;
     fits = !none && hasRoom();
     if (none) over = false;
     else if (fits && over) {
@@ -551,6 +552,8 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
   });
   pane.onRenamed((from, to) => { if (shownId === from) shownId = to; });
   new ResizeObserver(arrange).observe(frame);
+  neo.on('column-open', arrange);
+  neo.on('column-close', arrange);
   arrange();
 
   window.NeoPalette?.add(({ element }) => [{
