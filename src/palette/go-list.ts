@@ -21,9 +21,11 @@ export interface Item {
 }
 export interface All {
   rows: readonly NameRow[];
-  /** Whether a note has this name already. Null while the notes are not known, when no note can be made by name. */
-  taken: ((name: string) => boolean) | null;
+  /** What goes by this name already, of which no note is made. Null while the notes are not known, when no note can be made by name. */
+  owner: ((name: string) => Owner | undefined) | null;
 }
+/** A note by its title, a note by another name it has, or a book. */
+export interface Owner { id: string; by: 'title' | 'old name' | 'book'; title: string }
 
 // no note's id begins so, and it sorts before all of theirs: of a book and its notes by one name the book is first
 export const BOOK = 'book:';
@@ -38,11 +40,14 @@ export const used = (ids: readonly string[], id: string): string[] => [id, ...id
 export function all(notes: readonly NameRow[] | null, books: readonly Book[] | null, shelves: readonly Shelf[], key: (name: string) => string): All {
   const shelfOf = new Map(shelves.flatMap(({ name, bookIds = [] }) => bookIds.map((id): [string, string] => [id, name])));
   const asRow = ({ id, title, modified = '' }: Book): NameRow => ({ id: BOOK + id, title, folder: shelfOf.get(id) ?? '', aliases: [], words: null, mtime: Date.parse(modified) || 0 });
-  const names = notes && new Set(notes.map(({ title }) => key(title)));
-  return {
-    rows: [...(notes ?? []), ...(books ?? []).filter(({ kind }) => !kind).map(asRow)],
-    taken: names && ((name) => names.has(key(name))),
-  };
+  const booksIn = (books ?? []).filter(({ kind }) => !kind).map(asRow);
+  // the last to be put in is the one that is found: a note by its title before all else
+  const owners = notes && new Map([
+    ...booksIn.map(({ id, title }): [string, Owner] => [key(title), { id, by: 'book', title }]),
+    ...notes.flatMap(({ id, title, aliases }) => aliases.map((alias): [string, Owner] => [key(alias), { id, by: 'old name', title }])),
+    ...notes.map(({ id, title }): [string, Owner] => [key(title), { id, by: 'title', title }]),
+  ]);
+  return { rows: [...(notes ?? []), ...booksIn], owner: owners && ((name) => owners.get(key(name))) };
 }
 
 /** "Lore / Coast", with the name of the part of the notes as their tree has it. */
@@ -58,13 +63,13 @@ function itemOf({ row, alias, ranges }: Match): Item {
 }
 
 /** The rows for what is typed. `here` is what the writer is in already, to which there is no going, but by its name. */
-export function listed({ rows, taken }: All, typed: string, recent: readonly string[], here: readonly string[]): Item[] {
+export function listed({ rows, owner }: All, typed: string, recent: readonly string[], here: readonly string[]): Item[] {
   const name = typed.trim();
   if (!name) {
     const others = rows.filter(({ id }) => !here.includes(id));
     return match(others.length ? others : rows, '', { recent, limit: LATELY }).map(itemOf);
   }
   const found = match(rows, name, { recent, limit: SHOWN }).map(itemOf);
-  if (!taken || taken(name)) return found;
+  if (!owner || owner(name)) return found;
   return [...found, { kind: 'make', id: 'make', name: t('Make a new note called “{name}”', { name }), ranges: [], under: '', place: t('In Inbox') }];
 }

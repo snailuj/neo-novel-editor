@@ -217,3 +217,79 @@ test('in the palette, a second quick Ctrl+Enter is not taken for the key being s
   }
 });
 
+test('while either is being read the dialog says so, and a note waits for both: one that is a book\'s name, or an old name, is not made', async () => {
+  const vault = await launchGo('notes');
+  const { page, app, library, fixture } = vault;
+  try {
+    const before = inbox(library);
+    await openGo(page, 'zzz');
+    await expect(page.locator(TELL)).toHaveText('No note or book has those letters. Try fewer, or make a note.');
+    await page.keyboard.press('Escape');
+    await page.evaluate(async () => { const { id } = await neo.createBook({ title: 'Crossing', author: 'X' }); library.shelves[0].bookIds.push(id); await writeLibrary(); });
+    for (const key of ['Enter', 'Shift+Enter']) {
+      if (key === 'Shift+Enter') await page.evaluate(async () => { const { id } = await neo.createBook({ title: 'Passage', author: 'X' }); library.shelves[0].bookIds.push(id); await writeLibrary(); });
+      const name = key === 'Enter' ? 'Crossing' : 'Passage';
+      await books(vault, 'hold');
+      await openGo(page, name);
+      await expect(page.locator(TELL)).toHaveText('Reading the notes and books…');
+      await page.keyboard.press(key);
+      await expect(page.locator('#go-why')).toHaveText('The note is made as soon as the notes and books are read.');
+      await page.waitForTimeout(300);
+      await expect(page.locator(GO)).toHaveCount(1);
+      await books(vault, 'real');
+      await release(app);
+      await expect(page.locator(GO_CHOSEN)).toHaveText(new RegExp(`^${name}`));
+      await expect(page.locator('#go-why')).toHaveText(`There is a book called “${name}”. Enter opens it.`);
+      expect((await goRows(page)).filter((row) => row.startsWith('Make'))).toEqual([]);
+      await page.keyboard.press('Escape');
+    }
+    // the notes, with an old name; and the twin, a name that is free
+    await openGo(page, 'Low water times');
+    await expect(page.locator(TELL)).toBeHidden();
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.locator(GO_CHOSEN)).toHaveText(/^Low water times/);
+    await expect(page.locator('#go-why')).toHaveText('“Low water times” is an old name of Tide tables. Enter opens it.');
+    await page.keyboard.press('Escape');
+    await answers(app, { 'pages.names': 'hold' });
+    await openGo(page, 'Ebb');
+    await expect(page.locator(TELL)).toHaveText('Reading the notes and books…');
+    await page.keyboard.press('Enter');
+    await answers(app, {});
+    await release(app);
+    await goClosed(page);
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Ebb');
+    expect(inbox(library)).toEqual(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a note that waits is let go of by a letter, by another row chosen, and by a read that fails; none is made', async () => {
+  const vault = await launchGo('notes');
+  const { page, app, library, fixture } = vault;
+  try {
+    const before = inbox(library);
+    await openGo(page, 'x');
+    await page.keyboard.press('Escape');
+    for (const [how, letGo] of [['a letter', () => page.keyboard.type('p')], ['another row', () => page.keyboard.press('ArrowUp')], ['a failure', null]]) {
+      await books(vault, letGo ? 'hold' : 'fail');
+      await openGo(page, 'lam');
+      await page.keyboard.press('Shift+Enter');
+      if (letGo) await expect(page.locator('#go-why'), how).toHaveText('The note is made as soon as the notes and books are read.');
+      await letGo?.();
+      await books(vault, 'real');
+      if (letGo) await release(app);
+      else await expect(page.locator('#go-why')).toHaveText('No note can be made till the books are read.');
+      if (letGo) await expect(page.locator(TELL), how).toBeHidden();
+      await page.waitForTimeout(400);
+      await expect(page.locator(GO), how).toHaveCount(1);
+      await expect(page.locator(GO_FIELD)).toBeFocused();
+      await page.keyboard.press('Escape');
+    }
+    expect(inbox(library)).toEqual(before);
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('');
+  } finally {
+    await fixture.close();
+  }
+});
+
