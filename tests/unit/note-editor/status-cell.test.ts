@@ -36,7 +36,7 @@ function withStatuses(doc = HUB, readOnly = false) {
       const name = /href="([^"]*)\.html"/.exec(cell)?.[1] ?? '';
       return { id: name, label: `Draft status of ${name}, ${words || 'none'}`, odd: words === 'half done' ? 'not on the list' : '', fixed: name === 'Gone' ? 'It leads to no note.' : '' };
     },
-    press: (_view, button, letter) => { asked.push(`${button.dataset['page']}${letter && `:${letter}`}`); },
+    press: (_view, button) => { asked.push(button.dataset['page']!); },
     foot: (_state, { where }, rows) => `${rows} of ${JSON.stringify(where)}`,
   };
   const editor = mount(doc, { host, readOnly, extensions: [statusCells.of(page)] });
@@ -56,22 +56,23 @@ describe('a draft status in a filled-in table', () => {
     expect(editor.view.dom.querySelector('.hne-table-foot')!.textContent).toBe('3 of {"project":"self"}');
   });
 
-  it('takes the caret and the keyboard, and no typing; a press, Enter and a letter ask the page', () => {
+  it('takes the caret and the keyboard, and no typing; a press and Enter ask the page, and a letter or a key held down does nothing', () => {
     const { editor, asked } = withStatuses();
     pressOn(buttonAt(editor, 1));
     expect(cellWithCaret(editor)).toBe(tableCell(editor, 1, 1));
     expect(document.activeElement).toBe(buttonAt(editor, 1));
     buttonAt(editor, 1).click();
     expect(asked).toEqual(['Ebb']);
-    const key = (name: string) => {
-      const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+    const key = (name: string, repeat = false) => {
+      const event = new KeyboardEvent('keydown', { key: name, repeat, bubbles: true, cancelable: true });
       document.activeElement!.dispatchEvent(event);
       return event.defaultPrevented;
     };
     // the browser makes a press of these two
     expect([key('Enter'), key(' ')]).toEqual([false, false]);
     expect(key('r')).toBe(true);
-    expect(asked).toEqual(['Ebb', 'Ebb:r']);
+    expect([key('Enter', true), key(' ', true)]).toEqual([true, true]);
+    expect(asked).toEqual(['Ebb']);
     key('Delete');
     key('Backspace');
     expect(editor.getDoc()).toBe(HUB);
@@ -126,7 +127,7 @@ describe('an undo that has to wait', () => {
   it('is kept from the note while the page holds it, and goes through when it does not', () => {
     let held = true;
     const asked: boolean[] = [];
-    const editor = mount(HUB, { extensions: [holdsUndo.of((tr) => { asked.push(tr.isUserEvent('undo')); return held; })] });
+    const editor = mount(HUB, { extensions: [holdsUndo.of((tr) => { asked.push(tr.isUserEvent('undo')); return held ? 'waits' : null; })] });
     select(editor, HUB.indexOf('Above.'));
     type(editor, 'x');
     const typed = editor.getDoc();
@@ -140,5 +141,26 @@ describe('an undo that has to wait', () => {
     expect(editor.getDoc()).toBe(HUB);
     // typing is not asked about
     expect(asked).toEqual([true, true, false]);
+  });
+
+  it('that the page lets go late leaves the caret in the words it is in, and one that is only the note\'s goes back to its place', () => {
+    let says: 'caret stays' | null = 'caret stays';
+    const editor = mount(HUB, { extensions: [holdsUndo.of(() => says)] });
+    const caret = () => editor.view.state.selection.main.head;
+    const typed = () => {
+      select(editor, HUB.indexOf('Above.'));
+      type(editor, 'x');
+      select(editor, editor.getDoc().indexOf('Below.') + 3);
+    };
+    typed();
+    editor.run('undo');
+    expect([editor.getDoc(), caret()]).toEqual([HUB, HUB.indexOf('Below.') + 3]);
+    editor.run('redo');
+    expect(caret()).toBe(HUB.indexOf('Below.') + 4);
+    editor.run('undo');
+    says = null;
+    typed();
+    editor.run('undo');
+    expect([editor.getDoc(), caret()]).toEqual([HUB, HUB.indexOf('Above.')]);
   });
 });

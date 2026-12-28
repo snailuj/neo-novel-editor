@@ -234,17 +234,19 @@ test('the status written from the hub is not taken for a stranger\'s while the p
 const dice = (seed) => (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
 
 const SEEDS = (process.env.HUB_SEEDS ?? '3,11').split(',').map(Number);
-test('statuses picked, taken back, put back, refused and lost in any order never take a typed word: only the writer\'s own Ctrl+Z does', async () => {
-  test.setTimeout(60_000 * SEEDS.length);
+test('statuses picked, taken back, put back, refused and lost in any order never take a typed word: only the writer\'s own Ctrl+Z does, and one typed elsewhere meanwhile is whole there', async () => {
+  test.setTimeout(90_000 * SEEDS.length);
   const PIECES = [[RING, RINGS], ['The chain goes up', CHAIN]];
   const WORDS = ['pantsing', 'updraft', 'revising', 'revised', 'published'];
-  const SOME = ['type', 'pick', 'press', 'pick', 'fail', 'press', 'type', 'press', 'mend', 'press', 'type', 'undo', 'pick', 'lose', 'undo', 'press', 'undo', 'redo', 'mend', 'press', 'elsewhere', 'pick', 'press'];
+  const SOME = ['type', 'pick', 'press', 'pick', 'fail', 'press', 'type', 'press', 'mend', 'press', 'type', 'undo', 'pick', 'lose', 'undo', 'press', 'undo', 'redo', 'mend', 'press', 'elsewhere', 'pick', 'press', 'go on', 'undo', 'go on', 'press', 'go on', 'pick', 'go on', 'redo', 'go on'];
   for (const seed of SEEDS) {
     const roll = dice(seed);
-    const did = { type: 0, press: 0, took: 0 };
+    const did = { type: 0, press: 0, took: 0, on: 0 };
     await onHub(async (vault) => {
       const { app, page, file } = vault;
       const typed = async () => (await text(page)).match(/ w\d+x/g) ?? [];
+      const chapter = page.locator('#chapters').getByText('Ness reached the harbour wall');
+      const inChapter = () => page.evaluate(() => document.getElementById('chapters').textContent);
       const note = page.locator(`${COLUMN} .cm-line`, { hasText: 'The bells come' });
       const ways = {
         pick: async () => {
@@ -261,6 +263,26 @@ test('statuses picked, taken back, put back, refused and lost in any order never
           // one may go as it is pressed, with a save that comes back
           if (n) await buttons.nth(roll(n)).click({ timeout: 1000 }).then(() => { did.press++; }, () => {});
         },
+        // what was asked for last is held as the writer goes to other words, and done before they type
+        'go on': async () => {
+          await page.waitForTimeout(150);
+          await answers(app, { 'pages.edit': 'hold', only: 'writing/' });
+          if (roll(2)) await ways.press();
+          else { await note.click(); await page.keyboard.press(roll(2) ? 'Control+z' : 'Control+y'); }
+          // of the typing it may have taken back
+          await page.waitForTimeout(50);
+          left = await typed();
+          const beside = roll(2);
+          if (beside) await chapter.click({ position: await chapter.evaluate((p) => ({ x: p.clientWidth - 4, y: p.clientHeight - 8 })) });
+          else await note.click();
+          await answers(app, {});
+          if (await holding(app)) await release(app);
+          await page.waitForTimeout(150);
+          const word = ` g${++did.on}x`;
+          await page.keyboard.type(word);
+          // NEO gives a sentence its capital
+          expect((beside ? await inChapter() : await text(page)).toLowerCase(), word).toContain(word);
+        },
         undo: async () => { await note.click(); await page.keyboard.press('Control+z'); },
         redo: async () => { await note.click(); await page.keyboard.press('Control+y'); },
         fail: () => answers(app, { 'pages.edit': 'fail' }),
@@ -270,7 +292,8 @@ test('statuses picked, taken back, put back, refused and lost in any order never
         elsewhere: async () => { const [, id] = PIECES[roll(2)]; await vault.elsewhere(id, set(file(id), statusIn(file(id)), WORDS[roll(5)])); },
       };
       let there = [];
-      for (let step = 0; step < 50; step++) {
+      let left = null;
+      for (let step = 0; step < 60; step++) {
         const way = step < SOME.length ? SOME[step] : SOME[roll(SOME.length)];
         const where = `seed ${seed}, step ${step}, ${way}`;
         // what was still on its way has taken no word either
@@ -279,7 +302,8 @@ test('statuses picked, taken back, put back, refused and lost in any order never
         // half the time the next comes while this is on its way
         if (roll(2)) await page.waitForTimeout(150);
         const now = await typed();
-        if (way === 'undo') {
+        if (way === 'go on') expect(now, where).toEqual(left);
+        else if (way === 'undo') {
           expect(there, where).toEqual(expect.arrayContaining(now));
           if (now.length < there.length) did.took++;
         } else if (way === 'redo') expect(now, where).toEqual(expect.arrayContaining(there));
@@ -291,6 +315,7 @@ test('statuses picked, taken back, put back, refused and lost in any order never
       expect(await typed()).toEqual(there);
       await expect.poll(() => file(HUB)).toBe(await text(page));
       expect(did.press, `seed ${seed}`).toBeGreaterThan(1);
+      expect(did.on, `seed ${seed}`).toBeGreaterThan(4);
       expect(did.took, `seed ${seed}`).toBeGreaterThan(0);
       for (const [title, id] of PIECES) expect(WORDS, title).toContain(statusIn(file(id)));
     });

@@ -210,7 +210,10 @@ class Keeper implements PluginValue {
       && update.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false);
     // a word being composed would go on in the new row or column, if its editor went along
     if (this.seat?.view?.compositionStarted && reshapes(update).length) seated.delete(this.seat.box);
-    this.focused = this.asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
+    const { activeElement } = this.note.dom.ownerDocument;
+    // a status pressed in a note that is only read has the keyboard with no caret in its cell, and keeps it
+    const byItself = !!activeElement?.matches(".hne-choice") && activeElement.parentElement !== this.seat?.cell;
+    this.focused = this.asked || (!byItself && this.note.dom.contains(activeElement));
   }
 
   destroy(): void {
@@ -462,7 +465,7 @@ class Keeper implements PluginValue {
   }
 
   private readonly key = (event: KeyboardEvent): void => {
-    if (!takesKey(this.note, event) && runScopeHandlers(this.note, event, "editor")) event.preventDefault();
+    if (!takesKey(event) && runScopeHandlers(this.note, event, "editor")) event.preventDefault();
   };
 
   /** The cell's editor, and where in the note what it holds begins. */

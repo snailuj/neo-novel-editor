@@ -323,6 +323,15 @@ function enter(view: EditorView, { table }: Drawn, cell: Cell): void {
   view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
 }
 
+/** Gives the keyboard to a button in a cell, and the caret with it where the table is typed in. */
+export function toButton(view: EditorView, button: HTMLElement): void {
+  const box = button.closest<HTMLElement>(".hne-table")!;
+  const drawn = shownIn(view, box);
+  const cell = drawn?.grid.cells[cellsOf(box).findIndex((el) => el.contains(button))];
+  if (drawn && cell && typedInto(view.state, drawn.table)) enter(view, drawn, cell);
+  else button.focus({ preventScroll: true });
+}
+
 /** A press puts the caret in the cell where it landed. One on a link waits, and follows it unless it drags. */
 function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   const target = event.target as Element;

@@ -56,6 +56,7 @@ test('a status is chosen by a finger, is right in both files, and goes back by o
 
   await said(page).getByRole('button', { name: 'Undo' }).tap();
   await expect(said(page)).toContainText('Twelve iron rings is revising again.');
+  await expect(status(page, 'Twelve iron rings')).toBeFocused();
   await expect.poll(() => [statusIn(v.read(RINGS)), /Twelve iron rings<\/a><\/td><td>(\w+)/.exec(v.read(HUB))[1]]).toEqual(['revising', 'revising']);
   const now = Object.fromEntries(Object.keys(notes).map((id) => [id, v.read(id)]));
   expect(tables(now, notes).said).toEqual({ lines: [], dirty: false });

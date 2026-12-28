@@ -4,21 +4,25 @@
 // is a button (note-editor/status-cell.ts); the box and the tray it opens are choice-tray.ts's,
 // the same ones a property opens.
 //
-//   a row is       | press, Enter  | a letter   | a word picked, | Esc     | Ctrl+Z          | the note changes
-//                  |               |            | Enter or Tab   |         |                 | elsewhere
-//   at rest        | opened        | opened     | -              | NEO's   | the hub's       | shown at the next run
-//                  |               | with it    |                |         |                 | of the librarian
+//   a row is       | press, Enter, | a letter   | a word picked, | Esc     | Ctrl+Z          | the note changes
+//                  | Space         |            | Enter or Tab   |         |                 | elsewhere
+//   at rest        | opened        | nothing    | -              | NEO's   | the hub's       | shown at the next run
+//                  |               |            |                |         |                 | of the librarian
 //   open           | -             | typed      | saved, closed  | dropped | the box's, or   | -
 //                  |               |            |                |         | the hub's       |
-//   being saved    | opens once    | the same   | -              | NEO's   | taken back once | words merged; a status
+//   being saved    | opens once    | nothing    | -              | NEO's   | taken back once | words merged; a status
 //                  | that is done  |            |                |         | it is saved     | wins, and is said
-//   not saved      | opened, and   | the same   | -              | NEO's   | the hub's       | Try again finds it
+//                  | (1)           |            |                |         |                 |
+//   not saved      | opened, and   | nothing    | -              | NEO's   | the hub's       | Try again finds it
 //                  | that forgets  |            |                |         |                 |
 //                  | the failure   |            |                |         |                 |
-//   changed        | opened        | the same   | -              | NEO's   | taken back      | stays, as an undo says
-//   being taken    | opens once    | the same   | -              | NEO's   | nothing more    | the same
+//   changed        | opened        | nothing    | -              | NEO's   | taken back      | stays, as an undo says
+//   being taken    | opens once    | nothing    | -              | NEO's   | nothing more    | the same
 //   back           | that is done  |            |                |         |                 |
-//   no web page    | why is said   | the same   | -              | NEO's   | the hub's       | -
+//                  | (1)           |            |                |         |                 |
+//   no web page    | why is said   | nothing    | -              | NEO's   | the hub's       | -
+//
+//   (1) for a writer who waits. One who has pressed anything since has gone on, and it stays shut.
 //
 // Rules:
 // - Note-First: the row never says what the note's file does not. A write that fails leaves both
@@ -32,6 +36,10 @@
 //   what they say, in its note and its row, whatever was typed or picked since. The hub's history
 //   goes a step only where that change is the next one in it (`release`), and Undo is not shown for
 //   a word the note had already;
+// - Writer-Stays-Put: what is done later moves neither the keyboard nor the caret. Undo and Try again
+//   go with what they are said in, so a press on one takes the keyboard to its row there and then
+//   (`acting`); a step the history takes once it is written leaves the caret in place (held-undo.ts);
+//   and a box opens later only for a writer who has stayed (stayed.ts);
 // - Unsaved-Words-Go-First: words typed in the piece that its file does not have are saved before;
 // - Said-Where-It-Was-Done: what came of it stands by the table, and is heard.
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
@@ -43,15 +51,18 @@ import { DEFAULT_SCHEME } from '../../librarian/scheme.ts';
 import { followNote } from '../../librarian/tables/follow.ts';
 import { valueText } from '../../librarian/tables/render.ts';
 import type { Filled } from '../../note-editor/filled.ts';
-import { holdsUndo } from '../../note-editor/held-undo.ts';
+import { holdsUndo, type Held } from '../../note-editor/held-undo.ts';
 import type { NoteHost } from '../../note-editor/host.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import { applyChanges, differences, type Change } from '../../note-editor/patch.ts';
+import { dropRest } from '../../note-editor/press.ts';
 import { trusted } from '../../note-editor/state.ts';
 import { CHOOSING, statusCells, type StatusLook } from '../../note-editor/status-cell.ts';
+import { toButton } from '../../note-editor/table-widget.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
+import { pressOn, stayed } from '../stayed.ts';
 import { button, drawTray, el, enterTray, light, trayFor, walks, whenLeft, type Tray } from './choice-tray.ts';
 import type { NoteSaved } from './note-edit.ts';
 import { today } from './note-properties.ts';
@@ -80,6 +91,8 @@ export interface StatusCellsOptions {
 const STATUS = 'draft_status';
 /** How long a save may take before it is said that it goes on. */
 const SLOW = 1000;
+/** How soon Enter pressed again is still the press on a button that has gone, in milliseconds. */
+const TWICE = 500;
 
 /** One change of a piece's status, as the hub's history keeps it. */
 interface Step { n: number; id: string; title: string; change: PropertyChange }
@@ -94,8 +107,8 @@ const turned = invertedEffects.of((tr) => tr.effects.flatMap((e) => (e.is(steppe
 /** The row of a piece in one table. `table` is where that begins, and moves with the text above it for as long as anything is to be said there. */
 interface Spot { id: string; title: string; table: number }
 
-/** The row whose status is being chosen. */
-interface Open extends Spot { tray: Tray; cell: HTMLElement; row: HTMLElement }
+/** The row whose status is being chosen. `left`: the writer has pressed elsewhere, and it closes as they let go. */
+interface Open extends Spot { tray: Tray; cell: HTMLElement; row: HTMLElement; left: boolean }
 
 /** What is said by a table of one piece. */
 interface Line { at: Pick<Spot, 'id' | 'table'>; element: HTMLElement; undo: boolean }
@@ -138,8 +151,8 @@ export function startStatusCells(o: StatusCellsOptions) {
   let shown: HtmlEditor | null = null;
   let open: Open | null = null;
   const lines = new Map<string, Line>();
-  /** What each piece that is being written was last called, and whether its row was pressed meanwhile. */
-  const busy = new Map<string, { again: boolean }>();
+  /** The pieces that are being written, each with whether the writer waits for its row to open, once that was pressed meanwhile. */
+  const busy = new Map<string, { waits: () => boolean }>();
   /** Where notes renamed since have gone. */
   const moved = new Map<string, string>();
   let steps = 0;
@@ -207,11 +220,21 @@ export function startStatusCells(o: StatusCellsOptions) {
 
   // ---- what is said ---------------------------------------------------------------------
 
+  /** What a button that is said by a table does. It goes with its line, so the keyboard is on its row from the press on, and the rest of that press does not open it. */
+  const acting = (at: Line['at'], act: () => void) => () => {
+    const row = buttonFor(tableAt(at.table), idNow(at.id));
+    if (row) {
+      toButton(shown!.view, row);
+      dropRest(shown!.view, TWICE);
+    }
+    act();
+  };
+
   /** A piece's line by its table, in place of what was said of it; `undo` where undoing it is the next thing Undo would do. */
   function say(at: Line['at'], words: string, how: { alert?: boolean; act?: [string, () => void]; undo?: boolean } = {}) {
     // only one change can be the last
     for (const [key, line] of lines) if (line.undo || !line.element.dataset['alert']) lines.delete(key);
-    const act = how.act && button('hoard-status-act', ...how.act);
+    const act = how.act && button('hoard-status-act', how.act[0], acting(at, how.act[1]));
     const element = el('p', 'hoard-status-line', el('span', '', words), ...(act ? [act] : []));
     if (how.alert) element.dataset['alert'] = 'true';
     lines.set(at.id, { at, element, undo: !!how.undo });
@@ -251,7 +274,9 @@ export function startStatusCells(o: StatusCellsOptions) {
       const said = there ?? el('div', `hoard-status-said ${CHOOSING}`);
       if (!there) table.prepend(said);
       if (mine.length !== said.children.length || mine.some(({ element }, i) => said.children[i] !== element)) {
-        said.replaceChildren(...mine.map(({ element }) => element));
+        // one that stays is not taken out, or the keyboard would go from its button
+        for (const old of [...said.children]) if (!mine.some(({ element }) => element === old)) old.remove();
+        mine.forEach(({ element }, i) => { if (said.children[i] !== element) said.insertBefore(element, said.children[i] ?? null); });
         said.classList.remove('beside');
         said.classList.toggle('beside', hasRoom(table, said));
       }
@@ -288,12 +313,12 @@ export function startStatusCells(o: StatusCellsOptions) {
     return true;
   }
 
-  function openRow(table: HTMLElement, at: HTMLElement, letter: string) {
+  function openRow(table: HTMLElement, at: HTMLElement) {
     const [id, title] = [at.dataset['page']!, titleOf(at.dataset['page']!)];
     const tray = trayFor({ id: 'hoard-status', label: labelFor(title), holds: () => wordsOf(made), typed: () => { draw(); }, pick: ({ value }) => { take(value); } });
     tray.input.setAttribute('aria-label', labelFor(title));
     const made: Open = {
-      id, title, tray, table: shown!.view.posAtDOM(table),
+      id, title, tray, table: shown!.view.posAtDOM(table), left: false,
       cell: el('span', `hoard-status-box ${CHOOSING}`, tray.input),
       row: el('tr', `hoard-status-row ${CHOOSING}`, el('td', '', el('div', 'hoard-props', tray.tray))),
     };
@@ -302,11 +327,6 @@ export function startStatusCells(o: StatusCellsOptions) {
     mount(made);
     draw();
     enterTray(tray, made.cell);
-    if (letter) {
-      tray.input.value = letter;
-      tray.input.setSelectionRange(letter.length, letter.length);
-      tray.input.dispatchEvent(new Event('input'));
-    }
     o.load();
   }
 
@@ -340,14 +360,16 @@ export function startStatusCells(o: StatusCellsOptions) {
     queueMicrotask(() => { if (open && open === at && !inField(document.activeElement)) take(undefined, false); });
   });
 
-  function press(_view: EditorView, at: HTMLElement, letter: string) {
+  window.addEventListener('pointerdown', ({ target }) => { if (open) open.left = !inField(target); }, true);
+
+  function press(_view: EditorView, at: HTMLElement) {
     const [table, id] = [at.closest<HTMLElement>('.hne-table')!, at.dataset['page']!];
     if (open) take(undefined, false);
     const from = shown!.view.posAtDOM(table);
     const reason = at.title || (o.note()?.waits ? t('Choose which text of this note to keep first.') : '');
     if (reason) say({ id, table: from }, reason);
-    else if (busy.has(id)) busy.get(id)!.again = true;
-    else openRow(table, at, letter);
+    else if (busy.has(id)) busy.get(id)!.waits = stayed((e) => pressOn(at, e));
+    else openRow(table, at);
   }
 
   // ---- the note, and then the row -------------------------------------------------------
@@ -399,7 +421,7 @@ export function startStatusCells(o: StatusCellsOptions) {
   function inTurn(at: Spot, work: () => Promise<void>, failed: (why: string) => void) {
     typedSince = false;
     waiting.add(at);
-    const mine = busy.get(at.id) ?? { again: false };
+    const mine = busy.get(at.id) ?? { waits: () => false };
     busy.set(at.id, mine);
     const timer = setTimeout(() => { if (o.note()) say(at, t('Saving the draft status of {title}…', { title: at.title })); }, SLOW);
     queue = queue.then(work).catch((err: unknown) => {
@@ -409,8 +431,8 @@ export function startStatusCells(o: StatusCellsOptions) {
       clearTimeout(timer);
       waiting.delete(at);
       busy.delete(at.id);
-      const button = mine.again && !open ? buttonFor(tableAt(at.table), idNow(at.id)) : null;
-      if (button && (document.activeElement === button || document.activeElement === document.body)) press(shown!.view, button, '');
+      const button = mine.waits() && !open ? buttonFor(tableAt(at.table), idNow(at.id)) : null;
+      if (button) press(shown!.view, button);
     });
   }
 
@@ -481,22 +503,22 @@ export function startStatusCells(o: StatusCellsOptions) {
     requestAnimationFrame(() => requestAnimationFrame(() => { still = false; }));
   }
 
-  /** Whether an undo or redo waits: one of a status until its note is written, and any while a change is on its way that nothing was typed after. */
-  function holds(tr: Transaction): boolean {
+  /** Whether an undo or redo waits: one of a status until its note is written, and any while a change is on its way that nothing was typed after. The first goes with the caret left where the writer has it. */
+  function holds(tr: Transaction): Held {
     const step = stepIn(tr);
     if (goes) {
       goes.went = step?.n === goes.n;
-      return !goes.went;
+      return goes.went ? 'caret stays' : 'waits';
     }
     if (waiting.size && !typedSince) {
       if (latest && tr.isUserEvent('undo')) latest.back = true;
       holdStill();
-      return true;
+      return 'waits';
     }
-    if (!step) return false;
+    if (!step) return null;
     holdStill();
     takeBack(step, tr.isUserEvent('redo') ? 'redo' : 'undo');
-    return true;
+    return 'waits';
   }
   /** The pieces whose status is being taken back or put back. */
   const taking = new Set<string>();
@@ -514,7 +536,6 @@ export function startStatusCells(o: StatusCellsOptions) {
     if (taking.has(id)) return;
     const at = by ?? { id, title, table: tableOf(id) ?? lines.get(id)?.at.table ?? -1 };
     const hub = o.note()!.id;
-    const pressed = !!document.activeElement?.closest('.hoard-status-said');
     const failed = (reason: string) => {
       taking.delete(id);
       report(hub, at, way === 'undo' ? t('The draft status of {title} was not changed back: {why}.', { title, why: unstopped(reason) }) : t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }),
@@ -537,7 +558,6 @@ export function startStatusCells(o: StatusCellsOptions) {
         : wanted ? t('{title} is {status} again.', { title, status: wanted }) : t('{title} has no draft status again.', { title });
       if (kept || way === 'undo') report(hub, at, back);
       else reportNow(hub, at, wanted, next);
-      if (pressed) buttonFor(tableAt(at.table), id)?.focus({ preventScroll: true });
       if (o.note()?.id === idNow(hub) && !inSight(tableAt(at.table))) o.tell(back);
     }, failed);
   }
@@ -599,11 +619,11 @@ export function startStatusCells(o: StatusCellsOptions) {
     else if (open && update.docChanged) draw();
   }
 
-  /** The table was drawn again round the open row. */
+  /** The table was drawn again round the open row, and took the keyboard from its box. */
   function putBack(at: Open) {
     if (mount(at)) {
       draw();
-      at.tray.input.focus({ preventScroll: true });
+      if (!at.left && document.activeElement === document.body) at.tray.input.focus({ preventScroll: true });
       return;
     }
     open = null;

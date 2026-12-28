@@ -36,7 +36,7 @@ test('a status picked with the pointer is written in the piece and then in its r
   });
 });
 
-test('by keys alone: Enter opens it, a letter starts the word, the arrows light a row, and Esc, Tab and Ctrl+Z do as they do in the properties', async () => {
+test('by keys alone: Enter and Space open it and a letter does not, the arrows light a row, and Esc, Tab and Ctrl+Z do as they do in the properties', async () => {
   await onHub(async (vault) => {
     const { page, library, notes, file } = vault;
     await row(page, 'The chain goes up').locator('td').nth(2).click();
@@ -48,7 +48,10 @@ test('by keys alone: Enter opens it, a letter starts the word, the arrows light 
     await expect(box(page)).toHaveCount(0);
     await expect(status(page, 'The chain goes up')).toBeFocused();
     expect(statusIn(file(CHAIN))).toBe('updraft');
-    // a letter is the first of the word, and Enter takes the row that is lit
+    // a letter does nothing until it is open, and Enter takes the row that is lit
+    await page.keyboard.press('r');
+    await expect(box(page)).toHaveCount(0);
+    await page.keyboard.press('Enter');
     await page.keyboard.press('r');
     await expect(box(page)).toHaveValue('r');
     await expect(offers(page)).toHaveText(['downdraft', 'updraft', 'revising', 'revised', 'evergreen']);

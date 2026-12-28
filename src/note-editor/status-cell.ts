@@ -22,8 +22,8 @@ export interface StatusLook {
 export interface StatusCells {
   /** `name` is what stands in the row's cell of page names, `words` the status. */
   look(name: string, words: string): StatusLook;
-  /** The button was pressed, or a letter was typed on it. */
-  press(view: EditorView, button: HTMLElement, letter: string): void;
+  /** The button was pressed. */
+  press(view: EditorView, button: HTMLElement): void;
   /** What to say under a table with this many rows, '' for nothing. */
   foot(state: EditorState, filled: Filled, rows: number): string;
 }
@@ -58,7 +58,7 @@ function newButton(view: EditorView, cell: Element): HTMLElement {
     return part;
   }));
   button.lastElementChild!.setAttribute("aria-hidden", "true");
-  onPress(button, () => view.state.facet(statusCells)?.press(view, button, ""));
+  onPress(button, () => view.state.facet(statusCells)?.press(view, button));
   cell.replaceChildren(button);
   return button;
 }
@@ -80,15 +80,17 @@ export function drawChoice(view: EditorView, page: StatusCells, el: HTMLElement,
   if (!button.hasAttribute("aria-expanded")) button.setAttribute("aria-expanded", "false");
 }
 
-/** Whether a key is the button's and not the table's: the browser makes a press of Enter and Space, and a letter goes to the list. */
-export function takesKey(view: EditorView, event: KeyboardEvent): boolean {
+/**
+ * Whether a key is the button's and not the table's. The browser makes a press of Enter and Space, but for
+ * one held down. A letter does nothing: the keyboard can be here as a writer goes on with a sentence, and
+ * that is not to be a status.
+ */
+export function takesKey(event: KeyboardEvent): boolean {
   const target = event.target as Element;
   if (target.closest(`.${CHOOSING}`)) return true;
   const button = target.closest<HTMLElement>(".hne-choice");
   if (!button) return false;
-  if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) return true;
-  if (event.key === " " || !printed(event)) return event.key === " ";
-  event.preventDefault();
-  view.state.facet(statusCells)?.press(view, button, event.key);
-  return true;
+  const presses = event.key === " " || (event.key === "Enter" && !event.ctrlKey && !event.metaKey);
+  if (presses ? event.repeat : printed(event)) event.preventDefault();
+  return presses || printed(event);
 }
