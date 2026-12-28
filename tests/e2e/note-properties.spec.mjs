@@ -441,6 +441,111 @@ test('while a note waits for a choice of texts its properties are only read, and
   });
 });
 
+const saveWord = (page) => page.locator(`${PAGE} .hoard-note-save`);
+const press = (page, name) => page.locator(PAGE).getByRole('button', { name, exact: true }).click();
+
+test('a property whose save fails says so with Save again, is there after a restart, and Saved is said once the file has it', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const mine = changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']);
+    await answers(app, { 'pages.edit': 'fail' });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await expect(page.locator(`${PAGE} .hoard-note-card`).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are kept on this computer.');
+    await expect(saveWord(page)).toHaveText('Not saved');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    // the note can still be changed, as nothing is to be chosen
+    await expect(block(page).getByRole('button', { name: 'Add property' })).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(file(vault)).toBe(VAULT[TIDES]);
+
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard && !!library);
+    await page.locator('#places').getByRole('button', { name: 'Notes', exact: true }).click();
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    // the last save went out as the window closed, and nobody heard what came of it
+    await says(page, 'Choose which text to keep first.');
+    await expect(block(page).locator('[data-key="draft_status"]')).toContainText('revised');
+    await press(page, 'Keep what I typed');
+    await expect(saveWord(page)).toHaveText('Not saved');
+    await answers(app, {});
+    await press(page, 'Save again');
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(mine);
+  });
+});
+
+test('of a property set here and elsewhere, the block shows the text that is chosen, and each choice can be turned round', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const status = block(page).locator('[data-key="draft_status"]');
+    const mine = changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']);
+    const theirs = VAULT[TIDES].replace('content="updraft"', 'content="published"').replace('The keepers write', 'The keepers sing');
+    await answers(app, { 'pages.edit': 'hold' });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await elsewhere(vault, theirs);
+    await answers(app, {});
+    await release(app);
+    await expect(saveWord(page)).toHaveText(/^Not saved: choose/);
+    const texts = page.locator(`${PAGE} .hoard-note-card .hoard-note-text`);
+    await expect(texts.first()).toContainText(meta('draft_status', 'revised'));
+    await expect(texts.last()).toContainText(meta('draft_status', 'published'));
+
+    // nothing is set while the card is up, from the palette either
+    await expect(status).toContainText('revised');
+    await expect(field(page, 'draft status')).toHaveCount(0);
+    await run(page, 'Add a property');
+    await says(page, 'Choose which text to keep first. Then these can be changed.');
+    await expect(box(page)).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    expect(file(vault)).toBe(theirs);
+
+    await press(page, 'Use the file\'s text');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(theirs);
+
+    await press(page, 'Put back what I typed');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    await expect.poll(() => file(vault)).toBe(mine);
+    await press(page, 'Put back the file\'s text');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+    await expect.poll(() => file(vault)).toBe(theirs);
+
+    // a property set on the text chosen is a change like any other
+    await field(page, 'type').click();
+    await offer(page, 'writing').click();
+    await expect(saveWord(page)).toHaveText('Editing');
+    await expect(saveWord(page)).toHaveText(/^Saved \d/);
+    expect(file(vault)).toBe(changed(theirs, [meta('type', 'lore'), meta('type', 'writing')]));
+  });
+});
+
+test('a value half typed as the file\'s own text is chosen stays in its box, and goes into that text', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    const theirs = VAULT[TIDES].replace('twice a day.', 'twice a day? None.');
+    await answers(app, { 'pages.edit': 'hold' });
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('!');
+    await elsewhere(vault, theirs);
+    await field(page, 'setting').click();
+    await page.keyboard.type('Moor');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await release(app);
+    await press(page, 'Use the file\'s text');
+    await expect(page.locator(EDITOR)).toContainText('twice a day? None.');
+    await expect(box(page)).toHaveValue('Moor');
+    expect(file(vault)).toBe(theirs);
+    await box(page).press('Enter');
+    await expect.poll(() => file(vault)).toBe(changed(theirs, [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
+  });
+});
+
 test('the palette folds the block and adds a property, and the fold is kept', async () => {
   await onNote(async (vault) => {
     const { page } = vault;
