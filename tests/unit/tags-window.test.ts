@@ -142,9 +142,11 @@ test('the filter compares as a search does: capitals, accents, "-", "_" and spac
   const s = section(t);
   s.tags.read();
   s.type('glass'); // before there are rows, it holds for them once they come
-  await s.answer(SOME);
+  // an accent with letters after it: one at the end is left over, and the letters before it match without folding
+  await s.answer([...SOME, { value: 'naïve art', count: 1 }]);
   assert.deepEqual(s.names(), ['Sea-Glass']);
-  for (const [words, names] of [['SEA_GL', ['Sea-Glass']], ['sea  glass', ['Sea-Glass']], ['cafe', ['café']], ['part', ['part 9', 'part 10']], ['-', ['café', 'part 9', 'part 10', 'Sea-Glass', 'tide']]] as const) {
+  for (const [words, names] of [['SEA_GL', ['Sea-Glass']], ['sea  glass', ['Sea-Glass']], ['naive', ['naïve art']], ['CAFÉ', ['café']], ['part', ['part 9', 'part 10']],
+    ['-', ['café', 'naïve art', 'part 9', 'part 10', 'Sea-Glass', 'tide']]] as const) {
     s.type(words);
     assert.deepEqual(s.names(), names, words);
   }
