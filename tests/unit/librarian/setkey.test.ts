@@ -128,3 +128,11 @@ test('letter case counts for a value that is no link', (t) => {
   run('lore/Tide.html', 'tags', 'Ebb', '--append');
   assert.equal(tide().split('name="tags"').length - 1, 2);
 });
+
+test('a nested key is refused here, though the properties block may write one', (t) => {
+  const { run, read } = vault(t);
+  const was = read();
+  const got = run('lore/Harbour.html', 'pipeline.state', 'sent');
+  assert.deepEqual([got.code, got.out.trim()], [1, 'Not written: `pipeline.state` is outside the vocabulary.']);
+  assert.equal(read(), was);
+});

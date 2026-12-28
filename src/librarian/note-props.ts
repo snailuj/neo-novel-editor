@@ -1,14 +1,16 @@
-// Writing one property of an ordinary HTML note. Ported from hoard's frontmatter.py
-// (set_key, append_key), which did the same to a Markdown note's YAML: the tags of that one
-// property are replaced where they stand, the day the note was changed is brought up to
-// date, and every other byte of the file stays. Pure.
+// Writing and removing one property of an ordinary HTML note. Ported from hoard's
+// frontmatter.py (set_key, append_key), which did the same to a Markdown note's YAML: the
+// tags of that one property are replaced where they stand, or taken out with their lines, the
+// day the note was changed is brought up to date, and every other byte of the file stays. Pure.
 import { FrontmatterIntegrityError } from './frontmatter.ts';
-import { escapeAttr, hrefTo, isHtmlNote, noteProperties, pathFrom, propertyTags } from './html-note.ts';
+import { escapeAttr, hrefTo, isHtmlNote, noteProperties, pathFrom, type PropertyTag, propertyTags } from './html-note.ts';
 
 /** Keys that may hold more than one value. */
 export const LIST_KEYS: ReadonlySet<string> = new Set(['project', 'setting', 'aliases', 'topics', 'tags', 'role']);
 /** The writer's own words, kept in the head: no write reaches them. */
 const PROTECTED = new Set(['legacy_frontmatter', 'provenance.legacy_frontmatter']);
+/** The nested keys that may be written. `provenance.*` says where a note came from, so none of it is. */
+const NESTED: ReadonlySet<string> = new Set(['pipeline.state', 'pipeline.venue', 'pipeline.date']);
 
 export interface PropertyWrite {
   html: string;
@@ -26,6 +28,8 @@ export interface WriteOptions {
   path: string;
   /** The path of the page a name leads to, or null: a topic with a page is a link to it. */
   find?: (name: string) => string | null;
+  /** Refuses a nested key, as `librarian setkey` always has. */
+  topKeysOnly?: boolean;
 }
 
 const TOPIC = /^\[\[([^\]|#]+)\]\]$/;
@@ -49,27 +53,42 @@ function placeForNew(html: string): number {
   return body === -1 ? 0 : body;
 }
 
-/** The file with a property's tags replaced, the first where the first was, each on a line of its own. */
-function splice(html: string, key: string, tags: readonly string[]): string {
-  const held = [...propertyTags(html)].filter((t) => t.name === key && !t.sub);
-  if (!held.length) {
+/** The key a tag holds a value of, `pipeline.state` for a nested one. */
+const keyOf = ({ name, sub }: PropertyTag) => (sub ? `${name}.${sub}` : name);
+const held = (html: string, key: string) => [...propertyTags(html)].filter((t) => keyOf(t) === key);
+const lineEnd = (html: string) => (html.includes('\r\n') ? '\r\n' : '\n');
+
+/** The file without one tag, and without its line when the tag is all that the line holds. */
+function without(html: string, { at, end }: PropertyTag): string {
+  const from = html.lastIndexOf('\n', at - 1) + 1;
+  const newline = html.indexOf('\n', end);
+  const to = newline === -1 ? html.length : newline + 1;
+  if (html.slice(from, at).trim() || html.slice(end, to).trim()) return html.slice(0, at) + html.slice(end);
+  // the last line has no end of its own, so the one before it goes
+  const before = newline === -1 ? html.slice(0, from).replace(/\r?\n$/, '') : html.slice(0, from);
+  return before + html.slice(to);
+}
+
+/** The file with a property's tags replaced, the first where the first was, each on a line of its own; no tags takes them out. */
+function splice(html: string, key: string, tags: readonly string[], eol: string): string {
+  const [first, ...rest] = held(html, key);
+  if (!first) {
     const at = placeForNew(html);
     const [before, after] = [html.slice(0, at), html.slice(at)];
-    return `${before}${before && !before.endsWith('\n') ? '\n' : ''}${tags.join('\n')}${after.startsWith('\n') ? '' : '\n'}${after}`;
+    // a file that ends without a line end still does
+    const closes = after ? !/^\r?\n/.test(after) : before.endsWith('\n');
+    return `${before}${before && !before.endsWith('\n') ? eol : ''}${tags.join(eol)}${closes ? eol : ''}${after}`;
   }
-  let out = html;
-  for (const { at, end } of held.slice(1).toReversed()) {
-    // a tag alone on its line takes the line with it
-    const start = out[at - 1] === '\n' && /^\r?\n/.test(out.slice(end)) ? at - 1 : at;
-    out = out.slice(0, start) + out.slice(end);
-  }
-  return out.slice(0, held[0]!.at) + tags.join(html.includes('\r\n') ? '\r\n' : '\n') + out.slice(held[0]!.end);
+  // from the last, so the places of those before it hold
+  let out = (tags.length ? rest : [first, ...rest]).reduceRight(without, html);
+  if (tags.length) out = out.slice(0, first.at) + tags.join(eol) + out.slice(first.end);
+  return out;
 }
 
 /** The tags that hold a key's values: each as written, as read, and the page a link among them leads to. */
-const tagsOf = (html: string, key: string, path: string) => [...propertyTags(html)].filter((t) => t.name === key && !t.sub)
+const tagsOf = (html: string, key: string, path: string) => held(html, key)
   .map((t) => ({ text: html.slice(t.at, t.end), value: t.value, page: t.to === undefined ? null : pathFrom(path, t.to) }));
-const valuesOf = (html: string, key: string) => [...propertyTags(html)].filter((t) => t.name === key && !t.sub).map((t) => t.value);
+const valuesOf = (html: string, key: string) => held(html, key).map((t) => t.value);
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 type Held = ReturnType<typeof tagsOf>[number];
 /** Two links that read alike may still lead to two pages. */
@@ -80,15 +99,20 @@ const folded = (name: string) => name.normalize('NFC').toLowerCase();
 /** Every property tag but those of `keys`, and the note under the head: what a write must leave as it was. */
 function others(html: string, keys: readonly string[]): string {
   const body = html.search(/<body\b/i);
-  const kept = [...propertyTags(html)].filter((t) => t.sub || !keys.includes(t.name)).map((t) => html.slice(t.at, t.end));
+  const kept = [...propertyTags(html)].filter((t) => !keys.includes(keyOf(t))).map((t) => html.slice(t.at, t.end));
   return JSON.stringify([kept, body === -1 ? null : html.slice(body)]);
 }
 
-function refusal(html: string, key: string, values: readonly string[], vocabulary: readonly string[]): string | null {
+function refusal(html: string, key: string, values: readonly string[], { vocabulary, topKeysOnly }: WriteOptions): string | null {
   if (PROTECTED.has(key)) return `\`${key}\` holds the writer's own words, which are protected`;
   if (!isHtmlNote(html)) return 'the file is not an HTML note';
-  if (!vocabulary.includes(key)) return `\`${key}\` is outside the vocabulary`;
-  if ([...propertyTags(html)].some((t) => t.name === key && t.sub)) return `the note's \`${key}\` is nested, with no value of its own`;
+  const nested = !topKeysOnly && NESTED.has(key);
+  const name = nested ? key.slice(0, key.indexOf('.')) : key;
+  if (!vocabulary.includes(name)) return `\`${key}\` is outside the vocabulary`;
+  const tags = [...propertyTags(html)].filter((t) => t.name === name);
+  if (nested && tags.some((t) => !t.sub && t.value)) return `the note's \`${name}\` holds a plain value, so it has nothing nested`;
+  if (!nested && tags.some((t) => t.sub)) return `the note's \`${key}\` is nested, with no value of its own`;
+  if (nested && values.length > 1) return `\`${key}\` holds one value`;
   if (values.some((v) => /[\r\n]/.test(v))) return `the value for \`${key}\` does not fit on one line`;
   return null;
 }
@@ -115,10 +139,12 @@ const refused = (html: string, why: string): PropertyWrite => ({ html, wrote: fa
 
 function write(html: string, key: string, tags: readonly string[], options: WriteOptions, dated: boolean): PropertyWrite {
   if (same(tagsOf(html, key, options.path).map((t) => t.text), tags)) return { html, wrote: false, refused: null };
-  let out = splice(html, key, tags);
+  // read before anything goes: a removal can take the file's last line end with it
+  const eol = lineEnd(html);
+  let out = splice(html, key, tags, eol);
   const both = dated && key !== 'modified';
-  if (both) out = splice(out, 'modified', [propertyTag('modified', options.today, options)]);
-  const wrong = (what: string) => new FrontmatterIntegrityError(`setting \`${key}\` ${what} (${options.path})`);
+  if (both) out = splice(out, 'modified', [propertyTag('modified', options.today, options)], eol);
+  const wrong = (what: string) => new FrontmatterIntegrityError(`writing \`${key}\` ${what} (${options.path})`);
   if (others(html, both ? [key, 'modified'] : [key]) !== others(out, both ? [key, 'modified'] : [key])) throw wrong('changed more than the property');
   // every tag written has to read back as a value of the property
   const read = valuesOf(out, key);
@@ -130,9 +156,15 @@ function write(html: string, key: string, tags: readonly string[], options: Writ
 /** The note with one property set, a list as one tag for each value. The same value again writes nothing. */
 export function setProperty(html: string, key: string, value: string | readonly string[], options: WriteOptions): PropertyWrite {
   const values = typeof value === 'string' ? [value] : value;
-  const why = refusal(html, key, values, options.vocabulary);
+  const why = refusal(html, key, values, options);
   // an empty list stays an empty property, so it is seen to be there
   return why === null ? write(html, key, tagsFor(html, key, values.length ? values : [''], options), options, true) : refused(html, why);
+}
+
+/** The note with every tag of one property taken out, each with its line. A property it does not have writes nothing. */
+export function removeProperty(html: string, key: string, options: WriteOptions): PropertyWrite {
+  const why = refusal(html, key, [], options);
+  return why === null ? write(html, key, [], options, true) : refused(html, why);
 }
 
 /**
@@ -141,7 +173,7 @@ export function setProperty(html: string, key: string, value: string | readonly 
  */
 export function appendProperty(html: string, key: string, value: string, options: WriteOptions): PropertyWrite {
   if (!LIST_KEYS.has(key)) return refused(html, `\`${key}\` holds one value, so there is no list to add to`);
-  const why = refusal(html, key, [value], options.vocabulary);
+  const why = refusal(html, key, [value], options);
   if (why !== null) return refused(html, why);
   const held = tagsOf(html, key, options.path).filter((t) => t.value);
   const [next] = tagsFor(html, key, [value], options) as [string];
