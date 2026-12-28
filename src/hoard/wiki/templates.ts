@@ -1,5 +1,5 @@
 // Templates in the window: "Insert a template", which lists the notes of templates/ (palette/choose.ts),
-// and "Start from a template", the line over a new note with nothing typed in it. What a template
+// and "Start from a template", under the title of a new note with nothing typed in it. What a template
 // becomes is template-fill.ts, and where it goes in the note the editor's insertTemplate.
 //
 // An empty new note that was begun with no name is begun again (new-note.ts), under the template's
@@ -21,8 +21,13 @@ import { typedOver } from './note-start.ts';
 import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
 
-type Pane = Pick<ReturnType<typeof startWikiPane>, 'body' | 'onShown' | 'root' | 'shown' | 'start'>;
-interface Notes { editor(): HtmlEditor | null; say(text: string): void }
+type Pane = Pick<ReturnType<typeof startWikiPane>, 'onShown' | 'root' | 'shown' | 'start'>;
+interface Notes {
+  editor(): HtmlEditor | null;
+  say(text: string): void;
+  /** The line under the title (note-panel.ts), empty for a note with no file. */
+  line: HTMLElement;
+}
 
 const FOLDER = 'templates';
 const TELL_FOR = 8000;
@@ -41,7 +46,7 @@ let insert = () => {};
 /** "Insert a template", as the command runs it. */
 export const pickTemplate = () => { insert(); };
 
-export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes) {
+export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }: Notes) {
   const tell = (text: string) => {
     const app = window as unknown as { toast?(text: string, ms: number): void };
     if (app.toast) app.toast(text, TELL_FOR);
@@ -137,13 +142,11 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
   });
   insert = () => { window.NeoPalette?.choose(choosing()); };
 
-  // ---- the line over an empty new note ----
+  // ---- on an empty new note ----
   let watching: MutationObserver | undefined;
-  const line = document.createElement('div');
-  line.className = 'hoard-template-line';
-  const button = line.appendChild(document.createElement('button'));
+  const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'btn-quiet';
+  button.className = 'hoard-template-start';
   button.textContent = t('Start from a template');
   // the caret stays in the note, where the picker puts it back
   button.addEventListener('mousedown', (e) => { e.preventDefault(); });
@@ -157,19 +160,13 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say }: Notes
   });
   function drop() {
     watching?.disconnect();
-    line.remove();
+    button.remove(); // the line keeps its room, so the words being typed do not move
   }
   pane.onShown((page) => {
     drop();
     if (!editor() || !untouched(page)) return;
-    line.style.visibility = '';
-    pane.body.before(line);
-    watching = new MutationObserver(() => {
-      if (untouched(page)) return;
-      // unseen but still there, so the words being typed do not move
-      line.style.visibility = 'hidden';
-      watching!.disconnect();
-    });
+    line.append(button);
+    watching = new MutationObserver(() => { if (!untouched(page)) drop(); });
     watching.observe(pane.root, { subtree: true, childList: true, characterData: true });
   });
 }

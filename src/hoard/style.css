@@ -765,14 +765,6 @@ li:not(:first-child) > .hoard-book-part { border-block-start: 1px solid var(--bo
   .hoard-book .hoard-book-hint { grid-column: 1; margin-block-start: 0; }
 }
 
-/* "Start from a template", over a new note with nothing in it (wiki/templates.ts). */
-.hoard-template-line { display: flex; margin-block-end: 8px; }
-.hoard-template-line button {
-  min-block-size: 44px; padding-inline: 14px; border-radius: 6px; font-size: 13px; color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
-}
-.hoard-template-line button:hover { border-color: currentColor; color: inherit; }
-
 /* Outline and backlinks (wiki/note-panel.ts), beside the note or over the end of its side. The
    page's frame is a grid for it: beside the text it has a column of its own; over it, it takes no
    room, and lies in the same place below the window's strip. */
@@ -793,7 +785,7 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
 }
 
 /* a phone draws the flash of a tap over everything, and so over the panel that the tap has just opened */
-.hoard-panel-toggle, .hoard-note-count { -webkit-tap-highlight-color: transparent; }
+.hoard-panel-toggle, .hoard-note-count, .hoard-template-start { -webkit-tap-highlight-color: transparent; }
 .hoard-panel-scroll { position: relative; block-size: 100%; overflow-y: auto; padding-inline-end: 12px; padding-block-end: 32px; scroll-padding-block-start: 48px; }
 /* Close stays in its corner, over the name of the part that is scrolled to */
 .hoard-panel-close { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 12px; }
@@ -822,13 +814,13 @@ body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
 .hoard-panel-line { margin: 0; padding-inline: 24px 8px; font-size: 13px; line-height: 1.5; color: var(--pc-muted); overflow-wrap: anywhere; }
 .hoard-panel-part .hoard-again { margin-inline-start: 24px; }
 
-/* the line under the title, which keeps its room while the count is not known */
+/* the line under the title, which keeps its room while the count is not known; a new note with nothing in it offers a template there (wiki/templates.ts) */
 .hoard-note-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-block-size: 44px; margin-block: -4px 8px; font-size: 12px; color: var(--pc-muted); }
-.hoard-note-count {
+.hoard-note-count, .hoard-template-start {
   min-block-size: 44px; min-inline-size: 44px; padding: 0; background: none; border: none; border-radius: 4px; font-size: 12px; text-align: start; color: var(--pc-muted);
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 50%, var(--paper)); text-underline-offset: 3px;
 }
-.hoard-note-count:hover { color: var(--pc-accent); }
+.hoard-note-count:hover, .hoard-template-start:hover { color: var(--pc-accent); }
 
 /* a phone: letters as large as its other lists have, and on a narrow one no sliver of the page beside it */
 @media (max-width: 699.98px) { .hoard-outline-row, .hoard-backlink, .hoard-panel-line { font-size: 15px; } }

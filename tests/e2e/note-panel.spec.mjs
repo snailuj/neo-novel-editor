@@ -54,7 +54,7 @@ async function size({ app, page }, width, height = 900) {
 }
 const panel = (page) => page.locator(PANEL);
 const toggle = (page) => page.locator('.hoard-col-bar .hoard-panel-toggle');
-const countButton = (page) => page.locator('.hoard-note-meta button');
+const countButton = (page) => page.locator('.hoard-note-count');
 const heading = (page, words) => panel(page).locator('.hoard-outline-row').filter({ hasText: new RegExp(`^${words}$`) });
 const backlink = (page, title) => panel(page).locator('.hoard-backlink', { has: page.locator('strong', { hasText: new RegExp(`^${title}$`) }) });
 /** The outline as it is drawn, a dot for each step in. */

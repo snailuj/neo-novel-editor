@@ -12,8 +12,7 @@ const PICKER = '#template-choose';
 const PICK = '#templates-field';
 const CHOICE = `${PICKER} .palette-row[aria-selected="true"]`;
 const TELL = `${PICKER} .go-tell p`;
-const LINE = '.hoard-template-line';
-const START = `${LINE} button`;
+const START = '.hoard-template-start';
 const COLUMN = '.hoard-page-column';
 
 const PACKING = [
@@ -125,7 +124,7 @@ test('no match says why and takes nothing; the last row makes a new template, wi
     await page.locator(`${PICKER} .palette-row`, { hasText: 'Make a new template' }).click();
     await expect(page.locator(PICKER)).toHaveCount(0);
     await expect(page.locator(COLUMN)).toContainText('then it goes in templates');
-    await expect(page.locator(LINE)).toHaveCount(0); // a template is not started from one
+    await expect(page.locator(START)).toHaveCount(0); // a template is not started from one
     await page.keyboard.type('Tide card', { delay: 30 });
     await page.keyboard.press('Enter'); // out of the heading, which names it
     await page.keyboard.type('High and low.', { delay: 30 });
@@ -220,7 +219,7 @@ test('an empty new note offers a template above it, never takes the keyboard for
   const { page, library, fixture } = await launch();
   try {
     await openTrip(page);
-    await expect(page.locator(LINE)).toHaveCount(0); // a note with words and a file
+    await expect(page.locator(START)).toHaveCount(0); // a note with words and a file
     await begin(page, 'Night boat');
     await expect(page.locator(START)).toHaveText('Start from a template');
     await expect(page.locator(`${COLUMN} .cm-content`)).toBeFocused();
@@ -232,12 +231,12 @@ test('an empty new note offers a template above it, never takes the keyboard for
     expect(await top()).toBe(before);
     await file(library, 'inbox/Night boat.html').toContain('<p>Oars</p>');
     await openNote(page, 'Trip', 'Inbox');
-    await expect(page.locator(LINE)).toHaveCount(0);
+    await expect(page.locator(START)).toHaveCount(0);
     // asked for again after its file has gone, with nothing typed over it
     rmSync(path.join(library, 'inbox/Trip.html'));
     await openNote(page, 'Trip', 'Inbox');
     await expect(page.locator(COLUMN)).toContainText('This note was deleted or moved somewhere else.');
-    await expect(page.locator(LINE)).toHaveCount(0); // nothing typed there is saved
+    await expect(page.locator(START)).toHaveCount(0); // nothing typed there is saved
   } finally {
     await fixture.close();
   }
@@ -267,7 +266,7 @@ test('picked from that line, a note asked for by name keeps its name', async () 
     await expect(page.locator(PICK)).toBeFocused();
     await page.keyboard.type('pack');
     await page.keyboard.press('Enter');
-    await expect(page.locator(LINE)).toHaveCount(0);
+    await expect(page.locator(START)).toHaveCount(0);
     await file(library, 'inbox/Night boat.html').toContain(`<h1>Night boat</h1>\n${bags('Night boat')}\n</body>`);
     expect(read(library, 'inbox/Night boat.html')).toContain('<meta name="tags" content="travel">');
     await page.keyboard.type(' too');
@@ -318,7 +317,7 @@ test('a template is opened and edited like any other note', async () => {
     await editAt(page, 'Watch from');
     await page.keyboard.type(' Note the wind.');
     await file(library, 'templates/Watch log.html').toBe(NOTES['templates/Watch log.html'].replace('{{time}}.', '{{time}}. Note the wind.'));
-    await expect(page.locator(LINE)).toHaveCount(0);
+    await expect(page.locator(START)).toHaveCount(0);
   } finally {
     await fixture.close();
   }
@@ -333,7 +332,7 @@ test('a template with only properties makes the file of a note that had none, as
     await page.keyboard.type('sea');
     await page.keyboard.press('Enter');
     await file(library, 'inbox/Night boat.html').toContain('<meta name="tags" content="sea">');
-    await expect(page.locator(LINE)).toHaveCount(0);
+    await expect(page.locator(START)).toHaveCount(0);
   } finally {
     await fixture.close();
   }

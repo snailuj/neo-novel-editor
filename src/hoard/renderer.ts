@@ -91,7 +91,7 @@ NeoPlugins.register({
     const panel = startNotePanel(neo, wiki.pane, { editor: paneMarks.editor });
     const ripple = startRipple(inSections, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
     startGoTo(neo, wiki.pane);
-    startTemplates(neo, wiki.pane, { editor: paneMarks.editor, say: wiki.say });
+    startTemplates(neo, wiki.pane, { editor: paneMarks.editor, say: wiki.say, line: panel.line });
     const sections = startSections({
       notes: (window as unknown as { NeoNotes: NotesScreen }).NeoNotes,
       note: { asked: () => wiki.pane.place.trail.current, onShown: wiki.pane.onShown },

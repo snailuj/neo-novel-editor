@@ -406,6 +406,7 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
   return {
     element,
     heading,
+    line,
     countButton,
     shown(page: ShownPage | null) {
       line.hidden = !page;
@@ -567,5 +568,9 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
     run: () => { flip(element instanceof HTMLElement ? element : toggle); },
   }]);
 
-  return { saved: links.saved };
+  return {
+    saved: links.saved,
+    /** The line under the title. It has nothing in it for a note with no file, and keeps its room. */
+    line: links.line,
+  };
 }

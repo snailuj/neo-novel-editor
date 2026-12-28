@@ -28,7 +28,7 @@ beforeEach(async () => {
   await neo.start();
   told = [];
   Object.assign(window, { toast: (text: string) => { told.push(text); }, NeoPalette: { choose: (from: Choosing) => { picking = from; } } });
-  startTemplates({ invoke: (channel: string, ask: never) => library.answer(channel, ask) } as never, neo.pane, { editor: neo.marks.editor, say: () => {} });
+  startTemplates({ invoke: (channel: string, ask: never) => library.answer(channel, ask) } as never, neo.pane, { editor: neo.marks.editor, say: () => {}, line: document.createElement('div') });
 });
 afterEach(async () => {
   await neo.close(false);

@@ -55,11 +55,12 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     await expect(page.locator('#notes-page .cm-content')).toBeFocused();
     await expect(page.getByRole('button', { name: 'Start from a template' })).toBeVisible();
     const boxOf = (what) => page.locator(`#notes-page ${what}`).first().evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return { top, bottom }; });
-    const [state, line, text] = [await boxOf('.hoard-note-state'), await boxOf('.hoard-template-line button'), await boxOf('.cm-line')];
-    // one group: the button is right under the words on the note, and the text under it
-    expect(line.top - state.bottom).toBeGreaterThanOrEqual(0);
-    expect(line.top - state.bottom).toBeLessThan(24);
-    expect(text.top - line.bottom).toBeGreaterThanOrEqual(0);
+    const [state, line, text] = [await boxOf('.hoard-note-state'), await boxOf('.hoard-template-start'), await boxOf('.cm-line')];
+    // one group: the words on the note are right under it, and the text under them
+    for (const gap of [state.top - line.bottom, text.top - state.bottom]) {
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThan(24);
+    }
     await page.keyboard.type('Oars');
     await expect(page.getByRole('button', { name: 'Start from a template' })).toBeHidden();
     expect((await boxOf('.cm-line')).top).toBe(text.top);
