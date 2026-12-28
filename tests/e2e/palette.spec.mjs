@@ -249,7 +249,7 @@ const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().no
 /** All that a command could change: the text, what has the keyboard, a list of notes to link to, what NEO says, and whether the HTML shows. */
 const noteNow = (page) => page.evaluate(() => {
   const words = (what) => [...document.querySelectorAll(what)].filter((el) => el.checkVisibility()).map((el) => el.textContent).join(' ');
-  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode'), panel: !!words('.hoard-note-panel'), properties: document.querySelector('.hoard-props-fold')?.ariaExpanded };
+  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: words('.hne-hanging'), said: words('#hint'), mode: words('.hoard-note-mode'), properties: document.querySelector('.hoard-props-fold')?.ariaExpanded, panel: !!words('.hoard-note-panel') };
 });
 /** A command that works wherever the caret is and however the note is shown. */
 const PANEL = 'Show or hide outline and backlinks';

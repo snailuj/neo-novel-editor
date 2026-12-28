@@ -12,9 +12,10 @@
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import { ChangeSet, StateEffect, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
-import { headOf, moveProperty, type PropertyChange } from '../../librarian/note-props.ts';
+import { type PropertyTag, propertyTags } from '../../librarian/html-note.ts';
+import { headOf, keyOf, moveProperty, type PropertyChange } from '../../librarian/note-props.ts';
+import { type Change, difference, differences } from '../../note-editor/patch.ts';
 import { trusted } from '../../note-editor/state.ts';
-import { difference } from './note-merge.ts';
 
 /** The property a transaction changes, and the head on each side of it. */
 const changed = StateEffect.define<PropertyChange>();
@@ -22,10 +23,57 @@ const changed = StateEffect.define<PropertyChange>();
 /** A step taken back or put back: `kept` where the property was changed outside since, and stays as it is. */
 export interface Taken { key: string; kept: boolean }
 
+type Pair = readonly [PropertyTag, PropertyTag];
+
+/** Which tag of one stretch is which of another: each in its place where there are as many, or else those that read the same, in order. */
+function paired(was: string, now: string, mine: PropertyTag[], theirs: PropertyTag[]): Pair[] {
+  if (mine.length === theirs.length) return mine.map((tag, i) => [tag, theirs[i]!]);
+  let next = 0;
+  return mine.flatMap((tag): Pair[] => {
+    const same = theirs.findIndex((put, i) => i >= next && now.slice(put.at, put.end) === was.slice(tag.at, tag.end));
+    if (same === -1) return [];
+    next = same + 1;
+    return [[tag, theirs[same]!]];
+  });
+}
+
+/**
+ * Where two texts of a note differ that differ in one property and in the day, tag by tag. A
+ * tag that is not theirs is never in a change, and one of theirs that has only a new value is
+ * changed in its value alone. The history places letters typed in the raw HTML of a tag by
+ * what stands round them, so they stay in that tag, whatever comes back before them.
+ */
+function tagByTag(key: string, was: string, now: string): Change[] {
+  const [a, b] = [[...propertyTags(was)], [...propertyTags(now)]];
+  const others = (tags: PropertyTag[], but: string[]) => tags.filter((tag) => !but.includes(keyOf(tag)));
+  const alike = (but: string[]) => {
+    const [mine, theirs] = [others(a, but), others(b, but)];
+    return mine.map(keyOf).join('\n') === theirs.map(keyOf).join('\n') ? paired(was, now, mine, theirs) : null;
+  };
+  // a day the note had none of before, or has none of now, is a tag of the change's own
+  const pairs = alike([key]) ?? alike([key, 'modified']);
+  if (!pairs) return differences(was, now);
+  const out: Change[] = [];
+  let [i, j] = [0, 0];
+  const until = (at: number, to: number, by: typeof difference | typeof differences) => {
+    out.push(...[by(was.slice(i, at), now.slice(j, to)) ?? []].flat().map((c) => ({ ...c, from: c.from + i, to: c.to + i })));
+    [i, j] = [at, to];
+  };
+  const past = (tag: PropertyTag, put: PropertyTag) => { until(tag.at, put.at, differences); until(tag.end, put.end, difference); };
+  for (const [tag, put] of [...pairs, [undefined, undefined] as const]) {
+    const mine = a.filter(({ at }) => at >= i && at < (tag?.at ?? Infinity));
+    const theirs = b.filter(({ at }) => at >= j && at < (put?.at ?? Infinity));
+    for (const own of paired(was, now, mine, theirs)) past(...own);
+    if (tag) past(tag, put);
+  }
+  until(was.length, now.length, differences);
+  return out;
+}
+
 /** The note's text from `was` to `now`, which differ in one property, as one step of its history; null for none. */
 export function propertyChange(key: string, was: string, now: string): TransactionSpec | null {
-  const changes = difference(was, now);
-  return changes && {
+  const changes = tagByTag(key, was, now);
+  return changes.length === 0 ? null : {
     changes, effects: changed.of({ key, from: headOf(was), to: headOf(now) }),
     annotations: [trusted.of(true), isolateHistory.of('full')],
   };
@@ -55,7 +103,13 @@ function judged({ transactions, state }: ViewUpdate): { step: Taken; right: Tran
   if (state.sliceDoc() === (want ?? was)) return { step, right: null };
   // by way of the text before the step, so that no word but the step's is touched
   const undoing = transactions.slice(i).map((tr) => tr.changes).reduce((all, next) => all.compose(next)).invert(startState.doc);
-  const changes = undoing.compose(ChangeSet.of(difference(was, want ?? was) ?? [], was.length));
+  // the editor splits lines by \n only, and with no word of that a \r\n put in would lose its \r
+  const whole = undoing.compose(ChangeSet.of(want === null ? [] : tagByTag(change.key, was, want), was.length, '\n'));
+  // what the history has put back as it is to be stays, and with it the places of letters typed in it
+  const changes: Change[] = [];
+  whole.iterChanges((from, to, _from, _to, put) => {
+    for (const c of differences(state.sliceDoc(from, to), put.sliceString(0, put.length, '\n'))) changes.push({ ...c, from: from + c.from, to: from + c.to });
+  });
   return { step, right: { changes, annotations: [trusted.of(true), Transaction.addToHistory.of(false)], ...(want === null && { selection: startState.selection }) } };
 }
 

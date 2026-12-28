@@ -81,7 +81,7 @@ import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
 import { noteProperties } from './note-properties.ts';
-import { namedBy, startLine, startOf, typedOver, type Unmade } from './note-start.ts';
+import { namedBy, startLine, startOf, typedOver, wordsOver, type Unmade } from './note-start.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 import { saveWarning, type Warnings } from './save-warning.ts';
@@ -541,7 +541,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function drawState() {
     const at = session;
     const conflicting = typeof at?.conflict === 'string';
-    const now = at ? startLine({ ...at, typed: hasWords(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
+    const now = at ? startLine({ ...at, typed: hasWords(at) && !waitsForName(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
     if (line.textContent !== now.text) line.textContent = now.text;
     // the room for what it says as a note begins is kept until another is shown, or its first letter would move the text
     if (now.state === 'empty') line.dataset['room'] = now.text;
@@ -749,6 +749,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** Whether a note with no file holds more than it began with; one to be made again, whatever it holds. */
   const hasWords = (at: Session) => at.base === '' || typedOver(at.base, at.editor.getSettled());
   const isBegun = (at: Session) => !!at.unmade && !at.unmade.gone;
+  /** Whether it has a property set but no word yet, nor a name: a file made now would be called by the time of day, so it waits for the heading, or for the note to be left. */
+  const waitsForName = (at: Session) => isBegun(at) && !at.unmade!.name && at.sent === undefined && !wordsOver(at.base, at.editor.getSettled());
   const nothingToSave = (at: Session) => at.conflict === null
     && (isBegun(at) ? !hasWords(at) : at.sent === undefined && at.editor.getSettled() === at.base);
   // words taken out again after their save failed are not kept from then
@@ -867,7 +869,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** Something was typed in it, or taken out: its file is asked for a moment after the first of its words, and not at all for none. */
   function typedUnmade(at: Session) {
-    if (hasWords(at) || at.unmade!.gone) {
+    if (hasWords(at) && waitsForName(at)) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      keep(at);
+    } else if (hasWords(at) || at.unmade!.gone) {
       if (!timer) later();
     } else if (at.conflict !== null) chosen(false)();
     else asBegun(at);
@@ -933,6 +939,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const fresh = !leaving && await readInTime(readNames(), 'the names of the notes');
     if (session !== at || !isBegun(at) || at.conflict !== null) return;
     if (!hasWords(at)) { asBegun(at); return; }
+    if (!now && waitsForName(at)) { keep(at); drawState(); return; }
     if (!settleName(at, now, fresh)) { keep(at); later(); return; }
     // the same words until it is known what came of them, so that a file that has just these is known for this note
     at.sent ??= at.editor.getSettled();

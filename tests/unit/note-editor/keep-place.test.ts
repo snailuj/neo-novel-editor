@@ -111,6 +111,7 @@ describe('a change from outside, with the caret in a cell', () => {
     ['an empty row left as it was', plain(['gull', 'tern'], ['|', '']), plain(['gull', 'terns'], ['|', ''])],
     ['a name put to its empty cell', plain(['gull', 'tern'], ['', '|']), plain(['gull', 'tern'], ['skua', ''])],
     ['two rows that read alike but for where they link swapped', plain([link('a'), '1|'], [link('b'), '1']), plain([link('b'), '1'], [link('a'), '1|'])],
+    ['lines with Windows ends put in before the caret', plain(['gull', 'te|rn']), plain(['gull', 'at\r\n\r\nte|rn'])],
     ['words put in at the caret', plain(['gull', 'tern|']), plain(['gull', 'tern| and auk'])],
   ];
   for (const [name, was, marked] of ALIKE) {
