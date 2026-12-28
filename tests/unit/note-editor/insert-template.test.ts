@@ -266,3 +266,76 @@ describe('a note that takes none', () => {
     expect([why('State'), why('Fen</a>'), why('draft')]).toEqual(['heading', 'name', null]);
   });
 });
+
+describe('a template that leaves something open', () => {
+  const kept = '<p>mine</p>\n<ul>\n<li>mine too</li>\n</ul>';
+  /** The words of the note after the template, as a browser reads them. */
+  const after = (doc: string) => new DOMParser().parseFromString(doc, 'text/html').body;
+
+  it('is closed as it goes in, and takes in none of the note\'s words', () => {
+    const ends: [string, string][] = [
+      ['<h2>x</h2>\n<ul>\n<li>oar', '</li></ul>'], ['<h2>x</h2>\n<pre>oar', '</pre>'], ['<p><b>oar</p>', '</b>'],
+      ['<table>\n<tr><td>oar</td></tr>', '</table>'], ['<table>\n<tr><td>oar', '</td></tr></table>'], ['<blockquote>\n<p>oar</p>', '</blockquote>'], ['<div><section><p>oar', '</p></section></div>'],
+    ];
+    for (const [body, end] of ends) {
+      for (const place of ['<p>|</p>', '<p>a|</p>', '<ul>\n<li>a|</li>\n</ul>']) {
+        const { refused, editor } = into(`${place}\n${kept}`, template(body));
+        expect(refused, body).toBe(null);
+        expect(editor.getDoc().replace(/\s+<\//g, '</'), body).toContain(`oar${body.split('oar')[1]}${end}`.replace(/\s+<\//g, '</'));
+        const at = after(editor.getDoc());
+        expect([...at.children].slice(-2).map((e) => e.outerHTML).join('\n'), body).toBe(kept);
+        undo(editor.view);
+        expect(editor.getDoc()).toBe(note(`${place.replace('|', '')}\n${kept}`));
+      }
+    }
+  });
+
+  it('goes in nowhere where no end tag closes it', () => {
+    for (const body of ['<p>x</p>\n<!-- oar', '<p>x</p>\n<a href="oar', '<p>x</p>\n<textarea>oar', '<p>x</p>\n<script>oar', '<template><p>oar</p>']) {
+      const { refused, editor, source } = into(`<p>a|</p>\n${kept}`, template(body, '<meta name="tags" content="t">'));
+      expect(refused, body).toBe('open');
+      expect(editor.getDoc()).toBe(source);
+    }
+  });
+
+  it('is not one whose end tags are only left out where HTML lets them be', () => {
+    gives('<p>|</p>', template('<ul>\n<li>one\n<li>two\n</ul>'), '<ul>\n<li>one\n<li>two|\n</ul>');
+  });
+});
+
+describe('a note that leaves its last block open', () => {
+  const shut = (body: string) => `<!doctype html>\n<title>Trip</title>\n<body>\n${body}\n</body>\n`;
+  const put = (body: string, given: Template) => {
+    const { source, from, to } = marked(shut(body));
+    const editor = mount(source);
+    editor.view.dispatch({ selection: EditorSelection.single(from, to) });
+    expect(editor.insertTemplate(given), body).toBe(null);
+    const now = withCursor(editor.getDoc(), editor.view.state.selection.main.head);
+    undo(editor.view);
+    expect(editor.getDoc(), body).toBe(source);
+    return now;
+  };
+
+  it('has it closed first, so the template is after it and the caret after the template', () => {
+    const cases: [string, string][] = [
+      ['<ul>\n<li>a</li>\n<li>b|', '<ul>\n<li>a</li>\n<li>b</li></ul>'], ['<ul>\n<li>a|</li>\n<li>b', '<ul>\n<li>a</li>\n<li>b</li></ul>'],
+      ['<blockquote>\n<p>a|', '<blockquote>\n<p>a</p></blockquote>'], ['<h2>a|', '<h2>a</h2>'], ['<p>a <b>b|', '<p>a <b>b</b></p>'],
+      ['<table>\n<tr><td>a|', '<table>\n<tr><td>a</td></tr></table>'], ['<table>\n<tr><td>a</td></tr>\n|', '<table>\n<tr><td>a</td></tr></table>'],
+    ];
+    for (const [body, closed] of cases) expect(put(body, PACK), body).toBe(shut(`${closed}\n${BAGS_END}${body.endsWith('\n|') ? '\n' : ''}`));
+  });
+
+  it('is split in an open paragraph as in a closed one', () => {
+    expect(put('<p>AA |BB', FLOW)).toBe(shut('<p>AA one</p>\n<!-- between -->\n<p>two</p>\n<p>three|BB</p>'));
+    expect(put('<p>AA|', FLOW)).toBe(shut('<p>AAone</p>\n<!-- between -->\n<p>two</p>\n<p>three|</p>'));
+    expect(put('<p>|', PACK)).toBe(shut(BAGS_END));
+  });
+
+  it('is left alone where no end tag closes it', () => {
+    const { source, from } = marked(shut('<div>a|\n<!-- b'));
+    const editor = mount(source);
+    editor.view.dispatch({ selection: { anchor: from } });
+    expect(editor.insertTemplate(PACK)).toBe('open-note');
+    expect(editor.getDoc()).toBe(source);
+  });
+});

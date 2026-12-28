@@ -1,17 +1,22 @@
-// Putting a template into a note: its properties into the head and its body where the caret is,
+// Putting a template into a note: its properties into the head and its body at a place in the text,
 // as one step, so one undo takes all of it out. The template's bytes go in as they are: not
 // through the paste sanitiser, which drops tick boxes and comments.
+//
+// Rules:
+// - Nothing-Is-Swallowed: what the template leaves open is closed before it goes in, and so is what
+//   the note leaves open before the place. What no end tag closes, a comment say, is refused.
 
 import { isolateHistory } from '@codemirror/commands';
-import type { EditorState, TransactionSpec } from '@codemirror/state';
+import type { EditorState, StateEffect, TransactionSpec } from '@codemirror/state';
 import { propertyTags } from '../librarian/html-note.ts';
 import { placeForNew } from '../librarian/note-props.ts';
 import { placeOf, type Place } from './cell-state.ts';
 import { chain } from './chain.ts';
 import { deleteRange, landing, newLineOver, type Edit } from './edits.ts';
-import { ensureClosed, lineBreak } from './markup.ts';
-import { parseCell, parseModel, type Elem, type Model, type Run } from './model.ts';
 import type { Lock } from './filled.ts';
+import { lineBreak } from './markup.ts';
+import { parseCell, parseModel, type Elem, type Model, type Range } from './model.ts';
+import { endTagsFor } from './open-tags.ts';
 import { insertBlocks, intoBlock, splitter, tail, type Splice } from './paste.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { modelField, revealed, throughCell, trusted } from './state.ts';
@@ -20,8 +25,12 @@ import { nextUnit, prevUnit, runAt, snap } from './units.ts';
 export interface TemplateProperty { name: string; sub: string; tag: string }
 export interface Template { body: string; props: TemplateProperty[] }
 
-/** Why a template does not go in: the raw HTML shows, the note is only being read, a word is being composed, the caret's cell is locked (which way), or it has nothing to add. */
-export type Refused = 'html' | 'reading' | 'composing' | Lock | 'nothing';
+/**
+ * Why a template does not go in: the raw HTML shows, the note is only being read, a word is being
+ * composed, the cell at the place is locked (which way), it has nothing to add, or
+ * no end tag closes what the template leaves open, or the note.
+ */
+export type Refused = 'html' | 'reading' | 'composing' | Lock | 'nothing' | 'open' | 'open-note';
 
 /** The body in the pieces a split takes, and its words where it is one plain paragraph. */
 interface Body { splice: Splice; words: string | null }
@@ -43,7 +52,7 @@ function readBody(body: string): Body {
   };
 }
 
-/** The body in loose words, or where no block holds the caret: where it stands. */
+/** The body in loose words, or where no block holds the place: where it stands. */
 function among(model: Model, at: number, inBlock: boolean, all: string): Edit {
   const run = runAt(model, at);
   const patch = new Patch(model.source);
@@ -54,53 +63,60 @@ function among(model: Model, at: number, inBlock: boolean, all: string): Edit {
   return { changes: patch.changes(), cursor: cut.at + cut.close.length + lead.length + all.length - tail(all) };
 }
 
-/** The body in a top-level paragraph or heading: in its place when it is empty, else split as paste splits it. */
-function within(model: Model, run: Run, pos: number, splice: Splice): Edit {
-  if (prevUnit(model, run, pos) || nextUnit(model, run, pos)) return intoBlock(model, run, pos, splice);
-  const { from, to } = run.block;
-  const patch = new Patch(model.source);
-  patch.delete(from, to);
-  patch.insert(from, splice.all);
-  return { changes: patch.changes(), cursor: from + splice.all.length - tail(splice.all) };
-}
-
 /** The body after the whole of a block. */
-function after(model: Model, block: Elem, all: string): Edit {
-  const patch = new Patch(model.source);
-  ensureClosed(patch, block);
-  const below = lineBreak(model, block) + all;
-  patch.insert(block.to, below);
-  return { changes: patch.changes(), cursor: patch.map(block.to, -1) + below.length - tail(below) };
+function after(model: Model, { from, to }: Range, all: string): Edit {
+  const below = lineBreak(model, { from }) + all;
+  return { changes: [{ from: to, to, insert: below }], cursor: to + below.length - tail(below) };
 }
 
-/** A body of blocks where nothing is selected: into a top-level paragraph or heading, else after the block the caret is in. */
-function placed(model: Model, aimed: number, splice: Splice, shown: { from: number; to: number } | null): Edit {
-  const holding = (pos: number) => model.root.children.find((e) => e.from < pos && pos < e.to);
-  // a caret between two blocks has no line of its own, and stands for the text beside it; one in
-  // a table has no text of the note's there either, so it is looked for as it stands
-  const at = holding(aimed) ? aimed : landing(model, aimed);
-  const top = holding(at);
-  if (!top || runAt(model, at)?.block === model.root) return among(model, at, !!top, splice.all);
-  if (!/^(?:p|h[1-6])$/.test(top.tag) || (shown && shown.from <= at && at <= shown.to)) return after(model, top, splice.all);
+const insteadOf = ({ from, to }: Elem, all: string): Edit => ({ changes: [{ from, to, insert: all }], cursor: from + all.length - tail(all) });
+
+const isHeading = (elem: Elem): boolean => /^h[1-6]$/.test(elem.tag);
+/** The body at a place in a top-level paragraph or heading: in its place when it shows nothing, else as paste splits one. */
+function within(model: Model, block: Elem, at: number, { splice }: Body): Edit {
   const pos = snap(model, at, -1);
   const run = runAt(model, pos);
-  return run?.block === top ? within(model, run, pos, splice) : after(model, top, splice.all);
+  const splits = run?.block === block && (prevUnit(model, run, pos) ?? nextUnit(model, run, pos));
+  return splits ? intoBlock(model, run, pos, splice) : insteadOf(block, splice.all);
 }
 
-/** A selection goes as it does under a paste, and then the body goes where it was. */
-function spread(state: EditorState, splice: Splice): Edit {
+/** A body of blocks at a place: in a top-level paragraph, else after the block the place is in. Null where the note leaves something open before it that no end tag closes. */
+function placed(model: Model, aimed: number, body: Body, shown: Range | null, closed = false): Edit | null {
+  const { all } = body.splice;
+  const holding = (pos: number) => model.root.children.find((e) => e.from < pos && pos < e.to);
+  // a place between two blocks has no line of its own, and stands for the text beside it; one in
+  // a table has no text of the note's there either, so it is looked for as it stands
+  const at = holding(aimed) ? aimed : landing(model, aimed);
+  const before = model.root.children.findLast((e) => e.from < at);
+  if (before && !before.closed && !closed) return closing(model, before, (next) => placed(next, at, body, shown, true));
+  const top = holding(at);
+  if (!top || runAt(model, at)?.block === model.root) return among(model, at, !!top, all);
+  const isShown = shown && shown.from <= at && at <= shown.to;
+  return (top.tag === 'p' || isHeading(top)) && !isShown ? within(model, top, at, body) : after(model, top, all);
+}
+
+/** What `then` does once a block has the end tags it lacks. */
+function closing(model: Model, { from, to }: Elem, then: (next: Model) => Edit | null): Edit | null {
+  const insert = endTagsFor(model.source.slice(from, to));
+  if (insert === null) return null;
+  const first: Edit = { changes: insert ? [{ from: to, to, insert }] : [], cursor: to };
+  const second = then(model.read(applyChanges(model.source, first.changes)));
+  return second && chain(model, first, second);
+}
+
+/** The body at a place, over what is chosen there, which goes as it does under a paste. */
+function spread(state: EditorState, { from, to }: Range, body: Body): Edit | null {
   const model = state.field(modelField);
-  const { from, to } = state.selection.main;
-  const shown = state.field(revealed);
-  if (from === to) return placed(model, from, splice, shown);
+  const put = (now: Model, at: number, shown: Range | null) => (body.words !== null
+    ? insertBlocks(now, at, at, [{ tag: 'p', html: body.words }]) : placed(now, at, body, shown));
+  if (from === to) return put(model, from, state.field(revealed));
   const cleared = newLineOver(model, from, to) ?? deleteRange(model, from, to, true);
-  const next = model.read(applyChanges(model.source, cleared.changes));
-  return chain(model, cleared, placed(next, cleared.cursor, splice, null));
+  const second = put(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor, null);
+  return second && chain(model, cleared, second);
 }
 
 /** Words in a table cell, held to the cell and kept on its one line. */
-function inCell(state: EditorState, place: Place, words: string): Edit {
-  const { from, to } = state.selection.main;
+function inCell(state: EditorState, { from, to }: Range, place: Place, words: string): Edit {
   const cell = parseCell(state.field(modelField).source.slice(place.from, place.to));
   const edit = insertBlocks(cell, from - place.from, to - place.from, [{ tag: 'p', html: words.replace(/\s*\r?\n\s*/g, ' ') }]);
   return {
@@ -110,41 +126,57 @@ function inCell(state: EditorState, place: Place, words: string): Edit {
 }
 
 /** The properties the note has none of, as one insertion in its head; a property it has keeps its value. */
-function headChange(source: string, props: readonly TemplateProperty[]): Change | null {
+function headChange(source: string, props: readonly TemplateProperty[], eol: string): Change | null {
   const held = [...propertyTags(source)];
   const adds = props.filter((p) => !held.some((h) => h.name === p.name && (!h.sub || !p.sub || h.sub === p.sub)));
   if (!adds.length) return null;
   const at = placeForNew(source);
-  const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const lead = at && source[at - 1] !== '\n' ? eol : '';
   const trail = /^\r?\n/.test(source.slice(at, at + 2)) ? '' : eol;
   return { from: at, to: at, insert: lead + adds.map((p) => p.tag).join(eol) + trail };
 }
 
-/** The change to the note's words: in a cell, at the caret as a paste of words, or as blocks; null for a template with none. */
-function bodyEdit(state: EditorState, read: Body | null, cell: Place | null): Edit | null {
-  if (!read) return null;
-  if (read.words === null) return spread(state, read.splice);
-  if (cell) return inCell(state, cell, read.words);
-  const { from, to } = state.selection.main;
-  return insertBlocks(state.field(modelField), from, to, [{ tag: 'p', html: read.words }]);
+/** A template with all of its body closed. Null where it cannot be. */
+function whole({ body, props }: Template): Template | null {
+  const ends = endTagsFor(body);
+  return ends === null ? null : { body: body + ends, props };
 }
 
-/** The one step that puts a template in the note, or why none does. */
-export function templateSpec(state: EditorState, { body, props }: Template): TransactionSpec | Refused {
-  const { from, to } = state.selection.main;
-  const read = body ? readBody(body) : null;
-  const words = read?.words ?? null;
-  const cell = words === null ? null : placeOf(state, from, to);
+/** Whether no end tag closes what a template leaves open, so that it goes in no note. */
+export const isLeftOpen = ({ body }: Template): boolean => endTagsFor(body) === null;
+
+/** The change to the note's words: in a cell, at the place as a paste of words, or as blocks; null for a template with none. */
+function bodyEdit(state: EditorState, at: Range, body: string): Edit | Refused | null {
+  if (!body) return null;
+  const read = readBody(body);
+  const cell = read.words === null ? null : placeOf(state, at.from, at.to);
   if (cell?.lock) return cell.lock;
-  const edit = bodyEdit(state, read, cell);
-  const head = headChange(state.field(modelField).source, props);
+  return cell ? inCell(state, at, cell, read.words!) : spread(state, at, read) ?? 'open-note';
+}
+
+/** The word to a cell's own check that a change to nothing but the cell is NEO's. */
+function passes(state: EditorState, at: Range, { changes }: Edit): StateEffect<number>[] {
+  const cell = placeOf(state, at.from, at.to);
+  return cell && changes.every((c) => c.from >= cell.from && c.to <= cell.to) ? [throughCell.of(cell.from)] : [];
+}
+
+/** The one step that puts a template in the note where the caret is, or why none does. */
+export function templateSpec(state: EditorState, template: Template): TransactionSpec | Refused {
+  const { source } = state.field(modelField);
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const at = state.selection.main;
+  const written = whole(template);
+  if (written === null) return 'open';
+  const edit = bodyEdit(state, at, written.body);
+  if (typeof edit === 'string') return edit;
+  const head = headChange(source, written.props, eol);
   if (!edit && !head) return 'nothing';
+  const changes = state.changes([...(head ? [head] : []), ...(edit?.changes ?? [])]);
   return {
-    changes: [...(head ? [head] : []), ...(edit?.changes ?? [])],
-    selection: { anchor: (edit?.cursor ?? from) + (head?.insert.length ?? 0) },
+    changes,
+    selection: edit ? { anchor: edit.cursor + (head?.insert.length ?? 0) } : undefined,
     // the cell's own check refuses a change outside the cell, which new properties are
-    effects: cell && !head ? throughCell.of(cell.from) : [],
+    effects: edit && !head ? passes(state, at, edit) : [],
     // no userEvent, so that what guards typing (the title above the note, among it) leaves the
     // head alone; this is how the properties panel writes too
     annotations: [trusted.of(true), isolateHistory.of('full')],

@@ -809,6 +809,8 @@
   "Nothing on this page can go in a book.": "",
   "Nothing was changed: {why}.": "",
   "Nothing was changed. Your books are still in:\n{dir}": "",
+  "Nothing went in: something in the template has no end, a comment say, and would take in your own words. Mend the template's HTML first.": "",
+  "Nothing went in: something in this note has no end, a comment say. Edit HTML is behind the dots.": "",
   "Nothing went in: the template adds nothing here.": "",
   "Nothing went in.": "",
   "Nothing. The words go over as they are.": "",

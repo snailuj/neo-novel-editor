@@ -8,7 +8,7 @@
 import { key } from '../../librarian/links.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { LOCKED } from '../../note-editor/filled.ts';
-import type { Refused } from '../../note-editor/insert-template.ts';
+import { isLeftOpen, type Refused } from '../../note-editor/insert-template.ts';
 import { onPress } from '../../note-editor/press.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import type { Choosing } from '../../palette/choose.ts';
@@ -36,6 +36,8 @@ const REFUSED: Record<Refused, () => string> = {
   html: () => t('Show the note\'s live preview first.'),
   reading: () => t('This note is only being read.'),
   composing: () => t('Finish the word you are typing first. Nothing went in.'),
+  open: () => t('Nothing went in: something in the template has no end, a comment say, and would take in your own words. Mend the template\'s HTML first.'),
+  'open-note': () => t('Nothing went in: something in this note has no end, a comment say. Edit HTML is behind the dots.'),
   nothing: () => t('Nothing went in: the template adds nothing here.'),
   name: () => `${t('Nothing went in.')} ${LOCKED.name}`,
   heading: () => `${t('Nothing went in.')} ${LOCKED.heading}`,
@@ -105,6 +107,8 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       folder: page.id.slice(0, page.id.lastIndexOf('/')),
       async from() {
         const [html, taken] = await Promise.all([source(row), names()]);
+        // no note is begun for one that will not go in
+        if (isLeftOpen(templateFor(html, { from: row.id, to: page.id, title: day, now: new Date() }))) throw new ToSay(REFUSED.open());
         const used = new Set(taken.filter(({ id }) => !isUnread(id)).flatMap(({ title, aliases }) => [title, ...aliases]).map(key));
         let title = day;
         for (let n = 2; used.has(key(title)); n++) title = `${day} ${n}`;

@@ -21,7 +21,7 @@ export function openWithoutId(model: Model, elem: Elem): string {
 }
 
 /** The line break between blocks, with the indent of the block being copied. */
-export function lineBreak(model: Model, elem: Elem): string {
+export function lineBreak(model: Model, elem: Pick<Elem, "from">): string {
   const { source } = model;
   const start = source.lastIndexOf("\n", elem.from - 1) + 1;
   const lead = source.slice(start, elem.from);

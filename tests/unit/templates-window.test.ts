@@ -118,3 +118,19 @@ it('what was typed while one that cannot be read was waited for is in a note of 
   expect([neo.shown, neo.text]).toEqual([empty, was]);
   expect(linesOf(library.files.get('inbox/Sign off 2026-12-24.html')!)).toEqual(['Sign off 2026-12-24', 'Oars']);
 });
+
+it('one that no end tag closes goes in no note, and begins none', async () => {
+  library.files.set('templates/Half.html', note('Half', '<p>oar</p>\n<!-- mast'));
+  const why = 'Nothing went in: something in the template has no end, a comment say, and would take in your own words. Mend the template\'s HTML first.';
+  await neo.pane.start();
+  await turns();
+  const [empty, was, files] = [neo.shown, neo.text, [...library.files.keys()]];
+  await pick('Half');
+  expect([neo.shown, neo.text, [...library.files.keys()]]).toEqual([empty, was, files]);
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  await pick('Half');
+  expect(neo.text).toBe(LOG);
+  expect(told).toEqual([why, why]);
+});
