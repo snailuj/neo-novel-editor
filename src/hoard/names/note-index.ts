@@ -300,7 +300,7 @@ export class NoteIndex {
     // a link is pointed at a note by its title, which has to reach it
     const reached = [...this.#notes].filter(([id, { note }]) => !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
     const near = slipsAmong(reached.map(([id, { note }]) => ({ id, title: note.title, aliases: note.aliases })));
-    for (const dead of found.values()) if (!dead.file) dead.near = near(dead.name);
+    for (const dead of found.values()) if (!dead.file) dead.near = near(dead.name.slice(dead.name.lastIndexOf('/') + 1));
     return [...found].sort(([a, x], [b, y]) => y.notes.length - x.notes.length || y.count - x.count || byText(a, b)).map(([, dead]) => dead);
   }
 }

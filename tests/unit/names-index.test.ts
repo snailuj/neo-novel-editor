@@ -256,6 +256,13 @@ test('a dead name comes with the notes it is probably a slip of, and a file with
   });
 });
 
+test('a name written with the folder before it is a slip as the name alone is', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/Harbour Master.html', note('<p>x</p>'));
+  put('lore/Log.html', note('<p>[[lore/Harbor Mastr]] [[lore/Coast/Kelp]]</p>'));
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.near.map((n) => n.id)]), [['lore/Harbor Mastr', ['lore/Harbour Master.html']], ['lore/Coast/Kelp', []]]);
+});
+
 test('the dead names come without a list to a caller who has them, and are worked out once', async (t) => {
   const { index, store, put } = indexed(t);
   put('lore/Log.html', note('<p>[[Ferry Toll]]</p>'));
