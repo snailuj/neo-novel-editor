@@ -74,6 +74,7 @@ import { folderFor, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
+import { pressOn, stayed } from '../stayed.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -1316,9 +1317,10 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     if (tryAgain.getAttribute('aria-disabled') === 'true') return;
     tryAgain.setAttribute('aria-disabled', 'true');
     asked = true;
+    const here = stayed((e) => pressOn(tryAgain, e));
     await flush();
     tryAgain.setAttribute('aria-disabled', 'false');
-    if (session && !session.failed) session.editor.focus();
+    if (session && !session.failed && here()) session.editor.focus();
   });
   remake.addEventListener('click', () => {
     if (!session?.unmade?.gone) return;
