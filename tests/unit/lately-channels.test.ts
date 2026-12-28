@@ -85,7 +85,7 @@ test('on a desktop it goes by the files\' dates until a history is kept, and by 
   const lately = async () => brief(await handlers.get('pages.lately')!(undefined) as Parameters<typeof brief>[0]);
   assert.deepEqual(await lately(), [['lore/Coast.html', 2, null], ['lore/Tide.html', 1, null]]);
   await layer.keepHistory();
-  while ((await lately())[0]![2] === null) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let i = 0; i < 500 && (await lately())[0]![2] === null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   // the first commit holds every note, and is of none of their changes
   assert.deepEqual(await lately(), [['lore/Coast.html', 2, 'writer'], ['lore/Tide.html', 1, 'writer']]);
 });

@@ -155,9 +155,9 @@ test('it reads the newest commits, and further back only while the writer\'s not
 test('where the librarian made the newest commits it reads further back, and no further than its bound', async (t) => {
   const { read, write, commit, logs } = repo(t, {}, { enough: 2, near: 3, far: 5 });
   for (const n of [1, 2, 3]) { write(`lore/N${n}.html`, 'x'); commit(n); }
-  for (const n of [4, 5, 6]) { write('lore/N1.html', `${n}`); commit(n, SHELF); }
+  for (const n of [4, 5, 6]) { write(`lore/N${n - 3}.html`, `${n}`); commit(n, SHELF); }
   const { times } = await read();
-  assert.deepEqual(Object.fromEntries(times), { 'lore/N1.html': { librarian: at(6) }, 'lore/N2.html': { writer: at(2) }, 'lore/N3.html': { writer: at(3) } });
+  assert.deepEqual(Object.fromEntries(times), { 'lore/N1.html': { librarian: at(4) }, 'lore/N2.html': { writer: at(2), librarian: at(5) }, 'lore/N3.html': { writer: at(3), librarian: at(6) } });
   assert.equal(logs().length, 2);
 });
 
@@ -207,6 +207,11 @@ test('a history put in another\'s place is read from the start', async (t) => {
 });
 
 test('a history that cannot be read is an error, not an empty one', async (t) => {
-  const git: Git = { async run(_cwd, args) { if (args.includes('rev-parse')) return { stdout: 'abc\n', stderr: '' }; throw new GitError('exit', args, { exitCode: 128, stderr: 'fatal: bad object' }); } };
-  await assert.rejects(noteTimes({ git, repo: toRepo(tempDir(t)), librarian: SHELF })(), /bad object/);
+  // the one call fails and the others answer, so that it is this one's failure that is told
+  const failing = (call: string, err: (args: string[]) => GitError) => noteTimes({
+    git: { async run(_cwd, args) { if (args.includes(call)) throw err([...args]); return { stdout: call === 'log' && args.includes('rev-parse') ? 'abc\n' : '', stderr: '' }; } },
+    repo: toRepo(tempDir(t)), librarian: SHELF,
+  })();
+  await assert.rejects(failing('log', (args) => new GitError('exit', args, { exitCode: 128, stderr: 'fatal: bad object' })), /bad object/);
+  await assert.rejects(failing('rev-parse', (args) => new GitError('timeout', args, {})), GitError);
 });
