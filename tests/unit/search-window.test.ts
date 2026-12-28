@@ -2,11 +2,12 @@
 // scope asked: the pages for 'pages', the pages and the other books for 'all'; and a library that
 // was not searched is not said to have nothing. Nothing found says what was asked: the
 // words, the filters, or a key no note has. A search by filters says that books were left
-// out, and is not made of a book alone. The two letters rule counts words only.
+// out. On this book alone all that is typed is words. The two letters rule counts words only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
 import { parseQuery } from '../../src/hoard/search/query.ts';
-import { asWords, notSearched, notYet, outcome, plainName } from '../../src/hoard/search/window.ts';
+import { asWords, notSearched, notYet, outcome, plainName, queryFor, startSearch } from '../../src/hoard/search/window.ts';
 
 const none = { groups: [], total: 0, capped: false, cloud: 0, unreadable: 0, unknown: [] as string[] };
 const two = [{ tree: 'lore' as const, title: 'Lore', hits: [], total: 2 }];
@@ -46,9 +47,47 @@ test('a search of everything by filters says books were left out, and one withou
   assert.equal(outcome('all', parseQuery('sea'), two, none, ''), '2 matches in 1 group. The first 0 are shown.');
 });
 
-test('a book has no properties, so filters on this book alone are not searched', () => {
-  assert.equal(outcome('book', parseQuery('tag:sea harbour'), [], null, ''), 'This book has no properties to search. Choose Pages or Everything.');
-  assert.equal(outcome('book', parseQuery('harbour'), [], null, ''), 'Nothing in this book has “harbour”.');
+test('a book has no properties, so on this book all that is typed is words, and nothing found says where properties are', () => {
+  assert.deepEqual(['tag:sea harbour', '"note:this"', '[sic], he said'].map((text) => queryFor('book', text).words), ['tag:sea harbour', 'note:this', '[sic], he said']);
+  assert.deepEqual(['all', 'pages'].map((s) => queryFor(s as 'all', 'tag:sea harbour').words), ['harbour', 'harbour']);
+  const said = (text: string, groups: Parameters<typeof outcome>[2] = []) => outcome('book', queryFor('book', text), groups, null, '');
+  assert.equal(said('tag:sea harbour'), 'Nothing in this book has “tag:sea harbour”. Only notes have properties. Choose Pages or Everything to search them.');
+  assert.equal(said('harbour'), 'Nothing in this book has “harbour”.');
+  assert.equal(said('"tag:sea"'), 'Nothing in this book has “tag:sea”.');
+  assert.equal(said('tag:sea', [{ bookId: 'b', bookTitle: 'B', hits: [], total: 2 }]), '2 matches in 1 group. The first 0 are shown.');
+});
+
+/** The Search section in jsdom beside an open book of one chapter, whose main half finds nothing. */
+function section(paragraphs: string[]) {
+  const { window } = new JSDOM('<!doctype html><body></body>');
+  Object.assign(globalThis, { document: window.document });
+  const element = window.document.body.appendChild(window.document.createElement('div'));
+  const sent: unknown[] = [];
+  const search = startSearch({
+    addPane: () => ({ element, show: () => true }),
+    addCommand: () => {},
+    book: () => ({ id: 'book-a', title: 'Novel', chapterOrder: ['c1'] }),
+    chapter: () => ({ paragraphs }),
+    invoke: async (_channel: string, payload: unknown) => { sent.push(payload); return none; },
+  } as never, { open: async () => {} });
+  const shown = () => ({
+    said: element.querySelector('.hoard-status')!.textContent,
+    hits: [...element.querySelectorAll('.hoard-search-hit mark')].map((mark) => mark.textContent),
+  });
+  const typed = async (scope: string, text: string) => {
+    search.scope.value = scope;
+    search.field.value = text;
+    await search.run();
+    return shown();
+  };
+  return { search, sent, typed, shown };
+}
+
+test('this book is searched for what looks like a filter as it is typed, and only the open book', async () => {
+  const s = section(['Set tag:sea on it.']);
+  assert.deepEqual(await s.typed('book', 'tag:sea'), { said: '1 match in 1 group.', hits: ['tag:sea'] });
+  assert.deepEqual(await s.typed('book', 'tag:land'), { said: 'Nothing in this book has “tag:land”. Only notes have properties. Choose Pages or Everything to search them.', hits: [] });
+  assert.deepEqual(s.sent, []);
 });
 
 test('words wait for a second letter, and a filter alone does not', () => {

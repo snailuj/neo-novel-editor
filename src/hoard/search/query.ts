@@ -119,6 +119,12 @@ function wordsEnd(text: string, at: number): number {
   return REST.lastIndex;
 }
 
+/** Words without the quotes round the whole of them, which say only that they are words. */
+export function unquoted(words: string): string {
+  const quoted = WHOLE.exec(words);
+  return quoted ? quoted[1]!.trim() : words;
+}
+
 export function parseQuery(text: string): Query {
   const filters: Filter[] = [];
   let rest = '';
@@ -137,9 +143,7 @@ export function parseQuery(text: string): Query {
     rest += text.slice(from, at);
     from = at = found.end;
   }
-  const words = (rest + text.slice(from)).replace(/\s+/g, ' ').trim();
-  const quoted = WHOLE.exec(words);
-  return { words: quoted ? quoted[1]!.trim() : words, filters };
+  return { words: unquoted((rest + text.slice(from)).replace(/\s+/g, ' ').trim()), filters };
 }
 
 /** The filters as typed, for a message. */

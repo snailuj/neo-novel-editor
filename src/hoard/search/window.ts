@@ -8,7 +8,8 @@
 // screen, there is none to choose.
 //
 // A key and a value, such as draft_status:revising, asks about a page's properties
-// (query.ts). Books have none, so a search with one leaves them out, the open book too.
+// (query.ts). Books have none, so a search with one leaves them out, the open book too;
+// on This Book alone, where nothing has properties, all that is typed is words.
 //
 // A result goes where it says. In the open book it selects the words. A page shows in the
 // Wiki section beside the book, at the words (from the top, for a title or a property), so
@@ -16,7 +17,7 @@
 //
 // Nothing here runs while the writer types in the manuscript.
 import { fold, type Folded } from './fold.ts';
-import { filterFor, parseQuery, saying, type Query } from './query.ts';
+import { filterFor, parseQuery, saying, unquoted, type Query } from './query.ts';
 import { searchChapters, type ChapterText, type Hit } from './scan.ts';
 import type { BookGroup, Group, LibraryFound } from './library.ts';
 
@@ -61,6 +62,12 @@ export function notYet({ words, filters }: Query): string | null {
   return filters.length ? null : PROMPT;
 }
 
+/** What a search asks for. Books have no properties, so on this book all that is typed is words, and the filters in it are kept for the message alone. */
+export function queryFor(s: Scope, text: string): Query {
+  const query = parseQuery(text);
+  return s === 'book' ? { words: unquoted(text), filters: query.filters } : query;
+}
+
 /** A property's name in plain words, such as pipeline state. */
 export const plainName = (key: string) => key.replace(/[._-]+/g, ' ');
 
@@ -70,7 +77,9 @@ export const asWords = (text: string) => (parseQuery(text).filters.length && !/[
 // What to say of a search that found nothing: what was asked, or the keys no note has.
 function nothing(s: Scope, { words, filters }: Query, unknown: readonly string[]): string {
   if (unknown.length) return `No note has a property called ${unknown.map((key) => `“${key}”`).join(' or ')}. Put quotes round the words to look for them as typed.`;
-  if (!filters.length) return `Nothing in ${whereIs(s)} has “${words}”.`;
+  if (s === 'book' || !filters.length) {
+    return `Nothing in ${whereIs(s)} has “${words}”.${filters.length ? ' Only notes have properties. Choose Pages or Everything to search them.' : ''}`;
+  }
   return words ? `No note that matches ${saying(filters)} has “${words}”.` : `No note matches ${saying(filters)}.`;
 }
 
@@ -92,7 +101,6 @@ function unread({ cloud, unreadable }: LibraryFound): string[] {
 
 /** What a search came to. Where a part of the library was not searched, it is not said to have nothing. */
 export function outcome(s: Scope, query: Query, groups: Group[], found: LibraryFound | null, failed: string): string {
-  if (s === 'book' && query.filters.length) return 'This book has no properties to search. Choose Pages or Everything.';
   const total = groups.reduce((n, g) => n + g.total, 0);
   const lines: string[] = [];
   if (total) lines.push(...counted(total, groups, !!found?.capped));
@@ -247,15 +255,15 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const text = field.value.trim();
     const s = scope.value as Scope;
     const mine = ++asked;
-    const query = parseQuery(text);
-    const waiting = notYet(query) ?? (s === 'book' && query.filters.length ? outcome(s, query, [], null, '') : null);
+    const query = queryFor(s, text);
+    const waiting = notYet(query);
     if (waiting) {
       draw([]);
       status.textContent = waiting;
       return;
     }
-    // a book has no properties, so a filter leaves the open one out as it does the rest
-    const live = s !== 'pages' && !query.filters.length ? openGroup(query.words) : null;
+    // a book has no properties, so among everything a filter leaves the open one out as it does the rest
+    const live = s === 'book' || (s === 'all' && !query.filters.length) ? openGroup(query.words) : null;
     let found: LibraryFound | null = null;
     let failed = '';
     if (s !== 'book') {

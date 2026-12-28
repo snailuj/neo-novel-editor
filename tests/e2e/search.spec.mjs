@@ -10,7 +10,8 @@ import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 // and then the Sources pages; a page result shows that page in the page column with its
 // words marked, the book's caret left where it was; a result in the open book selects its words; one in another book opens
 // it at the words; the pages scope keeps a search to the page folders; nothing found says
-// where it looked; and a property filter finds a page by its head and leaves the books out.
+// where it looked; and a property filter finds a page by its head and leaves the books out,
+// while on This Book the same letters are words.
 
 async function profileWithPages() {
   const profile = await mkdtemp(path.join(tmpdir(), 'neo-test-'));
@@ -127,12 +128,12 @@ test('a property filter finds a note beside a book, and leaves the books out, th
     await expect(page.locator('#split-column .hoard-wiki-title')).toHaveText('Quay');
     expect(await page.evaluate(() => book.id)).toBe(novel);
 
+    // on this book nothing has properties, so what was typed is words, which the book has
     await pane.locator('.hoard-search-scope').selectOption('book');
-    await expect(pane.locator('.hoard-status')).toHaveText('This book has no properties to search. Choose Pages or Everything.');
-    await expect(pane.locator('.hoard-search-hit')).toHaveCount(0);
-    // in quotes they are words, which the book has
-    await pane.locator('.hoard-search-field').fill('"draft_status:revising"');
     await expect.poll(() => groups(pane)).toEqual(['Novel (open) · 1']);
+    await pane.locator('.hoard-search-field').fill('draft_status:downdraft');
+    await expect(pane.locator('.hoard-status')).toHaveText('Nothing in this book has “draft_status:downdraft”. Only notes have properties. Choose Pages or Everything to search them.');
+    await expect(pane.locator('.hoard-search-hit')).toHaveCount(0);
   } finally {
     await fixture.close();
   }
