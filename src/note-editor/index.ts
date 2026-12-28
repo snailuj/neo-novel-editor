@@ -15,6 +15,7 @@ import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
+import { templateSpec, type Template } from './insert-template.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { leaveDraft, leaving } from './leaving.ts';
 import { linkState } from './links.ts';
@@ -75,6 +76,12 @@ export interface HtmlEditor {
   /** Commands that apply at the cursor now, for toolbar state. */
   active(): Set<CommandName>;
   focus(): void;
+  /**
+   * Puts a template's properties in the head and its body at the caret, as one step. False, and
+   * the note as it was, where it takes none: raw HTML, a note being read, a locked cell, a word
+   * still being composed, or nothing left to add.
+   */
+  insertTemplate(template: Template): boolean;
   /** Puts the cursor at an offset in the file, or in the first text after it when that is a tag, and brings it to the top. */
   goTo(offset: number): void;
   destroy(): void;
@@ -226,6 +233,14 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       return at ? activeCommands(at) : new Set();
     },
     focus: () => editorAtCaret(view).focus(),
+    insertTemplate(template) {
+      if (mode !== "live" || readOnly || view.composing) return false;
+      leaveDraft(view);
+      const spec = templateSpec(view.state, template);
+      if (!spec) return false;
+      view.dispatch(spec);
+      return true;
+    },
     goTo(offset) {
       const runs = view.state.field(modelField, false)?.runs ?? [];
       const run = runs.find((r) => r.to >= offset) ?? runs.at(-1);

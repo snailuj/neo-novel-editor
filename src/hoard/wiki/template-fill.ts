@@ -2,6 +2,7 @@
 // properties taken out of the file, and its links led from the note's folder. Pure.
 import { decode, escapeAttr, escapeHtml, markup, propertyTags, textOf } from '../../librarian/html-note.ts';
 import { movedNote } from '../../librarian/note-address.ts';
+import type { Template } from '../../note-editor/insert-template.ts';
 import { parseModel } from '../../note-editor/model.ts';
 import { titleOf } from '../pages/identity.ts';
 
@@ -62,9 +63,6 @@ export function fill(html: string, now: Date, title: string): string {
 /** The properties that are a file's own, which a template does not hand on. */
 const OWN = new Set(['title', 'created', 'modified', 'aliases', 'provenance']);
 
-export interface TemplateProperty { name: string; sub: string; tag: string }
-export interface Template { body: string; props: TemplateProperty[] }
-
 const folded = (text: string) => text.replace(/\s+/g, ' ').trim().normalize('NFC');
 
 /** The file less a first heading that only says the template's own name, with the line that heading was on. */
@@ -80,6 +78,6 @@ export function templateFor(html: string, { from, to, title, now }: { from: stri
   const { body } = parseModel(ready);
   return {
     body: ready.slice(body.from, body.to).replace(/^[ \t\r\n\f]+/, '').replace(/(?<![ \t\r\n\f])[ \t\r\n\f]+$/, ''),
-    props: [...propertyTags(ready)].filter((p) => !OWN.has(p.name)).map(({ name, sub, at, end }) => ({ name, sub, tag: ready.slice(at, end) })),
+    props: [...propertyTags(ready)].filter((p) => !OWN.has(p.name)).map(({ name, sub, at, end }) => ({ name, sub: sub ?? '', tag: ready.slice(at, end) })),
   };
 }
