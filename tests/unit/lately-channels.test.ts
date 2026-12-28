@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from '
 import path from 'node:path';
 import { test } from 'node:test';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
+import type { Times } from '../../server/history/note-times.ts';
 import { createGit } from '../../server/history/runner.ts';
 import { openLibrary } from '../../server/library.ts';
 import { openOps } from '../../server/ops.ts';
@@ -87,4 +88,33 @@ test('on a desktop it goes by the files\' dates until a history is kept, and by 
   while ((await lately())[0]![2] === null) await new Promise((resolve) => setTimeout(resolve, 10));
   // the first commit holds every note, and is of none of their changes
   assert.deepEqual(await lately(), [['lore/Coast.html', 2, 'writer'], ['lore/Tide.html', 1, 'writer']]);
+});
+
+test('Ctrl+O\'s names are dated by the same rule once it is known, and told again when a date moves', async (t) => {
+  const { library, put } = pagesLibrary(t);
+  for (const name of ['Tide', 'Coast', 'Kelp', 'Moss', 'Fern', 'Old']) put(`lore/${name}.html`, '<p>x</p>');
+  const times = new Map<string, Times>([
+    ['lore/Tide.html', { writer: hour(9) }], ['lore/Coast.html', { writer: hour(1), librarian: hour(13) }], ['lore/Kelp.html', { librarian: hour(12) }],
+    ['lore/Moss.html', { librarian: hour(11) }], ['lore/Fern.html', { writer: hour(3), librarian: hour(10) }],
+  ]);
+  const handlers = new Map<string, (payload: unknown) => unknown>();
+  const host = { handle: (channel: string, fn: (payload: unknown) => unknown) => { handlers.set(channel, fn); }, log: () => {}, paths: { library: () => library } };
+  startPages(host as unknown as NeoMainHost, { noteTimes: async () => ({ times: new Map(times), open: new Set<string>() }) } as unknown as GitLayer);
+  const names = async (since?: number) => await handlers.get('pages.names')!({ since }) as { revision: number; rows?: { title: string; mtime: number }[] };
+  const told = async (since: number, tries = 200): Promise<Awaited<ReturnType<typeof names>>> => {
+    const answer = await names(since);
+    if (answer.rows) return answer;
+    assert.ok(tries, 'the names are told again');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return told(since, tries - 1);
+  };
+  const first = await names(); // from the files' dates, with no wait for the history
+  assert.ok(first.rows!.every((row) => row.mtime > hour(24)));
+  const { revision, rows } = await told(first.revision);
+  assert.deepEqual(Object.fromEntries(rows!.map((row) => [row.title, row.mtime && (row.mtime - DAY) / 3_600_000])), { Tide: 9, Coast: 13, Kelp: 12, Moss: 11, Fern: 3, Old: 0 });
+  await handlers.get('pages.lately')!(undefined);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await names(revision)).rows, undefined, 'nothing moved');
+  times.set('lore/Old.html', { writer: hour(14) });
+  assert.equal((await told(revision)).rows!.find((row) => row.title === 'Old')!.mtime, hour(14));
 });

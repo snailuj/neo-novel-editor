@@ -135,6 +135,7 @@ test('with no history it goes by the files\' dates, names nobody, and has no thr
   assert.deepEqual(notes.map((n) => n.id), Array.from({ length: 10 }, (_, i) => `lore/N${i}.html`));
   assert.deepEqual([...new Set(notes.map((n) => n.by))], [null]);
   assert.deepEqual(notes[0], { id: 'lore/N0.html', at: ago(100), by: null });
+  assert.equal(list.dates(), null);
 });
 
 test('the dates another list goes by are the same ones, the same map while nothing moved, and there once they are known', async (t) => {

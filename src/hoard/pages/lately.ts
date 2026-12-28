@@ -70,9 +70,9 @@ export class Lately {
     return notes;
   }
 
-  /** When each note changed, by the same rule, for another list to go by; null until it is known. The same map as before while nothing moved. */
+  /** When each note changed, by the same rule, for another list to go by; null until the history is read, and where there is none. The same map as before while nothing moved. */
   dates(): ReadonlyMap<string, number> | null {
-    if (!this.#sound && !this.#dates) return null;
+    if (!this.#history) return null;
     const of = this.#order();
     if (this.#dates?.of !== of) {
       const next = new Map(of.map((note) => [note.id, note.at]));
