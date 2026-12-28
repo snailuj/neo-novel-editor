@@ -83,8 +83,9 @@ const ICON = {
   forward: '<path d="m6 3 5 5-5 5"/>',
   more: '<circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  side: '<path d="M2.5 3h11v10h-11zM9.5 3v10"/>',
 };
-const iconButton = (className: string, icon: keyof typeof ICON, name: string) => {
+export const iconButton = (className: string, icon: keyof typeof ICON, name: string) => {
   const b = button(`hoard-col-button ${className}`, '');
   b.setAttribute('aria-label', name);
   b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true" class="hoard-icon-${icon}">${ICON[icon]}</svg>`;
@@ -788,6 +789,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,
+    /** What the page scrolls in, and its title. */
+    scroller,
+    title,
+    /** What holds them where the page stands: a panel beside the page goes here (note-panel.ts). */
+    frame,
     /** The page shown has just been saved with this HTML: its lines are drawn from it. */
     took(html: string) {
       if (!stored || !resolver) return;

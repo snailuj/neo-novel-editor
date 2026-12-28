@@ -111,7 +111,7 @@ test('a command run over a link half typed does what its key does there, by Ente
 /** The commands about links: whether each can run, and why not. */
 async function linkRows(page) {
   await openPalette(page);
-  const all = (await rows(page)).filter((row) => row.place === 'In a note' && /link/i.test(row.words));
+  const all = (await rows(page)).filter((row) => row.place === 'In a note' && /\blink\b/i.test(row.words));
   const said = [];
   for (const { words, works } of all) {
     await page.locator(FIELD).fill(words);

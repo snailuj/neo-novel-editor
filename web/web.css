@@ -49,6 +49,11 @@
   /* with the list alone in sight, the note shown is not there to say that it is not made */
   #notes-view:not([data-side="note"]) .hoard-unmade-note.shown { display: flex; }
 }
+/* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
+@media (max-width: 343.98px) {
+  #notes-view[data-side="note"] #notes-all { inline-size: 94px; }
+  #notes-page .hoard-col-bar { padding-inline-start: 78px; }
+}
 
 #web-net, #web-down {
   color: #d6d2c6;

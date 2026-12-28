@@ -30,6 +30,7 @@ import { startSections, whereShown, type NotesScreen } from './notes-sections.ts
 import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import { startNotePanel } from './wiki/note-panel.ts';
 import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
 
@@ -78,9 +79,14 @@ NeoPlugins.register({
     const paneMarks = startPaneMarks(neo, wiki.pane, {
       vault,
       pages: wiki.links,
-      saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),
+      saved: (change) => {
+        panel.saved(change.page);
+        return companion.pageSaved(change, () => { paneMarks.reload(); });
+      },
       typedChanged: () => { ripple.drawNotes(); },
     });
+    // after the page's own editing, so that a note shown has its editor by the time it is told of
+    const panel = startNotePanel(neo, wiki.pane, { editor: paneMarks.editor });
     const ripple = startRipple(inSections, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
     const sections = startSections({
       notes: (window as unknown as { NeoNotes: NotesScreen }).NeoNotes,
