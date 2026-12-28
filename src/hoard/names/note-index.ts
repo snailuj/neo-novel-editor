@@ -233,11 +233,12 @@ export class NoteIndex {
     return found.sort((a, b) => byText(a.title, b.title));
   }
 
-  /** The values notes hold, property by property; a note counts once for a value it repeats. */
+  /** The values notes hold, property by property; a note counts once for a value it repeats, and a template not at all. */
   async values(): Promise<UsedValues> {
     await this.#current();
     const found = new Map<string, Map<string, number>>();
-    for (const { note } of this.#notes.values()) {
+    for (const [id, { note }] of this.#notes) {
+      if (isUnread(id)) continue;
       for (const [property, values] of Object.entries(note.values)) {
         if (!values.length || OWN.has(property.split('.', 1)[0]!)) continue;
         let counts = found.get(property);
@@ -258,12 +259,13 @@ export class NoteIndex {
     return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
   }
 
-  /** Every name that is used and that no note answers to, the most used first. */
+  /** Every name that a note uses and that no note answers to, the most used first. A template's are a blank's. */
   async deadNames(): Promise<DeadName[]> {
     await this.#current();
     const others = this.#otherNames();
     const found = new Map<string, DeadName>();
     for (const [from, { note }] of this.#notes) {
+      if (isUnread(from)) continue;
       for (const link of note.links) {
         const name = this.#to(link) === null ? awaited(link) : null;
         // an address can miss a note whose name is there: the address is wrong, the name is not dead

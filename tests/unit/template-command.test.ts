@@ -11,7 +11,7 @@ function blocked(setUp: (editor: ReturnType<typeof mount>) => void, typing = tru
   const editor = mount(NOTE);
   editor.view.dispatch({ selection: { anchor: NOTE.indexOf('See') } });
   setUp(editor);
-  const source = noteCommands({ editor: () => editor, setRaw: () => {}, comment: idle, suggest: idle });
+  const source = noteCommands({ editor: () => editor, setRaw: () => {}, comment: idle, suggest: idle, properties: { toggle: () => {}, add: () => {} } });
   const command = source({ element: typing ? editor.view.contentDOM : document.body } as Parameters<typeof source>[0]).find(({ id }) => id === 'note/insert-template')!;
   editor.destroy();
   return { words: command.words, why: command.blocked };

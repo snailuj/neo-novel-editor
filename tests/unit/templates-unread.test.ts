@@ -68,6 +68,7 @@ test('which readers return a note of each tree', async (t) => {
   returned['folder tree'] = treesOf(visibleRows(buildTree(pages), new Set(EVERY)).map((row) => row.name));
   returned['pages.names'] = treesOf(rows.map((row) => row.id));
   returned['backlinks'] = treesOf((await names.backlinks(ANCHOR)).map((b) => b.id));
+  returned['names no note has yet'] = treesOf((await names.deadNames()).flatMap((dead) => dead.notes));
 
   const search = async (text: string) => {
     const found = await new LibraryIndex().search(library, { text, scope: 'pages', open: null, limit: 100, cap: 1000 });
@@ -133,6 +134,7 @@ test('which readers return a note of each tree', async (t) => {
     'folder tree': EVERY,
     'pages.names': EVERY,
     'backlinks': READ,
+    'names no note has yet': READ,
     'search': READ,
     'search by words and a property': READ,
     'search by a property alone': READ,
@@ -172,6 +174,16 @@ test('templates take none of the places of the notes changed lately, and keep th
   const names = new NoteIndex(store, log, () => lately.dates());
   const dated = (await names.names()).rows!.filter((row) => row.mtime > 0).map((row) => row.id);
   assert.deepEqual(dated.filter((id) => id.startsWith('templates/')), cards.slice(0, 6).toSorted());
+});
+
+test('the values offered for a property, and their counts, are the notes\' and no template\'s', async (t) => {
+  const { names, put } = fixture(t);
+  const tagged = (tag: string) => `<!doctype html>\n<title>x</title>\n<meta name="tags" content="${tag}">\n<body>\n<p>x</p>\n</body>\n`;
+  put('templates/Tides.html', tagged('swell'));
+  put('lore/Tides.html', tagged('ebb'));
+  const used = await names.values();
+  assert.deepEqual(used['tags'], [{ value: 'ebb', count: 1 }]);
+  assert.deepEqual(used['project'], [{ value: 'tide', count: READ.length }]);
 });
 
 test('a property that only a template has is one that no note has', async (t) => {
