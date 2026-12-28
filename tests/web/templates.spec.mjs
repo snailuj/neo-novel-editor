@@ -56,16 +56,21 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     await expect(page.getByRole('button', { name: 'Start from a template' })).toBeVisible();
     const boxOf = (what) => page.locator(`#notes-page ${what}`).first().evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return { top, bottom }; });
     const [state, line, text] = [await boxOf('.hoard-note-state'), await boxOf('.hoard-template-start'), await boxOf('.cm-line')];
-    // one group: the words on the note are right under it, and the text under them
-    for (const gap of [state.top - line.bottom, text.top - state.bottom]) {
-      expect(gap).toBeGreaterThanOrEqual(0);
-      expect(gap).toBeLessThan(24);
-    }
+    // the words on the note are right under it, and the text is somewhere under them, below the properties
+    expect(state.top - line.bottom).toBeGreaterThanOrEqual(0);
+    expect(state.top - line.bottom).toBeLessThan(24);
+    expect(text.top).toBeGreaterThanOrEqual(state.bottom);
+    // where the text stands in every frame drawn from now on
+    await page.evaluate(() => {
+      const seen = window.textTops = new Set();
+      const look = () => { seen.add(document.querySelector('#notes-page .cm-line')?.getBoundingClientRect().top); requestAnimationFrame(look); };
+      look();
+    });
     await page.keyboard.type('Oars');
     await expect(page.getByRole('button', { name: 'Start from a template' })).toBeHidden();
-    expect((await boxOf('.cm-line')).top).toBe(text.top);
     await expect.poll(() => read('inbox/Ferry days.html')).toContain('<p>Oars</p>');
     await expect(page.locator('#notes-page .hoard-note-count')).toHaveText('0 backlinks');
-    expect((await boxOf('.cm-line')).top).toBe(text.top);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => [...window.textTops])).toEqual([text.top]);
   });
 }
