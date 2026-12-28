@@ -8,8 +8,9 @@
 // - Put-Back-Exactly: closed, the focus, the caret and what was chosen are where they were. While the
 //   dialog is open its keys, its letters and where its caret is are its own.
 // - One-Press-One-Thing: a key that was down as the dialog closed does nothing more until it is let
-//   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter, or
-//   the second click of a double click. All else is the writer's from the first key on, a space too.
+//   go. Esc held would go on to the shelf, and Enter into the text. Nor does a second quick Enter,
+//   whatever is held with either, or the second click of a double click. All else is the writer's from
+//   the first key on, a space too.
 // - One-Answer-At-A-Time: it does not open over a dialog that waits for an answer, and one that comes
 //   up while it is open closes it, with nothing done, and has the keyboard.
 import { t, why } from '../hoard/say.ts';
@@ -368,12 +369,12 @@ export function openOver(look: Look, make_: (frame: Frame) => Part) {
 // ---- the keys -------------------------------------------------------------------------------
 /** How soon after a dialog closed a key is still the one that closed it, pressed twice, or was meant for it. */
 const QUICK = 300;
-/** The keys that do nothing until then. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
+/** The keys that do nothing until then, whatever is held with them. Any other key pressed ends it, for the writer has gone on, but where `whatever` is said. */
 let quiet: { until: number; keys: readonly string[]; whatever: boolean } = { until: 0, keys: [], whatever: false };
 export const hush = (keys: readonly string[], whatever = false) => { quiet = { until: performance.now() + QUICK, keys, whatever }; };
 function isQuiet(e: KeyboardEvent): boolean {
   if (e.timeStamp >= quiet.until) return false;
-  if (plain(e) && quiet.keys.includes(e.key)) return true;
+  if (quiet.keys.includes(e.key)) return true;
   if (!quiet.whatever) quiet.until = 0;
   return false;
 }
