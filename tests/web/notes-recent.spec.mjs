@@ -144,17 +144,34 @@ test('its words can be read and its rows and buttons hit, in the dark and in the
 test('where the list does not read either it is said once, and one Try again reads both', async () => {
   const { page } = await dated();
   await expect(rows(page)).toHaveCount(4);
-  await page.route('**/v1/ops/pages.l*', lost); // pages.list and pages.lately
-  await page.reload();
   const said = page.locator('#notes-list [role=alert]:visible');
-  await expect(said).toHaveText('Your notes could not be read: the server does not answer.', { timeout: 20_000 });
-  await expect(page.locator('#notes-list .hoard-again:visible')).toHaveCount(1);
+  const again = page.locator('#notes-list .hoard-again:visible');
+  const both = '**/v1/ops/pages.l*'; // pages.list and pages.lately
+  const onlyTheList = async () => {
+    await expect(front(page).locator('[role=alert]')).toHaveText(/could not be read/, { timeout: 20_000 });
+    await expect(said).toHaveText('Your notes could not be read: the server does not answer.', { timeout: 20_000 });
+    await expect(again).toHaveCount(1);
+  };
+  const oneTryAgain = async () => {
+    // the look that follows each read a second later is over, so that only Try again reads them
+    await page.waitForTimeout(2500);
+    await page.unroute(both);
+    await again.tap();
+    await expect(said).toHaveCount(0);
+    await expect(front(page).locator('[role=alert]')).toHaveText('');
+    await expect(rows(page)).toHaveCount(4);
+  };
+  await page.route(both, lost);
+  await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+  await onlyTheList();
+  await expect(rows(page)).toHaveCount(4);
+  await oneTryAgain();
+  await page.route(both, lost);
+  await page.reload();
+  await onlyTheList();
   await expect(page.locator('#notes-list').getByRole('heading', { name: 'Recently changed' })).toBeHidden();
   await shot(page, 'failed-first');
-  await page.unroute('**/v1/ops/pages.l*');
-  await page.locator('#notes-list .hoard-again:visible').tap();
-  await expect(rows(page)).toHaveCount(4);
-  await expect(said).toHaveCount(0);
+  await oneTryAgain();
 });
 
 test('a vault with no notes says so once, in the list, with New note under it', async () => {
