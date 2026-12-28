@@ -74,6 +74,14 @@ const inSight = async (page, words) => {
   await expect.poll(async () => { const at = await below(page, words); return at !== null && at >= 0 && at <= 40 ? 'under the toolbar' : at; }).toBe('under the toolbar');
 };
 const focusIn = (page, selector) => expect.poll(() => page.evaluate((s) => !!document.activeElement?.closest(s), selector), `the focus is in ${selector}`).toBe(true);
+/** How many changes the panel has seen since, when asked. */
+const watched = async (page) => {
+  await page.evaluate((selector) => {
+    globalThis.__changes = 0;
+    new MutationObserver((all) => { globalThis.__changes += all.length; }).observe(document.querySelector(selector), { childList: true, subtree: true, characterData: true, attributes: true });
+  }, PANEL);
+  return () => page.evaluate(() => globalThis.__changes);
+};
 const measure = (page) => page.locator('.hoard-page-column .hoard-col-inner').evaluate((el) => el.clientWidth);
 const beside = (page) => page.locator(PAGE).evaluate((frame) => {
   const [text, panel] = [frame.querySelector('.hoard-col-inner'), frame.querySelector('.hoard-note-panel')].map((el) => el.getBoundingClientRect());
@@ -252,10 +260,14 @@ test('an answer that comes late is not another note\'s', () => onVault(async ({ 
   await answers(app, {});
   await openNote(page, 'The old wall');
   await expect(countButton(page)).toHaveText('0 backlinks');
+  // the second look is over, so that nothing would put a wrong list right again
+  await page.waitForTimeout(1500);
+  const changes = await watched(page);
   await release(app);
-  await page.waitForTimeout(300);
-  await expect(countButton(page)).toHaveText('0 backlinks');
-  await expect(panel(page).locator('.hoard-backlink')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await changes()).toBe(0);
+  expect(await countButton(page).textContent()).toBe('0 backlinks');
+  expect(await panel(page).locator('.hoard-backlink').count()).toBe(0);
 }));
 
 test('a note renamed is listed by its new name, and the one shown keeps its panel under its own', () => onVault(async ({ page }) => {
@@ -285,14 +297,11 @@ test('a list on screen stays as it is while it is asked for again', () => onVaul
   await expect(panel(page).locator('.hoard-backlink')).toHaveCount(3);
   await page.waitForTimeout(1500);
   await backlink(page, 'Only a topic').focus();
-  await page.evaluate((selector) => {
-    globalThis.__changes = 0;
-    new MutationObserver((all) => { globalThis.__changes += all.length; }).observe(document.querySelector(selector), { childList: true, subtree: true, characterData: true, attributes: true });
-  }, PANEL);
+  const changes = await watched(page);
   const back = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await back();
   await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => globalThis.__changes), 'the same answer changes nothing').toBe(0);
+  expect(await changes(), 'the same answer changes nothing').toBe(0);
   // one that differs comes in round the row the writer is on
   await rm(`${library}/lore/The chain.html`);
   await back();
