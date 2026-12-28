@@ -3,6 +3,7 @@
 //   going out of sight, so each of them keeps the words and saves them, and all of them together
 //   write the file once;
 // - two windows on one store of kept words each change only their own.
+import { mock } from 'node:test';
 import { afterEach, expect, it } from './note-editor/kit.ts';
 import { type } from './note-editor/mount.ts';
 import { keptWords, startNoteEdit } from '../../src/hoard/wiki/note-edit.ts';
@@ -128,4 +129,18 @@ it('words the store had no room for are written with the next it takes', () => {
   expect([words.get('a'), localStorage.getItem('words v')]).toEqual(['1', null]);
   words.keep('b', '2');
   expect(JSON.parse(localStorage.getItem('words v')!)).toEqual({ a: '1', b: '2' });
+});
+
+it('words let go are not counted as words with no room, though the browser refuses to take them out; words kept are', () => {
+  const kept = keptWords<string>('refused', 'v');
+  const refuse = () => { throw new Error('access is denied'); };
+  for (const call of ['getItem', 'setItem', 'removeItem'] as const) mock.method(Object.getPrototypeOf(localStorage), call, refuse);
+  mock.method(console, 'warn', () => {});
+  listening.push(() => { mock.restoreAll(); });
+  kept.keep('a', 'typed');
+  expect([kept.stored(), kept.stored('a')]).toEqual([false, false]);
+  kept.drop('a');
+  expect([kept.stored(), kept.stored('a')]).toEqual([true, true]);
+  kept.keep('b', 'more');
+  expect([kept.stored(), kept.stored('a'), kept.stored('b')]).toEqual([false, true, false]);
 });

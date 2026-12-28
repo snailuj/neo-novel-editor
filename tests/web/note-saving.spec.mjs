@@ -273,6 +273,25 @@ test('with the phone\'s storage full, offline words are not said to be kept, and
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
 });
 
+test('with the phone\'s storage refused, offline words are never said to be kept, and are saved when it is back', async () => {
+  const { page, context, before } = await typing();
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied', 'SecurityError'); } });
+  });
+  await context.setOffline(true);
+  const cannot = 'Not connected. This browser cannot keep your words, so keep this page open until the server answers.';
+  await page.keyboard.type(' And a tenth.');
+  await expect(word(page)).toHaveText('Offline');
+  await page.waitForTimeout(7000); // the save has given up by now
+  await expect(top(page)).toHaveText(cannot);
+  expect(await page.locator('#notes-page').innerText()).not.toMatch(/\bkept\b/);
+  await stands(page, before);
+  await context.setOffline(false);
+  await expect(word(page)).toHaveText(/^Saved/, { timeout: 20_000 });
+  await expect(top(page)).toBeHidden();
+  expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth.'));
+});
+
 test('words left offline as the page was closed are saved when the note is next opened', async () => {
   const { page, context } = await typing();
   await context.setOffline(true);

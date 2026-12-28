@@ -288,10 +288,10 @@ export function keptWords<T>(name: string, vault: string) {
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
-    /** Whether it is all where a restart finds it, or that of one note: what was refused before is tried again. */
+    /** Whether it is all where a restart finds it, or that of one note: what was refused before is tried again. Words let go need no place. */
     stored(id?: string) {
       if (due.size) write();
-      return id === undefined ? due.size === 0 : !due.has(id);
+      return ![...due].some((each) => drafts.has(each) && (id === undefined || each === id));
     },
     /** Whether there is room for this much more. */
     hasRoom(text: string) {
