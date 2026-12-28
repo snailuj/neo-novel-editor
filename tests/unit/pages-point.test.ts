@@ -313,6 +313,18 @@ test('of lines that read alike, a mark is on its own after pointing and after th
   waiting(put, id, []);
   assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 1, left: 0, known: true, recorded: true });
   assert.equal(get(id), tolls('linked'));
+  // the same with a link typed since that waits for the name too
+  const [paid, typed, plain] = ['<p>[[Salt Tax|toll]] at dusk.</p>', '<p>[[Salt Tax|toll]] at dusk.</p>\n', '<p>[[Kelp|toll]] at dusk.</p>\n<p>toll at dusk.</p>'];
+  put(id, note(`${paid}\n${plain}`));
+  const since = (await point()).undo;
+  const both = get(id).replace('<body>\n', `<body>\n${typed}`);
+  put(id, both);
+  waiting(put, id, [markOn(both, 'toll', 0)]);
+  assert.deepEqual(await call('pages.unpoint', { undo: since }), { notes: 0, left: 1, known: true, recorded: true });
+  assert.equal(get(id), both);
+  waiting(put, id, []);
+  assert.deepEqual(await call('pages.unpoint', { undo: since }), { notes: 1, left: 0, known: true, recorded: true });
+  assert.equal(get(id), note(`${typed}${paid}\n${plain}`));
 });
 
 // ---- any note ----------------------------------------------------------------------------
@@ -336,6 +348,8 @@ const PIECES = [
   ' She paid. ', ' Fog &amp; rain; ', '<br>', '\n', ' ', '&nbsp;',
 ];
 const BLOCKS: ((words: string) => string)[] = [(w) => `<p>${w}</p>`, (w) => `<h2>${w}</h2>`, (w) => `<ul>\n<li>${w}</li>\n</ul>`, (w) => `<table><tr><td>${w}</td><td>x</td></tr></table>`, (w) => `<blockquote><p>${w}</p></blockquote>`, (w) => `<pre>${w}</pre>`];
+/** Lines that read alike and lead to different notes, where a mark is most easily taken for one on another. */
+const ALIKE = ['[[Ferry Toll|toll]]', '[[Ferry Toll|toll]]', '[[Kelp|toll]]', '<a href="Kelp.html">toll</a>', 'toll'].map((toll) => `<p>${toll} at dusk.</p>`);
 const HEADS = ['', '<meta name="topics" content="[[Ferry Toll]]">\n', '<meta name="topics" content="[[Kelp]]">\n', '<link rel="topic" href="Ferry%20Toll.html">\n', '<meta name="aliases" content="[[Ferry Toll]]">\n'];
 
 /** Stands for a note shown inside another, which pointing does change. */
@@ -410,12 +424,39 @@ function linksLead(id: string, html: string, now: string, strays: boolean): bool
   return after.some(waits);
 }
 
-test('in any note the links that wait for the name lead to the note, nothing else is another, and no mark goes to other words', async (t) => {
-  const { put, get, call, store, lines } = channels(t);
-  put(TOLLS, note('<p>x</p>'));
-  const seen = { pointed: 0, left: 0, none: 0, marks: 0, noPlace: 0, kept: 0, undoKept: 0 };
+type Pick = (n: number) => number;
+const some = (pick: Pick, list: readonly string[], n: number) => Array.from({ length: n }, () => list[pick(list.length)]!).join('');
+/** A note of any blocks, or of lines that read alike. */
+const anyNote = (pick: Pick) => (pick(4) === 0
+  ? note(Array.from({ length: 1 + pick(4) }, () => some(pick, ALIKE, 1)).join('\n'))
+  : note(Array.from({ length: 1 + pick(3) }, () => BLOCKS[pick(BLOCKS.length)]!(some(pick, PIECES, 1 + pick(5)))).join('\n'), some(pick, HEADS, pick(3))));
+
+/** A line to type in a note: any, or one like those there. */
+function lineFor(lines: readonly string[], pick: Pick): string {
+  const like = lines.filter((line) => /^<(p|h2)>.*<\/\1>$/.test(line));
+  if (like.length && like.every((one) => ALIKE.includes(one))) return some(pick, ALIKE, 1);
+  return pick(3) && like.length ? some(pick, like, 1) : `<p>${some(pick, PIECES, 1)}${some(pick, PIECES.slice(0, 6), 1)}</p>`;
+}
+
+/** A note before it was pointed and after, with the same new lines typed in both. */
+function typedSince(html: string, pointed: string, pick: Pick): [was: string, now: string] {
+  const [was, now] = [html, pointed].map((text) => text.split('\n')) as [string[], string[]];
+  assert.equal(now.length, was.length, 'pointing parts no line');
+  // between two lines that each open a block, or before the end
+  const places = was.flatMap((line, i) => (/^<(?:p|h2|ul|table|blockquote|pre|\/body)>/.test(line) ? [i] : []));
+  for (let n = 1 + pick(3); n > 0; n--) {
+    const at = places[pick(places.length)]!;
+    const line = lineFor(was, pick);
+    for (const text of [was, now]) text.splice(at, 0, line);
+    places.forEach((place, i) => { if (place >= at) places[i] = place + 1; });
+  }
+  return [was.join('\n'), now.join('\n')];
+}
+
+/** The two ways a change of links is undone, with marks made since. */
+function undoing({ put, get, call }: ReturnType<typeof channels>, seen: Record<'marks' | 'undoKept' | 'noPlace' | 'typed' | 'typedKept' | 'typedLeft', number>) {
   /** Marks made since stay through the undo, or it waits for them. */
-  const undoes = async (undo: string, id: string, made: Made[], pick: (n: number) => number) => {
+  const undoes = async (undo: string, id: string, made: Made[], pick: Pick) => {
     const now = get(id);
     const since = marksIn(noteTexts(now), pick);
     seen.marks += since.length;
@@ -427,11 +468,40 @@ test('in any note the links that wait for the name lead to the note, nothing els
       await call('pages.unpoint', { undo });
     } else seen.noPlace += marksStay(since, noteTexts(get(id)), now);
   };
-  for (let seed = 0; seed < 400; seed++) {
+  /** The same with lines typed since, new ones and ones like those there: the undo changes the links that were pointed and nothing else. */
+  const undoesTyped = async (undo: string, id: string, html: string, pick: Pick) => {
+    const [back, typed] = typedSince(html, get(id), pick);
+    put(id, typed);
+    const since = Array.from({ length: 4 }, () => marksIn(noteTexts(typed), pick)).flat();
+    waiting(put, id, since.map((m) => m.anchor));
+    seen.typed++;
+    if ((await call('pages.unpoint', { undo })).left) {
+      assert.equal(get(id), typed);
+      waiting(put, id, []);
+      if ((await call('pages.unpoint', { undo })).left) { assert.equal(get(id), typed); seen.typedLeft++; } else { assert.equal(get(id), back); seen.typedKept++; }
+    } else {
+      assert.equal(get(id), back);
+      marksStay(since, noteTexts(back), typed);
+    }
+    waiting(put, id, []);
+    put(id, html);
+  };
+  return { undoes, undoesTyped };
+}
+
+/** How many notes are made up; more with POINT_SEEDS. */
+const SEEDS = Number(process.env['POINT_SEEDS'] ?? 800);
+
+test('in any note the links that wait for the name lead to the note, nothing else is another, and no mark goes to other words', async (t) => {
+  const lib = channels(t);
+  const { put, get, call, store, lines } = lib;
+  put(TOLLS, note('<p>x</p>'));
+  const seen = { pointed: 0, left: 0, none: 0, marks: 0, noPlace: 0, kept: 0, undoKept: 0, typed: 0, typedKept: 0, typedLeft: 0 };
+  const { undoes, undoesTyped } = undoing(lib, seen);
+  for (let seed = 0; seed < SEEDS; seed++) {
     const pick = seeded(seed);
-    const some = (list: readonly string[], n: number) => Array.from({ length: n }, () => list[pick(list.length)]!).join('');
-    const id = `lore/Any ${seed}.html`;
-    const html = note(Array.from({ length: 1 + pick(3) }, () => BLOCKS[pick(BLOCKS.length)]!(some(PIECES, 1 + pick(5)))).join('\n'), some(HEADS, pick(3)));
+    const id = `lore/Any ${seed % 50}.html`;
+    const html = anyNote(pick);
     put(id, html);
     const made = marksIn(noteTexts(html), pick);
     waiting(put, id, made.map((m) => m.anchor));
@@ -444,13 +514,18 @@ test('in any note the links that wait for the name lead to the note, nothing els
     seen[done.left ? 'left' : done.notes ? 'pointed' : 'none']++;
     assert.equal(done.left, still ? 1 : 0, html);
     seen.noPlace += marksStay(made, noteTexts(now), html);
-    if (done.undo) await undoes(done.undo, id, made, pick);
+    if (done.undo && seed % 2) await undoesTyped(done.undo, id, html, pick);
+    else if (done.undo) await undoes(done.undo, id, made, pick);
     assert.equal(get(id), html);
     assert.equal(marksStay(made, noteTexts(html), html), 0);
     seen.marks += made.length;
     await store.write(id, html, note('<p>done</p>'));
   }
-  assert.ok(seen.pointed > 100 && seen.left > 20 && seen.none > 30 && seen.marks > 600 && seen.noPlace > 5 && seen.noPlace < seen.marks / 4 && seen.kept > 3 && seen.undoKept > 3 && seen.kept + seen.undoKept < 100, JSON.stringify(seen));
+  t.diagnostic(JSON.stringify(seen));
+  const least = { pointed: 100, left: 20, none: 30, marks: 600, noPlace: 5, kept: 3, undoKept: 3, typed: 100, typedKept: 3 };
+  for (const [what, n] of Object.entries(least)) assert.ok(seen[what as keyof typeof least] > n, what);
+  const most = [[seen.noPlace, seen.marks / 4], [seen.kept, SEEDS / 8], [seen.undoKept, SEEDS / 16], [seen.typedKept + seen.typedLeft, seen.typed / 2]];
+  for (const [n, top] of most) assert.ok(n! < top!, JSON.stringify(seen));
 });
 
 /** A library with a history of its own, opened. */

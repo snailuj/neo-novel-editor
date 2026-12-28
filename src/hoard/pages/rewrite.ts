@@ -151,6 +151,9 @@ function open(inner: string, units: Units): string {
   return maskCodeSpans(text);
 }
 
+/** The typed links of a block that a name can be read from. */
+const typedIn = (inner: string, units: Units): RegExpExecArray[] => [...open(inner, units).matchAll(new RegExp(WIKILINK.source, 'gud'))].filter((m) => !m[0].includes('\n'));
+
 /**
  * What leads one typed link to the page `to`, or null where markup stands in the way. In an ordinary
  * note it becomes an <a> round the words it showed, their bytes as they were and any space at their
@@ -176,7 +179,7 @@ function led(rel: string, inner: string, units: Units, m: RegExpExecArray, to: s
 }
 
 /** Leads typed links to the page `to`; what each shows stays. One in code or in another link is words. */
-function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewritten & { splices: Splice[] } {
+function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewritten {
   const note = isHtmlNote(html);
   const splices: Splice[] = [];
   let rewritten = 0;
@@ -184,31 +187,44 @@ function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewrit
   for (const { innerAt, inner, code } of paragraphsOf(html)) {
     if (code) continue;
     const units = unitsOf(inner);
-    for (const m of open(inner, units).matchAll(new RegExp(WIKILINK.source, 'gud'))) {
-      if (m[0].includes('\n') || !leads(units.text.slice(...m.indices!.groups!['target']!))) continue;
+    for (const m of typedIn(inner, units)) {
+      if (!leads(units.text.slice(...m.indices!.groups!['target']!))) continue;
       const change = led(rel, inner, units, m, to, note);
       if (!change) { skipped++; continue; }
       rewritten++;
       splices.push(...change.map((s) => ({ at: innerAt + s.at, to: innerAt + s.to, with: s.with })));
     }
   }
-  return { html: spliced(html, splices), rewritten, skipped, splices };
+  return { html: spliced(html, splices), rewritten, skipped };
 }
 
-/** Whether a mark that stands in the text on both sides of a change is on other words after it than before. */
-function strays(html: string, { html: now, splices }: { html: string; splices: Splice[] }): (anchor: Anchor) => boolean {
-  const [was, is] = [paragraphsOf(html), paragraphsOf(now)];
-  const [wasTexts, isTexts] = [was, is].map((all) => all.map(({ inner }) => textOf(inner))) as [string[], string[]];
+/** For each place in a block's text, how many of the letters that a reader sees come before it: of a typed link those are its words, and of an embed none. Space is not counted, for it can go from inside a link to beside it. */
+function seenBefore(inner: string, units: Units): number[] {
+  const seen = units.text.split('').map((letter) => /\S/.test(letter));
+  for (const m of typedIn(inner, units)) {
+    const { target, display } = m.indices!.groups!;
+    const end = m.index + m[0].length;
+    const bar = display ? units.text.indexOf('|', display[0]) : end - 2;
+    const piped = !!units.text.slice(bar + 1, end - 2).trim();
+    const [from, to] = m.groups!['embed'] ? [end, end] : piped ? [bar + 1, end - 2] : [target![0], display ? display[0] : end - 2];
+    seen.fill(false, m.index, from).fill(false, to, end);
+  }
+  let before = 0;
+  return [0, ...seen.map((is) => (before += is ? 1 : 0))];
+}
+
+/** Whether a mark that has a place on both sides of a change of links, which changes no letter that a reader sees, is on other letters after it than before. */
+export function strays(html: string, now: string): (anchor: Anchor) => boolean {
+  const sides = [html, now].map((text) => {
+    const all = paragraphsOf(text).map(({ inner }) => ({ inner, units: unitsOf(inner) }));
+    return { texts: all.map(({ inner }) => textOf(inner)), before: all.map(({ inner, units }) => seenBefore(inner, units)) };
+  });
   return (anchor) => {
-    const [a, b] = [locate(wasTexts, anchor), locate(isTexts, anchor)];
-    if (!a || !b) return false;
-    const { innerAt, inner } = was[a.pIdx]!;
-    const place = innerAt + (unitsOf(inner).start[a.off] ?? inner.length);
-    // a place in what goes is after what comes in its stead
-    const moved = splices.reduce((by, s) => (s.at > place ? by : by + s.with.length + s.at - Math.min(place, s.to)), 0);
-    const there = is[a.pIdx]!;
-    const off = unitsOf(there.inner).start.filter((at) => there.innerAt + at < place + moved).length;
-    return a.pIdx !== b.pIdx || off !== b.off || a.len !== b.len;
+    const [was, is] = sides.map(({ texts, before }) => {
+      const span = locate(texts, anchor);
+      return span && [span.pIdx, before[span.pIdx]![span.off], before[span.pIdx]![span.off + span.len]].join();
+    });
+    return !!was && !!is && was !== is;
   };
 }
 
@@ -225,7 +241,7 @@ function pointTopics(html: string, leads: Leads, title: string): Rewritten {
   return { html: spliced(html, splices), rewritten: splices.length, skipped: 0 };
 }
 
-export interface Pointing {
+interface Pointing {
   name: string;
   /** The addresses the note has for that name. */
   paths: readonly string[];
@@ -242,7 +258,7 @@ export function point(rel: string, html: string, { name, paths, to }: Pointing, 
   const wanted = key(name);
   const leads: Leads = (target) => key(askedName(nameIn(target))) === wanted;
   const typed = pointTyped(rel, html, leads, to);
-  if (typed.rewritten && anchors.some(strays(html, typed))) return { html, rewritten: 0, skipped: typed.rewritten + typed.skipped, strays: true };
+  if (typed.rewritten && anchors.some(strays(html, typed.html))) return { html, rewritten: 0, skipped: typed.rewritten + typed.skipped, strays: true };
   const topics = pointTopics(typed.html, leads, titleOf(to));
   let [out, rewritten] = [topics.html, typed.rewritten + topics.rewritten];
   for (const path of paths) {
