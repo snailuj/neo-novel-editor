@@ -117,8 +117,9 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     } catch (err) {
       console.warn('hoard: new note: what was typed for one that did not show was not put in a file', err);
       const isKept = host.keep(id, { base, typed: html, unmade: { name: '' } });
-      tell(isKept ? t('The new note, “{title}”, was not made: {why}. What you typed is kept. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) })
-        : t('The new note, “{title}”, was not made: {why}. What you typed is only in this window, so keep it open. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) }));
+      const lost = isKept ? t('The new note, “{title}”, was not made: {why}. What you typed is kept. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) })
+        : t('The new note, “{title}”, was not made: {why}. What you typed is only in this window, so keep it open. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) });
+      tell(failure instanceof ToSay ? `${failure.message} ${lost}` : lost);
       return null;
     }
   }

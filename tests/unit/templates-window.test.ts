@@ -466,3 +466,99 @@ it('{{title}} is no heading in a comment', async () => {
   await pick('Bags');
   expect(neo.text).toContain('<h2>Bags for New Remarked</h2>');
 });
+
+// ---- beside what is said of the note's saving ----
+
+const seen = (selector: string) => {
+  const at = document.querySelector<HTMLElement>(selector);
+  return at && !at.closest('[hidden]') ? at.textContent! : '';
+};
+const saving = () => seen('.hoard-note-save');
+const inFile = (id: string) => library.files.get(id) ?? '';
+
+it('a note is said to be saved only once the template in it is in the file too', async () => {
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  await pick('Sign off');
+  expect([saving(), inFile('inbox/Log.html')]).toEqual(['Editing', LOG]);
+  await after(800);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Log.html')).toBe(neo.text);
+  expect(neo.text).toContain('keeper');
+});
+
+it('while a slow one is read the words typed are saved and said to be, and again once it is in', async () => {
+  await slowly(() => { caretAfter('last'); }, async () => {
+    neo.type(' oar');
+    expect(saving()).toBe('Editing');
+    await after(800);
+    expect(told.length).toBe(1);
+    expect(saving()).toMatch(/^Saved/);
+    expect(inFile('inbox/Harbour.html')).toBe(HARBOUR.replace('last', 'last oar'));
+  });
+  expect(told.at(-1)).toBe('“Bags” is in the note.');
+  expect(saving()).toBe('Editing');
+  await after(800);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Harbour.html')).toContain('Socks');
+  expect(inFile('inbox/Harbour.html')).toBe(neo.text);
+});
+
+it('one that does not go in takes nothing from what is said of the words typed meanwhile', async () => {
+  await slowly(() => { caretAfter('last'); }, async () => {
+    neo.type(' oar');
+    await after(800);
+    library.broken.add('pages.read');
+  });
+  expect(told.at(-1)).toMatch(/so nothing went in/);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Harbour.html')).toBe(neo.text);
+  expect(neo.text).toBe(HARBOUR.replace('last', 'last oar'));
+});
+
+it('where the save is refused, the card says so with the template in the note and not in the file', async () => {
+  library.broken.add('pages.edit');
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  await pick('Sign off');
+  await after(800);
+  expect(saving()).toBe('Not saved');
+  expect(seen('.hoard-note-card')).toContain('Your change was not saved');
+  expect(inFile('inbox/Log.html')).toBe(LOG);
+  library.broken.clear();
+  await neo.press('Save again');
+  expect(inFile('inbox/Log.html')).toContain('keeper');
+  expect(saving()).toMatch(/^Saved/);
+});
+
+it('a note begun for one is said not to be made until its file is, and then to be saved', async () => {
+  await neo.pane.start();
+  await turns();
+  library.broken.add('pages.create');
+  await pick('Sign off');
+  expect(neo.line).toBe('Making this note in inbox…');
+  await after(800);
+  expect([saving(), neo.alert]).toEqual(['Not saved', 'This note was not made: the server does not answer. Your words are kept on this computer.']);
+  expect(inFile(neo.shown!)).toBe('');
+  library.broken.clear();
+  neo.typeAtEnd(' Oars');
+  for (let n = 0; n < 3; n++) await after(1000); // made first, and then the words typed since
+  expect(inFile(neo.shown!)).toBe(neo.text);
+  expect(neo.text).toContain('keeper Oars');
+  expect([saving(), seen('.hoard-note-card')]).toEqual([expect.stringMatching(/^Saved/), '']);
+});
+
+it('where the words typed for one that did not go in get no file either, both are said', async () => {
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read');
+  await pick('Sign off', async () => {
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = 'Oars';
+    library.broken.add('pages.read');
+    library.broken.add('pages.create');
+    await go();
+  });
+  expect(told).toEqual(['“Sign off” could not be read, so nothing went in: the server does not answer. The new note, “Sign off 2026-12-24”, was not made: the server does not answer. What you typed is kept. Choose Open it, beside your notes, to go on with it.']);
+});
