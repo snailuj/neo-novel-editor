@@ -371,7 +371,7 @@ export function noteLinks(o: {
 /** A line of a note as it reads. */
 const asRead = (html: string) => (new DOMParser().parseFromString(html, 'text/html').documentElement.textContent ?? '').trim();
 
-export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
+export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   let session: Session | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
@@ -742,8 +742,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
     known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
     host, folded: () => onPhone.matches, tell: o.tell,
+    book: (id) => {
+      const book = neo.book();
+      return book?.hub === id ? { title: book.title ?? '', goal: book.wordGoal ?? 0 } : null;
+    },
   });
   aside.after(properties.element);
+  neo.on('book-open', () => { properties.refresh(); });
+  neo.on('book-change', () => { properties.refresh(); });
 
   // ---- saving -------------------------------------------------------------------------
   /** Whether a note with no file holds more than it began with; one to be made again, whatever it holds. */

@@ -474,6 +474,8 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 
 .hoard-prop { position: relative; min-block-size: 52px; padding-block: 7px 6px; border-block-end: 1px solid var(--pc-line); --pc-line: color-mix(in srgb, var(--ink) 26%, var(--paper)); }
 .hoard-prop:is([data-key='tags'], [data-key='topics'], [data-key='aliases'], .two) { grid-column: span 2; }
+/* the book's own are only read here: their line is the page's rule, and not one to write on */
+.hoard-prop.of-book { border-block-end-color: var(--pc-rule); }
 .hoard-prop-name { display: block; font-size: 12px; line-height: 1.4; color: var(--pc-muted); }
 .hoard-prop-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; overflow-wrap: anywhere; }
 .hoard-prop-value:empty { display: none; }

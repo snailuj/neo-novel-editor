@@ -188,3 +188,67 @@ test('a book that does not save keeps the hub it had, says why, and Try again sa
     expect(bookOnDisk().hub).toBeUndefined();
   });
 });
+
+// ---- the book's own fields on its hub (wiki/note-properties.ts) -------------------------
+const block = (page) => page.locator('#split-column').getByRole('region', { name: 'Properties' });
+/** The fields of the note shown as they read, the book's own and the note's. */
+const fields = (page) => block(page).locator('.hoard-prop').evaluateAll((all) => all.map((one) => one.innerText.replace(/[\s▾]+/g, ' ').trim()));
+const OF_BOOK = ['Book from the book Low Water', 'Word goal from the book 80,000'];
+
+test('the hub shows its book\'s title and word goal first, to read alone, and they follow the book as it is typed in', async () => {
+  await withBook(async ({ page, library, bookOnDisk }) => {
+    const whole = onDisk(library, HUB);
+    await openHub(page);
+    await expect.poll(() => fields(page)).toEqual([...OF_BOOK, 'Type project', 'Stage adult']);
+    // a press opens nothing, and they are no stop on the way to the note's own fields
+    const own = block(page).locator('.hoard-prop.of-book');
+    await expect(own).toHaveCount(2);
+    await expect(own.getByRole('button')).toHaveCount(0);
+    for (const one of await own.all()) await one.click();
+    await expect(block(page).getByRole('combobox')).toHaveCount(0);
+    const { faint } = await contrast(page, '#split-column .hoard-props');
+    expect(faint).toEqual([]);
+    // the title typed in, letter by letter
+    await page.locator('#tp-title').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' again');
+    await expect(own.first()).toContainText('Low Water again');
+    // the goal set where NEO keeps it, and taken away there
+    const goal = async (words) => {
+      await page.locator('#goal-counter').click();
+      await page.locator('#st-book').fill(words);
+      await page.locator('.modal .m-ok').click();
+    };
+    await goal('95000');
+    await expect(own.last()).toContainText('95,000');
+    await goal('');
+    await expect(own.last()).toContainText('none set');
+    await expect.poll(() => { const { title, wordGoal } = bookOnDisk(); return [title, wordGoal]; }).toEqual(['Low Water again', 0]);
+    // the hub's file has no copy of either
+    expect(onDisk(library, HUB)).toBe(whole);
+  }, { book: { wordGoal: 80000 } });
+});
+
+test('no other note has the book\'s fields, a hub taken off loses them, and nor are they there with no book open', async () => {
+  await withBook(async ({ page }) => {
+    await rowOf(tree(page))('Projects').click();
+    await rowOf(tree(page))('Salt road').click();
+    await expect(columnTitle(page)).toHaveText('Salt road');
+    await expect.poll(() => fields(page)).toEqual(['Type project']);
+    await openHub(page);
+    await expect.poll(() => fields(page)).toEqual([...OF_BOOK, 'Type project', 'Stage adult']);
+    await hubRow(page).click({ button: 'right' });
+    await hubMenu(page).filter({ hasText: 'Take the hub off' }).click();
+    await expect.poll(() => fields(page)).toEqual(['Type project', 'Stage adult']);
+    // and chosen again it has them, with nothing opened anew
+    await page.evaluate((id) => { book.hub = id; scheduleMetaSave(); return saveMeta(); }, HUB);
+    await expect.poll(() => fields(page)).toEqual([...OF_BOOK, 'Type project', 'Stage adult']);
+    await page.evaluate(() => backToShelf());
+    await placeButton(page, 'notes').click();
+    const notes = page.locator('#notes-list .hoard-tree');
+    await rowOf(notes)('Low Water').click(); // its folder is open still
+    await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Low Water');
+    await expect.poll(() => page.locator('#notes-page .hoard-prop').count()).toBe(2);
+    await expect(page.locator('.hoard-prop.of-book')).toHaveCount(0);
+  }, { book: { wordGoal: 80000 } });
+});

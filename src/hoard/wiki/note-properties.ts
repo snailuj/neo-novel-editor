@@ -18,7 +18,9 @@
 //   the box; only Esc lets it go;
 // - As-It-Now-Stands: a change is to that one property as the note has it when it is made;
 // - Typing-Costs-Nothing: words typed under the head are not looked at here;
-// - Works-Without-Lists: with no lists every field still shows and changes, and that is said.
+// - Works-Without-Lists: with no lists every field still shows and changes, and that is said;
+// - One-Home-Per-Fact: a hub shows its book's title and word goal as the open book has them, and
+//   neither opens here nor goes into the note.
 import { Transaction, type Extension } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { noteHref, pathFrom } from '../../librarian/html-note.ts';
@@ -43,7 +45,12 @@ export interface PropertiesOptions {
   tell(text: string): void;
   /** Makes each tag a button. */
   openTag?(name: string): void;
+  /** What the open book says of itself, where the note is its hub. */
+  book?(id: string): BookFacts | null;
 }
+
+/** The two facts of a book that its hub shows and never keeps. */
+export interface BookFacts { title: string; goal: number }
 
 /** The field that is open; `key` is null while the name of a new property is chosen. */
 interface Open {
@@ -174,6 +181,8 @@ export function noteProperties(o: PropertiesOptions) {
   let gone = '';
   /** The fields at rest as they were last drawn. */
   let drawn = new Map<string, { as: string; cell: HTMLElement }>();
+  /** The book's own, over the note's, and what they were drawn from. */
+  let ofBook: { as: string; cells: HTMLElement[] } = { as: '', cells: [] };
   let drawing = false;
   /** The pointer is down, and the keyboard has left the open field for where it was pressed. */
   let [pressing, left] = [false, false];
@@ -248,6 +257,21 @@ export function noteProperties(o: PropertiesOptions) {
 
   /** All that a field at rest shows, to tell when it is to be drawn again. */
   const shownBy = (row: Row, waits: boolean) => JSON.stringify([row, row.values.map(({ to }) => leads(row.key, to)), waits, !!own(known?.fixed, row.key)]);
+
+  /** The fields of the book this note is the hub of, to be read alone. */
+  function bookFields(id: string): HTMLElement[] {
+    const facts = o.book?.(id) ?? null;
+    const as = JSON.stringify(facts);
+    if (as === ofBook.as) return ofBook.cells;
+    const one = (label: string, value: string | HTMLElement) =>
+      el('div', 'hoard-prop of-book', el('span', 'hoard-prop-name', label, ' ', el('span', 'hoard-prop-odd', t('from the book'))), el('span', 'hoard-prop-value', value));
+    const cells = facts ? [
+      one(t('Book'), facts.title || t('Untitled')),
+      one(t('Word goal'), facts.goal > 0 ? facts.goal.toLocaleString() : el('span', 'hoard-prop-odd', t('none set'))),
+    ] : [];
+    ofBook = { as, cells };
+    return cells;
+  }
 
   // ---- the field that is open ---------------------------------------------------------
 
@@ -410,7 +434,7 @@ export function noteProperties(o: PropertiesOptions) {
     if (!folded) {
       drawFoot(note.waits);
       arrange(grid, [
-        ...fieldsOf(note.waits), ...(rows.length || open ? [] : [none]), ...(note.waits ? [waiting] : []), ...(failed ? [unread] : []), foot,
+        ...bookFields(note.id), ...fieldsOf(note.waits), ...(rows.length || open ? [] : [none]), ...(note.waits ? [waiting] : []), ...(failed ? [unread] : []), foot,
       ]);
     }
     drawing = false;
