@@ -105,7 +105,7 @@ export function standing(base: string, sent: string, file: string): Standing {
   const words = wordsAdded(base, sent);
   if (!words || linesHold(base, sent, file) || wordsHold(words, file)) return 'in';
   // a paragraph the change added may be the file's extra one, reworded there
-  const extra = splitLines(sent).length > splitLines(base).length && splitLines(file).length > splitLines(base).length;
+  const extra = noteLines(sent).length > noteLines(base).length && noteLines(file).length > noteLines(base).length;
   return linesHold(sent, base, file) && !extra && !partsHold(words, file) ? 'out' : 'unsure';
 }
 
@@ -120,19 +120,20 @@ function linesHold(base: string, sent: string, file: string): boolean {
   return changed.length > 0 && changed.every((line) => (count(put, line) > count(was, line) ? count(now, line) >= count(put, line) : count(now, line) <= count(put, line)));
 }
 
-const splitLines = (html: string) => lines(html).map((line) => line.trimEnd()).filter(Boolean);
+/** A note's lines, blank ones aside. */
+export const noteLines = (html: string) => lines(html).map((line) => line.trimEnd()).filter(Boolean);
 
 /** How often each line stands in a note, blank ones aside. A paragraph is a line though nothing breaks after it. */
 function countLines(html: string): Map<string, number> {
   const lines = new Map<string, number>();
-  for (const line of splitLines(html)) lines.set(line, (lines.get(line) ?? 0) + 1);
+  for (const line of noteLines(html)) lines.set(line, (lines.get(line) ?? 0) + 1);
   return lines;
 }
 
 /** The lines of `now` that `was` has fewer of. */
 export function linesAdded(was: string, now: string): string[] {
   const had = countLines(was);
-  return splitLines(now).filter((line) => {
+  return noteLines(now).filter((line) => {
     const left = had.get(line) ?? 0;
     had.set(line, left - 1);
     return left < 1;
