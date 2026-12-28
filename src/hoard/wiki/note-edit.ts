@@ -53,7 +53,7 @@ import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { match } from '../names/match.ts';
-import type { NameRow, NamesAnswer } from '../names/types.ts';
+import type { KnownProperties, NameRow, NamesAnswer } from '../names/types.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t } from '../say.ts';
 import { openOutside } from '../web-link.ts';
@@ -63,6 +63,7 @@ import { resolverOf } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
+import { noteProperties } from './note-properties.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 import { saveWarning, type Warnings } from './save-warning.ts';
@@ -90,6 +91,8 @@ interface Pane {
   head(control: HTMLElement): void;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
+  /** Where the page stands, and the page it is to show there (places.ts). */
+  readonly place?: { trail: { readonly current: string | null } };
 }
 
 export interface NoteEditOptions extends Warnings {
@@ -476,6 +479,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       removing(false);
     }
     if (follow && other && words) inView();
+    properties.refresh();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -522,6 +526,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   };
 
   const words = noteWords({ chose: o.chose, toCard: o.toCard });
+
+  const properties = noteProperties({
+    note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
+    known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
+    host, folded: () => onPhone.matches, tell: o.tell,
+  });
+  aside.after(properties.element);
 
   // ---- saving -------------------------------------------------------------------------
   const nothingToSave = (at: Session) => at.conflict === null && at.sent === undefined && at.editor.getSettled() === at.base;
@@ -711,7 +722,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
       doc: base, host, mode, label: `Text of ${page.title}`, readOnly: mode === 'live' && onPhone.matches,
-      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard],
+      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, properties.extension, clearOfCard],
       onChange: () => { if (session) later(); },
     });
     let editor: HtmlEditor;
@@ -735,6 +746,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The editor closed. Words the file does not have are kept for the note. */
   function close() {
     if (!session) return;
+    properties.leave();
     const { editor, base } = session;
     if (editor.getSettled() !== base) keep(session);
     session = null;
@@ -819,13 +831,19 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // nothing left to write.
   onLeaving(() => {
     if (!session) return;
+    properties.leave();
     keep(session);
     if (nothingToSave(session)) return;
     leaving++;
     flush().finally(() => { leaving--; });
   });
-  pane.beforeLeave(() => (session ? flush() : saving));
-  neo.on('book-close', () => (session ? flush() : saving));
+  const leave = () => {
+    properties.leave();
+    return session ? flush() : saving;
+  };
+  // the same note read again is not left, and what is half typed over it stays as it is
+  pane.beforeLeave(() => (session && pane.place?.trail.current === session.id ? flush() : leave()));
+  neo.on('book-close', leave);
 
   /** Whether a key puts a letter in HTML shown as such: the whole note's, or that of a piece of it. */
   const isMarkup = (e: KeyboardEvent) => {
@@ -898,6 +916,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     /** For the note's commands (note-commands.ts). */
     editor: () => session?.editor ?? null,
     setRaw,
+    properties,
     /** The note's text as the editor has it, saved or not; null while no note is open. */
     text: () => session?.editor.getDoc() ?? null,
     /** The same as its file is to have it, with no link half typed in it. */

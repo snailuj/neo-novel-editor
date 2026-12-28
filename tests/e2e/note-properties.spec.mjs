@@ -1,0 +1,487 @@
+import { test, expect } from '@playwright/test';
+import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { contrast } from '../support/looks.mjs';
+import { EDITOR, PAGE, answers, editAt, holding, launchVault, onDisk, openNote, release, row, vaultOnDisk } from '../support/notes-vault.mjs';
+import { run } from '../support/palette.mjs';
+
+// The properties of a note, over its words (wiki/note-properties.ts), with a real pointer and real
+// keys. Rules:
+// - a change is made to its own tags and `modified` alone, in the note it was asked for in;
+// - it goes through the note's editor: saved, kept, merged and undone as typed words are;
+// - what is half typed is not lost: leaving the box writes it, and only Esc lets it go;
+// - without the library's lists, or with the disk away, everything still works and it is said.
+
+const meta = (name, content) => `<meta name="${name}" content="${content}">`;
+const note = (title, tags, body) => `<!doctype html>\n<meta charset="utf-8">\n<title>${title}</title>\n${tags.map((tag) => `${tag}\n`).join('')}<body>\n<h1>${title}</h1>\n${body}\n</body>\n`;
+const TIDES = 'lore/Coast/Tide tables.html';
+const WALL = 'lore/The old wall.html';
+const PLAIN = 'lore/Bare rock.html';
+const HARBOUR = 'lore/Coast/Harbour.html';
+const VAULT = {
+  [TIDES]: note('Tide tables', [
+    meta('type', 'lore'), meta('setting', 'Salt road'), meta('project', 'Low Water'), meta('draft_status', 'updraft'),
+    meta('tags', 'tide'), meta('tags', 'harbour'), '<link rel="topic" href="Harbour.html">', meta('topics', '[[Bell signals|the bells]]'),
+    meta('created', '2026-11-03'), meta('modified', '2026-11-14'), meta('provenance.author', 'Wren'),
+  ], `<p>The harbour floods twice a day.</p>\n<p>The keepers write the hours down.</p>\n${Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1} about the shingle.</p>`).join('\n')}`),
+  [HARBOUR]: note('Harbour', [meta('type', 'lore'), meta('tags', 'boats')], '<p>Two boats share one rope.</p>'),
+  [WALL]: note('The old wall', [meta('type', 'lore'), meta('draft_status', 'pantsing')], '<p>Nobody knows who built it.</p>'),
+  [PLAIN]: note('Bare rock', [], '<p>Nothing grows on it.</p>'),
+  'projects/Low Water.html': note('Low Water', [meta('type', 'project')], '<p>A book about the harbour.</p>'),
+  'wiki/Ada Vell.html': '<p data-block="b1">Ada keeps the harbour lamp.</p>',
+};
+const today = () => {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+/** The note with some of its text changed and its day brought up to date. */
+const changed = (html, ...swaps) => swaps.reduce((out, [from, to]) => {
+  expect(out).toContain(from);
+  return out.replace(from, to);
+}, html.replace(meta('modified', '2026-11-14'), meta('modified', today())));
+
+const block = (page) => page.getByRole('region', { name: 'Properties' });
+const field = (page, name) => block(page).getByRole('button', { name: new RegExp(`^Change ${name}, now `, 'i') });
+const box = (page) => block(page).getByRole('combobox');
+const offers = (page) => block(page).getByRole('listbox').getByRole('option');
+const offer = (page, name) => block(page).getByRole('option', { name, exact: true });
+const title = (page) => page.locator(`${PAGE} .hoard-wiki-title`);
+const says = (page, words) => expect(page.locator(PAGE)).toContainText(words);
+
+async function onNote(use, open = ['Tide tables', 'Lore', 'Coast'], first = async () => {}) {
+  const vault = await launchVault({ notes: VAULT });
+  try {
+    await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
+    await first(vault);
+    await openNote(vault.page, ...open);
+    await expect(block(vault.page)).toBeVisible();
+    await use(vault);
+  } finally {
+    await vault.app.close().catch(() => {});
+    await rm(vault.profile, { recursive: true, force: true });
+  }
+}
+const file = ({ library }, id = TIDES) => onDisk(library, id);
+const elsewhere = ({ library }, html, id = TIDES) => writeFile(path.join(library, ...id.split('/')), html);
+
+test('a value picked from the list changes its own tag and the day, and nothing else in the file', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'draft status').click();
+    await expect(box(page)).toBeFocused();
+    await expect(offers(page)).toHaveText(['pantsing', 'downdraft', 'updraft', 'revising', 'revised', 'submitted', 'published', 'evergreen']);
+    await expect(offer(page, 'updraft')).toHaveAttribute('aria-selected', 'true');
+    await offer(page, 'revising').click();
+    expect(await field(page, 'draft status').getAttribute('aria-label')).toBe('Change Draft status, now revising');
+    await expect(box(page)).toHaveCount(0);
+    await expect(field(page, 'draft status')).toBeFocused();
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="revising"']));
+    // the same value again writes nothing
+    await page.keyboard.press('Enter');
+    await offer(page, 'revising').click();
+    await expect(box(page)).toHaveCount(0);
+    expect(file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="revising"']));
+  });
+});
+
+test('tags are typed one after another and taken off one at a time, by keys and by the pointer', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'tags').click();
+    await page.keyboard.type('bells');
+    await page.keyboard.press('Enter');
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveValue('');
+    await page.keyboard.type('boa');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    const [tide, harbour] = [meta('tags', 'tide'), meta('tags', 'harbour')];
+    const with_ = (...tags) => changed(VAULT[TIDES], [`${tide}\n${harbour}`, tags.map((tag) => meta('tags', tag)).join('\n')]);
+    await expect.poll(() => file(vault)).toBe(with_('tide', 'harbour', 'bells', 'boats'));
+    // Backspace in an empty box takes the last one off, and one of its own letters where it has some
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => file(vault)).toBe(with_('tide', 'harbour', 'bells'));
+    await block(page).getByRole('button', { name: 'Take tide off' }).click();
+    await expect(box(page)).toBeFocused();
+    await expect.poll(() => file(vault)).toBe(with_('harbour', 'bells'));
+    // and what was taken off comes back by one press
+    await block(page).getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => file(vault)).toBe(with_('tide', 'harbour', 'bells'));
+  });
+});
+
+test('a property is added by a name of the library\'s or of the writer\'s own, and goes when it is cleared', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await says(page, 'No properties yet.');
+    await block(page).getByRole('button', { name: 'Add property' }).click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type('draft');
+    await offer(page, 'Draft status').click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type('second pass');
+    await expect(block(page).getByRole('status').filter({ hasText: 'second pass' })).toHaveText('“second pass” is not on the list. Enter keeps it as you typed it.');
+    await page.keyboard.press('Enter');
+    await expect(block(page).locator('.hoard-prop', { hasText: 'Draft status' })).toContainText('not on the list');
+    const one = VAULT[PLAIN].replace('</title>\n', `</title>\n${meta('draft_status', 'second pass')}\n${meta('modified', today())}\n`);
+    await expect.poll(() => file(vault, PLAIN)).toBe(one);
+
+    await block(page).getByRole('button', { name: 'Add property' }).click();
+    await page.keyboard.type('two words');
+    await page.keyboard.press('Enter');
+    await expect(block(page).getByRole('status').filter({ hasText: 'letters, digits' })).toBeVisible();
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveAttribute('aria-invalid', 'true');
+    await box(page).fill('mood');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('grey');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => file(vault, PLAIN)).toBe(one.replace(meta('modified', today()), `${meta('modified', today())}\n${meta('mood', 'grey')}`));
+
+    // cleared by its button, and by an emptied box
+    await field(page, 'mood').click();
+    await block(page).getByRole('button', { name: 'Remove Mood' }).click();
+    await expect.poll(() => file(vault, PLAIN)).toBe(one);
+    await field(page, 'draft status').click();
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await expect(field(page, 'draft status')).toHaveCount(0);
+    await expect.poll(() => file(vault, PLAIN)).toBe(one.replace(`${meta('draft_status', 'second pass')}\n`, ''));
+  }, ['Bare rock', 'Lore']);
+});
+
+test('Ctrl+Z takes back words and properties in the order they were changed, wherever the keyboard is, and Ctrl+Y puts them back', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const steps = [VAULT[TIDES]];
+    const made = async (html) => { steps.push(html); await expect.poll(() => file(vault)).toBe(html); };
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.type(' Kelp.');
+    await made(VAULT[TIDES].replace('a day.', 'a day. Kelp.'));
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await made(changed(VAULT[TIDES], ['a day.', 'a day. Kelp.'], ['content="updraft"', 'content="revised"']));
+    await field(page, 'type').click();
+    await offer(page, 'writing').click();
+    await made(changed(steps.at(-1), [meta('type', 'lore'), meta('type', 'writing')]));
+    await editAt(page, 'The keepers write');
+    await page.keyboard.type(' Rope.');
+    await made(steps.at(-1).replace('hours down.', 'hours down. Rope.'));
+
+    // from the text, then from a field at rest, then from an open one with nothing typed in it
+    const places = [async () => {}, () => field(page, 'tags').focus(), async () => { await field(page, 'setting').click(); }, async () => {}];
+    for (const [i, go] of places.entries()) {
+      await go();
+      await page.keyboard.press('Control+z');
+      await expect.poll(() => file(vault), `undone ${i + 1}`).toBe(steps[3 - i]);
+    }
+    for (let i = 1; i <= 4; i++) {
+      await page.keyboard.press(i % 2 ? 'Control+y' : 'Control+Shift+z');
+      await expect.poll(() => file(vault), `put back ${i}`).toBe(steps[i]);
+    }
+    // with letters typed in it, the box's own go first
+    await box(page).fill('');
+    await page.keyboard.type('Moor');
+    await page.keyboard.press('Control+z');
+    await expect(box(page)).not.toHaveValue('Moor');
+    await page.waitForTimeout(1200);
+    expect(file(vault)).toBe(steps[4]);
+  });
+});
+
+const WAYS = {
+  'presses another note': async ({ page }) => {
+    await row(page, 'The old wall').click();
+    await expect(title(page)).toHaveText('The old wall');
+  },
+  'goes back by its keys': async ({ page }) => {
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(title(page)).toHaveText('Harbour');
+  },
+  'follows a link in the note': async ({ page }) => {
+    await block(page).getByRole('link', { name: 'Harbour' }).click();
+    await expect(title(page)).toHaveText('Harbour');
+  },
+  'closes the window': ({ app }) => {
+    const closed = app.waitForEvent('close');
+    return app.evaluate(({ app, BrowserWindow }) => {
+      app.once('window-all-closed', () => app.quit());
+      setImmediate(() => BrowserWindow.getAllWindows()[0].close());
+    }).then(() => closed);
+  },
+};
+for (const [way, go] of Object.entries(WAYS)) {
+  test(`a value typed as the writer ${way} is in the note it was typed in, and in no other`, async () => {
+    await onNote(async (vault) => {
+      const { page } = vault;
+      await openNote(page, 'Tide tables');
+      await field(page, 'draft status').click();
+      await page.keyboard.type('third pass');
+      expect(vaultOnDisk(vault.library, VAULT)).toEqual(VAULT);
+      await go(vault);
+      await expect.poll(() => vaultOnDisk(vault.library, VAULT)).toEqual({ ...VAULT, [TIDES]: changed(VAULT[TIDES], ['content="updraft"', 'content="third pass"']) });
+    }, ['Harbour', 'Lore', 'Coast']);
+  });
+}
+
+test('one press on another field writes what was typed in the first and opens the second', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'type').click();
+    await page.keyboard.type('meta');
+    await field(page, 'tags').click();
+    await expect(box(page)).toBeFocused();
+    await expect(block(page).getByRole('combobox', { name: 'Tags' })).toHaveCount(1);
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], [meta('type', 'lore'), meta('type', 'meta')]));
+    // a press in the note's words puts the caret where it was pressed, and closes the field
+    await editAt(page, 'The keepers write');
+    await page.keyboard.type('!');
+    await expect(box(page)).toHaveCount(0);
+    await expect.poll(() => file(vault)).toContain('hours down.!</p>');
+  });
+});
+
+test('a change on disk shows at once in an open field, and what is typed there is still a change to that property alone', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    // NEO sees the file as a save of the words beside it is made
+    const seen = async (html, words, meanwhile) => {
+      await answers(app, { 'pages.edit': 'hold' });
+      await editAt(page, 'floods twice a day');
+      await page.keyboard.type(words);
+      await elsewhere(vault, html);
+      await field(page, 'draft status').click();
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await meanwhile?.();
+      await answers(app, {});
+      await release(app);
+    };
+    const once = VAULT[TIDES].replace('content="updraft"', 'content="submitted"');
+    await seen(once, ' Kelp.');
+    await expect(box(page)).toHaveValue('submitted');
+    await expect(box(page)).toBeFocused();
+    const twice = once.replace('a day.', 'a day. Kelp.');
+    await expect.poll(() => file(vault)).toBe(twice);
+    await page.keyboard.press('Escape');
+
+    const thrice = twice.replace('content="submitted"', 'content="published"').replace(`${meta('tags', 'tide')}\n`, '');
+    await seen(thrice, ' Rope.', () => page.keyboard.type('revi'));
+    await expect(block(page).getByRole('status').filter({ hasText: 'published' })).toHaveText('The note now says “published”. Enter puts your word in its place.');
+    await expect(box(page)).toHaveValue('revi');
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type('sed');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => file(vault)).toBe(changed(thrice, ['Kelp.', 'Kelp. Rope.'], ['content="published"', 'content="revised"']));
+  });
+});
+
+test('a change the disk refuses stays in the note, is said, and is saved with the next one', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'fail' });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await says(page, 'Your change was not saved');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now revised$/);
+    expect(file(vault)).toBe(VAULT[TIDES]);
+    await answers(app, {});
+    await field(page, 'type').click();
+    await offer(page, 'writing').click();
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="revised"'], [meta('type', 'lore'), meta('type', 'writing')]));
+  });
+});
+
+for (const how of ['fail', 'hang']) {
+  test(`with the library's lists that ${how}, a note's properties still show and change, and it is said`, async () => {
+    await onNote(async (vault) => {
+      const { app, page } = vault;
+      await expect(field(page, 'draft status')).toBeVisible();
+      await field(page, 'type').click();
+      await expect(block(page).getByRole('alert')).toContainText('Suggestions did not load.', { timeout: 10_000 });
+      await box(page).fill('meta');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], [meta('type', 'lore'), meta('type', 'meta')]));
+      await answers(app, {});
+      await block(page).getByRole('button', { name: 'Try again' }).click();
+      await expect(block(page).getByRole('alert')).toBeHidden();
+      await field(page, 'type').click();
+      await expect(offer(page, 'writing')).toBeVisible();
+    }, undefined, ({ app }) => answers(app, { 'pages.properties': how }));
+  });
+}
+
+test('the block and the raw HTML stay in step, both ways', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.press('Control+Shift+h');
+    await expect(page.locator(EDITOR)).toContainText('content="updraft"');
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    await expect(page.locator(EDITOR)).toContainText('content="revised"');
+    await page.locator(`${EDITOR} .cm-line`, { hasText: 'content="harbour"' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('s');
+    await expect(field(page, 'tags')).toHaveAttribute('aria-label', 'Change Tags, now tide, harbours');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="revised"'], ['content="harbour"', 'content="harbours"']));
+  });
+});
+
+test('Esc lets go of what is typed and stays in the block, and NEO hears nothing of it nor of Enter; at rest Esc is NEO\'s', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await page.evaluate(() => { window.heard = []; window.addEventListener('keydown', (e) => { window.heard.push(e.key); }); });
+    await field(page, 'draft status').click();
+    await page.keyboard.type('third');
+    await page.keyboard.press('Escape');
+    await expect(field(page, 'draft status')).toBeFocused();
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now updraft$/);
+    await field(page, 'draft status').click();
+    // NEO's typography curls none of it
+    await page.keyboard.type('"third" -- it\'s');
+    await page.keyboard.press('Enter');
+    expect(await field(page, 'draft status').getAttribute('aria-label')).toBe('Change Draft status, now "third" -- it\'s');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="&quot;third&quot; -- it\'s"']));
+    expect(await page.evaluate(() => window.heard.filter((key) => key.length > 1 && key !== 'Shift'))).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(row(page, 'Tide tables')).toBeFocused();
+  });
+});
+
+test('by keys alone: Tab goes from field to field, arrows light a row in its column, and focus is always in sight', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'draft status').focus();
+    await page.keyboard.press('Enter');
+    for (const [key, lit] of [['ArrowDown', 'pantsing'], ['ArrowDown', 'revised'], ['ArrowRight', 'submitted'], ['ArrowUp', 'downdraft'], ['ArrowLeft', 'pantsing'], ['ArrowUp', null], ['ArrowUp', 'evergreen']]) {
+      await page.keyboard.press(key);
+      const id = await box(page).getAttribute('aria-activedescendant');
+      expect(id ? await page.locator(`[id="${id}"]`).textContent() : null, key).toBe(lit);
+    }
+    await page.keyboard.press('Tab');
+    await expect(field(page, 'tags')).toBeFocused();
+    expect(await field(page, 'tags').evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="evergreen"']));
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await field(page, 'draft status').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await expect(field(page, 'project')).toBeFocused();
+  });
+});
+
+test('a topic and a project with a note lead to it, and one with none looks as a missing link does', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await expect(block(page).getByRole('link', { name: 'the bells' })).toHaveClass(/hoard-wiki-missing/);
+    await expect(block(page).getByRole('link', { name: 'Harbour' })).not.toHaveClass(/hoard-wiki-missing/);
+    await block(page).getByRole('link', { name: 'the bells' }).click();
+    await says(page, 'There is no note at that link yet.');
+    await expect(title(page)).toHaveText('Tide tables');
+    // a note picked is written as a link to it, and those there keep their bytes
+    await field(page, 'topics').click();
+    await page.keyboard.type('old w');
+    await offer(page, 'The old wall').click();
+    const bells = meta('topics', '[[Bell signals|the bells]]');
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], [bells, `${bells}\n<link rel="topic" href="../The%20old%20wall.html">`]));
+    await page.keyboard.press('Escape');
+    await block(page).getByRole('link', { name: 'Low Water' }).click();
+    await expect(title(page)).toHaveText('Low Water');
+  });
+});
+
+test('while a note waits for a choice of texts its properties are only read, and what was typed is not lost', async () => {
+  await onNote(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'hold' });
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('!');
+    await elsewhere(vault, VAULT[TIDES].replace('twice a day.', 'twice a day? None.'));
+    await field(page, 'setting').click();
+    await page.keyboard.type('Moor');
+    await expect.poll(() => holding(app)).toBeGreaterThan(0);
+    await answers(app, {});
+    await release(app);
+    await expect(page.getByRole('button', { name: 'Keep what I typed' })).toBeVisible();
+    await expect(field(page, 'type')).toHaveCount(0);
+    await expect(block(page).getByRole('button', { name: 'Add property' })).toBeHidden();
+    await expect(block(page)).toContainText('Choose which text to keep first.');
+    await expect(box(page)).toHaveValue('Moor');
+    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await expect(field(page, 'type')).toBeVisible();
+    await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['a day.', 'a day!'], [meta('setting', 'Salt road'), `${meta('setting', 'Salt road')}\n${meta('setting', 'Moor')}`]));
+  });
+});
+
+test('the palette folds the block and adds a property, and the fold is kept', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const fold = block(page).getByRole('button', { name: /^Properties/ });
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await run(page, 'Show or hide properties');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toContainText('lore, Low Water, updraft');
+    await expect(field(page, 'type')).toHaveCount(0);
+    await row(page, 'The old wall').click();
+    await expect(title(page)).toHaveText('The old wall');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toContainText('lore, pantsing');
+    await run(page, 'Add a property');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(block(page).getByRole('button', { name: 'Add property' })).toBeFocused();
+    await fold.click();
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard && !!library);
+    await openNote(page, 'The old wall', 'Lore');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    // one of NEO's own pages has no properties to show
+    await openNote(page, 'Ada Vell', 'Wiki');
+    await expect(block(page)).toBeHidden();
+  });
+});
+
+test('a change leaves the writer\'s caret and scroll in the note, and typing leaves the block alone', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await page.evaluate((selector) => {
+      window.drawn = 0;
+      new MutationObserver((all) => { window.drawn += all.length; }).observe(document.querySelector(selector), { subtree: true, childList: true, attributes: true, characterData: true });
+    }, `${PAGE} .hoard-props`);
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.type(' Kelp and rope.');
+    expect(await page.evaluate(() => window.drawn)).toBe(0);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
+    await field(page, 'draft status').click();
+    const top = () => page.locator(`${PAGE} .hoard-col-scroll`).evaluate((el) => el.scrollTop);
+    const was = await top();
+    await offer(page, 'revised').click();
+    expect(await top()).toBe(was);
+    await page.evaluate(() => document.querySelector('#notes-page .hoard-note-editor .cm-content').focus());
+    await page.keyboard.type('!');
+    await expect.poll(() => file(vault)).toContain('Kelp and r!ope.');
+  });
+});
+
+test('everything in the block can be read, at rest and open, in each of NEO\'s looks', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    await field(page, 'draft status').click();
+    await page.keyboard.type('second pass');
+    await page.keyboard.press('ArrowDown');
+    // as app/menu.js sets them: a page of paper is neither
+    for (const look of ['night', 'light', 'paper']) {
+      await page.evaluate((look) => { for (const one of ['night', 'light']) document.body.classList.toggle(one, one === look); }, look);
+      const { faint, seen } = await contrast(page, `${PAGE} .hoard-props`);
+      expect(seen).toBeGreaterThan(20);
+      expect(faint, look).toEqual([]);
+    }
+  });
+});

@@ -876,7 +876,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   });
 
   window.NeoPalette?.add(noteCommands({
-    editor: notes.editor, setRaw: notes.setRaw,
+    editor: notes.editor, setRaw: notes.setRaw, properties: notes.properties,
     comment: { offered: () => !!page && addButton.checkVisibility(), run: commentOnSelection },
     suggest: { offered: () => !!page && suggestButton.checkVisibility(), run: () => { suggestChange(); } },
   }), { 'plugin:hoard.toggle-comments': 'CmdOrCtrl+Shift+M' });

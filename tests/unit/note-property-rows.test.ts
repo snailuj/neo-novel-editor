@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { KnownProperties } from '../../src/hoard/names/types.ts';
-import { addable, edited, footOf, headOf, nameTyped, offersFor, rowFor, rowsOf, settled, step, summaryOf, type Row } from '../../src/hoard/wiki/property-rows.ts';
+import { addable, edited, footOf, headOf, nameTyped, offersFor, offList, rowsOf, settled, step, summaryOf, withField, type Row } from '../../src/hoard/wiki/property-rows.ts';
 
 const meta = (name: string, content: string) => `<meta name="${name}" content="${content}">`;
 const note = (...tags: string[]) => `<!doctype html>\n<title>Tide tables</title>\n${tags.join('\n')}${tags.length ? '\n' : ''}<body>\n<p>${meta('type', 'in the words')}</p>\n</body>\n`;
@@ -65,7 +65,7 @@ test('folded, the block says the type, the project and the draft status', () => 
 });
 
 const offered = (html: string, key: string, typed: string | null, known: KnownProperties | null = KNOWN) =>
-  offersFor(rowsOf(html, known).find((row) => row.key === key) ?? rowFor(key, known), typed, known, (query) => NOTES.filter(({ title }) => title.toLowerCase().includes(query.toLowerCase())));
+  offersFor(withField(rowsOf(html, known), key, known).find((row) => row.key === key)!, typed, known, (query) => NOTES.filter(({ title }) => title.toLowerCase().includes(query.toLowerCase())));
 
 test('a set list is offered whole in its own order, with the word held marked; typing narrows it, and a word that is on none leaves it whole', () => {
   const html = note(meta('draft_status', 'updraft'));
@@ -124,6 +124,18 @@ test('a word that is on the set list but for its letter case is that word', () =
   assert.deepEqual([settled(' Updraft ', KNOWN.fixed['draft_status']), settled('Second Pass', KNOWN.fixed['draft_status']), settled(' Tide ', undefined)], ['updraft', 'Second Pass', 'Tide']);
 });
 
+test('a word is off a list when none of the list holds it, and never off one that is not there', () => {
+  const list = KNOWN.fixed['draft_status'];
+  assert.deepEqual([offList('second', list), offList('Revi', list), offList(' ', list), offList('second', undefined)], [true, false, false, false]);
+});
+
+test('the field of a property the note does not have is empty, in the place it is to have', () => {
+  const rows = rowsOf(note(meta('type', 'lore'), meta('mood', 'grey'), meta('tags', 'tide')), KNOWN);
+  assert.deepEqual(keys(withField(rows, 'draft_status', KNOWN)), ['type', 'draft_status', 'tags', 'mood']);
+  assert.deepEqual(keys(withField(rows, 'weather', KNOWN)), ['type', 'tags', 'mood', 'weather']);
+  assert.deepEqual(withField(rows, 'tags', KNOWN), rows);
+});
+
 test('the head is what comes before the words', () => {
   assert.equal(headOf(note(meta('type', 'lore'))), `<!doctype html>\n<title>Tide tables</title>\n${meta('type', 'lore')}\n`);
   assert.equal(headOf('<p>words</p>'), '<p>words</p>');
@@ -172,6 +184,8 @@ test('a value already there is not added again, and the last one off takes the p
 test('a name off the vocabulary can be written, and where a note came from cannot', () => {
   assert.equal(became(note(DAY), 'mood', { set: 'grey' }), note(DAY, meta('mood', 'grey')));
   assert.equal(became(note(DAY), 'pipeline.state', { set: 'sent' }), note(DAY, meta('pipeline.state', 'sent')));
+  // also while the library's lists have not been read
+  assert.equal(edited(note(DAY), 'pipeline.state', { set: 'sent' }, { ...options(), vocabulary: [] }).html, note(DAY, meta('pipeline.state', 'sent')));
   for (const key of ['provenance.origin', 'provenance', 'legacy_frontmatter', 'odd.sub', 'created', 'modified']) {
     const { html, refused } = edited(FULL, key, { set: 'x' }, options());
     assert.ok(refused, key);

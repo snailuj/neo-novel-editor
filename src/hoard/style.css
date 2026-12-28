@@ -376,6 +376,87 @@ body.light .hoard-tree-error { color: var(--red); }
 /* a choice of which text to keep stays in sight however far down the note it is asked */
 .hoard-note-mode.waiting { position: sticky; inset-block-start: 44px; z-index: 1; padding-block-end: 8px; background: var(--paper); border-block-end: 1px solid var(--pc-rule); }
 
+/* Properties: what a note's head holds, over its words (wiki/note-properties.ts). An index card,
+   each name over its value: four to a line where there is room and two where there is not. The
+   field being changed joins its tray of choices, so that the two read as one thing. */
+.hoard-props { container: hoard-props / inline-size; margin-block: 12px 28px; font-size: 13px; line-height: 1.55; color: var(--ink); }
+.hoard-props[hidden], .hoard-props [hidden] { display: none; }
+.hoard-props button { padding: 0; background: none; border: none; border-radius: 4px; color: inherit; }
+.hoard-props-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: dense; column-gap: 20px; }
+/* folded it is one line that says what matters most; open, a word at the end of its own */
+.hoard-props .hoard-props-fold { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-block-size: 32px; margin-inline-start: auto; font-size: 12px; color: var(--pc-muted); }
+.hoard-props-fold .hoard-props-chevron { order: -1; font-size: 10px; }
+.hoard-props .hoard-props-fold:hover { color: var(--pc-accent); }
+.hoard-props .hoard-props-fold[aria-expanded='false'] { inline-size: 100%; min-block-size: 44px; justify-content: flex-start; gap: 12px; border-block: 1px solid var(--pc-rule); border-radius: 0; font-size: 13px; color: var(--ink); text-align: start; }
+.hoard-props-summary { flex: 1; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--pc-muted); }
+.hoard-props-fold[aria-expanded='true'] .hoard-props-summary { display: none; }
+.hoard-props-fold[aria-expanded='false'] .hoard-props-chevron { order: 1; rotate: -90deg; color: var(--pc-muted); }
+:dir(rtl) .hoard-props-fold[aria-expanded='false'] .hoard-props-chevron { rotate: 90deg; }
+
+.hoard-prop { position: relative; min-block-size: 52px; padding-block: 7px 6px; border-block-end: 1px solid var(--pc-line); --pc-line: color-mix(in srgb, var(--ink) 26%, var(--paper)); }
+.hoard-prop:is([data-key='tags'], [data-key='topics'], [data-key='aliases'], .two) { grid-column: span 2; }
+.hoard-prop-name { display: block; font-size: 12px; line-height: 1.4; color: var(--pc-muted); }
+.hoard-prop-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; overflow-wrap: anywhere; }
+.hoard-prop-value:empty { display: none; }
+.hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { position: relative; z-index: 1; }
+.hoard-props .hoard-prop-value .hoard-wiki-link { color: var(--pc-accent); text-align: start; overflow-wrap: anywhere; }
+.hoard-props .hoard-prop-value .hoard-wiki-missing { color: var(--pc-muted); }
+.hoard-prop-odd { font-size: 12px; font-style: italic; color: var(--pc-muted); }
+.hoard-prop-down { margin-inline-start: auto; font-size: 10px; color: var(--pc-muted); }
+/* the whole field is the button, and its links lie over it */
+.hoard-props .hoard-prop-press { position: absolute; inset: 0; }
+.hoard-prop:has(> .hoard-prop-press:hover) { border-block-end-color: var(--pc-accent); }
+.hoard-prop-press:focus-visible { outline-offset: -2px; }
+
+.hoard-prop.on { margin-inline: -10px; padding-inline: 10px; background: var(--pc-card); border-block-end-color: transparent; border-radius: 6px 6px 0 0; box-shadow: inset 0 2px 0 var(--pc-accent); }
+.hoard-prop.whole { grid-column: 1 / -1; }
+.hoard-prop-box { display: flex; align-items: center; margin-block: -3px -8px; }
+.hoard-prop-input { flex: 1; min-inline-size: 0; inline-size: 100%; block-size: 44px; margin-block-start: -12px; padding: 12px 0 0; font: inherit; color: var(--ink); background: none; border: none; border-radius: 0; }
+.hoard-prop-input:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--pc-accent); }
+.hoard-prop-input[aria-invalid='true'] { box-shadow: inset 0 -2px 0 var(--red); }
+.hoard-props .hoard-prop-off { position: relative; flex: none; inline-size: 24px; block-size: 32px; font-size: 15px; color: var(--pc-muted); }
+.hoard-prop-off::after { content: ''; position: absolute; inset-block: -6px; inset-inline: -4px; }
+.hoard-props .hoard-prop-off:hover { color: var(--pc-accent); }
+.hoard-prop-chip { display: inline-flex; align-items: center; }
+.hoard-props-tray { grid-column: 1 / -1; margin: 0 -10px 14px; padding: 6px 10px 8px; background: var(--pc-card); border-radius: 0 0 6px 6px; }
+.hoard-prop.whole + .hoard-props-tray { border-radius: 0 0 6px 6px; }
+.hoard-props-note { margin: 0; padding-block: 6px; font-size: 12px; color: var(--pc-muted); }
+.hoard-props-note:empty { display: none; }
+.hoard-props-offers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 20px; margin: 0; padding: 0; list-style: none; }
+.hoard-props-offer { display: flex; flex-wrap: wrap; align-content: center; align-items: baseline; min-block-size: 44px; margin-inline: -8px; padding-inline: 8px 6px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hoard-props-offer small { flex-basis: 100%; font-size: 12px; line-height: 1.3; color: var(--pc-muted); }
+.hoard-props-offer u { text-decoration-color: var(--pc-accent); text-underline-offset: 3px; }
+.hoard-props-offer:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.hoard-props-offer.lit { box-shadow: inset 0 0 0 2px var(--pc-accent); }
+.hoard-props-offer[aria-selected='true'] { font-weight: 600; }
+.hoard-props-offer[aria-selected='true']::after { content: '✓' / ''; margin-inline-start: 8px; color: var(--pc-accent); }
+
+.hoard-props-line, .hoard-props-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-block-size: 44px; margin: 0; color: var(--pc-muted); }
+.hoard-props-foot { justify-content: space-between; gap: 0 20px; font-size: 12px; }
+.hoard-props .hoard-props-act { min-block-size: 44px; min-inline-size: 44px; font-size: 13px; color: var(--pc-accent); }
+.hoard-props .hoard-props-act:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hoard-props-said:not(:has(:not(:empty, [hidden]))) { display: none; }
+.hoard-props-said .hoard-props-act { margin-inline-start: 8px; }
+
+@container hoard-props (max-width: 479.98px) {
+  .hoard-props-grid, .hoard-props-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* a finger's sizes: 44px and over, and beside its links a field keeps a place to press */
+@media (pointer: coarse) {
+  .hoard-props .hoard-props-fold { min-block-size: 44px; }
+  .hoard-prop { min-block-size: 56px; }
+  .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { min-block-size: 44px; min-inline-size: 44px; }
+  .hoard-prop:has(.hoard-prop-press):has(.hoard-wiki-link, .hoard-prop-tag) { padding-inline-end: 48px; }
+  .hoard-props .hoard-prop-off { inline-size: 44px; block-size: 44px; }
+  .hoard-prop-off::after { content: none; }
+}
+@media (max-width: 699.98px) {
+  .hoard-props { font-size: 15px; margin-block-end: 16px; }
+  .hoard-props .hoard-props-fold[aria-expanded='false'] { min-block-size: 48px; font-size: 15px; }
+  .hoard-props :is(.hoard-prop-name, .hoard-prop-odd, .hoard-prop-down, .hoard-props-fold, .hoard-props-summary, .hoard-props-note, .hoard-props-foot, .hoard-props-act, small) { font-size: 13px; }
+  .hoard-prop-input { font-size: 17px; }
+}
+
 .hoard-extra { display: inline-flex; gap: 8px; margin-inline-start: 8px; }
 .hoard-extra[hidden] { display: none; }
 .hoard-mark .hoard-extra button { min-block-size: 44px; min-inline-size: 44px; }

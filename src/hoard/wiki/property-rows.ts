@@ -41,6 +41,8 @@ export interface Offer {
   ranges: readonly (readonly [number, number])[];
   /** The address of the note offered. */
   href?: string;
+  /** The property offered, where it is one that is chosen. */
+  key?: string;
 }
 
 /** A note as the matcher finds it. */
@@ -81,7 +83,8 @@ const NAME = /^[A-Za-z0-9_-]+$/;
 const OFFERED = 8;
 
 const topOf = (key: string) => (key.includes('.') ? key.slice(0, key.indexOf('.')) : key);
-const own = <T>(of: Record<string, T> | undefined, key: string): T | undefined => (of && Object.hasOwn(of, key) ? of[key] : undefined);
+/** What is listed under a key, which may be a name every object has. */
+export const own = <T>(of: Record<string, T> | undefined, key: string): T | undefined => (of && Object.hasOwn(of, key) ? of[key] : undefined);
 const folded = (text: string) => foldQuery(text);
 
 export function labelOf(key: string): string {
@@ -121,9 +124,6 @@ function rowOf(key: string, values: RowValue[], known: KnownProperties | null): 
   };
 }
 
-/** The field of a property the note does not have yet. */
-export const rowFor = (key: string, known: KnownProperties | null): Row => rowOf(key, [], known);
-
 /** Each property with a value, by its whole name, in file order. */
 function valuesIn(html: string): Map<string, RowValue[]> {
   const tags = [...propertyTags(html)];
@@ -139,13 +139,17 @@ function valuesIn(html: string): Map<string, RowValue[]> {
   return out;
 }
 
-/** The fields of a note, in the order the block has them: those it knows, then the note's own names as the file has them. */
-export function rowsOf(html: string, known: KnownProperties | null): Row[] {
-  const place = (key: string) => (ORDER.includes(key) ? ORDER.indexOf(key) : ORDER.length);
-  return [...valuesIn(html)].filter(([key]) => !KEPT.has(topOf(key)))
-    .map(([key, values]) => rowOf(key, values, known))
-    .sort((a, b) => place(a.key) - place(b.key));
-}
+const place = (key: string) => (ORDER.includes(key) ? ORDER.indexOf(key) : ORDER.length);
+/** In the order the block has them: those it knows, then the note's own names as the file has them. */
+const inOrder = (rows: readonly Row[]): Row[] => rows.toSorted((a, b) => place(a.key) - place(b.key));
+
+/** The fields of a note. */
+export const rowsOf = (html: string, known: KnownProperties | null): Row[] =>
+  inOrder([...valuesIn(html)].filter(([key]) => !KEPT.has(topOf(key))).map(([key, values]) => rowOf(key, values, known)));
+
+/** The fields with one for this property, empty where the note does not have it. */
+export const withField = (rows: readonly Row[], key: string, known: KnownProperties | null): Row[] =>
+  (rows.some((row) => row.key === key) ? [...rows] : inOrder([...rows, rowOf(key, [], known)]));
 
 /** The days NEO keeps, and where the note came from. */
 export function footOf(html: string): { created: string; modified: string; from: string } {
@@ -206,13 +210,13 @@ export function step(at: number, way: string, count: number, cols: number): numb
 }
 
 /** The names a note can still be given: those of the library's scheme that it lacks and may be written. */
-export function addable(rows: readonly Row[], typed: string | null, known: KnownProperties | null): { key: string; label: string }[] {
+export function addable(rows: readonly Row[], typed: string | null, known: KnownProperties | null): (Offer & { key: string })[] {
   const held = new Set(rows.map((row) => row.key));
   const parts = held.has('pipeline') ? [] : PIPELINE;
   const query = folded(typed ?? '');
   return (known?.keys ?? []).filter((key) => !KEPT.has(key)).flatMap((key) => (key === 'pipeline' ? parts : [key]))
     .filter((key) => !held.has(key) && (folded(labelOf(key)).includes(query) || key.includes(query)))
-    .map((key) => ({ key, label: labelOf(key) }));
+    .map((key) => ({ key, value: labelOf(key), detail: '', now: false, ranges: lettersIn(labelOf(key), query) ?? [] }));
 }
 
 /** Whether a tag of this name reads back as a property: some are a web page's own. */
@@ -229,6 +233,10 @@ export function nameTyped(typed: string, rows: readonly Row[], known: KnownPrope
   if (!NAME.test(name)) return { why: t('A property\'s name has letters, digits, - and _ only, with no spaces.') };
   return isProperty(name) ? { key: name } : { why: t('Web pages use {name} for something else. Choose another name.', { name }) };
 }
+
+/** Whether a typed word is on none of the words of a set list, nor the start of one. */
+export const offList = (typed: string, fixed: readonly string[] | undefined): boolean =>
+  !!fixed && !!typed.trim() && !fixed.some((value) => folded(value).includes(folded(typed)));
 
 /** A typed word as the set list has it, whatever its letter case; else as it was typed. */
 export function settled(typed: string, fixed: readonly string[] | undefined): string {
@@ -257,8 +265,8 @@ function withOne(key: string, held: readonly RowValue[], word: string, options: 
 /** The note's text with one change made to one property as it now stands, and `modified` brought to the day. */
 export function edited(html: string, key: string, change: Change, options: WriteOptions): PropertyWrite {
   if (KEPT.has(topOf(key))) return { html, wrote: false, refused: t('NEO keeps {name} itself.', { name: key }) };
-  // a name of the writer's own is one the note may carry
-  const may = { ...options, vocabulary: key.includes('.') ? options.vocabulary : [...options.vocabulary, key] };
+  // a name of the writer's own is one the note may carry, and the lists may not have been read
+  const may = { ...options, vocabulary: [...options.vocabulary, topOf(key)] };
   if ('set' in change) return change.set ? setProperty(html, key, change.set, may) : removeProperty(html, key, may);
   const held = valuesIn(html).get(key) ?? [];
   const raws = held.map(({ raw }) => raw);
