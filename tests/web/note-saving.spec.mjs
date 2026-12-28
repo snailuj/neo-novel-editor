@@ -249,6 +249,21 @@ test('offline, the note says so and the page says what becomes of the words, whi
   expect(v.read(HARBOUR)).toBe(TEXT.replace('The last line.', 'The last line. And a tenth. An eleventh.'));
 });
 
+test('offline, each letter is kept as it is typed while the page says that words are, with no pause between them', async () => {
+  const { page, context } = await typing();
+  await context.setOffline(true);
+  await expect(top(page)).toHaveText(/^Offline\. Your words are kept on this phone/);
+  const behind = [];
+  let typedSoFar = 'The last line.';
+  for (const letter of ' And a tenth lamp, lit late.') {
+    await page.keyboard.type(letter);
+    typedSoFar += letter;
+    const [says, kept] = await page.evaluate(() => [document.querySelector('#web-net').textContent, JSON.stringify(localStorage)]);
+    if (/are kept/.test(says) && !kept.includes(typedSoFar)) behind.push(typedSoFar);
+  }
+  expect(behind).toEqual([]);
+});
+
 test('with the phone\'s storage full, offline words are not said to be kept, and are kept as soon as there is room', async () => {
   const { page, context, before } = await typing();
   await page.evaluate(() => {

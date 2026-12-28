@@ -1294,6 +1294,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** A note with a file is changed on the screen: what is said of it changes with the letter. */
   function typedOn(at: Session) {
     later();
+    // the writer is being told that words are kept, which each letter is to be true of
+    if (at.failed || offline || cutOff()) keep(at);
     if (at.conflict === null) drawSaved();
     else card.still(drawSaved);
   }
