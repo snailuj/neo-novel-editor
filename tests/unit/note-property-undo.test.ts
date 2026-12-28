@@ -192,7 +192,7 @@ it('takes back a property and leaves words from outside whole, in one history, t
   }
 });
 
-it('puts letters taken out of the day back in its tag, where a property left as it is has changed the day', () => {
+it('leaves the day whole, though letters were taken out of it before, where a property left as it is has changed it', () => {
   const at = opened(note(HEAD), 'source');
   const { editor, set } = at;
   takenOut(at, 'content="2026-', '11');
@@ -203,6 +203,7 @@ it('puts letters taken out of the day back in its tag, where a property left as 
   expect(editor.getDoc()).toBe(left);
   editor.run('undo');
   expect(stray(editor.getDoc())).toBe('');
+  expect(tagsIn(editor.getDoc())['modified']).toEqual([meta('modified', '2026-12-28')]);
   expect(swap(editor.getDoc(), [/name="modified".*/.exec(editor.getDoc())![0], ''])).toBe(swap(left, [/name="modified".*/.exec(left)![0], '']));
 });
 

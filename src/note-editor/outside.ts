@@ -4,7 +4,7 @@
 // is left is part of a new sentence, nor where the step is to put words back and others stand
 // there now. So each step carries how many such changes there had been when it was made, and is
 // held against what came later (guard.ts passes over one that is not to be done).
-import { Annotation, Facet, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { Facet, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { draftField } from './draft.ts';
 import type { Range } from './model.ts';
 import { throughCell } from './state.ts';
@@ -14,14 +14,12 @@ import { throughCell } from './state.ts';
  * comes back (a property's, in the hoard). Such a step has a place always, so none is judged here.
  */
 export const ownRule = Facet.define<(tr: Transaction) => boolean>();
-/** A change that puts such a step right as it comes back: a part of the step, and not from outside. */
-export const ofStep = Annotation.define<true>();
 
 /** `over`: it took text out, and did not only put some in. */
 interface Written { from: number; to: number; nth: number; over: boolean }
 
 const isOutside = (tr: Transaction): boolean =>
-  tr.docChanged && tr.annotation(Transaction.addToHistory) === false && !tr.annotation(ofStep) && !tr.effects.some((e) => e.is(throughCell));
+  tr.docChanged && tr.annotation(Transaction.addToHistory) === false && !tr.effects.some((e) => e.is(throughCell));
 
 /** What came from outside: how many times, and where each stands by now. */
 export const written = StateField.define<{ count: number; at: readonly Written[] }>({
