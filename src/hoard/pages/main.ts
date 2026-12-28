@@ -60,9 +60,9 @@ export function startPages(
     return store.rename(id, newPath, openBookId);
   });
   host.handle('pages.point', async (payload) => {
-    const { name, id } = checked('pages.point', validateHoardPagesPointV1, payload);
+    const { name, id, undo } = checked('pages.point', validateHoardPagesPointV1, payload);
     await look();
-    const done = await store.point(name, id, await notes.waiting(name));
+    const done = await store.point(name, id, await notes.waiting(name), undo);
     return { ...done, left: (await notes.waiting(name)).size };
   });
   host.handle('pages.unpoint', (payload) => store.unpoint(checked('pages.unpoint', validateHoardPagesUnpointV1, payload).undo));

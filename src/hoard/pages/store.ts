@@ -712,35 +712,34 @@ export class PageStore {
    * Leads every link that waits for the name `name` in the notes `uses` to the page `id`, by its
    * title or its address: `uses` has the addresses each note waits at. What a link shows stays.
    * A note that is written over at that moment, or does not write, is left and logged, and the
-   * rest are done, as one commit of the author's. `undo` is what unpoint takes, or null when
-   * nothing changed.
+   * rest are done, as one commit of the author's. `undo` is what unpoint takes, the caller's own
+   * where it gives one, or null when nothing changed. `recorded` says whether the history has it.
    */
-  point(name: string, id: string, uses: ReadonlyMap<string, readonly string[]>): Promise<{ notes: number; undo: string | null }> {
+  point(name: string, id: string, uses: ReadonlyMap<string, readonly string[]>, undo: string = randomUUID()): Promise<{ notes: number; undo: string | null; recorded: boolean }> {
     return this.#serial(() => this.op('point', async () => {
       const index = await this.#checked();
       if (index.resolve(titleOf(id))?.id !== id) throw new PageRefused('missing', `there is no note at ${id} that a link by its title reaches`);
       // a note of the name that came since is where its links lead now
-      const done = index.resolve(name) ? [] : await this.#rewrite([...uses.keys()], (rel, html) => {
+      const { done, recorded } = index.resolve(name) ? { done: [], recorded: true } : await this.#rewrite([...uses.keys()], (rel, html) => {
         const out = point(rel, html, { name, to: id, paths: uses.get(rel)! });
         if (out.skipped) this.o.log('warn', `pages.point: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { name });
         return out.html;
       });
       this.o.log('info', 'pages.point', { name, id, uses: uses.size, notes: done.length });
-      if (!done.length) return { notes: 0, undo: null };
-      const undo = randomUUID();
+      if (!done.length) return { notes: 0, undo: null, recorded };
       this.#pointed.set(undo, done);
       for (const old of [...this.#pointed.keys()].slice(0, -POINTED_KEPT)) this.#pointed.delete(old);
-      return { notes: done.length, undo };
+      return { notes: done.length, undo, recorded };
     }));
   }
 
-  /** Gives the links that a point() changed back to where they led. A note that was typed in since keeps what was typed; one whose links were changed since is left, and can be tried again. */
-  unpoint(undo: string): Promise<{ notes: number; left: number }> {
+  /** Gives the links that a point() changed back to where they led. A note that was typed in since keeps what was typed; one whose links were changed since is left, and can be tried again. `known` is false for a change that was never made, or was made before NEO was closed. */
+  unpoint(undo: string): Promise<{ notes: number; left: number; known: boolean; recorded: boolean }> {
     return this.#serial(() => this.op('unpoint', async () => {
       const pointed = this.#pointed.get(undo);
-      if (!pointed) throw new PageRefused('missing', 'NEO was closed since the links were changed, so they are not kept as they were');
+      if (!pointed) return { notes: 0, left: 0, known: false, recorded: true };
       const were = new Map(pointed.map((was) => [was.page, was]));
-      const done = await this.#rewrite([...were.keys()], (rel, html) => {
+      const { done, recorded } = await this.#rewrite([...were.keys()], (rel, html) => {
         const { before, after } = were.get(rel)!;
         const back = merge(after, before, html);
         if (back === html) were.delete(rel);
@@ -749,15 +748,15 @@ export class PageStore {
       for (const { page } of done) were.delete(page);
       this.#pointed.set(undo, [...were.values()]);
       this.o.log('info', 'pages.unpoint', { notes: done.length, left: were.size });
-      return { notes: done.length, left: were.size };
+      return { notes: done.length, left: were.size, known: true, recorded };
     }));
   }
 
-  /** Writes each page as `now` has it, those that differ, in one commit of the author's, and tells of them. Throws only when none was written. */
-  async #rewrite(ids: readonly string[], now: (rel: string, html: string) => string): Promise<Pointed[]> {
+  /** Writes each page as `now` has it, those that differ, in one commit of the author's, and tells of them. Throws only when none was written: `recorded` is false where the commit failed after. */
+  async #rewrite(ids: readonly string[], now: (rel: string, html: string) => string): Promise<{ done: Pointed[]; recorded: boolean }> {
     let failed: unknown;
+    const done: Pointed[] = [];
     const run = async () => {
-      const done: Pointed[] = [];
       for (const page of ids) {
         try {
           const file = this.inside(parseId(page));
@@ -767,16 +766,23 @@ export class PageStore {
           await this.#writer.write(file, after, before);
           done.push({ page, before, after });
         } catch (err) {
-          if (!(err instanceof StaleWrite)) failed = err;
+          const gone = (err as NodeJS.ErrnoException).code === 'ENOENT';
+          if (!(err instanceof StaleWrite)) failed = gone ? new PageRefused('missing', `\u201c${titleOf(page)}\u201d was renamed, moved or deleted since`) : err;
           this.o.log('warn', 'pages.point.left', { page, why: String(err) });
         }
       }
-      return done;
     };
-    const done = this.o.layer ? (await this.o.layer.around(ids, run, 'author', (wrote) => wrote.length > 0, undefined, 'page-links')).result : await run();
+    let recorded = true;
+    try {
+      await (this.o.layer ? this.o.layer.around(ids, run, 'author', () => done.length > 0, undefined, 'page-links') : run());
+    } catch (err) {
+      if (!done.length) throw err;
+      recorded = false;
+      this.o.log('error', 'pages.point: the notes are changed, and the history did not take it', { notes: done.length, why: String(err) });
+    }
     if (!done.length && failed) throw failed;
     for (const change of done) this.#emit({ ...change, kind: 'edit', who: 'author' });
-    return done;
+    return { done, recorded };
   }
 
   // Runs a step of a rename again, from what is on disk now, while other writes get in before it.

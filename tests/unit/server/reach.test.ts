@@ -532,7 +532,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
     aim: (p) => [{ name: 'Gone', id: p }], good: { name: 'Gone', id: 'lore/Marked.html' },
     got: (r, w) => { assert.deepEqual([r.notes, r.left], [1, 0]); w.undo = r.undo; },
   },
-  'pages.unpoint': { good: (w: World) => ({ undo: w.undo }), got: (r) => assert.deepEqual(r, { notes: 1, left: 0 }) },
+  'pages.unpoint': { good: (w: World) => ({ undo: w.undo }), got: (r) => assert.deepEqual(r, { notes: 1, left: 0, known: true, recorded: true }) },
   'companion.read': { aim: (p) => [{ ...target(p), before: '', after: '<p>The Tide.</p>' }], good: { page: 'lore/Ref.html', before: '', after: '<p>The pier met the Tide.</p>' }, got: (r) => assert.deepEqual(r, { added: 1 }) },
   'companion.quiet': { aim: (p) => [{ page: p, quiet: true }], good: { page: 'lore/Ref.html', quiet: true }, got: (r) => assert.deepEqual(r, { quiet: ['lore/Ref.html'] }) },
   'companion.state': { good: null, got: (r) => assert.deepEqual(r, { quiet: ['lore/Ref.html'] }) },

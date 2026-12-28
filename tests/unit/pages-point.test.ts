@@ -11,7 +11,7 @@
 // - One-Change-In-The-History: one commit, the author's, beside what was waiting.
 // Every name here is made up.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -100,7 +100,7 @@ test('pointing changes every note that uses the name, undo gives the bytes back,
     Object.keys(was).map((id) => [id, 'edit', 'author', true, true]));
   assert.equal((await call('pages.backlinks', { id: TOLLS })).length, 4);
 
-  assert.deepEqual(await call('pages.unpoint', { undo: done.undo }), { notes: 3, left: 0 });
+  assert.deepEqual(await call('pages.unpoint', { undo: done.undo }), { notes: 3, left: 0, known: true, recorded: true });
   for (const [id, html] of Object.entries(was)) assert.equal(get(id), html, id);
   assert.equal(changes.length, 3);
   assert.deepEqual(await dead(), [['Ferry Toll', 3], ['Kelp', 2]]);
@@ -117,15 +117,25 @@ test('undo keeps what was typed since, says which notes it could not put back, a
   assert.deepEqual(await call('pages.write', { id: 'lore/A.html', before: get('lore/A.html'), after: typed }), { ok: true });
   // the link itself was changed, so where it led before is no longer this one's to give back
   put('lore/B.html', note('<p>Paid the [[Ferry Tolls|dues]].</p>'));
-  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 2, left: 1 });
+  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 2, left: 1, known: true, recorded: true });
   assert.equal(get('lore/A.html'), note('<p>Paid the [[Ferry Toll]].</p>\n<p>Fog on the water.</p>'));
   assert.equal(get('lore/B.html'), note('<p>Paid the [[Ferry Tolls|dues]].</p>'));
   assert.equal(get('lore/C.html'), note('<p>Paid the [[Ferry Toll]].</p>'));
-  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 1 }, 'again');
+  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 1, known: true, recorded: true }, 'again');
   assert.equal(get('lore/A.html'), note('<p>Paid the [[Ferry Toll]].</p>\n<p>Fog on the water.</p>'));
   put('lore/B.html', note('<p>Paid the [[Ferry Toll]].</p>'));
-  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 0 }, 'one put back by hand is not left');
-  await assert.rejects(call('pages.unpoint', { undo: 'another' }), { name: 'PageRefused', message: /closed/ });
+  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 0, known: true, recorded: true }, 'one put back by hand is not left');
+  assert.deepEqual(await call('pages.unpoint', { undo: 'another' }), { notes: 0, left: 0, known: false, recorded: true });
+});
+
+test('the undo can be named by who asks, and a note renamed since is said to be, by its name', async (t) => {
+  const { put, get, call, store } = channels(t);
+  put(TOLLS, note('<p>x</p>'));
+  put('lore/A.html', note('<p>[[Ferry Toll]]</p>'));
+  assert.equal((await call('pages.point', { name: 'Ferry Toll', id: TOLLS, undo: 'mine' })).undo, 'mine');
+  await store.rename('lore/A.html', 'B.html', null);
+  await assert.rejects(call('pages.unpoint', { undo: 'mine' }), { name: 'PageRefused', message: '\u201cA\u201d was renamed, moved or deleted since' });
+  assert.equal(get('lore/B.html'), note('<p>[[Ferry Tolls|Ferry Toll]]</p>'));
 });
 
 test('each change of links has an undo of its own', async (t) => {
@@ -170,7 +180,7 @@ test('a note that changes at that moment or does not write is left and counted, 
     assert.ok(lines.some((l) => l.level === 'warn' && JSON.stringify(l.data).includes('lore/B.html')), 'the log says which');
     assert.deepEqual(await dead(), [['Ferry Toll', 1]]);
     how = null;
-    assert.deepEqual(await call('pages.unpoint', { undo: done.undo }), { notes: 2, left: 0 });
+    assert.deepEqual(await call('pages.unpoint', { undo: done.undo }), { notes: 2, left: 0, known: true, recorded: true });
     put('lore/B.html', html);
   }
 });
@@ -184,10 +194,10 @@ test('nothing is changed for a name that has its note now, and a note that is go
     await assert.rejects(call('pages.point', { name: 'Ferry Toll', id }), { name: 'PageRefused' }, id);
   }
   await store.create('inbox', 'Ferry Toll.html', note('<p>y</p>'));
-  assert.deepEqual(await call('pages.point', { name: 'Ferry Toll', id: TOLLS }), { notes: 0, left: 0, undo: null });
+  assert.deepEqual(await call('pages.point', { name: 'Ferry Toll', id: TOLLS }), { notes: 0, left: 0, undo: null, recorded: true });
   // one made at that moment, which no list has yet
   const uses = new Map([['lore/A.html', []]]);
-  assert.deepEqual(await store.point('Ferry Toll', TOLLS, uses), { notes: 0, undo: null });
+  assert.deepEqual(await store.point('Ferry Toll', TOLLS, uses), { notes: 0, undo: null, recorded: true });
   assert.equal(get('lore/A.html'), note('<p>[[Ferry Toll]]</p>'));
   assert.equal(readFileSync(path.join(library, 'inbox/Ferry Toll.html'), 'utf8'), note('<p>y</p>'));
   for (const payload of [undefined, {}, { name: 'x' }, { name: '', id: TOLLS }, { name: 'x', id: TOLLS, also: 1 }]) await assert.rejects(call('pages.point', payload), { name: 'TypeError' });
@@ -298,7 +308,8 @@ test('in any note the links that wait for the name lead to the note, and nothing
   assert.ok(stay.marks > 1000 && stay.moved < stay.marks / 50, JSON.stringify(stay));
 });
 
-test('pointing is one commit of the author\'s, beside the words that were waiting, and so is its undo', async (t) => {
+/** A library with a history of its own, opened. */
+async function tracked(t: T) {
   isolateGitConfig(t, { name: 'Ada', email: 'ada@example.com' });
   const lib = tempLibrary(t);
   await lib.git.run(lib.library, ['init', '-q']);
@@ -310,6 +321,37 @@ test('pointing is one commit of the author\'s, beside the words that were waitin
   await layer.open();
   const file = (id: string) => path.join(lib.library, ...id.split('/'));
   const put = (id: string, html: string) => { mkdirSync(path.dirname(file(id)), { recursive: true }); writeFileSync(file(id), html); };
+  return { ...lib, layer, file, put };
+}
+
+test('links changed that the history does not take are told, with the undo, and so are links put back', async (t) => {
+  const { library, layer, file, put } = await tracked(t);
+  put(TOLLS, note('<p>x</p>'));
+  put('lore/A.html', note('<p>[[Ferry Toll]]</p>'));
+  await layer.keepHistory();
+  const lock = path.join(library, '.git', 'index.lock');
+  // another program takes the history between the notes and their commit
+  const writer: LibraryWriter = { ...diskWriter, async write(...args) { await diskWriter.write(...args); writeFileSync(lock, ''); } };
+  const told: string[] = [];
+  const lines: string[] = [];
+  const store = new PageStore({ library: () => library, layer, writer, log: (level) => { lines.push(level); } });
+  store.onChange(({ page }) => { told.push(page); });
+  const done = await store.point('Ferry Toll', TOLLS, new Map([['lore/A.html', []]]));
+  assert.deepEqual([done.notes, done.recorded, typeof done.undo], [1, false, 'string']);
+  assert.equal(readFileSync(file('lore/A.html'), 'utf8'), note('<p>[[Ferry Tolls|Ferry Toll]]</p>'));
+  assert.deepEqual([told, lines.filter((l) => l === 'error')], [['lore/A.html'], ['error']]);
+  rmSync(lock);
+  assert.deepEqual(await store.unpoint(done.undo!), { notes: 1, left: 0, known: true, recorded: false });
+  assert.equal(readFileSync(file('lore/A.html'), 'utf8'), note('<p>[[Ferry Toll]]</p>'));
+  // and with the history taken before any note is written, none is
+  await assert.rejects(store.point('Ferry Toll', TOLLS, new Map([['lore/A.html', []]])));
+  assert.equal(readFileSync(file('lore/A.html'), 'utf8'), note('<p>[[Ferry Toll]]</p>'));
+  rmSync(lock);
+});
+
+test('pointing is one commit of the author\'s, beside the words that were waiting, and so is its undo', async (t) => {
+  const lib = await tracked(t);
+  const { layer, file, put } = lib;
   put(TOLLS, note('<p>x</p>'));
   put('lore/A.html', note('<p>[[Ferry Toll]]</p>'));
   put('lore/B.html', note('<p>[[Ferry Toll]]</p>'));
