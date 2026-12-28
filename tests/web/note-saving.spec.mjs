@@ -210,7 +210,13 @@ test('words left offline as the page was closed are saved when the note is next 
   await page.keyboard.type(' And a tenth.');
   await expect(word(page)).toHaveText('Offline');
   await page.waitForTimeout(1200); // its save is under way
+  // the stand-in for a lost connection is lifted a moment before the page has gone, which no phone does
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { value: false });
+    window.addEventListener('online', (e) => { e.stopImmediatePropagation(); }, true);
+  });
   await page.goto('about:blank');
+  await page.close();
   await context.setOffline(false);
   const { page: next } = await v.phone({ context });
   expect(v.read(HARBOUR)).toBe(TEXT);
