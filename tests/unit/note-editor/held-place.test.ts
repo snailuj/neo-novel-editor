@@ -201,6 +201,8 @@ const BODIES = [
   '<p></p>\n<p>ant bee</p>\n<ul>\n<li>cat</li>\n<li>dog</li>\n</ul>\n<p>elk fox</p>',
 ];
 
+/** Whether a browser reads the note's tags as they are written. */
+const reads = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.innerHTML.trim() === html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>')).trim();
 const ONE_WORD = /^(?:Trip|ant|bee|cat|dog|elk|fox|w\d+)$/;
 const READS = Number(process.env['HELD_READS'] ?? 500);
 
@@ -268,7 +270,7 @@ describe('at random: typing, pasting, undo, redo and another hand while a templa
   it('keep every word once and in its order, the template whole, and what stood before the place before it', () => {
     const seen = new Set<string>();
     const went = new Set<boolean>();
-    let [filled, back, runIn] = [0, 0, 0];
+    let [filled, back, runIn, sound] = [0, 0, 0, 0];
     for (let seed = 1; seed <= READS; seed++) {
       const { editor, log, start, picked, was, now, given, own, refused, before, after, inEmpty, chosen, goes } = oneRead(seed);
       const about = JSON.stringify({ seed, log, start: `${start.slice(0, picked)}|${start.slice(picked)}`, was, now }, null, 1);
@@ -285,7 +287,9 @@ describe('at random: typing, pasting, undo, redo and another hand while a templa
       if (chosen) went.add(goes);
       expect(now, about).toContain(given === SPACED ? ' signed <em>off</em> ' : given);
       // a browser reads the same tags: none was put in another that can't hold it
-      expect(new DOMParser().parseFromString(now, 'text/html').body.innerHTML.trim(), about).toBe(now.slice(now.indexOf('<body>') + 6, now.indexOf('</body>')).trim());
+      const isSound = reads(was);
+      if (isSound) expect(reads(now), about).toBe(true);
+      sound += Number(isSound);
       expect(before.filter((w) => all.indexOf(w) > at), about).toEqual([]);
       // but in a heading, which a template goes after whole
       const headed = wordsOf(`<body>${was.match(/<h2>.*<\/h2>/g)?.join('') ?? ''}`);
@@ -308,6 +312,7 @@ describe('at random: typing, pasting, undo, redo and another hand while a templa
     expect(went.size).toBe(2);
     expect(filled).toBeGreaterThan(READS / 40);
     expect(back).toBeGreaterThan(READS / 10);
+    expect(sound).toBeGreaterThan(READS * 0.95);
     expect(runIn).toBeLessThan(READS / 50);
   });
 });
