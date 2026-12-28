@@ -396,8 +396,8 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 }
 .hoard-note-mode { margin-block-end: 12px; }
 /* as high as the longest it says as a note begins, whose words stand unseen beside it with no width of their own */
-.hoard-note-state { display: flow-root; }
-.hoard-note-state[data-room]::before { content: attr(data-room); float: inline-start; inline-size: 100%; margin-inline-end: -100%; visibility: hidden; }
+.hoard-note-mode p { display: flow-root; }
+.hoard-note-mode p[data-room]::before { content: attr(data-room); float: inline-start; inline-size: 100%; margin-inline-end: -100%; visibility: hidden; }
 .hoard-note-mode button { margin-block-start: 8px; }
 .hoard-note-mode button:hover, .hoard-note-beside button:hover { border-color: var(--pc-accent); color: var(--pc-accent); }
 .hoard-note-mode button[aria-disabled='true'] { opacity: 0.6; cursor: progress; }

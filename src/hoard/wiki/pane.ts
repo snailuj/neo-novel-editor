@@ -38,7 +38,7 @@ import { paragraphHtml } from '../html.ts';
 import { key } from '../../librarian/links.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
-import { sayingWhenSlow } from '../slow.ts';
+import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
@@ -53,11 +53,13 @@ import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
 
-/** The page shown, as the column's editing and marks see it. `unmade`: it has no file, as it is only being started or its file has gone. */
-export interface ShownPage { id: string; title: string; html: string; unmade?: Unmade; whose?: Whose }
+/** The page shown, as the column's editing and marks see it. `unmade`: it has no file, as it is only being started or its file has gone. `whose` is a promise where the answer is slow. */
+export interface ShownPage { id: string; title: string; html: string; unmade?: Unmade; whose?: Whose | Promise<Whose> }
 /** Whose a page is, or why that did not read. */
 export type Whose = { librarian: boolean } | { why: string };
 type StoredRead = ShownPage;
+/** How long a page waits to be drawn for whose it is: then it is drawn with room for the line that says so. */
+const OWNER_MS = 300;
 /** Asked with each page shown, since an import can change its sidecar. */
 export const whoseIs = (neo: Pick<NeoApiV7, 'invoke'>, id: string): Promise<Whose> => neo.invoke('review.owners', { pages: [id] })
   .then((answer) => ({ librarian: (answer as { librarian: string[] }).librarian.includes(id) }))
@@ -489,9 +491,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       // read for each page drawn, so its links reach the library as it is now; this showing's
       // own list, so one read earlier and answered later never decides them
       const listed = await readList();
-      // whose it is comes with it: a line above the text says so, and one that came later would move the text
-      const [page, whose] = await Promise.all([neo.invoke('pages.read', { id }) as Promise<StoredRead | null>, whoseIs(neo, id)]);
-      return { page: page ? { ...page, whose } : noteView?.unmade(id, true) ?? null, library: listed };
+      // whose it is comes with it where it can, as a line above the text says so; an answer that never comes holds no page back
+      const asking = whoseIs(neo, id);
+      const [page, known] = await Promise.all([neo.invoke('pages.read', { id }) as Promise<StoredRead | null>, doneInTime(asking, OWNER_MS)]);
+      return { page: page ? { ...page, whose: known ? await asking : asking } : noteView?.unmade(id, true) ?? null, library: listed };
     } catch (err) {
       const page = noteView?.unmade(id, false);
       if (!page) throw err;

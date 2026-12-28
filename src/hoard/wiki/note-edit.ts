@@ -132,6 +132,8 @@ export interface NoteEditOptions extends Warnings {
   vault: string;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
+  /** Whether the note shown was drawn before whose it is was known. */
+  ownerAwaited(): boolean;
   /** The note written as the writer's, from what it was to what it is. */
   save(id: string, before: string, after: string): Promise<NoteSaved>;
   /** The file of a note that has none, made with this in it. */
@@ -551,7 +553,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     tryAgain.hidden = now.state !== 'failed';
     remake.hidden = now.state !== 'gone';
     mode.classList.toggle('waiting', conflicting || !tryAgain.hidden || !remake.hidden);
-    mode.hidden = !text.textContent && line.hidden && !conflicting;
+    mode.hidden = !text.textContent && !text.dataset['room'] && line.hidden && !conflicting;
     drawOffers();
   }
 
@@ -582,6 +584,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     pane.offer(notes);
   }
 
+  let roomIn: Session | null = null;
+  /** The room for the line that says whose a note is, from when it is drawn without that until another is shown: the line then moves no text, nor does its staying away. */
+  function keepRoom(says: string) {
+    if (o.ownerAwaited()) roomIn = session;
+    if (session && roomIn === session) text.dataset['room'] = says;
+    else delete text.dataset['room'];
+  }
+
   /** `follow`: words now beside the page are scrolled to. */
   function refresh(follow = true) {
     const page = o.page();
@@ -591,8 +601,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     pane.body.hidden = !!session;
     drawToggle();
     live.hidden = !raw;
+    const librarians = t('The librarian\'s note. A change you make here is yours, and the history says so.');
+    keepRoom(librarians);
     text.textContent = [
-      isNote && o.isLibrarians(page.id) ? t('The librarian\'s note. A change you make here is yours, and the history says so.') : '',
+      isNote && o.isLibrarians(page.id) ? librarians : '',
       raw ? t('This is the note\'s HTML. It saves as you type.') : '',
     ].filter(Boolean).join(' ');
     drawState();

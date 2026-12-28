@@ -245,6 +245,41 @@ for (const [whose, folder, says] of [['the librarian\'s', 'lore', true], ['the w
   });
 }
 
+// Rule: whose a note is never holds the note back, nor what is typed in it, and moves nothing when it is known.
+for (const [whose, folder, id, comes] of [['the librarian\'s', 'lore', QUAY, true], ['the writer\'s', 'inbox', 'inbox/Rope.html', true], ['a note', 'lore', QUAY, false]]) {
+  test(`a note opens and is typed in though whose it is ${comes ? `(${whose}) is known only after` : 'is never known'}`, async () => {
+    const { page, errors } = await served();
+    let answer;
+    const answered = new Promise((resolve) => { answer = resolve; });
+    await page.route('**/v1/ops/review.owners', async (route) => { await answered; await route.continue(); });
+    await row(page, folder).tap();
+    await row(page, id).tap();
+    await expect(content(page)).toBeVisible({ timeout: 1500 });
+    await button(page, 'Edit').tap();
+    await content(page).locator('.cm-line').last().tap();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Still typing');
+    await expect.poll(() => read(id)).toContain('Still typing');
+    // the line that says how far a note has come may change with the first words, so it is measured after
+    const top = () => page.evaluate(() => document.querySelector('#notes-page .hoard-note-editor .cm-line').getBoundingClientRect().top);
+    const says = page.locator('.hoard-note-mode').getByText('The librarian\'s note.');
+    await expect(says).toHaveCount(0);
+    const before = await top();
+    if (comes) {
+      const heard = page.waitForResponse('**/v1/ops/review.owners');
+      answer();
+      await heard;
+    }
+    await expect(says).toHaveCount(comes && folder === 'lore' ? 1 : 0);
+    await page.waitForTimeout(200);
+    expect(await top()).toBe(before);
+    await page.keyboard.type(' on');
+    await expect.poll(() => read(id)).toContain('Still typing on');
+    expect(errors).toEqual([]);
+    answer();
+  });
+}
+
 test('a note whose owner does not read opens as the writer\'s, and says so', async () => {
   const { page } = await served();
   await page.route('**/v1/ops/review.owners', (route) => route.fulfill({ status: 500, body: '{}' }));

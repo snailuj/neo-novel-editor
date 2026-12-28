@@ -97,7 +97,6 @@ const button = (className: string, text: string) => {
 const when = (at: string) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const SENDING = 'Sending…';
 const NOT_YET = () => t('A note takes comments once it is made.');
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
@@ -608,7 +607,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     inLines = html;
     pane.filed(id, html, unmade);
     redraw();
-    if (!unmade) owners(page);
+    if (!unmade) owners(page, whoseIs(neo, id));
     load();
   }
 
@@ -862,9 +861,9 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     render();
   }
 
-  // Whose the page is, for one that has a file only now.
-  async function owners(forPage: ShownPage) {
-    const whose = await whoseIs(neo, forPage.id);
+  // Whose the page is, for one that was drawn before that was known.
+  async function owners(forPage: ShownPage, asking: Promise<Whose>) {
+    const whose = await asking;
     if (page !== forPage) return;
     ownedBy(forPage.id, whose);
     editing.refresh();
@@ -902,6 +901,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     vault: o.vault,
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
+    ownerAwaited: () => !ownerKnown && page?.whose instanceof Promise,
     save: saveNote,
     create: createNote,
     filed,
@@ -957,8 +957,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       // now, for a box typed in keeps its card from any later drawing of its own page
       render();
     }
+    const whose = shown?.whose;
+    const awaited = whose instanceof Promise;
     // before the page is drawn, for the line above its text says whose it is
-    if (shown?.whose) ownedBy(shown.id, shown.whose);
+    if (whose && !awaited) ownedBy(shown!.id, whose);
     editing.shown();
     notes.shown();
     typed.shown();
@@ -972,8 +974,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (!samePage) {
       status.textContent = '';
     }
-    suggestButton.hidden = true;
-    if (shown?.whose) drawOwner(shown.id, shown.whose);
+    // drawn again while the answer is awaited, it is still whose it was
+    suggestButton.hidden = !(awaited && ownerKnown && librarians.has(shown!.id));
+    if (awaited) owners(shown!, whose);
+    else if (whose) drawOwner(shown!.id, whose);
     load();
   });
 
