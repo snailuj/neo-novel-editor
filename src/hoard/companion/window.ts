@@ -12,7 +12,7 @@
 // caret, or the one picked in the Comments section, and name the page it links to by its
 // page id (`wiki/People/Name.html`). The comment's link opens its page through the marks
 // section's follow, not here.
-import { byPreference } from '../pages/identity.ts';
+import { byPreference, isUnread } from '../pages/identity.ts';
 import type { Mark } from '../../generated/hoard-marks-v1.js';
 import { reported } from './finding.ts';
 import type { WikiPage } from './mentions.ts';
@@ -148,6 +148,7 @@ export function startCompanion(neo: NeoApiV4, o: {
   // each page handed over, and whether the main half took the read or refused it
   const handed: { page: string; read: 'taken' | 'refused' | 'out' }[] = [];
   const pageSaved = (change: { page: string; before: string; after: string }, told?: () => void) => {
+    if (isUnread(change.page)) return;
     const entry = { page: change.page, read: 'out' as 'taken' | 'refused' | 'out' };
     handed.push(entry);
     const run = (neo.invoke('companion.read', change) as Promise<{ added: number }>)
