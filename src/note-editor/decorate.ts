@@ -27,6 +27,7 @@ interface Build {
   source: string;
   host: NoteHost;
   seen: number;
+  readOnly: boolean;
   /** What the page hides of the text. */
   away: readonly { from: number; to: number }[];
   deco: Ranged<Decoration>[];
@@ -36,7 +37,7 @@ interface Build {
 function buildOf(state: EditorState): Build {
   const model = state.field(modelField);
   const away = state.facet(outOfSight).flatMap((spans) => spans(state));
-  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), away, deco: [], atomic: [] };
+  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), readOnly: state.readOnly, away, deco: [], atomic: [] };
 }
 
 const hidden = Decoration.replace({});
@@ -207,10 +208,10 @@ function drawSource(build: Build, item: Item): void {
   }
 }
 
-function blockWidget({ model, seen }: Build, block: Elem): WidgetType {
+function blockWidget({ model, seen, readOnly }: Build, block: Elem): WidgetType {
   const source = model.source.slice(block.from, block.to);
   const table = block.tag === "table" && readGrid(source) !== null;
-  return table ? new TableWidget(source, filledIn(model, block), seen) : new BlockWidget(source, block.tag, seen);
+  return table ? new TableWidget(source, filledIn(model, block), seen, readOnly) : new BlockWidget(source, block.tag, seen);
 }
 
 function drawBlock(build: Build, block: Elem): void {
@@ -260,7 +261,7 @@ function composes(tr: Transaction): boolean {
 
 /** Whether something other than the text and the notes it links to changes what is drawn. */
 const turned = ({ startState, state }: Transaction): boolean =>
-  startState.field(revealed, false) !== state.field(revealed, false) || startState.facet(noteHost) !== state.facet(noteHost);
+  startState.field(revealed, false) !== state.field(revealed, false) || startState.facet(noteHost) !== state.facet(noteHost) || startState.readOnly !== state.readOnly;
 
 /** Whether the notes that links lead to are not what they were. */
 const relisted = ({ startState, state }: Transaction): boolean => startState.field(notesSeen, false) !== state.field(notesSeen);

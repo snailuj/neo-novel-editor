@@ -60,7 +60,7 @@ export interface Went { note(id: string): void; book(id: string): void; renamed(
 
 /** NEO's own (app/core.js, app/saving.js). */
 declare let library: { shelves?: Shelf[] } | null;
-declare let book: { id: string } | null;
+declare let book: { id: string; hub?: string } | null;
 declare function openForPlugin(id: string): Promise<boolean>;
 const app = window as unknown as { neo: { listBooks(): Promise<Book[]>; plugins?: { id: string }[]; logError?(text: string): void } };
 const shelves = () => (typeof library === 'undefined' ? null : library?.shelves) ?? [];
@@ -153,8 +153,9 @@ const ICONS = {
   make: svg('<path d="M8 3v10M3 8h10"/>'),
 };
 
-function drawItem({ kind, name, ranges, under, place }: Item, index: number): HTMLElement {
-  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `go-row-${index}`, role: 'option', 'aria-selected': 'false' });
+/** `of`: what the ids of the dialog's parts begin with. */
+export function drawItem({ kind, name, ranges, under, place }: Item, index: number, of = 'go'): HTMLElement {
+  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `${of}-row-${index}`, role: 'option', 'aria-selected': 'false' });
   const icon = make('span', 'go-icon');
   icon.innerHTML = ICONS[kind];
   const words = make('span', 'palette-words');
@@ -202,7 +203,8 @@ function none(typed: boolean): string {
 
 function goList({ field, list, chosen, choose, hint, say, readLater, close }: Frame) {
   const recent = readUsed();
-  const here = [source?.shown() ?? '', typeof book !== 'undefined' && book ? BOOK + book.id : ''];
+  const now = typeof book === 'undefined' ? null : book;
+  const here = [source?.shown() ?? '', now ? BOOK + now.id : ''];
   let everything: All = { rows: [], owner: null };
   let items: Item[] = [];
   /** What waits for a read: the best match to open, or a note to make, asked for on this row. */
@@ -237,7 +239,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   function draw(stay = false) {
     const before = items;
     const at = before[chosen()]?.id;
-    items = ready() ? listed(everything, field.value, recent, here) : [];
+    items = ready() ? listed(everything, field.value, recent, here, now?.hub ?? null) : [];
     if (!stay || JSON.stringify(items) !== JSON.stringify(before)) {
       list.replaceChildren(...drawList(items, !!field.value.trim(), recent));
       choose(stay ? Math.max(0, items.findIndex(({ id }) => id === at)) : 0);

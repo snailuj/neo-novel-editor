@@ -20,15 +20,12 @@ import { escapeHtml } from '../../librarian/html-note.ts';
 import { parseId } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
-import { namedBy, startOf, type Unmade } from './note-start.ts';
+import { namedBy, startOf, type StartAsk, type Unmade } from './note-start.ts';
 import { typeAhead, type Ahead, type Around } from './typed-ahead.ts';
 
-/** A note asked for (start in pane.ts). */
-export interface Ask { title?: string; folder?: string }
-
 interface Host extends Around {
-  /** Shows it, its caret in place and without the keyboard; false when the writer has gone elsewhere. It fails where the note does not open. */
-  show(ask: Ask, ahead: Ahead): Promise<boolean>;
+  /** Shows it, its caret in place and without the keyboard, and gives its id; null when the writer has gone elsewhere. It fails where the note does not open. */
+  show(ask: StartAsk, ahead: Ahead): Promise<string | null>;
   /** Gives the note shown the keyboard. */
   focus(): void;
   /** Whether a note goes by this name. */
@@ -78,21 +75,21 @@ function typeOn(root: HTMLElement, steps: readonly Step[]) {
 }
 
 /** A note of the words: by the name asked for where that is free, and else by its first line. */
-function noteOf(ask: Ask, text: string, taken: Host['taken']) {
+function noteOf(ask: StartAsk, text: string, taken: Host['taken']) {
   const lines = text.trim().split('\n');
   const asked = ask.title?.trim();
   const heading = asked && !taken(asked) ? asked : lines.shift()!;
-  const { html: base } = startOf({}, taken);
+  const { html: base } = startOf({ type: ask.type }, taken);
   const { title, html } = namedBy(base.replace('<h1></h1>', () => `<h1>${escapeHtml(heading)}</h1>`)
     .replace('<p></p>', () => (lines.length ? lines : ['']).map((line) => `<p>${escapeHtml(line)}</p>`).join('\n')), taken);
   return { id: `${ask.folder ?? 'inbox'}/${title}.html`, title, base, html };
 }
 
 export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
-  let now: { ask: Ask; ahead: Ahead; done: Promise<void> } | null = null;
+  let now: { ask: StartAsk; ahead: Ahead; done: Promise<string | null> } | null = null;
 
   /** What was typed for a note that did not show, in a file of its own. `reason`: why it did not, where it failed. */
-  async function putAside(ask: Ask, text: string, reason: string) {
+  async function putAside(ask: StartAsk, text: string, reason: string): Promise<string | null> {
     const { id, title, base, html } = noteOf(ask, text, host.taken);
     const { tree, path } = parseId(id);
     try {
@@ -100,15 +97,17 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
       host.made(id);
       tell(reason ? t('The note did not open: {why}. What you typed is in a new note, “{title}”.', { why: reason, title })
         : t('What you typed is in a new note, “{title}”, in {folder}.', { title, folder: id.split('/').slice(0, -1).join(' / ') }));
+      return id;
     } catch (err) {
       console.warn('hoard: new note: what was typed for one that did not show was not put in a file', err);
       const isKept = host.keep(id, { base, typed: html, unmade: { name: '' } });
       tell(isKept ? t('The new note, “{title}”, was not made: {why}. What you typed is kept. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) })
         : t('The new note, “{title}”, was not made: {why}. What you typed is only in this window, so keep it open. Choose Open it, beside your notes, to go on with it.', { title, why: why(err) }));
+      return null;
     }
   }
 
-  async function run(ask: Ask, ahead: Ahead) {
+  async function run(ask: StartAsk, ahead: Ahead): Promise<string | null> {
     let toldToWait = false;
     let reason = '';
     try {
@@ -119,7 +118,7 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
       if (shown) {
         const typed = !!ahead.text() && typeOn(host.root, ahead.steps());
         if (ahead.waiting()) host.focus();
-        if (typed || !ahead.text()) return;
+        if (typed || !ahead.text()) return shown;
       }
     } catch (err) {
       console.warn('hoard: new note: it did not open', err);
@@ -128,13 +127,14 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     } finally {
       ahead.end();
     }
-    if (ahead.text().trim()) await putAside(ask, ahead.text(), reason);
-    else if (reason) tell(t('The note did not open: {why}.', { why: reason }));
+    if (ahead.text().trim()) return putAside(ask, ahead.text(), reason);
+    if (reason) tell(t('The note did not open: {why}.', { why: reason }));
     else if (toldToWait) tell(t('No new note was started, as you went on in another text.'));
+    return null;
   }
 
-  /** `kept`: what was typed for it already. */
-  const start = (ask: Ask = {}, kept?: Kept): Promise<void> => {
+  /** `kept`: what was typed for it already. Gives the id of the note that came of it, or null. */
+  const start = (ask: StartAsk = {}, kept?: Kept): Promise<string | null> => {
     if (!kept?.field.value && now?.ahead.waiting() && now.ask.title === ask.title && now.ask.folder === ask.folder) {
       now.ahead.hold();
       return now.done;

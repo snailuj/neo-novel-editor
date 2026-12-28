@@ -94,15 +94,17 @@ export const onDisk = (library, id) => readFileSync(path.join(library, ...id.spl
  * 'hang', which never answers, 'hold' and 'fail late', which are made or fail once `release` is called,
  * 'made late', which is made at once and answers then, 'lost', which is made and fails, or an
  * object, which has the answer changed by it.
- * The others go through.
+ * The others go through, and with `only` so do those for a page whose id does not begin so.
  */
 export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
   const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
   const real = (globalThis.__real ??= handlers.get('plugin:invoke'));
   handlers.set('plugin:invoke', (e, id, channel, payload) => {
+    if (how.only && !(payload?.page ?? payload?.id)?.startsWith(how.only)) return real(e, id, channel, payload);
     // held on to, for Electron answers an invoke whose promise is garbage
     if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
+    if (how[channel] === 'refuse') return Promise.resolve({ result: { ok: false, reason: 'refused', findings: [{ message: 'A tag is left open.' }] } });
     if (how[channel] === 'fail late') return new Promise((_resolve, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
     if (how[channel] === 'made late') return Promise.resolve(real(e, id, channel, payload)).then((answer) => new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(answer)); }));
     if (how[channel] === 'lost') return Promise.resolve(real(e, id, channel, payload)).then(() => { throw new Error('the disk could not be reached'); });

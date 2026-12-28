@@ -14,6 +14,7 @@ import { settledDoc } from './draft-edits.ts';
 import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
+import { unheld } from './held-undo.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { leaveDraft, leaving } from './leaving.ts';
@@ -157,7 +158,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     return state.update({ selection: EditorSelection.cursor(firstText(state)) }).state;
   };
 
-  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldPaired(heldToCell(trs)))) });
+  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldPaired(heldToCell(unheld(trs))))) });
   shown.view = view;
 
   /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */

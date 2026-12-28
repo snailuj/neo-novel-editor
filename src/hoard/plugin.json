@@ -1,6 +1,6 @@
 {
   "id": "hoard",
-  "apiVersion": 8,
+  "apiVersion": 9,
   "renderer": "renderer.js",
   "main": "main.cjs",
   "commands": [

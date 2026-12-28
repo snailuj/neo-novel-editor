@@ -4,7 +4,7 @@
 // broken adds the same and throws while it activates; late registers only
 // when asked; missing-script has no script at all; old-api, written for
 // API 1, adds nothing (scripts/plugin-edits.e2e.js reads what it was handed);
-// maker, written for API 8, makes books;
+// maker, written for API 9, makes books and names their hubs;
 // and fleeting registers only when scripts/plugin-edits.e2e.js asks.
 // Run with `npm run test:plugins`.
 
@@ -1172,6 +1172,60 @@ test('a draft the library refuses makes no book and tells the plugin why', async
   assert.match(said, /could not be made/);
   assert.equal(madeOnDisk().length, before);
   assert.equal(str(shelvesOnDisk()), shelves);
+});
+
+const metaOnDisk = (id) => JSON.parse(fs.readFileSync(path.join(LIBRARY, id, 'book.json'), 'utf8'));
+// NEO's own tallies move with every save, so they say nothing of what the plugin changed
+const facts = ({ modified, lastPosition, wordCount, dailyCounts, ...rest }) => rest;
+
+test('a plugin names the open book\'s hub: book.json changes there alone, at once, and null takes it off', async () => {
+  await owlsOpen();
+  await js('saveMeta()');
+  const before = facts(metaOnDisk(owls.id));
+  assert.equal(before.hub, undefined);
+  await js(`window.__changes = []; window.__unhear = window.__maker.on('book-change', ({ bookId }) => { window.__changes.push([bookId, window.__maker.book().hub, window.__maker.book().title]); }); null`);
+  try {
+    await js('window.__maker.setHub("projects/Owls.html")');
+    assert.deepEqual(facts(metaOnDisk(owls.id)), { ...before, hub: 'projects/Owls.html' }, 'on the disk by the time it is answered');
+    assert.equal(await js('window.__maker.book().hub'), 'projects/Owls.html');
+    assert.deepEqual(await js('window.__changes'), [[owls.id, 'projects/Owls.html', before.title]]);
+    await js('window.__maker.setHub(null)');
+    assert.deepEqual(facts(metaOnDisk(owls.id)), before);
+    assert.equal((await js('window.__changes')).length, 2);
+
+    // typed in the title, the change is heard with the new words in it
+    await js(`(() => { const el = document.querySelector('#tp-title'); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+    await type('s');
+    assert.deepEqual((await js('window.__changes')).at(-1), [owls.id, undefined, before.title + 's']);
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
+    await until(() => js(`book.title === ${str(before.title)}`), 'the title to be as it was');
+  } finally {
+    await js('window.__unhear(); saveMeta()');
+  }
+});
+
+test('a hub that does not save leaves the book as it was and tells the plugin why, on the shelf too', async () => {
+  await owlsOpen();
+  await js('window.__maker.setHub("projects/Owls.html")');
+  const { ipcMain } = require('electron');
+  const write = ipcMain._invokeHandlers.get('book:writeMeta');
+  ipcMain._invokeHandlers.set('book:writeMeta', async () => { throw new Error('no room on the disk'); });
+  try {
+    assert.match(await js('window.__maker.setHub("projects/Moths.html").then(() => "set", (err) => err.message)'), /no room on the disk/);
+    assert.equal(await js('window.__maker.book().hub'), 'projects/Owls.html');
+  } finally {
+    ipcMain._invokeHandlers.set('book:writeMeta', write);
+  }
+  assert.equal(metaOnDisk(owls.id).hub, 'projects/Owls.html');
+  await js('window.__maker.setHub(null)');
+  await js('backToShelf()');
+  try {
+    assert.match(await js('window.__maker.setHub("projects/Owls.html").then(() => "set", (err) => err.message)'), /no book is open/);
+  } finally {
+    await owlsOpen();
+  }
+  assert.equal(metaOnDisk(owls.id).hub, undefined);
 });
 
 test('CSP', async () => {

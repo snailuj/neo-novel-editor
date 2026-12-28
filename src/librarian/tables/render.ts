@@ -1,10 +1,10 @@
 // What a run writes between a region's markers: the table, byte for byte as the converter
 // from Markdown writes one, and the callout under it that says which edits were refused.
 // Ported from hoard's tables/render.py. Pure.
-import { createHash } from 'node:crypto';
 import { decode, escapeAttr, escapeHtml, hrefTo } from '../html-note.ts';
 import { WIKILINK } from '../links.ts';
 import { PyDate, pyStr } from '../py.ts';
+import { digestOf } from './stamp.ts';
 
 /** How a list is written in one cell; the reading back splits on the same words. */
 export const LIST_SEP = ', ';
@@ -83,8 +83,7 @@ function failureLine({ page, key, value, old, reason }: Failure): string {
 
 /** A callout stamped with its own lines, so that a run knows one it wrote though git never held it. */
 function sealed(lines: readonly string[]): string {
-  const stamp = createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex').slice(0, 8);
-  return [`<blockquote data-callout="warning" data-stamp="${stamp}">`, ...lines, '</blockquote>'].join('\n');
+  return [`<blockquote data-callout="warning" data-stamp="${digestOf(lines.join('\n'))}">`, ...lines, '</blockquote>'].join('\n');
 }
 
 /** Whether what stands under a table is a callout with every character as a run wrote it. */

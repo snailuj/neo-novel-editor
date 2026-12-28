@@ -127,6 +127,56 @@ for (const [place, open] of Object.entries(IN_BOTH)) {
   });
 }
 
+// The writer who presses Try again and goes on in the chapter keeps the keyboard there, whatever comes of it; one who waits has it in the note.
+for (const how of ['hold', 'fail late']) {
+  test(`Try again on a note whose file was not made, and the writer goes on in the chapter: the sentence is whole there, and the note ${how === 'hold' ? 'is made' : 'is not made'} without it`, async () => {
+    await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+      const chapter = page.locator('#chapters p').first();
+      const was = await chapter.innerText();
+      await WAYS['a click in the text'](page);
+      await expect(line(page)).toHaveText(EMPTY);
+      await answers(fixture.app, { 'pages.create': 'fail' });
+      await page.keyboard.type('Fog on the water.');
+      await expect(button(page, 'Try again')).toBeVisible();
+      await answers(fixture.app, { 'pages.create': how });
+      await button(page, 'Try again').click();
+      await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+      await chapter.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' The rope went slack,');
+      if (how === 'hold') await answers(fixture.app, {});
+      await release(fixture.app);
+      if (how === 'hold') await expect.poll(() => existsSync(path.join(library, FERRY))).toBe(true);
+      else await expect(alert(page)).toBeVisible();
+      await page.waitForTimeout(200);
+      await page.keyboard.type(' and Ness let it go.');
+      await expect(chapter).toHaveText(`${was} The rope went slack, and Ness let it go.`);
+      await expect(page.locator(EDITOR)).not.toContainText('Ness');
+      if (how === 'hold') expect(pageFile(library, FERRY)).toMatch(made('<p>Fog on the water.</p>'));
+      else expect(inbox(library)).toEqual(['Quay.html', 'Rope.html']);
+      expect(pageFile(library, QUAY)).toBe(NOTES[QUAY]);
+    });
+  });
+}
+
+test('Try again pressed twice by a writer who waits leaves the keyboard in the note, where the next words go', async () => {
+  await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+    await WAYS['a click in the text'](page);
+    await expect(line(page)).toHaveText(EMPTY);
+    await answers(fixture.app, { 'pages.create': 'fail' });
+    await page.keyboard.type('Fog on the water.');
+    await expect(button(page, 'Try again')).toBeVisible();
+    await answers(fixture.app, { 'pages.create': 'hold' });
+    await button(page, 'Try again').dblclick();
+    await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+    await answers(fixture.app, {});
+    await release(fixture.app);
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type(' Nobody rows.');
+    await expect.poll(() => pageFile(library, FERRY)).toMatch(made('<p>Fog on the water. Nobody rows.</p>'));
+  });
+});
+
 test('letters typed and undone before a moment has passed leave no file, and undoing more takes back nothing of the book\'s', async () => {
   await IN_BOTH['beside a book'](async ({ page, library }) => {
     const book = () => page.locator('#chapters').innerText();

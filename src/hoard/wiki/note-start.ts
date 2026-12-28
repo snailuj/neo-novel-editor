@@ -38,12 +38,14 @@ function free(name: string, taken: Taken): string {
 
 const reached = (title: string, name: string) => key(title) === key(name);
 
-/** A note to begin: `title` as it was asked for, and the folder it goes in, from the library's top. */
-export function startOf({ title: asked = '', folder = 'inbox' }: { title?: string; folder?: string }, taken: Taken, now = new Date()) {
+/** What is asked of a note to begin: its `title` letter for letter, the folder it goes in, from the library's top, and its `type`, where it is to have one from the first. */
+export interface StartAsk { title?: string; folder?: string; type?: string }
+
+export function startOf({ title: asked = '', folder = 'inbox', type }: StartAsk, taken: Taken, now = new Date()) {
   const name = asked.normalize('NFC').trim();
   const title = free(name ? linkedName(name) || datedName(now) : t('New note'), taken);
   const old: [string, string][] = !name || reached(title, name) ? [] : [['aliases', name]];
-  return { id: `${folder}/${title}.html`, title, html: newNote(name, [['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
+  return { id: `${folder}/${title}.html`, title, html: newNote(name, [...(type ? [['type', type] as const] : []), ['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
 }
 
 /** What a note with no name yet is to be called, by the heading typed in it since, and its text with that in the head. */
