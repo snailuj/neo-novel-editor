@@ -11,7 +11,7 @@ test('links in a block shown whole take the focus, and those in a table\'s cells
   const link = (words: string) => `<a href="Here.html">${words}</a>`;
   const { view } = mount(`<p>a</p>\n<div>${link('one')} and <a href="javascript:x()">none</a></div>\n<table>\n<tr><td>${link('two')}</td></tr>\n</table>`);
   const found = [...view.contentDOM.querySelectorAll<HTMLElement>('.hne-block .hne-link, .hne-table .hne-link')].map((el) => [el.textContent, el.tabIndex, el.getAttribute('role')]);
-  assert.deepEqual(found, [['one', 0, 'link'], ['none', -1, null], ['two', -1, null]]);
+  assert.deepEqual(found, [['one', 0, 'link'], ['none', -1, null], ['two', -1, 'link']]);
 });
 
 // Rule: one press on a link opens it once, whichever part of the note draws it.

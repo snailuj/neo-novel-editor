@@ -74,3 +74,31 @@ test('the stops either side of the current one are named, or null at an end', ()
   h.rename('b', 'c');
   assert.deepEqual([h.previous, h.next], [null, 'c']);
 });
+
+// Rule: a page that is not there to come back to leaves no stop, wherever on the trail it stood, and
+// the stops it parted that name one page are one.
+test('a page forgotten is no stop any more, before, at or after the one shown', () => {
+  const trail = (...ids: string[]) => { const h = new PageHistory(); for (const id of ids) h.visit(id); return h; };
+  const ahead = trail('a', 'new');
+  ahead.back();
+  ahead.forget('new');
+  assert.deepEqual([ahead.current, ahead.next], ['a', null]);
+  const behind = trail('a', 'new', 'b');
+  behind.forget('new');
+  assert.deepEqual([behind.current, behind.previous], ['b', 'a']);
+  const between = trail('a', 'new', 'a');
+  between.forget('new');
+  assert.deepEqual([between.current, between.previous, between.next], ['a', null, null]);
+  const shown = trail('a', 'new');
+  shown.forget('new');
+  assert.equal(shown.current, 'a');
+  const first = trail('new', 'b');
+  first.back();
+  first.forget('new');
+  assert.deepEqual([first.current, first.previous, first.next], ['b', null, null]);
+  const only = trail('new');
+  only.forget('new');
+  assert.equal(only.current, null);
+  only.visit('b');
+  assert.equal(only.current, 'b');
+});

@@ -1,13 +1,16 @@
 import { test, expect } from '@playwright/test';
-import { EDITOR, onDisk } from '../support/notes-vault.mjs';
-import { choose, FIELD, launch, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { EDITOR, note, onDisk } from '../support/notes-vault.mjs';
+import { CHOSEN, choose, FIELD, launch, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 
 // Rules for the command palette (src/palette) and links to other notes (src/note-editor/links.ts):
 // - opened over a link half typed, it is as another window: the file has the note as it would be were
 //   the link left now, and with the palette closed, whichever way, the link is still being typed, in
 //   the same place, with the same note chosen;
 // - a command run then does what its key does there;
-// - what the strip under a link offers can be run by name, and says why where it can't be.
+// - what the strip under a link offers can be run by name, and says why where it can't be;
+// - a note begun from a link has no file until it is typed in, and no command makes one or works on one.
 
 const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().note.text);
 /** The note, the caret, and what hangs under the link: the notes offered, the one chosen, or where it leads. */
@@ -161,6 +164,44 @@ test('Open, Edit and Remove of a link can be run by name, in the text and in a c
     await run(page, 'Open this link');
     await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Strokes');
     await expect(page.locator(EDITOR).first()).toContainText('One, two.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a link with no note opened by name begins the note, where what needs a file says why it can\'t run and none is made', async () => {
+  test.setTimeout(60_000);
+  const { page, library, fixture } = await launch('notes', { notes: { 'lore/Bells.html': note('Bells', '<p>Rung for the [[Night Ferry]] at dawn.</p>') } });
+  const title = page.locator('.hoard-wiki-title:visible');
+  const line = page.locator('.hoard-note-state');
+  const works = async (words) => { await openPalette(page); await page.locator(FIELD).fill(words); const [first] = await rows(page); await page.keyboard.press('Escape'); return first; };
+  try {
+    expect(await works('Comment on selection')).toMatchObject({ words: 'Comment on selection', works: true });
+    await choose(page, `${EDITOR} .hne-link-missing`, 4);
+    await run(page, 'Open this link');
+    await expect(title).toHaveText('Night Ferry');
+    await expect(line).toContainText('This note isn\'t made yet.');
+    expect(await works('Comment on selection')).toMatchObject({ words: 'Comment on selection', works: false });
+    await openPalette(page);
+    await page.locator(FIELD).fill('Comment on selection');
+    await expect(page.locator(CHOSEN)).toContainText('Comment on selection');
+    await expect(page.locator(PALETTE)).toContainText('A note takes comments once it is made.');
+    await page.keyboard.press('Escape');
+    await run(page, 'Turn Page into Book…');
+    await expect(page.locator('#notes-status .plugin-status')).toHaveText('Open a page from your writing folder first.');
+    await run(page, 'Ripple This Page');
+    await expect(page.locator('#notes-status .plugin-status')).toContainText('No page is open.');
+    await page.locator(EDITOR).focus();
+    for (const words of ['Show raw HTML', 'Show live preview']) await run(page, words);
+    await page.waitForTimeout(1200);
+    expect(existsSync(path.join(library, 'inbox/Night Ferry.html'))).toBe(false);
+    await expect(line).toContainText('This note isn\'t made yet.');
+    // typed in, it is a note like any other, and what was refused works
+    await page.keyboard.press('Control+End');
+    await page.locator(`${EDITOR} .cm-line`).last().click();
+    await page.keyboard.type('Fog');
+    await expect(line).toHaveText('In inbox, only started: 1 of 40 words.');
+    expect(await works('Comment on selection')).toMatchObject({ words: 'Comment on selection', works: true });
   } finally {
     await fixture.close();
   }
