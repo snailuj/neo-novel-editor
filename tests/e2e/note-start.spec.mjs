@@ -127,9 +127,9 @@ for (const [place, open] of Object.entries(IN_BOTH)) {
   });
 }
 
-// The writer who presses Try again and goes on in the chapter keeps the keyboard there, whatever comes of it; one who waits has it in the note.
+// The writer who presses Save again and goes on in the chapter keeps the keyboard there, whatever comes of it; one who waits has it in the note.
 for (const how of ['hold', 'fail late']) {
-  test(`Try again on a note whose file was not made, and the writer goes on in the chapter: the sentence is whole there, and the note ${how === 'hold' ? 'is made' : 'is not made'} without it`, async () => {
+  test(`Save again on a note whose file was not made, and the writer goes on in the chapter: the sentence is whole there, and the note ${how === 'hold' ? 'is made' : 'is not made'} without it`, async () => {
     await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
       const chapter = page.locator('#chapters p').first();
       const was = await chapter.innerText();
@@ -137,9 +137,9 @@ for (const how of ['hold', 'fail late']) {
       await expect(line(page)).toHaveText(EMPTY);
       await answers(fixture.app, { 'pages.create': 'fail' });
       await page.keyboard.type('Fog on the water.');
-      await expect(button(page, 'Try again')).toBeVisible();
+      await expect(button(page, 'Save again')).toBeVisible();
       await answers(fixture.app, { 'pages.create': how });
-      await button(page, 'Try again').click();
+      await pressOnCard(button(page, 'Save again'));
       await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
       await chapter.click();
       await page.keyboard.press('End');
@@ -159,15 +159,15 @@ for (const how of ['hold', 'fail late']) {
   });
 }
 
-test('Try again pressed twice by a writer who waits leaves the keyboard in the note, where the next words go', async () => {
+test('Save again pressed twice by a writer who waits leaves the keyboard in the note, where the next words go', async () => {
   await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
     await WAYS['a click in the text'](page);
     await expect(line(page)).toHaveText(EMPTY);
     await answers(fixture.app, { 'pages.create': 'fail' });
     await page.keyboard.type('Fog on the water.');
-    await expect(button(page, 'Try again')).toBeVisible();
+    await expect(button(page, 'Save again')).toBeVisible();
     await answers(fixture.app, { 'pages.create': 'hold' });
-    await button(page, 'Try again').dblclick();
+    await pressOnCard(button(page, 'Save again'), 'dblclick');
     await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
     await answers(fixture.app, {});
     await release(fixture.app);
