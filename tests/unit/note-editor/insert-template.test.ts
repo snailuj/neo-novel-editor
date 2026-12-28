@@ -340,6 +340,18 @@ describe('a note that leaves its last block open', () => {
   });
 });
 
+describe('a paragraph or heading that only looks empty', () => {
+  it('keeps what it holds: the template goes after it', () => {
+    for (const held of ['<p><!-- look here -->|</p>', '<p><a id="spot"></a>|</p>', '<p id="spot">|</p>', '<p class="aside">|</p>', '<h2 id="spot">|</h2>', '<h2>|<!-- look here --></h2>']) {
+      gives(`${held}\n<p>z</p>`, PACK, `${held.replace('|', '')}\n${BAGS_END}\n<p>z</p>`);
+    }
+  });
+
+  it('is empty with white space or a line break, and then goes', () => {
+    for (const empty of ['<p>|</p>', '<p> |</p>', '<p>\n|\n</p>', '<p>|<br></p>', '<p><br/>|</p>', '<h2>|<br></h2>']) gives(`${empty}\n<p>z</p>`, PACK, `${BAGS_END}\n<p>z</p>`);
+  });
+});
+
 describe('the line ends of a template', () => {
   it('are the note\'s, in its words and its properties, and undo gives back every byte', () => {
     const lf = note('<p>a|</p>\n<p>z</p>');

@@ -72,12 +72,17 @@ function after(model: Model, { from, to }: Range, all: string): Edit {
 const insteadOf = ({ from, to }: Elem, all: string): Edit => ({ changes: [{ from, to, insert: all }], cursor: from + all.length - tail(all) });
 
 const isHeading = (elem: Elem): boolean => /^h[1-6]$/.test(elem.tag);
-/** The body at a place in a top-level paragraph or heading: in its place when it shows nothing, else as paste splits one. */
+/** Whether a block has nothing that would be lost with it: an id, an anchor or a comment is something. */
+const isEmpty = (model: Model, block: Elem): boolean =>
+  !Object.keys(block.attrs).length && /^(?:\s|&nbsp;|<br\s*\/?>)*$/i.test(model.source.slice(block.openTo, block.closeFrom));
+
+/** The body at a place in a top-level paragraph or heading: instead of an empty one, else as paste splits one. */
 function within(model: Model, block: Elem, at: number, { splice }: Body): Edit {
+  if (isEmpty(model, block)) return insteadOf(block, splice.all);
   const pos = snap(model, at, -1);
   const run = runAt(model, pos);
   const splits = run?.block === block && (prevUnit(model, run, pos) ?? nextUnit(model, run, pos));
-  return splits ? intoBlock(model, run, pos, splice) : insteadOf(block, splice.all);
+  return splits ? intoBlock(model, run, pos, splice) : after(model, block, splice.all);
 }
 
 /** A body of blocks at a place: in a top-level paragraph, else after the block the place is in. Null where the note leaves something open before it that no end tag closes. */
