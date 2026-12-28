@@ -267,6 +267,40 @@ describe('a note that takes none', () => {
   });
 });
 
+describe('a table the librarian fills', () => {
+  const [open, close] = ['<!-- hoard-table\ncolumns: [page, state]\n-->', '<!-- /hoard-table 0123abcd -->'];
+  const rows = '<table>\n<tr><th>Page</th><th>State</th></tr>\n<tr><td><a href="Fen.html">Fen</a></td><td>draft</td></tr>\n</table>';
+  const region = `${open}\n${rows}\n${close}`;
+  /** The region with the caret after some words of it. */
+  const at = (words: string, whole = region) => whole.replace(words, `${words}|`);
+
+  it('stays whole: blocks go after its closing marker, from any place between the two', () => {
+    const want = `<p>y</p>\n${region}\n${BAGS_END}\n<p>z</p>`;
+    for (const words of ['Fen</a>', 'draft', 'State', '-->', '</table>', '</table>\n']) gives(`<p>y</p>\n${at(words)}\n<p>z</p>`, PACK, want);
+  });
+
+  it('so do words, but in a cell that takes them', () => {
+    gives(at('</table>\n'), WORDS, `${region}\n<p>RED <em>kite|</em></p>`);
+    gives(at('draft'), WORDS, region.replace('draft', 'draftRED <em>kite</em>|'));
+  });
+
+  it('is left behind by a place before or after it', () => {
+    gives(`<p>y|</p>\n${region}`, PACK, `<p>y</p>\n${BAGS_END}\n${region}`);
+    gives(`${region}\n<p>z|</p>`, PACK, `${region}\n<p>z</p>\n${BAGS_END}`);
+  });
+
+  it('and a paragraph put between its markers by hand parts no template from what is after them', () => {
+    const typed = region.replace('</table>', '</table>\n<p>aside</p>');
+    gives(at('aside', typed), PACK, `${typed}\n${BAGS_END}`);
+    gives(at('aside', typed), WORDS, `${typed}\n<p>RED <em>kite|</em></p>`);
+  });
+
+  it('is as it was where words are chosen in a cell, there or in a table of the note\'s own', () => {
+    gives(region.replace('draft', '|draft|'), PACK, `${region}\n${BAGS_END}`);
+    gives('<table>\n<tr><td>a|b|c</td></tr>\n</table>', PACK, `<table>\n<tr><td>abc</td></tr>\n</table>\n${BAGS_END}`);
+  });
+});
+
 describe('a template at a heading', () => {
   it('goes after one with words, whole, wherever in it the caret is', () => {
     for (const heading of ['<h1>|Trip</h1>', '<h1>Tr|ip</h1>', '<h1>Trip|</h1>']) {

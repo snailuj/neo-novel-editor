@@ -4,7 +4,7 @@
 
 import { isMapping, loadYaml } from '../librarian/frontmatter.ts';
 import type { Cell } from './grid.ts';
-import type { Elem, Model } from './model.ts';
+import type { Elem, Model, Range } from './model.ts';
 import type { Bar } from './shape.ts';
 
 /** Why a cell is not typed into. */
@@ -51,12 +51,21 @@ const seen = new Map<string, number>();
 const inHumanCallout = (elem: Elem | null): boolean =>
   !!elem && ((elem.tag === "blockquote" && elem.attrs["data-callout"]?.toLowerCase() === "human") || inHumanCallout(elem.parent));
 
+const textAt = (model: Model, range: Range | undefined) => (range ? model.source.slice(range.from, range.to) : "");
+const marksOf = (model: Model) => model.comments.filter((c) => OPEN.test(textAt(model, c)) || CLOSE.test(textAt(model, c)));
+
+/** The librarian's stretch of the note that a place is in, its two markers and all between; null where it is in none. */
+export function filledRegion(model: Model, pos: number): Range | null {
+  const marks = marksOf(model);
+  const at = marks.findIndex((mark, i) => mark.from < pos && pos < (marks[i + 1]?.to ?? 0) && OPEN.test(textAt(model, mark)) && CLOSE.test(textAt(model, marks[i + 1])));
+  return at < 0 ? null : { from: marks[at]!.from, to: marks[at + 1]!.to };
+}
+
 /** What the librarian's markers say of a table, or null for one that stands between none. */
 export function filledIn(model: Model, table: Elem): Filled | null {
-  const text = (c: { from: number; to: number } | undefined) => (c ? model.source.slice(c.from, c.to) : "");
-  const marks = model.comments.filter((c) => OPEN.test(text(c)) || CLOSE.test(text(c)));
-  const marker = text(marks.findLast((c) => c.to <= table.from));
-  if (!OPEN.test(marker) || !CLOSE.test(text(marks.find((c) => c.from >= table.to))) || inHumanCallout(table.parent)) return null;
+  const marks = marksOf(model);
+  const marker = textAt(model, marks.findLast((c) => c.to <= table.from));
+  if (!OPEN.test(marker) || !CLOSE.test(textAt(model, marks.find((c) => c.from >= table.to))) || inHumanCallout(table.parent)) return null;
   let page = seen.get(marker);
   if (page === undefined) seen.set(marker, (page = pageColumn(marker)));
   return { page };

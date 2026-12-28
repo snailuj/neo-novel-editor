@@ -5,7 +5,8 @@
 // Rules:
 // - Blocks-Stay-Blocks: nothing of a template takes a heading's tag or joins its words;
 // - Nothing-Is-Swallowed: what the template leaves open is closed before it goes in, and so is what
-//   the note leaves open before the place. What no end tag closes, a comment say, is refused.
+//   the note leaves open before the place. What no end tag closes, a comment say, is refused;
+// - Filled-Tables-Stay-Whole: between the librarian's two markers nothing goes in but a cell's words.
 
 import { isolateHistory } from '@codemirror/commands';
 import type { EditorState, StateEffect, TransactionSpec } from '@codemirror/state';
@@ -14,7 +15,7 @@ import { placeForNew } from '../librarian/note-props.ts';
 import { placeOf, type Place } from './cell-state.ts';
 import { chain } from './chain.ts';
 import { deleteRange, landing, newLineOver, type Edit } from './edits.ts';
-import type { Lock } from './filled.ts';
+import { filledRegion, type Lock } from './filled.ts';
 import { lineBreak } from './markup.ts';
 import { parseCell, parseModel, type Elem, type Model, type Range } from './model.ts';
 import { endTagsFor } from './open-tags.ts';
@@ -64,7 +65,7 @@ function among(model: Model, at: number, inBlock: boolean, all: string): Edit {
   return { changes: patch.changes(), cursor: cut.at + cut.close.length + lead.length + all.length - tail(all) };
 }
 
-/** The body after the whole of a block. */
+/** The body after the whole of a block, or of a stretch of the note. */
 function after(model: Model, { from, to }: Range, all: string): Edit {
   const below = lineBreak(model, { from }) + all;
   return { changes: [{ from: to, to, insert: below }], cursor: to + below.length - tail(below) };
@@ -90,6 +91,8 @@ function within(model: Model, block: Elem, at: number, { splice, words }: Body):
 /** A body of blocks at a place: in a top-level paragraph, else after the block the place is in. Null where the note leaves something open before it that no end tag closes. */
 function placed(model: Model, aimed: number, body: Body, shown: Range | null, closed = false): Edit | null {
   const { all } = body.splice;
+  const region = filledRegion(model, aimed);
+  if (region) return after(model, region, all);
   const holding = (pos: number) => model.root.children.find((e) => e.from < pos && pos < e.to);
   // a place between two blocks has no line of its own, and stands for the text beside it; one in
   // a table has no text of the note's there either, so it is looked for as it stands
@@ -111,8 +114,9 @@ function closing(model: Model, { from, to }: Elem, then: (next: Model) => Edit |
   return second && chain(model, first, second);
 }
 
-/** Whether words at a place join the words there: not in a heading. */
+/** Whether words at a place join the words there: not in a heading, nor between the markers of a filled table. */
 function joins(model: Model, at: number): boolean {
+  if (filledRegion(model, at)) return false;
   const run = runAt(model, snap(model, landing(model, at), -1));
   return !run || !isHeading(run.block);
 }
@@ -122,7 +126,8 @@ function spread(state: EditorState, { from, to }: Range, body: Body): Edit | nul
   const model = state.field(modelField);
   const put = (now: Model, at: number, shown: Range | null) => (body.words !== null && joins(now, at)
     ? insertBlocks(now, at, at, [{ tag: 'p', html: body.words }]) : placed(now, at, body, shown));
-  if (from === to) return put(model, from, state.field(revealed));
+  // a table's cells are a grid, so what is chosen among them stays
+  if (from === to || placeOf(state, from, to)) return put(model, from, state.field(revealed));
   const cleared = newLineOver(model, from, to) ?? deleteRange(model, from, to, true);
   const second = put(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor, null);
   return second && chain(model, cleared, second);
