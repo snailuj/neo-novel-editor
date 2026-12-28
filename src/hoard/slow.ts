@@ -11,10 +11,10 @@ export async function sayingWhenSlow<T>(work: Promise<T>, late: () => void): Pro
   }
 }
 
-/** Whether `work` was done before the writer would be told that it is slow. It goes on either way, and how it ends after that is not told. */
-export function doneInTime(work: Promise<unknown>): Promise<boolean> {
+/** Whether `work` was done in `ms`, before the writer would be told that it is slow. It goes on either way, and how it ends after that is not told. */
+export function doneInTime(work: Promise<unknown>, ms = SLOW_MS): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { resolve(false); }, SLOW_MS);
+    const timer = setTimeout(() => { resolve(false); }, ms);
     work.then(() => { resolve(true); }, reject).finally(() => { clearTimeout(timer); });
   });
 }

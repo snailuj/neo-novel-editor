@@ -83,6 +83,26 @@ function spanAt(paragraphs: readonly string[], at: number[], pos: number): Span 
   return null;
 }
 
+interface Found { span: Span; score: number; distance: [number, number] }
+
+// How well a span's surroundings match the anchor's, and how far it is from where that was made.
+function weigh(joined: string, start: number, span: Span, anchor: Anchor): Found {
+  const found = context(joined, start, start + span.len);
+  return {
+    span,
+    score: sharedEnd(found.prefix, anchor.prefix) + sharedStart(found.suffix, anchor.suffix),
+    distance: [Math.abs(span.pIdx - anchor.pIdx), Math.abs(span.off - anchor.off)],
+  };
+}
+
+// The better match, then the nearer; the one there already on a full tie.
+function better(best: Found | null, next: Found): Found {
+  if (best === null || next.score > best.score) return next;
+  if (next.score < best.score) return best;
+  const nearer = next.distance[0] - best.distance[0] || next.distance[1] - best.distance[1];
+  return nearer < 0 ? next : best;
+}
+
 // An insertion point is where the whole of its prefix ends or the whole of its suffix
 // starts; of those, the one whose other side matches more wins, then the nearest.
 function locatePoint(paragraphs: readonly string[], anchor: Anchor): Span | null {
@@ -93,18 +113,12 @@ function locatePoint(paragraphs: readonly string[], anchor: Anchor): Span | null
   if (!prefix && !suffix) points.add(0);
   for (let i = prefix ? joined.indexOf(prefix) : -1; i !== -1; i = joined.indexOf(prefix, i + 1)) points.add(i + prefix.length);
   for (let i = suffix ? joined.indexOf(suffix) : -1; i !== -1; i = joined.indexOf(suffix, i + 1)) points.add(i);
-  let best: { span: Span; score: number; distance: [number, number] } | null = null;
+  let best: Found | null = null;
   for (const pos of [...points].sort((a, b) => a - b)) {
     const span = spanAt(paragraphs, at, pos);
-    if (!span) continue;
-    const found = context(joined, pos, pos);
-    const score = sharedEnd(found.prefix, prefix) + sharedStart(found.suffix, suffix);
-    const distance: [number, number] = [Math.abs(span.pIdx - anchor.pIdx), Math.abs(span.off - anchor.off)];
-    const closer = best !== null && score === best.score
-      && (distance[0] < best.distance[0] || (distance[0] === best.distance[0] && distance[1] < best.distance[1]));
-    if (best === null || score > best.score || closer) best = { span, score, distance };
+    if (span) best = better(best, weigh(joined, pos, span, anchor));
   }
-  return best === null ? null : (best as { span: Span }).span;
+  return best && best.span;
 }
 
 export function locate(paragraphs: readonly string[], anchor: Anchor): Span | null {
@@ -113,19 +127,13 @@ export function locate(paragraphs: readonly string[], anchor: Anchor): Span | nu
   if (exact.includes('\n')) return null;
   const joined = paragraphs.join('\n');
   const at = starts(paragraphs);
-  let best: { span: Span; score: number; distance: [number, number] } | null = null;
-  paragraphs.forEach((text, pIdx) => {
+  let best: Found | null = null;
+  for (const [pIdx, text] of paragraphs.entries()) {
     for (let off = text.indexOf(exact); off !== -1; off = text.indexOf(exact, off + 1)) {
-      const start = at[pIdx] + off;
-      const found = context(joined, start, start + exact.length);
-      const score = sharedEnd(found.prefix, anchor.prefix) + sharedStart(found.suffix, anchor.suffix);
-      const distance: [number, number] = [Math.abs(pIdx - anchor.pIdx), Math.abs(off - anchor.off)];
-      const closer = best !== null && score === best.score
-        && (distance[0] < best.distance[0] || (distance[0] === best.distance[0] && distance[1] < best.distance[1]));
-      if (best === null || score > best.score || closer) best = { span: { pIdx, off, len: exact.length }, score, distance };
+      best = better(best, weigh(joined, at[pIdx] + off, { pIdx, off, len: exact.length }, anchor));
     }
-  });
-  return best === null ? null : (best as { span: Span }).span;
+  }
+  return best && best.span;
 }
 
 /** The chapter's text on either side of a span, as an anchor made there would hold it. */

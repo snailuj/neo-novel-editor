@@ -7,7 +7,7 @@ import { validateHoardSettingsV1 } from '../../src/generated/validators.cjs';
 import { blameChapter, blamePage, type BlameLine } from './blame.ts';
 import { Checkpoints, type Clock } from './checkpoints.ts';
 import type { Gate } from './gate.ts';
-import { commitAll, whoFor, type Identity, type Reason, type Who } from './commit.ts';
+import { commitAll, pairOf, whoFor, type AuthorsEdit, type Identity, type Reason, type Who } from './commit.ts';
 import { noteTimes, type NoteTimes } from './note-times.ts';
 import { blobPath, literalSpec, libraryNames, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import { repoState, syncedFolder, type RepoState } from './repo.ts';
@@ -150,21 +150,22 @@ export class GitLayer {
    * (a page rename): both commits are theirs, and the edit's is not judged as a
    * librarian's is. When `wrote` says apply's result wrote nothing, the second commit is
    * not made (after is null): whatever else changed the paths is not the edit's, and is
-   * left for the writer's next checkpoint.
+   * left for the writer's next checkpoint. `authors` is what the author's own edit was;
+   * the server's `moved` is of no use here.
    */
-  around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
-    const run = this.#pairs.then(() => this.#around(paths, apply, as, wrote));
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, _moved?: unknown, authors?: AuthorsEdit): Promise<Paired<T>> {
+    const run = this.#pairs.then(() => this.#around(paths, apply, as, wrote, authors));
     this.#pairs = run.catch(() => {});
     return run;
   }
 
-  async #around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who, wrote: (result: T) => boolean): Promise<Paired<T>> {
+  async #around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who, wrote: (result: T) => boolean, authors?: AuthorsEdit): Promise<Paired<T>> {
     if (this.#state.state !== 'tracked') return { result: await apply(), before: null, after: null };
     const { log } = this.#o;
     const start = performance.now();
     await this.#checkpoints.pause();
     try {
-      const [first, last]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
+      const [first, last] = pairOf(as, authors);
       const before = await this.#commitAs('author', first);
       let result: T;
       try {

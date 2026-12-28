@@ -55,7 +55,12 @@ test('the three channels answer from the index, and a write through the channels
   assert.deepEqual(words(await h.call('pages.names')), [['sources/Log.html', 4], ['wiki/Tide.html', 1]]);
   assert.deepEqual(await h.call('pages.backlinks', { id: 'wiki/Tide.html' }),
     [{ id: 'sources/Log.html', title: 'Log', folder: 'sources', topic: false, sentences: [{ text: 'At Tide see Kelp.', at: [3, 7] }] }]);
-  assert.deepEqual(await h.call('pages.dead-names'), [{ name: 'Kelp', count: 1, notes: ['sources/Log.html'], file: false }]);
+  const { revision, names } = await h.call('pages.dead-names');
+  assert.deepEqual(names, [{
+    name: 'Kelp', count: 1, notes: ['sources/Log.html'], file: false, near: [], start: { title: 'Kelp' },
+    used: { id: 'sources/Log.html', title: 'Log', words: { text: 'At Tide see Kelp.', at: [12, 16] } },
+  }]);
+  assert.deepEqual(await h.call('pages.dead-names', { since: revision }), { revision });
 
   assert.deepEqual(await h.call('pages.write', { id: 'wiki/Tide.html', before: '<p>one</p>', after: '<p>[[Log]] two</p>' }), { ok: true });
   assert.deepEqual(words(await h.call('pages.names')), [['sources/Log.html', 4], ['wiki/Tide.html', 2]]);
@@ -73,7 +78,7 @@ test('a malformed ask for backlinks is refused', async (t) => {
 });
 
 test('each question is answered from memory and then finds what changed outside', async (t) => {
-  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.dead-names', undefined], ['pages.properties', undefined]] as const) {
+  for (const [channel, payload] of [['pages.names', undefined], ['pages.backlinks', { id: 'wiki/Tide.html' }], ['pages.properties', undefined]] as const) {
     const { library, put } = pagesLibrary(t);
     put('wiki/Tide.html', '<p>one</p>');
     const h = host(library);
@@ -87,6 +92,26 @@ test('each question is answered from memory and then finds what changed outside'
     assert.notDeepEqual(await h.call(channel, payload), first, channel);
     await h.until(3);
   }
+});
+
+test('the names with no note are looked for on the disk before each answer, and a pointing takes in what changed there', async (t) => {
+  const { library, put, get } = pagesLibrary(t);
+  put('wiki/Kelp Beds.html', '<p>one</p>');
+  put('wiki/Quay.html', '<p>[[Kelp Bed]]</p>');
+  let gone = false;
+  const h = host(() => { if (gone) throw new Error('no library'); return library; });
+  startPages(h.fake, undefined);
+  const dead = async () => (await h.call('pages.dead-names')).names.map((n: { name: string; count: number }) => [n.name, n.count]);
+  assert.deepEqual(await dead(), [['Kelp Bed', 1]]);
+  put('wiki/Quay.html', '<p>[[Kelp Bed]] and [[Kelp Bed]] again</p>');
+  assert.deepEqual(await dead(), [['Kelp Bed', 2]]);
+  gone = true;
+  assert.deepEqual(await dead(), [['Kelp Bed', 2]]);
+  assert.equal(h.logs.filter((l) => l === 'warn pages.names: the look for changes made outside NEO failed').length, 1);
+  gone = false;
+  put('sources/Log.html', '<p>[[Kelp Bed]]</p>');
+  assert.equal((await h.call('pages.point', { name: 'Kelp Bed', id: 'wiki/Kelp Beds.html' })).notes, 2);
+  assert.equal(get('sources/Log.html'), '<p>[[Kelp Beds|Kelp Bed]]</p>');
 });
 
 test('a look at the disk that fails is logged, and the old answer given', async (t) => {
@@ -180,7 +205,7 @@ test('on the server the channels are reads: a key sent with one is not kept', as
   }
   await ops.run('pages.create', { tree: 'wiki', path: 'Kelp.html', html: '<p>weed</p>' }, undefined, 'make-1');
   const again = await ops.run('pages.dead-names', null, undefined, 'read-pages.dead-names');
-  assert.deepEqual(again, { result: [], seq: again.seq }, 'asked again with its key, it answers as the library is now');
+  assert.deepEqual((again as { result: { names: unknown } }).result.names, [], 'asked again with its key, it answers as the library is now');
   const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
   assert.ok(!kept.includes('read-') && kept.includes('make-1'), kept);
 });

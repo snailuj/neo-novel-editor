@@ -17,6 +17,7 @@ import { rmSync, statSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { NoteIndex, type NoteSource } from '../../src/hoard/names/note-index.ts';
+import type { DeadName } from '../../src/hoard/names/types.ts';
 import { pagesLibrary } from './pages-support.ts';
 
 type T = Parameters<typeof pagesLibrary>[0];
@@ -41,6 +42,9 @@ function indexed(t: T) {
 }
 
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+const dead = async (index: NoteIndex) => (await index.deadNames()).names;
+/** A dead name without what tells it to the writer: the sentence, where a note for it goes and what it is near. */
+const bare = ({ name, count, notes, file }: DeadName) => ({ name, count, notes, file });
 const leads = async (index: NoteIndex, id: string) => (await index.facts(id))!.links.map((l) => [l.name, l.to]);
 
 test('the names list every note with its folder, old names, words and time, and builds once', async (t) => {
@@ -174,7 +178,7 @@ test('dead names count each use of a name that leads nowhere, and mark those tha
   put('wiki/Log.html', note('<p>[[Kelp]] and [[kelp|weed]]. ![[Chart.PNG]] [[Survey.pdf]] [[Rope]]</p>', topicOf('../lore/Moon%20Pull.html')));
   put('wiki/Net.html', note('<p><a href="Kelp.html">it</a> and <a href="../INDEX.html">the index</a> and [[Rope]].</p>'));
   put('wiki/Rope.html', note('<p>coiled</p>'));
-  assert.deepEqual(await index.deadNames(), [
+  assert.deepEqual((await dead(index)).map(bare), [
     { name: 'Kelp', count: 3, notes: ['wiki/Log.html', 'wiki/Net.html'], file: false },
     { name: 'Chart.PNG', count: 1, notes: ['wiki/Log.html'], file: true },
     { name: 'Moon Pull', count: 1, notes: ['wiki/Log.html'], file: false },
@@ -182,19 +186,92 @@ test('dead names count each use of a name that leads nowhere, and mark those tha
   ]);
   put('wiki/Kelp.html', '<p>a</p>');
   await index.refresh();
-  assert.deepEqual((await index.deadNames()).map((d) => d.name), ['Chart.PNG', 'Moon Pull', 'Survey.pdf']);
+  assert.deepEqual((await dead(index)).map((d) => d.name), ['Chart.PNG', 'Moon Pull', 'Survey.pdf']);
 });
 
 test('a name one note goes by as another name is not dead, and one that two notes share still is', async (t) => {
   const { index, put } = indexed(t);
   const alias = (name: string) => `<meta name="aliases" content="${name}">\n`;
   put('wiki/Log.html', note('<p>[[Who holds the lamp?]] and [[who holds the lamp?|she]] and [[The Fair]] and [[Kelp]].</p>'));
-  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count]), [['Who holds the lamp?', 2], ['Kelp', 1], ['The Fair', 1]]);
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.count]), [['Who holds the lamp?', 2], ['Kelp', 1], ['The Fair', 1]]);
   put('wiki/Who holds the lamp.html', note('<p>x</p>', alias('Who holds the lamp?')));
   put('wiki/Drowned.html', note('<p>x</p>', alias('The Fair')));
   put('wiki/Spring.html', note('<p>x</p>', alias('The Fair')));
   await index.refresh();
-  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count]), [['Kelp', 1], ['The Fair', 1]]);
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.count]), [['Kelp', 1], ['The Fair', 1]]);
+});
+
+// Used-By-Most-Comes-First: by how many notes use it, then by how many links, then by the alphabet
+test('the names come by how many notes use them, however often one note does', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/A.html', note('<p>[[Kelp]] [[Kelp]] [[Kelp]] [[Reed]] [[Moss]] [[Moss]] [[Fern]]</p>'));
+  put('lore/B.html', note('<p>[[Reed]]</p>'));
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.notes.length, d.count]), [['Reed', 2, 2], ['Kelp', 1, 3], ['Moss', 1, 2], ['Fern', 1, 1]]);
+});
+
+// Shown-Where-It-Is-Used: a sentence as a reader sees it, and the note that has it
+test('a dead name comes with the first sentence that uses it, and a topic with none', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/Act One.html', note('<p>x</p>', topicOf('../lore/Moon%20Pull.html')));
+  put('lore/Act Two.html', note('<p>Rain. She paid the [[Ferry Toll|fare]] with <a href="Moon%20Pull.html">the moon</a> &amp; left. Fog.</p>', '<meta name="topics" content="[[Kelp]]">\n<meta name="topics" content="[[Reed]]">\n'));
+  put('lore/Act Zed.html', note('<p>Another [[Ferry Toll]] and [[Kelp]].</p>'));
+  const long = `${'Up and down the wall they went, '.repeat(20)}`;
+  put('writing/Long.html', note(`<p>${long}past the [[Reed Bed]], ${long}and home.</p><p>${'\u{1F41F}'.repeat(300)}[[Gull]]</p>`));
+  const by = Object.fromEntries((await dead(index)).map((d) => [d.name, d.used]));
+  assert.deepEqual(by['Ferry Toll'], { id: 'lore/Act Two.html', title: 'Act Two', words: { text: 'She paid the fare with the moon & left.', at: [13, 17] } });
+  assert.deepEqual(by['Moon Pull'], { id: 'lore/Act Two.html', title: 'Act Two', words: { text: 'She paid the fare with the moon & left.', at: [23, 31] } });
+  assert.deepEqual(by['Kelp'], { id: 'lore/Act Zed.html', title: 'Act Zed', words: { text: 'Another Ferry Toll and Kelp.', at: [23, 27] } }, 'words before a topic, wherever they are');
+  assert.deepEqual(by['Reed'], { id: 'lore/Act Two.html', title: 'Act Two', words: null });
+  for (const name of ['Reed Bed', 'Gull']) {
+    const { text, at } = by[name]!.words!;
+    assert.equal(text.slice(...at), name);
+    assert.ok(text.length < 320 && text.startsWith('\u2026') && text.isWellFormed(), text);
+  }
+  assert.match(by['Reed Bed']!.words!.text, /^\u2026(?:Up|and|down|the|wall|they|went,) .*went, past the Reed Bed, Up and .* (?:Up|and|down|the|wall|they|went,)\u2026$/);
+});
+
+// Starts-Where-It-Will-Be-Found: in the folder an address waits at, where a note can be made there
+test('a dead name says what to start: the note an address waits for, or the name alone', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/Log.html', note('<p>[[moon pull]] <a href="Harbours/Moon%20Pull.html">it</a> <a href="../wiki/Reed.html">no</a> <a href="../lore/Fern.md">no</a> [[Kelp]] <a href="A%20%5Bb%5D.html">no</a></p>'));
+  assert.deepEqual(Object.fromEntries((await dead(index)).map((d) => [d.name, d.start])), {
+    'moon pull': { title: 'Moon Pull', folder: 'lore/Harbours' }, Reed: { title: 'Reed' }, Fern: { title: 'Fern' }, Kelp: { title: 'Kelp' }, 'A [b]': { title: 'A [b]' },
+  });
+});
+
+// Points-Only-Where-It-Would-Lead: a slip is of a note that a link by its title reaches
+test('a dead name comes with the notes it is probably a slip of, and a file with none', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/Log.html', note('<p>[[Ferry Toll]] [[Kelp]] [[Harbour Mapp.png]] [[The Fair Folk]] [[Old Mills]] [[Lamp [x]]]</p>'));
+  assert.deepEqual((await dead(index)).flatMap((d) => d.near), []);
+  put('sources/Ferry Tolls.html', '<p>x</p>');
+  put('lore/Ferry Tolls.html', note('<p>x</p>'));
+  put('lore/Harbour Map.png.html', note('<p>x</p>'));
+  put('lore/Drowned.html', note('<p>x</p>', alias('The Fair Folk')));
+  put('lore/Spring.html', note('<p>x</p>', alias('The Fair Folk')));
+  put('lore/Old Mill#.html', note('<p>x</p>'));
+  await index.refresh();
+  assert.deepEqual(Object.fromEntries((await dead(index)).map((d) => [d.name, d.near.map((n) => n.id)])), {
+    'Ferry Toll': ['lore/Ferry Tolls.html'], Kelp: [], 'Harbour Mapp.png': [], 'The Fair Folk': ['lore/Drowned.html', 'lore/Spring.html'], 'Old Mills': [], 'Lamp [x': [],
+  });
+});
+
+test('a name written with the folder before it is a slip as the name alone is', async (t) => {
+  const { index, put } = indexed(t);
+  put('lore/Harbour Master.html', note('<p>x</p>'));
+  put('lore/Log.html', note('<p>[[lore/Harbor Mastr]] [[lore/Coast/Kelp]]</p>'));
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.near.map((n) => n.id)]), [['lore/Harbor Mastr', ['lore/Harbour Master.html']], ['lore/Coast/Kelp', []]]);
+});
+
+test('the dead names come without a list to a caller who has them, and are worked out once', async (t) => {
+  const { index, store, put } = indexed(t);
+  put('lore/Log.html', note('<p>[[Ferry Toll]]</p>'));
+  const { revision, names } = await index.deadNames();
+  assert.deepEqual(await index.deadNames(revision), { revision });
+  assert.equal((await index.deadNames(revision - 1)).names, names);
+  const now = note('<p>[[Ferry Toll]] [[Kelp]]</p>');
+  assert.deepEqual(await store.write('lore/Log.html', note('<p>[[Ferry Toll]]</p>'), now), { ok: true });
+  assert.deepEqual((await index.deadNames(revision)).names!.map((d) => d.name), ['Ferry Toll', 'Kelp']);
 });
 
 test('a note that does not read is logged and left out, and is read again at the next walk', async (t) => {
@@ -300,7 +377,7 @@ test('a question is answered while a look at the disk runs, and the store\'s own
   // the look never gets past its tenth note, and all four questions are answered
   assert.equal((await lib.index.names()).rows[0]!.words, 1);
   assert.equal((await lib.index.backlinks('wiki/N1.html')).length, 49);
-  assert.deepEqual(await lib.index.deadNames(), []);
+  assert.deepEqual(await dead(lib.index), []);
   assert.equal((await lib.index.facts('wiki/N3.html'))!.words, 1);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(lib.seen.length, 60);
@@ -382,7 +459,7 @@ test('a rename that stops part way shows in the next answer as far as it got', a
   assert.equal((await index.backlinks('wiki/Tide.html')).length, 1);
   await assert.rejects(store.rename('wiki/Tide.html', 'Surf.html', null), /power cut/);
   assert.deepEqual(ids((await index.names()).rows), ['wiki/Quay.html', 'wiki/Surf.html'], library);
-  assert.deepEqual((await index.deadNames()).map((d) => d.name), ['Tide']);
+  assert.deepEqual((await dead(index)).map((d) => d.name), ['Tide']);
 });
 
 test('a name a note answers to is not dead, whatever address misses it, and an extension is no part of a name', async (t) => {
@@ -390,14 +467,14 @@ test('a name a note answers to is not dead, whatever address misses it, and an e
   put('wiki/Tide.html', '<p>x</p>');
   put('wiki/Log.html', note('<p><a href="Tide.md">a</a> <a href="../lore/Tide.html">b</a> <a href="Tide.HTML">c</a> <a href="Moon.HTML">d</a> [[moon]] <a href="../lore/Moon.Md">e</a> [[ ]] [[ |x]] [[/]]</p>'));
   put('wiki/Reel.html', note('<p>[[Memo.m4a]] ![[Clip.MP4]] [[Notes on mp4]]</p>'));
-  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count, d.file]),
+  assert.deepEqual((await dead(index)).map((d) => [d.name, d.count, d.file]),
     [['Moon', 3, false], ['Clip.MP4', 1, true], ['Memo.m4a', 1, true], ['Notes on mp4', 1, false]]);
   // an address is still resolved exactly
   assert.deepEqual((await leads(index, 'wiki/Log.html')).slice(0, 3), [['Tide.md', null], ['../lore/Tide.html', null], ['Tide.HTML', null]]);
   // once the note goes, its name is dead by all three
   rmSync(path.join(library, 'wiki/Tide.html'));
   await index.refresh();
-  assert.deepEqual((await index.deadNames())[1], { name: 'Tide', count: 3, notes: ['wiki/Log.html'], file: false });
+  assert.deepEqual(bare((await dead(index))[1]!), { name: 'Tide', count: 3, notes: ['wiki/Log.html'], file: false });
 });
 
 test('notes of one title come in one order, whatever order the disk lists them in', async () => {
