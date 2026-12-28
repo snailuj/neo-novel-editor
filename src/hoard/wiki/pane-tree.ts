@@ -623,14 +623,14 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   return {
     element,
     again: againButton,
-    filter: filterLabel,
+    body: bodyEl,
     head,
     list,
     /** The keyboard on the first row. */
     toFirst() { if (rows[0]) focusRow(rows[0].key); },
     refresh,
     status,
-    /** Puts an element between the filter and the pages: a row that is no page of the list. */
+    /** Puts an element straight under the filter: a row that is no page of the list. */
     above(row: HTMLElement) { filterLabel.after(row); },
     /** Told of the pages each time they are read. */
     onListed(fn: (pages: readonly Listed[]) => void) { listedListeners.push(fn); },
