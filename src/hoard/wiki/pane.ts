@@ -561,8 +561,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     againButton.hidden = true;
     place.page.append(frame);
     place.list.append(tree.element);
-    // on the Notes screen the list is always there to find them in, and on a phone it comes first
-    if (place === onNotes) tree.element.prepend(offers);
+    // on the Notes screen they stand over the list or the section shown in its place (notes-sections.ts), and on a phone that side comes first
+    if (place === onNotes) onNotes.list.before(offers);
     else bar.after(offers);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
     emptyWords.textContent = place.words.empty;

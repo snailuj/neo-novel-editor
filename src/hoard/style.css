@@ -375,15 +375,17 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 .hoard-note-mode button[hidden], .hoard-note-mode p[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
 /* where the note is on its way to being written, said once when that changes and not at each word */
 .hoard-note-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The notes that have words and no file: above any page, and on the Notes screen at the head of the list. */
+/* The notes that have words and no file: above any page, and on the Notes screen above
+   the list or the section in its place. */
 .hoard-unmade-note {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-block-end: 12px; padding-inline-start: 12px;
   border-inline-start: 3px solid var(--accent); font-size: 13px;
 }
 .hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 6px; overflow-wrap: anywhere; }
 .hoard-unmade-open { min-block-size: 44px; min-inline-size: 44px; padding-inline: 8px; background: none; border: 0; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.hoard-tree .hoard-unmade-note { color: var(--hoard-row-hi); margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); margin-block-start: 12px; }
-#notes-list .hoard-unmade-note { margin-inline: var(--notes-indent) 8px; }
+#notes-left .hoard-unmade { flex: none; max-block-size: 40%; overflow-y: auto; }
+#notes-left .hoard-unmade-note { color: #eee; margin-inline: var(--notes-indent) 8px; margin-block-start: 12px; }
+body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 /* the note itself says it, where it is in sight */
 .hoard-unmade-note.shown { display: none; }
 /* Words typed that the note or page may lack, shown with it until they are removed. */

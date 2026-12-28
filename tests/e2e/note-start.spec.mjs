@@ -182,6 +182,28 @@ test('words whose note could not be made are there after NEO is closed and opene
   }
 });
 
+// Kept-Words-Are-Offered-In-Sight: whichever side of the Notes screen's bar is chosen.
+for (const side of ['Notes', 'Search', 'Ripple']) {
+  test(`a new note whose file could not be made is offered on the Notes screen with ${side} showing, and opened from there`, async () => {
+    await IN_BOTH['on the Notes screen'](async ({ page, fixture }) => {
+      await answers(fixture.app, { 'pages.create': 'fail' });
+      await page.locator('#notes-tabs').getByRole('button', { name: side, exact: true }).click();
+      await expect(page.locator(side === 'Notes' ? '#notes-list' : '#notes-section')).toBeVisible();
+      await expect(offer(page)).toHaveCount(0);
+      await WAYS['a click in the text'](page);
+      await page.keyboard.type('Fog on the water.');
+      await page.evaluate(() => { window.hoard.wiki.pane.open('inbox/Rope.html'); });
+      await expect(title(page)).toHaveText('Rope');
+      await expect(offer(page)).toHaveText(/Night Ferry.*Open it/);
+      await expect(offer(page)).toBeInViewport({ ratio: 1 });
+      await button(page, 'Open it').click();
+      await expect(title(page)).toHaveText('Night Ferry');
+      await expect(page.locator(EDITOR)).toContainText('Fog on the water.');
+      await expect(offer(page)).toHaveCount(0);
+    });
+  });
+}
+
 for (const [name, ready] of Object.entries({
   dark: () => {},
   light: () => { document.body.classList.replace('night', 'light'); },

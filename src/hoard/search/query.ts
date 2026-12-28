@@ -151,7 +151,8 @@ export function parseQuery(text: string): Query {
 export const saying = (filters: readonly Filter[]) => filters.map((f) => f.typed).join(' ');
 
 /** The filter for a property's whole value, as it would be typed. A property's name starts with a letter, as a typed key does. */
-export function filterFor({ property, value }: { property: string; value: string }): string {
+export function filterFor({ property, value: written }: { property: string; value: string }): string {
+  const value = written.replace(/\s+/g, ' '); // the field holds one line
   // a value with a double quote of its own can't be typed: brackets hold what comes before it, which finds longer values too
   if (/["“”]/.test(value)) {
     const start = value.split(/["“”\]]/)[0]!.trim();

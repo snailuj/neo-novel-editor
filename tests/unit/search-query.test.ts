@@ -168,3 +168,10 @@ test('a topic typed with words of its own is found by its name', () => {
   assert.equal(holds(kept, bind(parseQuery('topic:"Tide Tables"').filters, known)), true);
   assert.equal(holds(kept, bind(parseQuery('topic:"the tables"').filters, known)), false);
 });
+
+test('a filter written for a value of two lines is on one line, as the field is, and still finds it', () => {
+  const kept = foldProperties({ note: ['two\nlines'], other: ['twolines'] });
+  const typed = filterFor({ property: 'note', value: 'two\nlines' });
+  assert.doesNotMatch(typed, /\n/);
+  assert.equal(holds(kept, bind(parseQuery(typed).filters, new Set(['note', 'other']))), true);
+});
