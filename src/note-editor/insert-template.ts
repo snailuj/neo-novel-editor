@@ -43,7 +43,8 @@ function readBody(body: string): Body {
   const source = open + body;
   const kids = parseModel(source).root.children;
   const inner = (e: Elem) => source.slice(e.openTo, e.closeFrom);
-  const plain = (e: Elem | undefined): e is Elem => !!e && e.tag === 'p' && e.closed && !Object.keys(e.attrs).length && inner(e).trim() !== '';
+  // a "<" at the end of the words would make a tag of the word it is put before
+  const plain = (e: Elem | undefined): e is Elem => !!e && e.tag === 'p' && e.closed && !Object.keys(e.attrs).length && !/^\s*$|<$/.test(inner(e));
   const [first, end] = [kids[0], kids.at(-1)];
   const head = plain(first) && first.from === open.length ? first : null;
   const last = plain(end) && end.to === source.length && end !== head ? end : null;

@@ -358,10 +358,18 @@ describe('a template that leaves something open', () => {
   });
 
   it('goes in nowhere where no end tag closes it', () => {
-    for (const body of ['<p>x</p>\n<!-- oar', '<p>x</p>\n<a href="oar', '<p>x</p>\n<textarea>oar', '<p>x</p>\n<script>oar', '<template><p>oar</p>']) {
+    for (const body of ['<p>x</p>\n<!-- oar', '<p>x</p>\n<a href="oar', '<p>x</p>\noar <', '<p>x</p>\n<textarea>oar', '<p>x</p>\n<script>oar', '<template><p>oar</p>']) {
       const { refused, editor, source } = into(`<p>a|</p>\n${kept}`, template(body, '<meta name="tags" content="t">'));
       expect(refused, body).toBe('open');
       expect(editor.getDoc()).toBe(source);
+    }
+  });
+
+  it('makes no tag of a sign at the end of its words and the word after it', () => {
+    for (const words of ['<p>oar <</p>', '<p>one</p>\n<p>oar <</p>']) {
+      const { editor } = into('<p>a |b c</p>', template(words));
+      expect(after(editor.getDoc()).textContent!.replace(/\s+/g, ' ')).toContain('b c');
+      expect(editor.getDoc()).not.toContain('<b ');
     }
   });
 
