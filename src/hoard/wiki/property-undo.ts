@@ -14,6 +14,7 @@ import { ChangeSet, StateEffect, Transaction, type Extension, type TransactionSp
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { type PropertyTag, propertyTags } from '../../librarian/html-note.ts';
 import { headOf, keyOf, moveProperty, type PropertyChange } from '../../librarian/note-props.ts';
+import { ofStep, ownRule } from '../../note-editor/outside.ts';
 import { type Change, difference, differences } from '../../note-editor/patch.ts';
 import { trusted } from '../../note-editor/state.ts';
 
@@ -110,7 +111,7 @@ function judged({ transactions, state }: ViewUpdate): { step: Taken; right: Tran
   whole.iterChanges((from, to, _from, _to, put) => {
     for (const c of differences(state.sliceDoc(from, to), put.sliceString(0, put.length, '\n'))) changes.push({ ...c, from: from + c.from, to: from + c.to });
   });
-  return { step, right: { changes, annotations: [trusted.of(true), Transaction.addToHistory.of(false)], ...(want === null && { selection: startState.selection }) } };
+  return { step, right: { changes, annotations: [trusted.of(true), ofStep.of(true), Transaction.addToHistory.of(false)], ...(want === null && { selection: startState.selection }) } };
 }
 
 /**
@@ -118,7 +119,7 @@ function judged({ transactions, state }: ViewUpdate): { step: Taken; right: Tran
  * it reads the editor's own state; `step` is the property taken back or put back by it.
  */
 export function propertySteps(follow: (update: ViewUpdate, step: Taken | null) => void): Extension {
-  return [turned, EditorView.updateListener.of((update) => {
+  return [turned, ownRule.of((tr) => tr.effects.some((e) => e.is(changed))), EditorView.updateListener.of((update) => {
     const found = judged(update);
     if (found?.right) update.view.dispatch(found.right);
     if (found || update.docChanged) follow(update, found?.step ?? null);

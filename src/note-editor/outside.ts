@@ -4,15 +4,24 @@
 // is left is part of a new sentence, nor where the step is to put words back and others stand
 // there now. So each step carries how many such changes there had been when it was made, and is
 // held against what came later (guard.ts passes over one that is not to be done).
-import { StateEffect, StateField, Transaction } from '@codemirror/state';
+import { Annotation, Facet, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { draftField } from './draft.ts';
+import type { Range } from './model.ts';
 import { throughCell } from './state.ts';
+
+/**
+ * Whether a step is worked out anew by its maker, for the note as it then stands, whenever it
+ * comes back (a property's, in the hoard). Such a step has a place always, so none is judged here.
+ */
+export const ownRule = Facet.define<(tr: Transaction) => boolean>();
+/** A change that puts such a step right as it comes back: a part of the step, and not from outside. */
+export const ofStep = Annotation.define<true>();
 
 /** `over`: it took text out, and did not only put some in. */
 interface Written { from: number; to: number; nth: number; over: boolean }
 
 const isOutside = (tr: Transaction): boolean =>
-  tr.docChanged && tr.annotation(Transaction.addToHistory) === false && !tr.effects.some((e) => e.is(throughCell));
+  tr.docChanged && tr.annotation(Transaction.addToHistory) === false && !tr.annotation(ofStep) && !tr.effects.some((e) => e.is(throughCell));
 
 /** What came from outside: how many times, and where each stands by now. */
 export const written = StateField.define<{ count: number; at: readonly Written[] }>({
@@ -33,7 +42,15 @@ const ofLink = (tr: Transaction): boolean =>
   tr.isUserEvent("input.complete") || [tr.startState, tr.state].some((at) => !!at.field(draftField, false));
 
 /** What the history keeps with a step of the writer's. */
-export const madeNow = (tr: Transaction): StateEffect<unknown>[] => (ofLink(tr) ? [] : [madeAfter.of(tr.startState.field(written).count)]);
+export const madeNow = (tr: Transaction): StateEffect<unknown>[] => (ofLink(tr) || tr.startState.facet(ownRule).some((is) => is(tr)) ? [] : [madeAfter.of(tr.startState.field(written).count)]);
+
+/** Whole tags that stand by themselves, as those of a note's properties do: words beside them never run into them. */
+const ALONE = /^(?:\s*<(?:meta|link)\b[^<>]*>)+\s*$/i;
+
+/** Whether a step only puts in or takes out such tags, and beside text from outside. */
+function beside(tags: string, { from, to }: Range, there: Written): boolean {
+  return ALONE.test(tags) && (there.to <= from || there.from >= to);
+}
 
 /** Whether an undo or redo would write where text has come from outside since its step was made, or has nothing left to write. */
 export function writtenOver(tr: Transaction): boolean {
@@ -42,7 +59,8 @@ export function writtenOver(tr: Transaction): boolean {
   const since = tr.startState.field(written).at.filter(({ nth }) => nth >= Math.min(...made));
   let is = !tr.docChanged;
   tr.changes.iterChanges((from, to, _from, _to, put) => {
-    is ||= since.some((there) => from <= there.to && to >= there.from && (there.over || put.length > 0));
+    const [gone, come] = [tr.startState.sliceDoc(from, to), put.sliceString(0, put.length, "\n")];
+    is ||= since.some((there) => from <= there.to && to >= there.from && (there.over || come !== "") && !beside(gone + come, { from, to }, there));
   });
   return is;
 }

@@ -97,6 +97,22 @@ describe("undo of the writer's typing beside that", () => {
     expect(editor.getDoc()).toBe(NOTE.replace("The harbour", "The old harbour").replace("None.", "None. Bells."));
   });
 
+  it("a tag put in beside one that is then written anew goes, and one beside words written anew does not", () => {
+    const HEAD = '<meta name="mood" content="grey">';
+    const editor = mount(`${HEAD}\n${NOTE}`, { mode: "source" });
+    typeAfter(editor, HEAD, '<meta name="stage" content="baby">');
+    typeAfter(editor, "None", "</p><p>");
+    outside(editor, "None</p><p>.</p>", "Never</p><p>.</p>");
+    const theirs = outside(editor, '"grey"', '"low"');
+    editor.run("undo");
+    const taken = theirs.replace('<meta name="stage" content="baby">', "");
+    expect(editor.getDoc()).toBe(taken);
+    editor.run("redo");
+    expect(editor.getDoc()).toBe(theirs);
+    editor.run("redo");
+    expect(editor.getDoc()).toBe(theirs);
+  });
+
   it("in the text from outside itself, typed after it came", () => {
     const editor = mount(NOTE);
     typeAfter(editor, "None.", " Bells.");
