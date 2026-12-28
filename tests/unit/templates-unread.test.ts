@@ -1,6 +1,7 @@
 // Rule, Blanks-Are-Not-Notes: a template (a page of templates/) is in the folder tree and in
-// pages.names, and no reader of notes returns it: not search, Ctrl+O, the "[" list, the
-// Ripple, the librarian's checks or hub tables. It is still a page to what keeps a page's
+// pages.names, and no reader of notes returns it: not search, by words or by properties, Ctrl+O,
+// the "[" list, the notes changed lately, a note's backlinks, the Ripple, the librarian's checks
+// or hub tables. It is still a page to what keeps a page's
 // marks and history. One note is put in each tree, and each reader is asked which it returns.
 import './note-editor/kit.ts';
 import { offered } from './note-editor/link-draft.ts';
@@ -11,6 +12,7 @@ import { Companion } from '../../src/hoard/companion/store.ts';
 import { MarkStore } from '../../src/hoard/marks/store.ts';
 import { NoteIndex } from '../../src/hoard/names/note-index.ts';
 import type { Tree } from '../../src/hoard/pages/identity.ts';
+import { Lately } from '../../src/hoard/pages/lately.ts';
 import { typedNotes } from '../../src/hoard/pages/typed.ts';
 import { readLibrary } from '../../src/hoard/ripple/library.ts';
 import { reconcile, type ReconcileInput } from '../../src/hoard/ripple/reconcile.ts';
@@ -67,8 +69,17 @@ test('which readers return a note of each tree', async (t) => {
   returned['pages.names'] = treesOf(rows.map((row) => row.id));
   returned['backlinks'] = treesOf((await names.backlinks(ANCHOR)).map((b) => b.id));
 
-  const found = await new LibraryIndex().search(library, { text: 'quern', scope: 'pages', open: null, limit: 100, cap: 1000 });
-  returned['search'] = treesOf(found.groups.flatMap((g) => ('tree' in g ? g.hits.map((h) => h.page) : [])));
+  const search = async (text: string) => {
+    const found = await new LibraryIndex().search(library, { text, scope: 'pages', open: null, limit: 100, cap: 1000 });
+    return treesOf(found.groups.flatMap((g) => ('tree' in g ? g.hits.map((h) => h.page) : [])));
+  };
+  returned['search'] = await search('quern');
+  returned['search by words and a property'] = await search('quern project:tide');
+  returned['search by a property alone'] = await search('project:tide');
+
+  returned['changed lately, by the files'] = treesOf((await new Lately(store, async () => null, Promise.resolve(), log).list()).map((n) => n.id));
+  const times = new Map(Object.keys(NOTES).map((tree) => [idOf(tree), { writer: 1 }]));
+  returned['changed lately, by the history'] = treesOf((await new Lately(store, async () => ({ times, open: new Set() }), Promise.resolve(), log).list()).map((n) => n.id));
 
   const go = all(rows, [], [], (name) => name.toLowerCase());
   returned['Ctrl+O rows'] = treesOf(go.rows.map((row) => row.id));
@@ -121,9 +132,12 @@ test('which readers return a note of each tree', async (t) => {
   assert.deepEqual(returned, {
     'folder tree': EVERY,
     'pages.names': EVERY,
-    // a link that a template holds is a link: backlinks were not among the readers to leave it out of
-    'backlinks': EVERY,
+    'backlinks': READ,
     'search': READ,
+    'search by words and a property': READ,
+    'search by a property alone': READ,
+    'changed lately, by the files': READ,
+    'changed lately, by the history': READ,
     'Ctrl+O rows': READ,
     'Ctrl+O owners': READ,
     '[ list': READ,
@@ -141,6 +155,32 @@ test('which readers return a note of each tree', async (t) => {
     'library layout': READ,
   });
   assert.equal(rowName(visibleRows(buildTree(pages), new Set()).at(-1)!), 'Templates', 'the last folder of the tree, by its name');
+});
+
+test('templates take none of the places of the notes changed lately, and keep their own dates', async (t) => {
+  const { store, log, put } = fixture(t);
+  const ago = (minutes: number) => Date.now() - minutes * 60_000;
+  const cards = Array.from({ length: 12 }, (_, i) => `templates/Card ${i}.html`);
+  for (const id of cards) put(id, '<p>x</p>');
+  // newer than every note: the writer's take ten places, the librarian's its three
+  const times = new Map<string, { writer?: number; librarian?: number }>([
+    ...cards.map((id, i): [string, object] => [id, i < 6 ? { writer: ago(i + 1) } : { librarian: ago(i + 1) }]),
+    [idOf('lore'), { writer: ago(100) }], [idOf('wiki'), { librarian: ago(200) }],
+  ]);
+  const lately = new Lately(store, async () => ({ times, open: new Set() }), Promise.resolve(), log);
+  assert.deepEqual((await lately.list()).map((n) => [n.id, n.by]), [[idOf('lore'), 'writer'], [idOf('wiki'), 'librarian']]);
+  const names = new NoteIndex(store, log, () => lately.dates());
+  const dated = (await names.names()).rows!.filter((row) => row.mtime > 0).map((row) => row.id);
+  assert.deepEqual(dated.filter((id) => id.startsWith('templates/')), cards.slice(0, 6).toSorted());
+});
+
+test('a property that only a template has is one that no note has', async (t) => {
+  const { library, put } = fixture(t);
+  const holding = (name: string) => `<!doctype html>\n<title>x</title>\n<meta name="${name}" content="low">\n<body>\n<p>x</p>\n</body>\n`;
+  put('templates/Tides.html', holding('swell'));
+  put('lore/Tides.html', holding('ebb'));
+  const unknown = async (text: string) => (await new LibraryIndex().search(library, { text, scope: 'pages', open: null, limit: 100, cap: 1000 })).unknown;
+  assert.deepEqual([await unknown('swell:low'), await unknown('ebb:low')], [['swell'], []]);
 });
 
 test('the librarian reads nothing into a template that the writer leaves, and writes none', async (t) => {

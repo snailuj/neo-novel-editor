@@ -5,12 +5,14 @@
 // places, the newest three; every other note stands where the writer last changed it, so one
 // large run of the librarian's neither fills the list nor empties it. A library with no history, or
 // one that cannot be read, goes by its files' dates, and nobody is named; so does a note that only
-// the cut end of a shallow copy knows.
+// the cut end of a shallow copy knows. A template is no note: it is not listed and takes no place,
+// though the writer's own change to one is dated like any other page's.
 //
 // A question is answered from memory, and followed by a look for what a sync or another program
 // changed. Only the first waits for one, or the first after a look that failed. A change made
 // through the store counts at once.
 import type { NoteTimes, Times } from '../../../server/history/note-times.ts';
+import { isUnread } from './identity.ts';
 import type { PageChange, PageStore } from './store.ts';
 
 export interface LatelyNote { id: string; at: number; by: 'writer' | 'librarian' | null }
@@ -66,7 +68,7 @@ export class Lately {
     const notes: LatelyNote[] = [];
     for (const note of this.#order()) {
       if (notes.length === PLACES) break;
-      if (this.#store.has(note.id)) notes.push(note);
+      if (!isUnread(note.id) && this.#store.has(note.id)) notes.push(note);
     }
     return notes;
   }
@@ -135,7 +137,7 @@ export class Lately {
       const newest = (who: keyof Times) => Math.max(times.get(id)?.[who] ?? 0, this.#told.get(id)?.[who] ?? 0);
       return { id, date, cut: newest('cut'), librarian: newest('librarian'), writer: Math.max(newest('writer'), open.has(id) ? date : 0) };
     });
-    const theirs = new Set(known.filter((n) => n.librarian > 0 && n.librarian >= n.writer).sort((a, b) => b.librarian - a.librarian).slice(0, LIBRARIANS));
+    const theirs = new Set(known.filter((n) => !isUnread(n.id) && n.librarian > 0 && n.librarian >= n.writer).sort((a, b) => b.librarian - a.librarian).slice(0, LIBRARIANS));
     const placed = known.filter((n) => n.writer > 0 || n.cut > 0 || theirs.has(n)).map((n): LatelyNote => {
       const by = theirs.has(n) ? 'librarian' : n.writer > 0 ? 'writer' : null;
       // committed a while after it was saved, so an older date of the file's is the nearer one

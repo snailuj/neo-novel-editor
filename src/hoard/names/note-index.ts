@@ -15,7 +15,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
 import { namesFile } from '../pages/file-name.ts';
-import { TREES, type Tree } from '../pages/identity.ts';
+import { isUnread, TREES, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
 import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
@@ -217,12 +217,12 @@ export class NoteIndex {
     return note ? { ...note, id, links: note.links.map((link) => ({ ...link, to: this.#to(link) })) } : null;
   }
 
-  /** The other notes that link to `id`, by title. */
+  /** The other notes that link to `id`, by title. A template's link is a blank's, and no mention. */
   async backlinks(id: string): Promise<Backlink[]> {
     await this.#current();
     const found: Backlink[] = [];
     for (const [from, { note }] of this.#notes) {
-      const here = from === id ? [] : note.links.filter((l) => this.#to(l) === id);
+      const here = from === id || isUnread(from) ? [] : note.links.filter((l) => this.#to(l) === id);
       if (!here.length) continue;
       const sentences = here.flatMap((l) => (l.sentence === null ? [] : [{ text: l.sentence, at: l.at! }]));
       found.push({ id: from, title: note.title, folder: note.folder, topic: here.some((l) => l.kind === 'topic'), sentences });

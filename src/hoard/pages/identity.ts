@@ -15,8 +15,9 @@ export const AUTHOR_TREES: ReadonlySet<Tree> = new Set<Tree>(['sources', 'writin
 export const VAULT_TREES: ReadonlySet<Tree> = new Set<Tree>(['lore', 'projects', 'writing', 'inbox', 'templates']);
 /**
  * Trees of blanks, which are pages and not notes: in the folder tree and in pages.names, and
- * no reader of notes returns them (search, Ctrl+O, the "[" list, the Ripple, the librarian's
- * checks and hub tables). Marks, merge and history take them as they do any page.
+ * no reader of notes returns them (search, Ctrl+O, the "[" list, the notes changed lately,
+ * backlinks, the Ripple, the librarian's checks and hub tables). Marks, merge and history take
+ * them as they do any page.
  */
 export const UNREAD_TREES: ReadonlySet<Tree> = new Set<Tree>(['templates']);
 /** The trees of the notes, as TREES orders them. */
