@@ -74,7 +74,7 @@ test('each way of writing a link leads to the note and shows what it did', () =>
   const split = to(note('<p>[[Ferry <b>Toll</b>|x]] [[Ferry Toll]]</p>'));
   assert.deepEqual([split.html, split.rewritten, split.skipped], [note(`<p>[[Ferry <b>Toll</b>|x]] ${a('Ferry Toll')}</p>`), 1, 1]);
   // and so is one whose words are not whole, or that the editor takes for text
-  for (const was of ['[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[Ferry Toll#<i>Winter</i>|x]]', '[<b>[Ferry Toll]]</b>', '[[Ferry Toll|the <b>fare]]</b>', '[[Ferry Toll|<a id="x"></a>the fare]]', '[[Ferry Toll|the [[fare]]']) {
+  for (const was of ['[[Ferry <b>Toll</b>]]', '[[<b>Ferry Toll</b>]]', '[[ <i>Ferry Toll</i>#Winter]]', '[[Ferry Toll#<i>Winter</i>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[Ferry Toll#<i>Winter</i>|x]]', '[<b>[Ferry Toll]]</b>', '[[Ferry Toll|the <b>fare]]</b>', '[[Ferry Toll|<a id="x"></a>the fare]]', '[[Ferry Toll|the [[fare]]']) {
     const { html, rewritten, skipped } = to(note(`<p>${was}</p>`));
     assert.deepEqual([html, rewritten, skipped], [note(`<p>${was}</p>`), 0, 1], was);
   }

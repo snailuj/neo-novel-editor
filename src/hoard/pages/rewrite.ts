@@ -168,7 +168,8 @@ function led(rel: string, inner: string, units: Units, m: RegExpExecArray, to: s
   const start = units.end[piped ? units.text.indexOf('|', display![0]) : m.index + 1]!;
   const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner.slice(start, piped ? shut : bare))!;
   const [first, last] = [start + before!.length, start + before!.length + words!.length];
-  if (words!.includes('[[') || stuckBy(inner, at, end, first, words!)) return null;
+  // the editor takes a name with formatting in it, or one more "[[", for text
+  if (words!.includes(piped ? '[[' : '<') || stuckBy(inner, at, end, first, words!)) return null;
   const heading = anchor ? units.text.slice(...anchor).trim() : '';
   if (note) return [{ at, to: first, with: `${before}<a href="${escapeAttr(hrefTo(rel, to, heading))}">` }, { at: last, to: end, with: `</a>${after}` }];
   return piped ? [{ at: from, to: past, with: title }] : [{ at: from, to: from, with: `${title}${escapeHtml(heading)}|` }, { at: bare, to: shut, with: '' }];
