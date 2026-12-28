@@ -104,3 +104,30 @@ test('what is typed goes in as another field is pressed, in one press, and what 
   await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Harbour');
   expect(errors).toEqual([]);
 });
+
+for (const [what, swaps, tags] of [
+  ['another property and the words changed', [['content="updraft"', 'content="revised"'], ['Line 2 about', 'Line 2, about']], 'tide, harbour'],
+  ['the same property changed', [[meta('tags', 'harbour'), meta('tags', 'rope')]], 'rope'],
+]) {
+  test(`with ${what} elsewhere, the Undo of what was taken off is still there while the note is only read, and loses none of that`, async () => {
+    const { page, errors } = await v.phone();
+    await open(page);
+    await fold(page).tap();
+    await field(page, 'tags').tap();
+    await block(page).getByRole('button', { name: 'Take tide off' }).tap();
+    // before the save of it, whose answer brings this in
+    const off = day(VAULT[TIDES]).replace(`${meta('tags', 'tide')}\n`, '');
+    v.write(TIDES, swaps.reduce((out, [from, to]) => { expect(out).toContain(from); return out.replace(from, to); }, VAULT[TIDES]));
+    const theirs = swaps.reduce((out, [from, to]) => out.replace(from, to), off);
+    await expect.poll(() => v.read(TIDES)).toBe(theirs);
+    await page.keyboard.press('Escape');
+    await expect(field(page, 'tags')).toHaveAttribute('aria-label', new RegExp(`now ${tags.split(', ').at(-1)}$`));
+    await block(page).getByRole('button', { name: 'Undo' }).tap();
+    await expect(field(page, 'tags')).toHaveAttribute('aria-label', new RegExp(`now ${tags}$`));
+    const kept = tags === 'rope';
+    if (kept) await expect(page.locator('#notes-page')).toContainText('Tags was changed somewhere else since');
+    await expect.poll(() => v.read(TIDES)).toBe(kept ? theirs : swaps.reduce((out, [from, to]) => out.replace(from, to), VAULT[TIDES]));
+    await expect(text(page)).toHaveAttribute('contenteditable', 'false');
+    expect(errors).toEqual([]);
+  });
+}

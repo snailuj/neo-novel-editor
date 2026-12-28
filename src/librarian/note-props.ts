@@ -58,27 +58,34 @@ const keyOf = ({ name, sub }: PropertyTag) => (sub ? `${name}.${sub}` : name);
 const held = (html: string, key: string) => [...propertyTags(html)].filter((t) => keyOf(t) === key);
 const lineEnd = (html: string) => (html.includes('\r\n') ? '\r\n' : '\n');
 
-/** The file without one tag, and without its line when the tag is all that the line holds. */
-function without(html: string, { at, end }: PropertyTag): string {
+/** What goes when a tag does: its line, when the tag is all that the line holds, else the tag alone. */
+function placeOf(html: string, { at, end }: PropertyTag): [number, number] {
   const from = html.lastIndexOf('\n', at - 1) + 1;
   const newline = html.indexOf('\n', end);
   const to = newline === -1 ? html.length : newline + 1;
-  if (html.slice(from, at).trim() || html.slice(end, to).trim()) return html.slice(0, at) + html.slice(end);
+  return html.slice(from, at).trim() || html.slice(end, to).trim() ? [at, end] : [from, to];
+}
+
+/** The file without one tag, and without its line when the tag is all that the line holds. */
+function without(html: string, tag: PropertyTag): string {
+  const [from, to] = placeOf(html, tag);
   // the last line has no end of its own, so the one before it goes
-  const before = newline === -1 ? html.slice(0, from).replace(/\r?\n$/, '') : html.slice(0, from);
+  const before = to === html.length && !html.endsWith('\n') ? html.slice(0, from).replace(/\r?\n$/, '') : html.slice(0, from);
   return before + html.slice(to);
+}
+
+/** The file with tags put in at a place, each on a line of its own. */
+function putIn(html: string, at: number, tags: readonly string[], eol: string): string {
+  const [before, after] = [html.slice(0, at), html.slice(at)];
+  // a file that ends without a line end still does
+  const closes = after ? !/^\r?\n/.test(after) : before.endsWith('\n');
+  return `${before}${before && !before.endsWith('\n') ? eol : ''}${tags.join(eol)}${closes ? eol : ''}${after}`;
 }
 
 /** The file with a property's tags replaced, the first where the first was, each on a line of its own; no tags takes them out. */
 function splice(html: string, key: string, tags: readonly string[], eol: string): string {
   const [first, ...rest] = held(html, key);
-  if (!first) {
-    const at = placeForNew(html);
-    const [before, after] = [html.slice(0, at), html.slice(at)];
-    // a file that ends without a line end still does
-    const closes = after ? !/^\r?\n/.test(after) : before.endsWith('\n');
-    return `${before}${before && !before.endsWith('\n') ? eol : ''}${tags.join(eol)}${closes ? eol : ''}${after}`;
-  }
+  if (!first) return putIn(html, placeForNew(html), tags, eol);
   // from the last, so the places of those before it hold
   let out = (tags.length ? rest : [first, ...rest]).reduceRight(without, html);
   if (tags.length) out = out.slice(0, first.at) + tags.join(eol) + out.slice(first.end);
@@ -159,6 +166,78 @@ export function setProperty(html: string, key: string, value: string | readonly 
   const why = refusal(html, key, values, options);
   // an empty list stays an empty property, so it is seen to be there
   return why === null ? write(html, key, tagsFor(html, key, values.length ? values : [''], options), options, true) : refused(html, why);
+}
+
+/** One change to a property: the head of the note as it was, and as the change left it. */
+export interface PropertyChange { key: string; from: string; to: string }
+
+/** What comes before the note's words, which holds every property. */
+export function headOf(html: string): string {
+  const body = html.search(/<body\b/i);
+  return body === -1 ? html : html.slice(0, body);
+}
+
+/** The property tags of a head, each by its key and which of that key's it is. */
+function numbered(head: string): (PropertyTag & { id: string })[] {
+  const counts = new Map<string, number>();
+  return [...propertyTags(head)].map((tag) => {
+    const nth = counts.get(keyOf(tag)) ?? 0;
+    counts.set(keyOf(tag), nth + 1);
+    return { ...tag, id: `${keyOf(tag)} ${nth}` };
+  });
+}
+
+/** Where in the file tag `i` of the head `as` stands there: on from the tag before it, or up to the one after it, with just what is between them there. */
+function spotOf(html: string, as: string, tags: ReturnType<typeof numbered>, i: number): number | undefined {
+  const [from, to] = placeOf(as, tags[i]!);
+  const now = numbered(html);
+  const at = (tag: { id: string } | undefined) => now.find(({ id }) => id === tag?.id);
+  const before = as.slice(tags[i - 1]?.end ?? 0, from);
+  const start = i === 0 ? 0 : at(tags[i - 1])?.end;
+  if (start !== undefined && html.startsWith(before, start)) return start + before.length;
+  const after = as.slice(to, tags[i + 1]?.at);
+  const end = at(tags[i + 1])?.at;
+  return end !== undefined && html.slice(0, end).endsWith(after) ? end - after.length : undefined;
+}
+
+/** Tag `i` of the head `as` put in the file where it stands there, or by the nearest tag before it, and after those of its own property. */
+function putBack(html: string, as: string, i: number): string {
+  const tags = numbered(as);
+  const tag = tags[i]!;
+  const last = held(html, keyOf(tag)).at(-1)?.end ?? 0;
+  const spot = spotOf(html, as, tags, i);
+  if (spot !== undefined && spot >= last) return html.slice(0, spot) + as.slice(...placeOf(as, tag)) + html.slice(spot);
+  const now = numbered(html);
+  const near = tags.slice(0, i).findLast(({ id }) => now.some((one) => one.id === id));
+  const end = Math.max(last, now.find(({ id }) => id === near?.id)?.end ?? 0);
+  return putIn(html, end || placeForNew(html), [as.slice(tag.at, tag.end)], lineEnd(html));
+}
+
+/** The file with the tags of a property as the head `as` has them: in the places of as many, or else each beside the tag it stands by there. */
+function withTagsOf(html: string, key: string, as: string): string {
+  const [now, put] = [held(html, key), held(as, key)];
+  if (now.length === put.length) return now.reduceRight((out, tag, i) => out.slice(0, tag.at) + as.slice(put[i]!.at, put[i]!.end) + out.slice(tag.end), html);
+  return numbered(as).reduce((out, tag, i) => (keyOf(tag) === key ? putBack(out, as, i) : out), now.reduceRight(without, html));
+}
+
+/**
+ * The note with the tags of `change.key` as `change.to` has them, byte for byte, and `modified`
+ * too where no one has changed it since. Null where the property's tags are not as
+ * `change.from` has them: someone else has changed it, and theirs stays.
+ */
+export function moveProperty(html: string, { key, from, to }: PropertyChange): string | null {
+  const head = headOf(html);
+  const rest = html.slice(head.length);
+  if (head === from) return to + rest;
+  const texts = (of: string, key: string) => held(of, key).map((t) => of.slice(t.at, t.end));
+  const unchanged = (key: string) => same(texts(head, key), texts(from, key));
+  if (!unchanged(key)) return null;
+  const keys = [...new Set([key, 'modified'])].filter((one) => unchanged(one) && !same(texts(from, one), texts(to, one)));
+  const out = keys.reduce((now, one) => withTagsOf(now, one, to), head);
+  if (others(out, keys) !== others(head, keys) || !keys.every((one) => same(texts(out, one), texts(to, one)))) {
+    throw new FrontmatterIntegrityError(`putting \`${key}\` back changed more than the property`);
+  }
+  return out + rest;
 }
 
 /** The note with every tag of one property taken out, each with its line. A property it does not have writes nothing. */

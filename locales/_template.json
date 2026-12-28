@@ -96,6 +96,7 @@
   "{name} removed.": "",
   "{name} taken off.": "",
   "{name} was changed back.": "",
+  "{name} was changed somewhere else since, so it stays as it is.": "",
   "{name}: {n} words": "",
   "{name}: {title}": "",
   "{one} or {other}, and a key": "",

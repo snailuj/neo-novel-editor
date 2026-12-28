@@ -870,7 +870,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     e.preventDefault();
     e.stopPropagation();
     // its own history, which sends no beforeinput
-    if (asksUndo(e)) showChange(session.editor.view.contentDOM);
+    if (asksUndo(e) && !properties.still()) showChange(session.editor.view.contentDOM);
   }, true);
 
   /** The pane shows a page, or none: the same note takes in what the file now holds; another closes it. */

@@ -19,19 +19,17 @@
 // - As-It-Now-Stands: a change is to that one property as the note has it when it is made;
 // - Typing-Costs-Nothing: words typed under the head are not looked at here;
 // - Works-Without-Lists: with no lists every field still shows and changes, and that is said.
-import { isolateHistory } from '@codemirror/commands';
-import type { Extension } from '@codemirror/state';
+import { Transaction, type Extension } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { notesChanged, type NoteHost } from '../../note-editor/host.ts';
 import type { HtmlEditor } from '../../note-editor/index.ts';
 import { leaveDraft } from '../../note-editor/leaving.ts';
 import { onPress } from '../../note-editor/press.ts';
-import { trusted } from '../../note-editor/state.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { t, why } from '../say.ts';
-import { difference } from './note-merge.ts';
 import { asksUndo } from './page-undo.ts';
+import { propertyChange, propertySteps, type Taken } from './property-undo.ts';
 import { addable, edited, footOf, headOf, labelOf, nameTyped, offersFor, offList, own, rowsOf, settled, step, summaryOf, withField, type Change, type LeadsTo, type Offer, type Row, type RowValue } from './property-rows.ts';
 
 export interface PropertiesOptions {
@@ -179,7 +177,7 @@ export function noteProperties(o: PropertiesOptions) {
   let drawing = false;
   /** The pointer is down, and the keyboard has left the open field for where it was pressed. */
   let [pressing, left] = [false, false];
-  /** The last change was one to the head alone, taken back or put back: the note is not scrolled for it. */
+  /** The last change was one to a property, or in the head while that is not shown, taken back or put back: the note is not scrolled for it. */
   let still = false;
 
   const element = el('section', 'hoard-props');
@@ -466,9 +464,9 @@ export function noteProperties(o: PropertiesOptions) {
     try {
       const { html: now, refused } = edited(html, key, what, { today: today(), vocabulary: known?.keys ?? [], path: id, find: finder(picked) });
       if (refused !== null) return no(refused);
-      const changes = difference(html, now);
-      if (!changes) return true;
-      view.dispatch({ changes, annotations: [trusted.of(true), isolateHistory.of('full')] });
+      const step = propertyChange(key, html, now);
+      if (!step) return true;
+      view.dispatch(step);
     } catch (err) {
       console.error('hoard: page column: a property was not written', { id, key }, err);
       return no(t('That was not changed: {why}. The note is as it was.', { why: why(err) }));
@@ -648,31 +646,37 @@ export function noteProperties(o: PropertiesOptions) {
     return !folded && mine!.bottom > page!.top + 52 && mine!.top < page!.bottom;
   }
 
-  function followed(update: ViewUpdate) {
+  /** What the writer is told of a step of the note's history: what they cannot see of it, and why nothing came of it. */
+  function sayOf(step: Taken | null, was: readonly Row[]) {
+    const label = step ? labelOf(step.key) : other(was)?.label;
+    if (step?.kept) o.tell(t('{name} was changed somewhere else since, so it stays as it is.', { name: label! }));
+    else if (label !== undefined && !inSight()) o.tell(t('{name} was changed back.', { name: label }));
+  }
+
+  function followed(update: ViewUpdate, step: Taken | null) {
     let [first, last] = [Infinity, 0];
     update.changes.iterChangedRanges((from, _to, _at, to) => { [first, last] = [Math.min(first, from), Math.max(last, to)]; });
     const back = update.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'));
-    const under = first > head.length + BODY;
-    if (gone) {
+    const under = !step && first > head.length + BODY;
+    // a change from outside is no step of the history, and leaves what Undo does next as it is
+    if (gone && update.transactions.some((tr) => tr.annotation(Transaction.addToHistory) !== false)) {
       gone = '';
       if (under) draw();
     }
     if (under) return;
     const was = rows;
-    read(update.state.sliceDoc());
-    still = back && last <= head.length + BODY;
+    read(update.view.state.sliceDoc());
+    still = !!step || (back && last <= head.length + BODY && shown!.getMode() === 'live');
     // the editor scrolls in the next frame
     if (still) requestAnimationFrame(() => requestAnimationFrame(() => { still = false; }));
     draw();
-    const changed = back && !inSight() ? other(was) : undefined;
-    if (changed) o.tell(t('{name} was changed back.', { name: changed.label }));
+    if (back) sayOf(step, was);
   }
 
   const extension: Extension = [
+    propertySteps((update, step) => { if (update.view === shown?.view) followed(update, step); }),
     EditorView.updateListener.of((update) => {
-      if (update.view !== shown?.view) return;
-      if (update.docChanged) followed(update);
-      if (update.transactions.some((tr) => tr.effects.some((effect) => effect.is(notesChanged)))) draw();
+      if (update.view === shown?.view && update.transactions.some((tr) => tr.effects.some((effect) => effect.is(notesChanged)))) draw();
     }),
     EditorView.scrollHandler.of(() => still),
   ];
@@ -709,6 +713,8 @@ export function noteProperties(o: PropertiesOptions) {
     /** The writer goes from the note: what is typed in a field goes into it. */
     leave: () => { leave(true); },
     toggle,
+    /** Whether an undo or redo just made leaves the note where it is scrolled. */
+    still: () => still,
     /** A new property, from the palette. */
     add() {
       if (o.note()?.waits) o.tell(waiting.textContent);

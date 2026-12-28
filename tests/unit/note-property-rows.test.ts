@@ -189,7 +189,7 @@ test('of values that read alike, the one pressed is the one taken off', () => {
   const tags = ['<link rel="topic" href="A/Harbour.html">', meta('topics', '[[The Weir]]'), '<link rel="topic" href="B/Harbour.html">', meta('topics', ' ')];
   const html = note(DAY, ...tags);
   for (const [at, left] of [[0, [tags[1], tags[2]]], [2, [tags[0], tags[1]]]] as const) {
-    assert.equal(became(html, 'topics', { off: '[[Harbour]]', at }), note(DAY, ...left as string[]));
+    assert.equal(became(html, 'topics', { off: '[[Harbour]]', at }), note(DAY, ...left.map(String)));
   }
   const twice = note(DAY, meta('tags', 'tide'), '<meta  name=tags content=tide>');
   assert.equal(became(twice, 'tags', { off: 'tide', at: 0 }), note(DAY, '<meta  name=tags content=tide>'));

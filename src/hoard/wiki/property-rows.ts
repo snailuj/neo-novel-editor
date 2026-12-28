@@ -2,13 +2,15 @@
 // fields there are and in what order, what each one offers, what is off the library's lists,
 // and the note's new text for each edit. Pure.
 import { addressStep, noteHref, pathFrom, propertyTags } from '../../librarian/html-note.ts';
-import { LIST_KEYS, propertyTag, type PropertyWrite, removeProperty, removeValue, setProperty, type WriteOptions } from '../../librarian/note-props.ts';
+import { headOf, LIST_KEYS, propertyTag, type PropertyWrite, removeProperty, removeValue, setProperty, type WriteOptions } from '../../librarian/note-props.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { t } from '../say.ts';
 import { fold, foldQuery, originalSpan } from '../search/fold.ts';
 
 /** Where a value leads: by an address, or by a note's name. */
 export type LeadsTo = { href: string } | { name: string };
+
+export { headOf };
 
 export interface RowValue {
   /** As the tag holds it, a topic as its [[link]]. */
@@ -90,12 +92,6 @@ const folded = (text: string) => foldQuery(text);
 export function labelOf(key: string): string {
   const words = key.replace(/[._-]+/g, ' ').trim() || key;
   return LABELS.get(key)?.() ?? words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** What comes before the note's words, which holds every property. */
-export function headOf(html: string): string {
-  const body = html.search(/<body\b/i);
-  return body === -1 ? html : html.slice(0, body);
 }
 
 /** The name a value of a topic is a link by, and the words it shows. */

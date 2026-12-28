@@ -489,6 +489,124 @@ test('a change leaves the writer\'s caret and scroll in the note, and typing lea
   });
 });
 
+/** The day of the change made elsewhere, one after the writer's own. */
+const LATER = '2099-01-02';
+/** Draft status is set and saved, the file is changed elsewhere, and a word is typed that brings that change in. */
+async function changedSince(vault, ...swaps) {
+  const { page } = vault;
+  await field(page, 'draft status').click();
+  await offer(page, 'revised').click();
+  const mine = changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']);
+  await expect.poll(() => file(vault)).toBe(mine);
+  const theirs = swaps.reduce((out, [from, to]) => { expect(out).toContain(from); return out.replace(from, to); }, mine);
+  await elsewhere(vault, theirs);
+  await editAt(page, 'floods twice a day');
+  await page.keyboard.type(' Kelp.');
+  await expect.poll(() => file(vault)).toBe(theirs.replace('a day.', 'a day. Kelp.'));
+  await expect(field(page, 'draft status')).toBeVisible();
+  // the words of the change are in the editor too
+  await expect(page.locator(EDITOR)).toContainText('Line 2 about the wet shingle');
+  return theirs;
+}
+const DAY_AND_LINE = () => [[meta('modified', today()), meta('modified', LATER)], ['Line 2 about the shingle', 'Line 2 about the wet shingle']];
+
+test('undone after the file was changed elsewhere, a property goes back by its own tag, and all that was changed there stays', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const theirs = await changedSince(vault, ...DAY_AND_LINE());
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => file(vault)).toBe(theirs);
+    await page.keyboard.press('Control+z');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now updraft$/);
+    await expect.poll(() => file(vault)).toBe(theirs.replace('content="revised"', 'content="updraft"'));
+    await page.keyboard.press('Control+y');
+    await expect.poll(() => file(vault)).toBe(theirs);
+  });
+});
+
+test('undone after that same property was changed elsewhere, it stays as it is, and the page says why', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const theirs = await changedSince(vault, ...DAY_AND_LINE(), ['content="revised"', 'content="published"']);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => file(vault)).toBe(theirs);
+    await field(page, 'type').focus();
+    await page.keyboard.press('Control+z');
+    await says(page, 'Draft status was changed somewhere else since, so it stays as it is.');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now published$/);
+    // and nothing of it reaches the file
+    await page.waitForTimeout(1200);
+    expect(file(vault)).toBe(theirs);
+  });
+});
+
+test('after the file\'s own text is chosen, Ctrl+Z leaves the head whole and the file\'s changes in it as they are', async () => {
+  const headOf = (html) => html.slice(0, html.indexOf('<body>'));
+  for (const saved of [true, false]) {
+    await onNote(async (vault) => {
+      const { app, page } = vault;
+      const pick = async () => {
+        await field(page, 'draft status').click();
+        await offer(page, 'revised').click();
+      };
+      if (saved) {
+        await pick();
+        await expect.poll(() => file(vault)).toBe(changed(VAULT[TIDES], ['content="updraft"', 'content="revised"']));
+      }
+      await answers(app, { 'pages.edit': 'hold' });
+      await editAt(page, 'floods twice a day');
+      await page.keyboard.type(' Kelp.');
+      const theirs = file(vault).replace('twice a day.', 'twice a day. None.').replace(/(name="modified" content=")[^"]*/, `$1${LATER}`).replace(`${meta('tags', 'tide')}\n`, '');
+      await elsewhere(vault, theirs);
+      if (saved) await field(page, 'type').focus();
+      else await pick();
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await answers(app, {});
+      await release(app);
+      await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+      await expect(page.locator(EDITOR)).toContainText('twice a day. None.');
+      if (saved) {
+        // what is left of the words typed comes before it
+        await expect(async () => {
+          await page.keyboard.press('Control+z');
+          await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now updraft$/, { timeout: 300 });
+        }).toPass({ timeout: 5000 });
+        await expect.poll(() => headOf(file(vault))).toBe(headOf(theirs).replace('content="revised"', 'content="updraft"'));
+      } else {
+        await page.keyboard.press('Control+z');
+        await says(page, 'Draft status was changed somewhere else since, so it stays as it is.');
+        await page.waitForTimeout(1200);
+        expect(file(vault)).toBe(theirs);
+      }
+    });
+  }
+});
+
+test('Ctrl+Z on a property leaves the page where the writer has scrolled it, wherever their caret is', async () => {
+  await onNote(async (vault) => {
+    const { page } = vault;
+    const column = page.locator(`${PAGE} .hoard-col-scroll`);
+    await column.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await editAt(page, 'Line 39 about');
+    await column.evaluate((el) => { el.scrollTop = 0; });
+    await field(page, 'draft status').click();
+    await offer(page, 'revised').click();
+    const top = () => column.evaluate((el) => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)))); }));
+    expect(await top()).toBe(0);
+    for (const [key, now] of [['Control+z', 'updraft'], ['Control+y', 'revised']]) {
+      await page.keyboard.press(key);
+      await expect(field(page, 'draft status')).toHaveAttribute('aria-label', new RegExp(`now ${now}$`));
+      expect(await top(), key).toBe(0);
+    }
+    // from the text itself, whose own undo goes to its line
+    await page.evaluate((selector) => document.querySelector(selector).focus({ preventScroll: true }), EDITOR);
+    await column.evaluate((el) => { el.scrollTop = 0; });
+    await page.keyboard.press('Control+z');
+    await expect(field(page, 'draft status')).toHaveAttribute('aria-label', /now updraft$/);
+    expect(await top()).toBe(0);
+  });
+});
+
 test('everything in the block can be read, at rest and open, in each of NEO\'s looks', async () => {
   await onNote(async (vault) => {
     const { page } = vault;
