@@ -180,8 +180,8 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
     problem = '';
     reads.again();
   });
-  const inSight = () => element.checkVisibility({ visibilityProperty: true });
-  const look = () => { if (inSight()) reads.shared(); };
+  // a read that is out may have looked at the disk before what changed, and no timer would put that right
+  const look = () => { if (element.checkVisibility({ visibilityProperty: true })) reads.fresh(); };
   window.addEventListener('focus', look);
   // a phone's list side turned back to
   const view = document.getElementById('notes-view');
@@ -220,10 +220,6 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   });
   draw();
 
-  return {
-    /** Reads the tags again. */
-    read: reads.shared,
-    /** A note was saved, whose tags may have changed. */
-    saved() { if (inSight()) reads.fresh(); },
-  };
+  /** `saved`: a note was saved, whose tags may have changed. */
+  return { read: reads.fresh, saved: look };
 }

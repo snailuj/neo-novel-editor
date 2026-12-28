@@ -248,9 +248,14 @@ test('it is read as it is looked at again and after a save, and not while out of
     assert.equal(s.calls.length, 1, when);
     await s.answer(SOME);
   }
-  // a save while a read is out may not be in its answer
-  s.tags.read();
-  s.tags.saved();
-  await s.answer(SOME);
-  assert.equal(s.calls.length, 1);
+  // what changed while a read was out may not be in its answer, and no timer would put that right
+  for (const [when, ask] of [...asks, ['its button is pressed', () => { s.tags.read(); }]] as typeof asks) {
+    s.tags.read();
+    ask();
+    assert.equal(s.calls.length, 1, `${when}: one read at a time`);
+    await s.answer(SOME);
+    assert.equal(s.calls.length, 1, `${when}, with a read out`);
+    await s.answer(SOME);
+    assert.equal(s.calls.length, 0);
+  }
 });
