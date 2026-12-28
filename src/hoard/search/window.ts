@@ -328,8 +328,8 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   // The section with this typed in it, from wherever the writer is.
   const show = (words: string) => {
     if (open(words)) return;
-    // on the shelf neither place shows: the switch beside NEO's name leads to the notes, unless a dialog asks something first
-    if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) document.querySelector<HTMLButtonElement>('#places [data-place="notes"]')?.click();
+    // on the shelf neither place shows: go to the notes, unless a dialog asks something first
+    if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) (window as unknown as { NeoNotes?: { arrive(): void } }).NeoNotes?.arrive();
     if (!open(words)) neo.status('Open a book to search.');
   };
   neo.addCommand('search-library', () => { show(selectedWords() || selectedInNote()); });

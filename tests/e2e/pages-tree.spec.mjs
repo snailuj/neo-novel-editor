@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 import {
-  caretInBook, columnSettled, fileOf as readPage, followLink, inManuscript, libraryProfile as library, pagesTab, rowNames, rowOf,
+  caretInBook, columnSettled, fileOf as readPage, followLink, inManuscript, libraryProfile as library, pagesTab, rowMenu, rowNames, rowOf,
 } from '../support/library-pages.mjs';
 
 // Stage 5, the Pages tree, now on the Pages tab of the left pane, and the stored page in the
@@ -165,7 +165,7 @@ test('the tree opens pages by keyboard alone and by pointer, and leaves the focu
     expect(await rowNames(tree)).toEqual(['Wiki', 'People', 'Harbour', 'Sources', 'Notes', 'Tides', 'Harbour']);
     await expect(row('Tides')).toBeFocused();
     await expect(row('Tides')).toHaveAttribute('aria-current', 'page');
-    await expect(tree.getByRole('button', { name: 'New page' })).toBeVisible();
+    await expect(tree.getByRole('button', { name: 'New note' })).toBeVisible();
     await page.keyboard.press('Home');
     await expect(row('Wiki')).toBeFocused();
     await expect(tree.locator('.hoard-tree-name[tabindex="0"]')).toHaveCount(1);
@@ -342,8 +342,8 @@ test('new page, rename and move from the tree, with refusals next to the field',
     // People held only that page, and a folder with no pages is not listed
     expect(await rowNames(tree)).toEqual(['Wiki', 'Places', 'Coast', 'Ada Vell', 'Quay', 'Sources', 'Notes', 'Tides', 'Harbour']);
 
-    // new page: in the folder of the row the writer is on; a title taken is refused
-    await tree.getByRole('button', { name: 'New page' }).click();
+    // new page: in the folder whose menu it was picked from; a title taken is refused
+    await fromMenu('Coast', 'New page here');
     const title = tree.getByLabel('Title of the new page in wiki/Places/Coast');
     await expect(title).toBeFocused();
     await title.fill('quay');
@@ -579,8 +579,7 @@ test('a page made while the writer reads another leaves the column where they we
     await page.evaluate(() => window.hoard.wiki.pane.open('sources/Notes/Tides.html'));
     await paneSettled(page);
     const tree = await pagesTab(page);
-    await rowOf(tree)('Wiki').focus();
-    await tree.getByRole('button', { name: 'New page' }).click();
+    await rowMenu(page, 'Wiki', 'New page here');
     const field = tree.getByLabel('Title of the new page in wiki');
     await field.fill('Bea Lund');
     await hold(app, ['pages.create']);
@@ -651,7 +650,7 @@ test('typing in the field keeps the focus there, key after key', async () => {
     await expect(rename).toBeFocused();
     await page.keyboard.press('Escape');
 
-    await tree.getByRole('button', { name: 'New page' }).click();
+    await rowMenu(page, 'Wiki', 'New page here');
     const made = tree.getByLabel('Title of the new page in wiki');
     await expect(made).toBeFocused();
     await page.keyboard.type('Bea Lund');
@@ -677,8 +676,7 @@ test('a new page whose folder is removed outside NEO moves up, title kept', asyn
     await page.evaluate(() => window.hoard.wiki.pane.open('sources/Notes/Tides.html'));
     await paneSettled(page);
     const tree = await pagesTab(page);
-    await tree.locator('.hoard-tree-name[data-key="wiki/People"]').click();
-    await tree.getByRole('button', { name: 'New page' }).click();
+    await rowMenu(page, 'People', 'New page here');
     await tree.getByLabel('Title of the new page in wiki/People').fill('Bea Lund');
 
     // the list read again while the writer is in the field (a book opened, say)

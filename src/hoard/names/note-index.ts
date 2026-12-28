@@ -60,6 +60,9 @@ class Leads {
 export class NoteIndex {
   readonly #source: NoteSource;
   readonly #log: Log;
+  readonly #changedAt: () => ReadonlyMap<string, number> | null;
+  /** What it last gave. */
+  #dates: ReadonlyMap<string, number> | null = null;
   /** By id, in the order of the ids. */
   #notes: ReadonlyMap<string, Kept> = new Map();
   /** Made at the first question after a note came or went; an edit moves no name. */
@@ -78,9 +81,11 @@ export class NoteIndex {
   #tail: Promise<unknown> = Promise.resolve();
   #queued: Promise<void> | null = null;
 
-  constructor(source: NoteSource, log: Log) {
+  /** `changedAt` says when each note changed, and gives the same map while nothing moved (pages/lately.ts); null leaves the files' own dates. */
+  constructor(source: NoteSource, log: Log, changedAt: () => ReadonlyMap<string, number> | null = () => null) {
     this.#source = source;
     this.#log = log;
+    this.#changedAt = changedAt;
     source.onChange((change) => {
       this.#dirty = true;
       this.#told.add(change.page);
@@ -198,10 +203,13 @@ export class NoteIndex {
   names(since: number | undefined): Promise<NamesAnswer>;
   async names(since?: number): Promise<NamesAnswer> {
     await this.#current();
+    const dates = this.#changedAt();
+    if (dates !== this.#dates) this.#revision++;
+    this.#dates = dates;
     const revision = this.#revision;
     if (since === revision) return { revision };
     const rows = [...this.#notes].map(([id, { mtime, note }]) =>
-      ({ id, title: note.title, folder: note.folder, aliases: note.aliases, words: note.words, mtime }));
+      ({ id, title: note.title, folder: note.folder, aliases: note.aliases, words: note.words, mtime: dates ? dates.get(id) ?? 0 : mtime }));
     return { revision, rows };
   }
 

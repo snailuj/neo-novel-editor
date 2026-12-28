@@ -12,6 +12,7 @@ import type { GitLayer } from '../../../server/history/layer.ts';
 import { NoteIndex } from '../names/note-index.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { libraryScheme, SCHEME_FILE } from '../scheme-file.ts';
+import { Lately } from './lately.ts';
 import { PageStore } from './store.ts';
 import { typedNotes } from './typed.ts';
 
@@ -24,14 +25,16 @@ import { typedNotes } from './typed.ts';
  */
 export function startPages(
   host: ChannelHost,
-  layer: Pick<GitLayer, 'around' | 'wrote'> | undefined,
+  layer: Pick<GitLayer, 'around' | 'wrote'> & Partial<Pick<GitLayer, 'noteTimes'>> | undefined,
   ready: Promise<unknown> = Promise.resolve(),
   writer?: LibraryWriter,
 ): { store: PageStore; recovery: Promise<void> } {
   const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host), serves: host.paths.serves });
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
-  const notes = new NoteIndex(store, host.log.bind(host));
+  const lately = new Lately(store, async () => await layer?.noteTimes?.() ?? null, ready, host.log.bind(host));
+  host.handle('pages.lately', () => lately.list());
+  const notes = new NoteIndex(store, host.log.bind(host), () => lately.dates());
   // what a sync or another editor changed is looked for after the answer, for the next question
   const thenLook = async <T>(answer: Promise<T>): Promise<T> => {
     const given = await answer;
@@ -39,7 +42,11 @@ export function startPages(
     return given;
   };
   // no payload asks for every name
-  host.handle('pages.names', async (payload) => thenLook(notes.names(checked('pages.names', validateHoardPagesNamesV1, payload ?? {}).since)));
+  host.handle('pages.names', async (payload) => {
+    const given = await thenLook(notes.names(checked('pages.names', validateHoardPagesNamesV1, payload ?? {}).since));
+    lately.look().catch(() => {}); // logged there; the names keep the dates they have
+    return given;
+  });
   host.handle('pages.backlinks', async (payload) => thenLook(notes.backlinks(checked('pages.backlinks', validateHoardPagesBacklinksV1, payload).id)));
   host.handle('pages.dead-names', () => thenLook(notes.deadNames()));
   /** What a note's properties may be, and the values the notes hold. */

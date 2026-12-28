@@ -48,7 +48,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
   });
   const browser = await chromium.launch();
   return {
-    git,
+    git, repo,
     read: (name) => fs.readFileSync(path.join(repo, name), 'utf8'),
     write: (name, text) => fs.writeFileSync(path.join(repo, name), text),
     remove: (name) => fs.rmSync(path.join(repo, name)),

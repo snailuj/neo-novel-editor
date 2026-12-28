@@ -2,7 +2,7 @@
 // likely one is first until letters say otherwise, and the row that makes a note is there, and last.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { choicesFor } from '../../src/palette/choose.ts';
+import { choicesFor } from '../../src/palette/choose-list.ts';
 
 const row = (title: string, folder = 'projects', aliases: string[] = []) => ({ id: `${folder}/${title}.html`, title, folder, aliases, words: 100, mtime: 0 });
 const rows = [row('Salt road'), row('Low Water'), row('Harbour guide', 'projects/Town'), row('Ferry timetable', 'projects', ['Boat times'])];

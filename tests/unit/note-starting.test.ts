@@ -722,7 +722,7 @@ it('one deleted is shown by every click on a link to it, by whichever of its nam
   await after(800);
   const each = async (when: string, line: string) => {
     for (const link of [...links, ...links]) {
-      await back();
+      if (neo.shown !== HOME) await back(); // a stop before it is the notes changed lately
       expect([when, link, neo.shown]).toEqual([when, link, HOME]);
       await begin(link);
       expect([when, link, neo.shown, neo.line, neo.lines[1], neo.view.hasFocus]).toEqual([when, link, LAMP, line, 'Nobody now', true]);

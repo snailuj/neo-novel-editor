@@ -8,6 +8,7 @@ import { blameChapter, blamePage, type BlameLine } from './blame.ts';
 import { Checkpoints, type Clock } from './checkpoints.ts';
 import type { Gate } from './gate.ts';
 import { commitAll, whoFor, type Identity, type Reason, type Who } from './commit.ts';
+import { noteTimes, type NoteTimes } from './note-times.ts';
 import { blobPath, literalSpec, libraryNames, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import { repoState, syncedFolder, type RepoState } from './repo.ts';
 import { GitError, type Git, type GitLog } from './runner.ts';
@@ -67,10 +68,12 @@ export class GitLayer {
   #leftOut = '';
   #pairs: Promise<unknown> = Promise.resolve();
   #gate: Gate | undefined;
+  readonly #noteTimes: () => Promise<NoteTimes>;
 
   constructor(options: GitLayerOptions) {
     this.#o = options;
     this.#repo = toRepo(options.library);
+    this.#noteTimes = noteTimes({ git: options.git, repo: this.#repo, librarian: options.settings.librarian.email, log: options.log });
     this.#checkpoints = new Checkpoints({
       idleMs: options.settings.idleMs,
       clock: options.clock,
@@ -256,6 +259,11 @@ export class GitLayer {
     }
     flush();
     return [...files].map(([rel, byAuthor]) => ({ rel, byAuthor }));
+  }
+
+  /** When each note last changed, by the writer and by the librarian; null in a library with no history. */
+  async noteTimes(): Promise<NoteTimes | null> {
+    return this.#state.state === 'tracked' ? this.#noteTimes() : null;
   }
 
   /** On quit: one last commit, waiting at most timeoutMs. */

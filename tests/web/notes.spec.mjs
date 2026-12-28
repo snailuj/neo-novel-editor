@@ -313,16 +313,19 @@ test('a line added, or a comment made, whose answers are lost is there once when
   expect(JSON.parse(v.read(`.neo/marks/${HARBOUR}.json`)).marks).toHaveLength(1);
 });
 
-test('a new note is made in the folder chosen and opens to be written in', async () => {
+test('a new note asks nothing, opens to be written in and is made in the inbox', async () => {
   const { page, errors } = await v.phone();
   await row(page, 'lore').tap();
-  await page.getByRole('button', { name: 'New page' }).tap();
-  await page.locator('.hoard-tree-input').fill('Tide Bell');
-  await shot(page, 'new');
-  await page.keyboard.press('Enter');
-  await expect(body(page)).toContainText('Tide Bell');
+  await page.getByRole('button', { name: 'New note' }).tap();
   await expect(list(page)).toBeHidden();
-  expect(v.git('status', '--porcelain') + v.git('log', '--name-only', '--format=')).toContain('Tide Bell');
+  await page.locator('.hoard-note-editor .cm-content').tap();
+  await page.keyboard.type('Tide Bell');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('It rings by itself.');
+  await shot(page, 'new');
+  const files = () => v.git('status', '--porcelain') + v.git('log', '--name-only', '--format=');
+  await expect.poll(files).toContain('inbox/Tide Bell.html');
+  await expect(body(page)).toContainText('Tide Bell');
   expect(errors).toEqual([]);
 });
 

@@ -46,6 +46,27 @@
   #notes-all:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   #notes-page .hoard-col-scroll { padding-inline: 18px 14px; }
   #notes-page .hoard-col-bar { padding-inline-start: 90px; }
+  /* the notes changed lately, over the folders and in the list's colours (wiki/front.ts). The plugin's
+     own sheet comes after this one, so what it says as strongly is said here with both ids */
+  #notes-list .hoard-front { padding-block-end: 2px; }
+  #notes-list .hoard-front-head { margin: 0; }
+  #notes-list :is(.hoard-front-head, .hoard-front-none) { padding-inline: var(--notes-indent) 16px; }
+  #notes-list .hoard-front-heading { font-family: inherit; font-size: 15px; font-weight: 600; color: var(--hoard-row-hi); }
+  #notes-list .hoard-front-folders { display: flex; align-items: center; min-block-size: 44px; padding-inline: var(--notes-indent) 16px; border-block-end: 1px solid var(--hoard-line); }
+  #notes-list .hoard-front-more { min-block-size: 44px; min-inline-size: 44px; margin-inline-end: -8px; padding-inline: 8px; background: none; border: 0; font-size: 13px; color: var(--accent); }
+  #notes-left #notes-list .hoard-front-row { display: block; min-block-size: 48px; padding-block: 6px; padding-inline: var(--notes-indent) 16px; border-block-start: 1px solid var(--hoard-line); }
+  #notes-list .hoard-front-title { display: block; font-family: inherit; font-size: 15px; line-height: 1.3; color: var(--hoard-row-hi); }
+  #notes-list .hoard-front-row[aria-current] .hoard-front-title { font-weight: 600; }
+  #notes-list .hoard-front-where { display: block; margin-block-start: 2px; }
+  /* room for what is on its way, so that the folders are where they will be */
+  #notes-list .hoard-front.unread { min-block-size: 304px; }
+  #notes-list .hoard-front .hoard-alert { color: color-mix(in srgb, var(--red) 50%, var(--hoard-row-hi)); }
+  /* the list did not read, and nor did they: said once, by the list */
+  #notes-list .hoard-again:not([hidden]) ~ .hoard-front :is(.hoard-alert, .hoard-status, .hoard-again),
+  #notes-list .hoard-again:not([hidden]) ~ .hoard-front:not(:has(.hoard-front-row)) > * { display: none; }
+  /* New note at the foot, by the thumb */
+  #notes-left #notes-list .hoard-tree-head { padding-block: 8px; padding-inline: var(--notes-indent) 16px; border-block: 1px solid var(--hoard-line); border-block-end: 0; }
+  #notes-left #notes-list .hoard-tree-new { min-block-size: 48px; border: 0; background: var(--accent); color: var(--pane); font-size: 15px; }
   /* with the list alone in sight, the note shown is not there to say that it is not made */
   #notes-view:not([data-side="note"]) .hoard-unmade-note.shown { display: flex; }
 }

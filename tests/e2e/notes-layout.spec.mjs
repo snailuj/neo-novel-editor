@@ -267,7 +267,7 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
   }, { library: { uiZoom: 1.5 } });
 });
 
-/** The filter and New page of the list shown, with what is drawn `between` them: Tab goes through them in the order they are drawn, the filter first. */
+/** The filter and New note of the list shown, with what is drawn `between` them: Tab goes through them in the order they are drawn, the filter first. */
 async function filterThenNew(page, list, ...between) {
   const stops = ['.hoard-tree-filter-input', ...between, '.hoard-tree-new'].map((part) => page.locator(`${list} ${part}`));
   const tops = await Promise.all(stops.map(async (stop) => (await stop.boundingBox()).y));
@@ -284,7 +284,7 @@ async function filterThenNew(page, list, ...between) {
   }
 }
 
-test('Tab reaches the filter and then New page, as they are drawn, on Notes and beside a book, where its hub is between them', async () => {
+test('Tab reaches the filter and then New note, as they are drawn, on Notes and beside a book, where its hub is between them', async () => {
   await onVault(async (vault) => {
     const { page } = vault;
     await placeButton(page, 'notes').click();
@@ -298,7 +298,7 @@ test('Tab reaches the filter and then New page, as they are drawn, on Notes and 
   });
 });
 
-test('what the list says under New page starts where the names start', async () => {
+test('what the list says under New note starts where the names start', async () => {
   await onVault(async (vault) => {
     const { app, page } = vault;
     const startOf = (selector) => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
