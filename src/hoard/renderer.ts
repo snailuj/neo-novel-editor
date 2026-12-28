@@ -18,16 +18,19 @@
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
 // the notes that have suggestions typed in them, whose cards are in the column
 // (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
-// (wiki/places.ts). A page of the writer's own can be turned into a book (book/window.ts), which
+// (wiki/places.ts), and the Search and Ripple sections stand over that list, one at a time
+// (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
 // needs API 8.
 import { startMadeLine } from './book/made.ts';
 import { startBookWindow } from './book/window.ts';
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
+import { startSections, whereShown, type NotesScreen } from './notes-sections.ts';
 import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import { startNotePanel } from './wiki/note-panel.ts';
 import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
 
@@ -69,17 +72,36 @@ NeoPlugins.register({
     const marks = startMarks(neo, { follow: (target) => { wiki.follow(target); } });
     reviewChapters(neo, marks);
     const wiki = startWiki(neo);
-    const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
+    // with no book open their place is over the list of notes, where the bar at its foot leads too
+    const inSections = whereShown(neo, (id) => sections.show(id));
+    const search = startSearch(inSections, { open: (id, at) => wiki.pane.open(id, at) });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
       vault,
       pages: wiki.links,
-      saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),
+      saved: (change) => {
+        panel.saved(change.page);
+        return companion.pageSaved(change, () => { paneMarks.reload(); });
+      },
       typedChanged: () => { ripple.drawNotes(); },
     });
-    const ripple = startRipple(neo, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
+    // after the page's own editing, so that a note shown has its editor by the time it is told of
+    const panel = startNotePanel(neo, wiki.pane, { editor: paneMarks.editor });
+    const ripple = startRipple(inSections, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
+    const sections = startSections({
+      notes: (window as unknown as { NeoNotes: NotesScreen }).NeoNotes,
+      note: { asked: () => wiki.pane.place.trail.current, onShown: wiki.pane.onShown },
+      sections: [
+        // on a phone the field brings the keyboard up over the results that are there
+        { id: 'search', read: async () => {
+          if (!search.field.value || matchMedia('(pointer: fine)').matches) { search.field.focus(); search.field.select(); }
+          await search.run();
+        } },
+        { id: 'ripple', read: () => ripple.draw() },
+      ],
+    });
     const line = startMadeLine(neo, wiki.pane, wiki.say);
     const book = startBookWindow(neo, { pane: wiki.pane, typed: paneMarks, say: wiki.say, madeFrom: line.madeFrom, made: () => line.ask() });
-    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, book }) });
+    Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, sections, book }) });
   },
 });

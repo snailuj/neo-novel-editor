@@ -1,6 +1,7 @@
 // Rule: on a phone, words are found in every note and every book from the Notes screen, with or
 // without a book open; a result opens at its words, the way back leads to the results as they were
-// left, and a search the server did not answer says so and can be made again.
+// left, and a search the server did not answer says so and can be made again. A note is also found
+// by a property of its head, and opens from the top.
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { note, vault } from './support.mjs';
@@ -10,12 +11,13 @@ const SHOTS = process.env.PHONE_SHOTS;
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `search-${name}.png`) }); };
 
 const FERRY = 'lore/Ferry.html';
+const drafted = (html, status) => html.replace('</head>', `<meta name="draft_status" content="${status}">\n</head>`);
 let v;
 test.beforeEach(async () => {
   v = await vault({
     'lore/Lamp Harbour.html': note('Lamp Harbour', '<p>The harbour wall is made of timber.</p>'),
-    [FERRY]: note('Ferry', `${'<p>The ferry is slow.</p>\n'.repeat(40)}<p>It leaves the harbour at dusk.</p>`),
-    'projects/Coast.html': note('Coast', '<p>A story of two lamps.</p>', 'project'),
+    [FERRY]: drafted(note('Ferry', `${'<p>The ferry is slow.</p>\n'.repeat(40)}<p>It leaves the harbour at dusk.</p>`), 'revising'),
+    'projects/Coast.html': drafted(note('Coast', '<p>A story of two lamps.</p>', 'project'), 'published'),
     'wiki/Kept Back.html': note('Kept Back', '<p>A harbour nobody is told of.</p>'),
     'library.json': JSON.stringify({ firstRunDone: true, authorName: 'Wren Ashby', penNames: [], pageTheme: 'night', outlineView: 'list', hintShown: true, shelves: [{ id: 'shelf-1', name: 'Shelf', bookIds: ['book-tide-1'] }] }),
     'book-tide-1/book.json': JSON.stringify({ id: 'book-tide-1', title: 'The Tide', chapterOrder: ['c1'], chapterTitles: { c1: 'Landing' }, wordCount: 5, created: 1, modified: 1 }),
@@ -59,6 +61,25 @@ test('words are found in the notes and books that are served, and a result opens
   await expect(page.locator('#notes-list')).toBeVisible();
   await tab(page, 'Search').tap();
   await expect(groups(page)).toHaveText(['Lore · 4', 'The Tide · 1']);
+  expect(errors).toEqual([]);
+});
+
+test('a note is found by draft_status:revising and opened', async () => {
+  const { page, errors } = await v.phone();
+  await toSearch(page);
+  await field(page).fill('draft_status:revising');
+  await expect(hits(page)).toHaveCount(1);
+  await expect(hits(page).locator('.hoard-search-where')).toHaveText('Ferry');
+  await expect(hits(page).locator('.hoard-search-words')).toHaveText('draft status: revising');
+  await expect(hits(page).locator('mark')).toHaveText('revising');
+  await expect(said(page)).toHaveText('1 match in 1 group. Books have no properties, so only notes were searched.');
+  await shot(page, 'property');
+  await hits(page).tap();
+  await expect(body(page).getByText('The ferry is slow.').first()).toBeInViewport();
+  await page.goBack();
+  await field(page).fill('draft_status:downdraft');
+  await expect(said(page)).toHaveText('No note matches draft_status:downdraft. Books have no properties, so only notes were searched.');
+  await expect(hits(page)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

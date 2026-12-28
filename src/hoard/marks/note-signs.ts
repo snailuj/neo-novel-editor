@@ -75,6 +75,9 @@ function afterTitle({ runs, blocks, source }: Model, title: string): number {
   return first === Infinity || first < heading.from ? 0 : first;
 }
 
+/** Where the note's own first heading ends, when it only says the page's title; 0 when it says more. */
+const titleEnds = (model: Model, title: string): number => afterTitle(model, title) && model.runs[0]!.block.to;
+
 const within = (outer: Span, inner: Span) => outer.from <= inner.from && inner.to <= outer.to;
 const meets = (a: Span, b: Span) => a.from < b.to && a.to > b.from;
 
@@ -170,7 +173,7 @@ function read(state: EditorState, titleHides: boolean): Shown {
   const upTo = next?.from === first ? next.task?.from ?? (next.from === next.to ? first - 1 : first) : first;
   const title = first ? [Decoration.replace({ widget: new GapWidget(), block: true, inclusiveStart: true, inclusiveEnd: next?.from !== first }).range(0, upTo)] : [];
   return {
-    marks: all.map(({ from, to }) => ({ from, to })), signs, first, headed: first && model.runs[0]!.block.to,
+    marks: all.map(({ from, to }) => ({ from, to })), signs, first, headed: titleHides ? titleEnds(model, state.field(titleField)) : 0,
     deco: Decoration.set([...title, ...lines, ...drawn.flatMap(({ mark }) => [...addedLines(model, mark), ...typedSigns(model, mark)])], true),
     words: Decoration.set(drawn.flatMap(({ mark }) => typedParts(model, mark)), true),
     atomic: RangeSet.of([...title, ...atomic], true),
@@ -209,6 +212,10 @@ export const shownField = StateField.define<Shown>({
     EditorView.atomicRanges.of((view) => view.state.field(field, false)?.atomic ?? RangeSet.empty),
   ],
 });
+
+/** Where the heading ends that the page does not show, as it only says the title; 0 when there is none. The raw HTML shows it, and it says no more there. */
+export const titleHeading = (state: EditorState, model: Model): number =>
+  isLive(state) ? state.field(shownField, false)?.headed ?? 0 : titleEnds(model, state.field(titleField, false) ?? '');
 
 /** The signs a place stands in, those right beside each other as one; null when it stands in none. */
 function signsAt(signs: readonly Span[], pos: number): Span | null {

@@ -13,7 +13,7 @@ export function describeRun(s: RunSummary): { message: string; detail: string } 
     const repeats = s.repeats === 1
       ? ' 1 more repeated a card you have waiting or rejected, so no new card was made for it.'
       : s.repeats ? ` ${s.repeats} more repeated cards you have waiting or rejected, so no new cards were made for them.` : '';
-    parts.push(`${plural(s.read, 'answer')} came in, with ${plural(s.proposals, 'proposal')} for you to rule on beside any book.${repeats}`);
+    parts.push(`${plural(s.read, 'answer')} came in, with ${plural(s.proposals, 'proposal')} for you to rule on in the Ripple section.${repeats}`);
   }
   if (s.problems.length) parts.push(`${plural(s.problems.length, 'answer')} could not be taken:\n${s.problems.join('\n')}`);
   if (!parts.length) return { message: 'Nothing new for ripple.', detail: 'No page changed since the last run, and no answer is waiting.' };
