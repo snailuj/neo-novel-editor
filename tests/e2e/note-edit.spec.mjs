@@ -480,8 +480,8 @@ test('over random words and places beside links, what is composed reads as it wo
   });
 });
 
-// Rule: a newer file taken in while a word is composed beside a link moves neither the word nor
-// what the input method knows of it, so the word is there once, on its own side of the link.
+// Rule: a newer file is taken in once a word composed beside a link is done, and not under it, so
+// the word is there once, on its own side of the link.
 const ROUND = { 'changed above and below': ['Top new.', 'End new.'], 'moved between the others': ['End.', 'Top.'] };
 for (const [how, [above, below]] of Object.entries(ROUND)) {
   test(`a word composed beside a link stays whole when its paragraph is ${how} elsewhere`, async () => {
@@ -500,9 +500,12 @@ for (const [how, [above, below]] of Object.entries(ROUND)) {
       await compose('n');
       await compose('ni');
       await writeFile(path.join(library, ...QUAY.split('/')), paragraphs(above, beside(''), below));
-      await expect(page.locator(EDITOR).locator('.cm-line').first()).toHaveText(above);
+      const first = page.locator(EDITOR).locator('.cm-line').first();
+      await expect.poll(() => pageFile(library, QUAY)).toBe(paragraphs(above, beside('ni'), below));
+      await expect(first).toHaveText('Top.');
       await compose('ni h');
       await cdp.send('Input.insertText', { text: '\u4f60\u597d' });
+      await expect(first).toHaveText(above);
       await page.keyboard.type('!');
       await expect.poll(() => pageFile(library, QUAY)).toBe(paragraphs(above, beside('\u4f60\u597d!'), below));
     }, { extra: { [QUAY]: paragraphs('Top.', beside(''), 'End.') } });

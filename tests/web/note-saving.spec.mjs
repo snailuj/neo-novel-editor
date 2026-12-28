@@ -125,6 +125,28 @@ test('a change made on another device in another place is joined in, and said', 
   await stands(page, before);
 });
 
+test('a change made elsewhere waits for the word the on-screen keyboard is composing, and is joined in after it', async () => {
+  const { page, context, before } = await typing();
+  const ime = await context.newCDPSession(page);
+  const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await page.keyboard.type(' And');
+  await compose(' a');
+  await compose(' a te');
+  change('nine lamps.', 'ten lamps.</p>\n<p>One is out.');
+  await expect.poll(() => v.read(HARBOUR)).toMatch(/One is out\.[^]*The last line\. And a te/);
+  await page.waitForTimeout(1000);
+  await expect(editor(page)).not.toContainText('One is out.');
+  await expect(word(page)).not.toHaveText(/^Saved/);
+  await compose(' a tent');
+  await ime.send('Input.insertText', { text: ' a tenth' });
+  await expect(editor(page)).toContainText('One is out.');
+  await expect(editor(page)).toContainText('The last line. And a tenth');
+  await stands(page, before);
+  await page.keyboard.type('.');
+  await expect.poll(() => v.read(HARBOUR)).toMatch(/One is out\.[^]*<p>The last line\. And a tenth\.<\/p>/);
+  await expect(word(page)).toHaveText(/^Saved/);
+});
+
 for (const [chosen, back, inIt, out] of [
   ['Keep what I typed', 'Put back the file\'s text', 'The last line. And a tenth.', 'No line is the last.'],
   ['Use the file\'s text', 'Put back what I typed', 'No line is the last.', 'The last line. And a tenth.'],

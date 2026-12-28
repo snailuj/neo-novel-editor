@@ -181,24 +181,50 @@ test('far down a long note the word is in the toolbar, and a card leaves the las
   expect((await typedLine(page)).typing).toBe(true);
 }));
 
-test('a change made elsewhere waits for a word being composed, and is joined in after it', () => onVault(async (vault) => {
-  const { page, library } = vault;
-  await tides(vault);
+/** A word half composed at the end of the text; `under`: what the lines around it came to read while it was. */
+async function composeIn(page) {
   const ime = await page.context().newCDPSession(page);
-  change(library, TIDES, 'write the hours down', 'write the hours in chalk');
   await page.evaluate((editor) => {
-    window.__changed = 0;
-    new MutationObserver((seen) => { window.__changed += seen.length; }).observe(document.querySelector(editor).lastElementChild, { childList: true, characterData: true, subtree: true });
+    window.__under = [];
+    let composing = false;
+    document.addEventListener('compositionstart', () => { composing = true; }, true);
+    document.addEventListener('compositionend', () => { composing = false; }, true);
+    const around = () => [...document.querySelectorAll(`${editor} .cm-line`)].map((el) => el.textContent).filter((text) => !text.startsWith('The harbour')).join();
+    const was = around();
+    new MutationObserver(() => { if (composing && around() !== was) window.__under.push(around()); }).observe(document.querySelector(editor), { childList: true, characterData: true, subtree: true });
   }, EDITOR);
   await page.keyboard.type(' ');
   await ime.send('Input.imeSetComposition', { text: 'かね', selectionStart: 2, selectionEnd: 2 });
+  return { ime, under: () => page.evaluate(() => window.__under) };
+}
+
+test('a change made elsewhere waits for a word being composed, and is joined in after it', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  await tides(vault);
+  change(library, TIDES, 'write the hours down', 'write the hours in chalk');
+  const { ime, under } = await composeIn(page);
   await expect.poll(() => onDisk(library, TIDES)).toContain('in chalk');
+  await expect.poll(() => onDisk(library, TIDES)).toContain('かね');
   await page.waitForTimeout(700);
-  expect(await page.evaluate(() => window.__changed)).toBe(0);
+  expect(await under()).toEqual([]);
   await expect(page.locator(EDITOR)).toContainText('write the hours down');
   await expect(word(page)).not.toHaveText(/^Saved/);
   await ime.send('Input.insertText', { text: '鐘' });
   await expect(page.locator(EDITOR)).toContainText('write the hours in chalk');
   await expect(word(page)).toHaveText(/^Saved/);
   expect(onDisk(library, TIDES)).toMatch(/twice a day\. 鐘<\/p>[^]*in chalk/);
+}));
+
+test('a note shown again while a word is composed takes the word as it stands before anything else changes', () => onVault(async (vault) => {
+  const { page, library } = vault;
+  await tides(vault);
+  const { under } = await composeIn(page);
+  change(library, TIDES, 'write the hours down', 'write the hours in chalk');
+  await page.evaluate(() => window.hoard.wiki.pane.reload());
+  await expect(page.locator(EDITOR)).toContainText('write the hours in chalk');
+  expect(await under()).toEqual([]);
+  await expect(page.locator(EDITOR)).toContainText('twice a day. かね');
+  await expect(page.locator(EDITOR)).toBeFocused();
+  await page.keyboard.type('!');
+  await expect.poll(() => onDisk(library, TIDES)).toMatch(/twice a day\. かね!<\/p>[^]*in chalk/);
 }));

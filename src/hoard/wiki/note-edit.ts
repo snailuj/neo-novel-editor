@@ -1121,16 +1121,22 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     drawState();
   }
 
-  /** Ends the wait for a word being composed, as the note is being gone from. */
-  let waitNoMore = () => {};
-  /** Once a word being composed is done, for nothing is to change the text under it. */
+  /** Saves for a note being gone from, which do not wait for a word being composed. */
+  let hurried = 0;
+  const isComposing = (at: Session) => session === at && editorAtCaret(at.editor.view).compositionStarted;
+  /** A word being composed is taken as it stands, as it is when the keyboard leaves the text. It stays there. */
+  function cutShort(at: Session) {
+    const had = document.activeElement;
+    if (!isComposing(at) || !(had instanceof HTMLElement) || !box.contains(had)) return;
+    had.blur();
+    had.focus({ preventScroll: true });
+  }
+  /** Once a word being composed is done, for nothing is to change the text under it. No event tells of it on a phone, so it is looked for. */
   async function composed(at: Session): Promise<void> {
-    if (session !== at || !editorAtCaret(at.editor.view).compositionStarted) return;
-    const left = await new Promise<boolean>((resolve) => {
-      waitNoMore = () => { resolve(true); };
-      box.addEventListener('compositionend', () => { setTimeout(resolve, 0, false); }, { once: true });
-    });
-    if (!left) await composed(at);
+    if (!isComposing(at)) return;
+    if (hurried) cutShort(at);
+    await new Promise((resolve) => { setTimeout(resolve, hurried ? 0 : 50); });
+    if (!hurried) await composed(at);
   }
 
   /** What was sent is asked to be saved, and what came of it is taken in. */
@@ -1189,14 +1195,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     timer = null;
     // the saves before it may be long in coming, and a note with no file has its words nowhere else
     if (session?.unmade) keep(session);
-    if (now) waitNoMore();
+    if (now) hurried++;
     saving = saving.then(() => round(now)).catch((err: unknown) => {
       console.warn('hoard: page column: a note did not save', err);
       if (!session) return;
       session.sent = undefined;
       keep(session);
       notSaved(session, why(err));
-    });
+    }).finally(() => { if (now) hurried--; });
     return saving;
   }
 
@@ -1314,22 +1320,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (draft && isBegun(at)) flush();
   }
 
-  /** The text of the note changed for another by the writer, whose keyboard stays where it was. A word being composed is done first. */
-  function swap(at: Session, to: string) {
-    const had = document.activeElement;
-    const composing = had instanceof HTMLElement && box.contains(had) && editorAtCaret(at.editor.view).compositionStarted;
-    if (composing) had.blur();
-    card.still(() => { bringIn(at.editor, to); });
-    if (composing) at.editor.focus();
-  }
-
   /** `none`: nothing was typed, so nothing is left out. */
   async function choose(useMine: boolean, none = false) {
     const at = session;
     if (!at || at.conflict === null) return;
+    cutShort(at);
     const [typed, theirs] = [at.editor.getDoc(), at.conflict];
     const lines = none ? [] : bothOf(at)[useMine ? 1 : 0]!;
-    swap(at, useMine ? typed : theirs);
+    card.still(() => { bringIn(at.editor, useMine ? typed : theirs); });
     leaveOut(at, lines);
     at.base = theirs;
     at.conflict = null;
@@ -1365,9 +1363,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The text that was not chosen put back, with what was typed since; the lines it takes the place of are kept in their turn. */
   function putOther(at: Session) {
     const { won, lost, mine } = at.choice!;
+    cutShort(at);
     const now = at.editor.getDoc();
     const to = merge(won, now, lost) ?? lost;
-    swap(at, to);
+    card.still(() => { bringIn(at.editor, to); });
     leaveOut(at, lostLines(to, now));
     at.choice = { won: lost, lost: won, mine: !mine };
     refresh(false);
@@ -1500,6 +1499,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** The same note shown again: it takes in what its file now holds, if it has one. */
   function shownAgain(at: Session, page: ShownPage) {
+    if (isComposing(at) && (page.html !== at.base || page.title !== at.title)) {
+      composed(at).then(() => { if (o.page()?.id === at.id) shown(); }).catch((err) => { console.error('hoard: page column: a change was not taken in', err); });
+      return;
+    }
     if (at.title !== page.title) at.editor.view.dispatch({ effects: titled.of(page.title) });
     at.title = page.title;
     if (page.unmade) noFileFor(at, page.unmade);
