@@ -35,3 +35,12 @@ const isIdle = ({ target, type }: Event) => type === 'keydown' && target instanc
 
 /** From now on, whether the writer has gone on in nothing in a part of the page, wherever else they are by now. */
 export const leftAlone = (part: Element) => stayed((e) => isIdle(e) || !(e.target instanceof Node && part.contains(e.target)));
+
+/** Whether what has the keyboard takes the letters typed. */
+export const isText = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
+
+/** From now on, whether the keyboard may go to what is asked for: to one who has pressed nothing since, or whose letters go nowhere. */
+export function keysFree(): () => boolean {
+  const here = stayed();
+  return () => here() || !isText(document.activeElement);
+}

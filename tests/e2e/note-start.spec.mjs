@@ -233,6 +233,52 @@ test('words whose note could not be made are there after NEO is closed and opene
   }
 });
 
+// Late-Comes-Quietly: a note whose words are kept, asked for and slow to open, takes the keyboard only from a writer who has gone on in no other text.
+for (const [how, press] of Object.entries({
+  'its row': (page) => button(page, 'Open it').click(),
+  'a link to it': (page) => page.locator(`${EDITOR} .hne-link-missing`).first().click(),
+})) {
+  for (const goesOn of [true, false]) {
+    test(`a note not made, opened by ${how} and slow to come, ${goesOn ? 'leaves the keyboard with a writer who goes on in the chapter' : 'has the keyboard of a writer who waits'}`, async () => {
+      await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+        await answers(fixture.app, { 'pages.create': 'fail' });
+        await WAYS['a click in the text'](page);
+        await expect(line(page)).toHaveText(EMPTY);
+        await page.keyboard.type('Fog on the water.');
+        await expect(button(page, 'Save again')).toBeVisible();
+        await writeFile(path.join(library, 'inbox', 'Rope.html'), note('Rope', '<p>Rope remembers the last knot.</p>\n<p>See <a href="Night%20Ferry.html">the ferry</a> too.</p>'));
+        await page.evaluate(() => window.hoard.wiki.pane.open('inbox/Rope.html'));
+        await expect(title(page)).toHaveText('Rope');
+        await expect(offer(page)).toContainText('Night Ferry');
+        await page.locator(`${EDITOR} .cm-line`, { hasText: 'last knot' }).click();
+        await page.keyboard.press('End');
+        // the page left is saved first, which is what is slow here
+        await answers(fixture.app, { 'pages.create': 'fail', 'pages.edit': 'hold' });
+        await page.keyboard.type(' Twice.');
+        await press(page);
+        await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+        const chapter = page.locator('#chapters p').first();
+        const was = await chapter.innerText();
+        if (goesOn) {
+          await chapter.click();
+          await page.keyboard.press('End');
+          await page.keyboard.type(' The rope went slack,');
+        }
+        await expect(title(page)).toHaveText('Rope');
+        await answers(fixture.app, { 'pages.create': 'fail' });
+        await release(fixture.app);
+        await expect(title(page)).toHaveText('Night Ferry');
+        await page.waitForTimeout(300);
+        await page.keyboard.type(' and Ness let it go.');
+        await expect(chapter).toHaveText(goesOn ? `${was} The rope went slack, and Ness let it go.` : was);
+        if (goesOn) await expect(page.locator(EDITOR)).not.toContainText('Ness');
+        else await expect(page.locator(EDITOR)).toContainText('Ness');
+        expect(pageFile(library, 'inbox/Rope.html')).toContain('last knot. Twice.');
+      });
+    });
+  }
+}
+
 // Kept-Words-Are-Offered-In-Sight: whichever side of the Notes screen's bar is chosen.
 for (const side of ['Notes', 'Search', 'Ripple']) {
   test(`a new note whose file could not be made is offered on the Notes screen with ${side} showing, and opened from there`, async () => {

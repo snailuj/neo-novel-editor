@@ -78,6 +78,7 @@ import { folderFor, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
+import { keysFree } from '../stayed.ts';
 import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
 import { onLeaving } from './leaving.ts';
@@ -808,8 +809,9 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
 
   /** A note that words are kept for shown, with a file or without. */
   async function openKept(id: string) {
+    const free = keysFree();
     await pane.open(id);
-    if (session?.id === id) session.editor.focus();
+    if (session?.id === id && free()) session.editor.focus();
   }
   // the names read last may still have one that has gone since
   const openNote = (id: string) => { pane.go(id, () => { if (kept.get(id)) openKept(id); else o.tell(noNote()); }); };
