@@ -729,25 +729,27 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
    * being started, opens that one. What is typed from now on is for the note, and a writer who goes
    * elsewhere meanwhile is left there (new-note.ts).
    */
-  const start = newNotes(neo, {
+  const begin = newNotes(neo, {
     root, vault: o.vault ?? 'unnamed', taken: isTaken,
     focus: () => { noteView?.focus(); },
-    made() {
+    made(id) {
+      for (const fn of filedListeners) fn(id);
       tree.refresh(true).catch(warn('the list did not take in a note just made'));
       front.read();
       o.changed();
     },
     async show(ask, ahead) {
-      if (!await readyToStart(ahead.waiting)) return false;
+      if (!await readyToStart(ahead.waiting)) return null;
       const id = noteFor(ask);
       await open(id, undefined, ahead.waiting);
       if (stored?.id === id) await ahead.settled();
-      if (stored?.id === id) return true;
+      if (stored?.id === id) return id;
       if (at.trail.current === id && ahead.waiting()) throw new Error(status.textContent || t('the note did not show'));
       letGoOf(id);
-      return false;
+      return null;
     },
   });
+  const start = async (...ask: Parameters<typeof begin>): Promise<void> => { await begin(...ask); };
   const went = (to: string | null) => {
     if (!to) return Promise.resolve();
     moves++;
@@ -851,6 +853,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     /** Counts the pages the writer has gone to: what waited for an answer gives way when it has moved on. */
     moves: () => moves,
     start,
+    /** The same, giving the id of the note that came of it; null where the writer went elsewhere first. */
+    begin,
     /** The list read with the page shown. */
     library: () => library,
     noteView(view: NoteView) { noteView = view; },

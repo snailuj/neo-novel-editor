@@ -11,8 +11,8 @@ import { log } from './made.ts';
 
 export interface ChoosePane {
   open(id: string): Promise<void>;
-  start(ask: StartAsk): Promise<void>;
-  shown(): { id: string } | null;
+  /** Begins a note, and gives its id; null where the writer went elsewhere before it showed. */
+  begin(ask: StartAsk): Promise<string | null>;
   isBegun(id: string): boolean;
 }
 
@@ -52,7 +52,6 @@ export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () =>
     await pane.open(chosen.id);
     return { id: chosen.id, begun: false };
   }
-  await pane.start({ title: name, folder: 'projects', type: 'project' });
-  const id = pane.shown()?.id;
+  const id = await pane.begin({ title: name, folder: 'projects', type: 'project' });
   return id ? { id, begun: pane.isBegun(id) } : null;
 };

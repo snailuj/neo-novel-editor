@@ -4,7 +4,7 @@ import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast } from '../support/looks.mjs';
 import { columnTitle, facts, HUB, hubMenu, hubRow, launchBook, meta, noteOf, NOTES, OTHER_HUB } from '../support/hub-book.mjs';
-import { answers, onDisk, release } from '../support/notes-vault.mjs';
+import { answers, holding, onDisk, release } from '../support/notes-vault.mjs';
 import { CHOSEN, FIELD, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 
 // A book's hub chosen from the notes under projects/ (book/choose-hub.ts, palette/choose.ts). Rules:
@@ -178,3 +178,34 @@ test('notes that are slow to come are spoken of and asked for once, and notes th
     expect(bookOnDisk().hub).toBe(undefined);
   });
 });
+
+for (const [typed, made] of [['', false], ['Where the terns nest.', true]]) {
+  test(`a new hub gone from before it shows, ${made ? 'with words typed for it, is the note those are in' : 'with nothing typed, is none: nor is the note that shows the hub'}`, async () => {
+    await withBook(async ({ app, page, library, bookOnDisk, there }) => {
+      const id = 'projects/Tern Island.html';
+      await page.evaluate((other) => window.hoard.wiki.pane.open(other), OTHER_HUB);
+      await hubRow(page).click();
+      await expect(page.locator(PALETTE)).toBeVisible();
+      await answers(app, { 'pages.list': 'hold' });
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await page.keyboard.type(typed);
+      await page.locator('#chapters .chapter-body p').first().click();
+      await answers(app, {});
+      await release(app);
+      if (made) {
+        await expect.poll(() => there(id)).toBe(true);
+        await expect.poll(() => bookOnDisk().hub).toBe(id);
+        await expect(hubRow(page)).toHaveText('Tern Island This book’s hub');
+        expect(onDisk(library, id)).toMatch(/<meta name="type" content="project">[\s\S]*Where the terns nest\./);
+      } else {
+        await page.waitForTimeout(1500); // longer than a save waits
+        expect([there(id), bookOnDisk().hub]).toEqual([false, undefined]);
+        await expect(hubRow(page)).toHaveText('Choose this book’s hub');
+      }
+      await expect(columnTitle(page)).toHaveText('Salt road');
+      await expect(page.locator('#chapters .chapter-body').first()).toBeFocused();
+    }, { book: { title: 'Tern Island', hub: undefined } });
+  });
+}
