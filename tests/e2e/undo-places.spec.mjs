@@ -212,6 +212,22 @@ test('a word typed on a wiki page as its title scrolls out of sight, and back, i
   }, { [VELL]: at.long });
 });
 
+test('a word saved on a wiki page before it is finished is taken back by one undo', async () => {
+  const at = PAGES['a wiki page'];
+  await beside(async ({ page, library }) => {
+    await at.begin(page);
+    const line = at.line(page);
+    await typeIn(page, line, ' Tw');
+    await expect.poll(() => pageFile(library)).toContain('at dawn. Tw');
+    // what follows a save has been drawn
+    await page.waitForTimeout(500);
+    await page.keyboard.type('ice.');
+    await expect(line).toHaveText('Its keeper rows at dawn. Twice.');
+    await page.keyboard.press('Control+z');
+    await expect(line).toHaveText('Its keeper rows at dawn.');
+  });
+});
+
 test('letters typed in the filter are undone there, and the press after that changes nothing', async () => {
   await beside(async (at) => {
     const { page, library } = at;

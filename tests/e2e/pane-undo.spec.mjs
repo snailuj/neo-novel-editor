@@ -19,8 +19,9 @@ const typeInPage = async ({ page, library }) => {
   await page.keyboard.type(' Twice.');
   await expect.poll(() => pageFile(library)).toBe(TYPED);
 };
-// longer than the wait before a save, so a change to the page would have reached its file
-const settle = (page) => page.waitForTimeout(1100);
+// longer than the wait before a save, so a change to the page would have reached its file, and
+// than the wait before the Chapters list is drawn again
+const settle = (page) => page.waitForTimeout(1300);
 
 async function beside(run, extra = { [NOTE]: HARBOUR }) {
   const at = await pageBeside(TEXT, { extra, tracked: false });
