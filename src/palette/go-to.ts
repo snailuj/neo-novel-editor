@@ -282,9 +282,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close, back
     hush(['Enter']);
     const ahead = typeAhead(title || t('New note'));
     try {
-      const made = source!.start(title, ahead);
-      ahead.focus(); // the Notes screen may have come up, and taken it
-      await sayingWhenSlow(made, () => { toast(t('The note is taking a while to show. What you type goes in it.')); });
+      await sayingWhenSlow(source!.start(title, ahead), () => { toast(t('The note is taking a while to show. What you type goes in it.')); });
     } catch (err) {
       if (ahead.waiting()) back();
       failed('a new note', t('Go to a note or book'), err, 'go to');

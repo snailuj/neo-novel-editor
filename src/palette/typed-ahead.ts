@@ -14,8 +14,8 @@ export interface Ahead {
   waiting(): boolean;
 }
 
-/** Takes the keyboard. `focus`: takes it again, from what took it since; `end`: it is done with. */
-export function typeAhead(name: string): Ahead & { focus(): void; end(): void } {
+/** Takes the keyboard, till `end`. */
+export function typeAhead(name: string): Ahead & { end(): void } {
   const field = make('textarea', 'typed-ahead', '', { 'aria-label': name, autocomplete: 'off', spellcheck: 'false' });
   let done: Promise<void> = Promise.resolve();
   field.addEventListener('compositionstart', () => {
@@ -26,11 +26,7 @@ export function typeAhead(name: string): Ahead & { focus(): void; end(): void } 
     else typeIn(field, e);
   });
   field.addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });
-  const focus = () => { field.focus({ preventScroll: true }); };
   document.body.append(field);
-  focus();
-  return {
-    settled: () => done, text: () => field.value, waiting: () => document.activeElement === field, focus,
-    end() { field.remove(); },
-  };
+  field.focus({ preventScroll: true });
+  return { settled: () => done, text: () => field.value, waiting: () => document.activeElement === field, end() { field.remove(); } };
 }
