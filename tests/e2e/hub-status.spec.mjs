@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { rm, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { COLUMN, HUB, launchBook, openHub } from '../support/hub-book.mjs';
+import { COLUMN, HUB } from '../support/hub-book.mjs';
+import { act, alarm, at, box, offer, offers, onHub, row, said, status, table, text, today } from '../support/hub-status.mjs';
 import { BAR, CHAIN, RINGS, clean, diskOf, filledVault, statusIn } from '../support/hub-tables.mjs';
 import { answers, holding, onDisk, release } from '../support/notes-vault.mjs';
 
@@ -11,39 +10,6 @@ import { answers, holding, onDisk, release } from '../support/notes-vault.mjs';
 // - an undo takes back both, or neither;
 // - a status changed somewhere else since is never written over, and that is said;
 // - after any of it `librarian tables` has nothing to ask, refuse or put back.
-
-const table = (page) => page.locator(`${COLUMN} .hne-table`).first();
-const status = (page, title) => table(page).getByRole('button', { name: new RegExp(`^Draft status of ${title}, `) });
-const row = (page, title) => table(page).locator('tbody tr', { has: page.locator('td:first-child', { hasText: title }) }).first();
-const box = (page) => table(page).getByRole('combobox');
-const offers = (page) => table(page).getByRole('listbox').getByRole('option');
-const offer = (page, name) => table(page).getByRole('option', { name, exact: true });
-/** What a screen reader is told at once, which is nothing but a failure that still stands. */
-const alarm = (page) => page.locator('#split-column').getByRole('alert');
-const said = (page) => table(page).locator('.hoard-status-said');
-const act = (page, name) => said(page).getByRole('button', { name });
-const text = (page) => page.evaluate(() => window.hoard.paneMarks.state().note.text);
-const today = () => {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-};
-
-async function onHub(use, { notes = filledVault(), ...more } = {}) {
-  const vault = await launchBook({ notes, ...more });
-  try {
-    await openHub(vault.page);
-    await use({ ...vault, notes, file: (id) => onDisk(vault.library, id), elsewhere: (id, html) => writeFile(path.join(vault.library, ...id.split('/')), html) });
-  } finally {
-    await vault.app.close().catch(() => {});
-    await rm(vault.profile, { recursive: true, force: true });
-  }
-}
-/** The row, its note and the hub's file all at one status. */
-async function at({ page, file }, title, id, word) {
-  await expect(status(page, title)).toHaveAttribute('aria-label', `Draft status of ${title}, ${word || 'none'}`);
-  await expect.poll(() => statusIn(file(id))).toBe(word);
-  await expect.poll(() => file(HUB)).toMatch(new RegExp(`${title}</a></td><td>${word}</td>`));
-}
 
 test('a status picked with the pointer is written in the piece and then in its row, and nothing else is', async () => {
   await onHub(async (vault) => {
@@ -259,7 +225,9 @@ test('a piece changed elsewhere keeps that change: words are merged, and a statu
     await elsewhere(CHAIN, notes[CHAIN].replace('"updraft"', '"published"'));
     await answers(app, {});
     await release(app);
-    await expect(said(page)).toContainText('The draft status of The chain goes up was not changed: it was just changed to published somewhere else.');
+    await expect(said(page)).toContainText('The draft status of The chain goes up was not changed: it was changed to published somewhere else. The row shows that now, so pick again to change it.');
+    // another's word is not written over by a press that was meant for the one before it
+    await expect(act(page, 'Try again')).toHaveCount(0);
     await at(vault, 'The chain goes up', CHAIN, 'published');
     clean(library, notes);
   });

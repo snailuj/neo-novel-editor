@@ -12,7 +12,7 @@
 //                  |               |            |                |         | the hub's       |
 //   being saved    | opens once    | the same   | -              | NEO's   | taken back once | words merged; a status
 //                  | that is done  |            |                |         | it is saved     | wins, and is said
-//   not saved      | opened, and   | the same   | -              | NEO's   | the hub's       | -
+//   not saved      | opened, and   | the same   | -              | NEO's   | the hub's       | Try again finds it
 //                  | that forgets  |            |                |         |                 |
 //                  | the failure   |            |                |         |                 |
 //   changed        | opened        | the same   | -              | NEO's   | taken back      | stays, as an undo says
@@ -26,7 +26,12 @@
 // - Both-Or-Neither: a change is one step of the hub's history. Undone or redone, that step waits
 //   while the note is written, and is taken only once it is;
 // - Theirs-Stays: a status changed somewhere else since is not written over, by a change or by an
-//   undo; the row then shows it;
+//   undo; the row then shows it. So a word picked in a row that was behind its note is not written:
+//   it was picked over a status the note no longer has;
+// - One-Button-One-Change: Undo and Try again by a table do to the one change they are shown for
+//   what they say, in its note and its row, whatever was typed or picked since. The hub's history
+//   goes a step only where that change is the next one in it (`release`), and Undo is not shown for
+//   a word the note had already;
 // - Unsaved-Words-Go-First: words typed in the piece that its file does not have are saved before;
 // - Said-Where-It-Was-Done: what came of it stands by the table, and is heard.
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
@@ -79,16 +84,21 @@ const SLOW = 1000;
 /** One change of a piece's status, as the hub's history keeps it. */
 interface Step { n: number; id: string; title: string; change: PropertyChange }
 const stepped = StateEffect.define<Step>();
-const turned = invertedEffects.of((tr) => tr.effects.flatMap((e) => (e.is(stepped)
-  ? [stepped.of({ ...e.value, change: { key: STATUS, from: e.value.change.to, to: e.value.change.from } })] : [])));
 const stepIn = (tr: Transaction): Step | null => tr.effects.find((e) => e.is(stepped))?.value as Step ?? null;
+/** The step that takes this one back. */
+const reversed = (step: Step): Step => ({ ...step, change: { key: STATUS, from: step.change.to, to: step.change.from } });
 const goesBack = (tr: Transaction) => tr.isUserEvent('undo') || tr.isUserEvent('redo');
 
+const turned = invertedEffects.of((tr) => tr.effects.flatMap((e) => (e.is(stepped) ? [stepped.of(reversed(e.value))] : [])));
+
+/** The row of a piece in one table. `table` is where that begins, and moves with the text above it for as long as anything is to be said there. */
+interface Spot { id: string; title: string; table: number }
+
 /** The row whose status is being chosen. */
-interface Open { id: string; title: string; table: number; tray: Tray; cell: HTMLElement; row: HTMLElement }
+interface Open extends Spot { tray: Tray; cell: HTMLElement; row: HTMLElement }
 
 /** What is said by a table of one piece. */
-interface Line { id: string; table: number; element: HTMLElement; undo: boolean }
+interface Line { at: Pick<Spot, 'id' | 'table'>; element: HTMLElement; undo: boolean }
 
 /** What became of a write: the note's texts on both sides of it, or why it was not made and, where another's status stands in the way, the note with that. */
 type Written = { before: string; after: string; now: string } | { why: string; theirs?: string };
@@ -107,6 +117,8 @@ function put({ state }: EditorView, changes: readonly Change[], step: Step | nul
 const unstopped = (reason: string) => reason.replace(/\.$/, '');
 
 const statusOf = (html: string) => valueText(noteProperties(html)[STATUS]);
+/** As a cell shows it. */
+const oneLine = (words: string) => words.replace(/\s+/g, ' ').trim();
 const MARKDOWN = /\.md$/i;
 
 /** What a table says of itself: which notes it is filled in from. `held` is what the note it stands in says of itself, for `self`; one that says nothing of it takes none. */
@@ -131,12 +143,13 @@ export function startStatusCells(o: StatusCellsOptions) {
   /** Where notes renamed since have gone. */
   const moved = new Map<string, string>();
   let steps = 0;
-  /** The step of the history that is let through, its note being written, and what that holds now. */
-  let goes: { n: number; html: string } | null = null;
-  /** The changes and undos not done yet, whether the hub was typed in since the last was asked for, and whether that is to be taken back once it is made. */
-  let waiting = 0;
+  /** The one step the history may go by, its note being written, what that holds now, and whether it went. */
+  let goes: { n: number; html: string; went: boolean } | null = null;
+  /** The rows whose changes and undos are not done yet, and whether the hub was typed in since the last was asked for. */
+  const waiting = new Set<Spot>();
   let typedSince = false;
-  let wantsBack = false;
+  /** The change asked for last, if that is not done and is no undo; `back` once it is to be taken back as soon as it is made. */
+  let latest: { back: boolean } | null = null;
   let queue: Promise<void> = Promise.resolve();
   /** The last undo was one of a status, and the note is not scrolled for it. */
   let still = false;
@@ -195,13 +208,13 @@ export function startStatusCells(o: StatusCellsOptions) {
   // ---- what is said ---------------------------------------------------------------------
 
   /** A piece's line by its table, in place of what was said of it; `undo` where undoing it is the next thing Undo would do. */
-  function say(id: string, table: number, words: string, how: { alert?: boolean; act?: [string, () => void]; undo?: boolean } = {}) {
+  function say(at: Line['at'], words: string, how: { alert?: boolean; act?: [string, () => void]; undo?: boolean } = {}) {
     // only one change can be the last
     for (const [key, line] of lines) if (line.undo || !line.element.dataset['alert']) lines.delete(key);
     const act = how.act && button('hoard-status-act', ...how.act);
     const element = el('p', 'hoard-status-line', el('span', '', words), ...(act ? [act] : []));
     if (how.alert) element.dataset['alert'] = 'true';
-    lines.set(id, { id, table, element, undo: !!how.undo });
+    lines.set(at.id, { at, element, undo: !!how.undo });
     const region = how.alert ? alarm : heard;
     // the same words again are news too
     region.textContent = '';
@@ -232,7 +245,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     // an alert is one only while its line stands
     alarm.hidden = ![...lines.values()].some(({ element }) => element.dataset['alert']);
     for (const table of tables()) {
-      const mine = [...lines.values()].filter((line) => tableAt(line.table) === table);
+      const mine = [...lines.values()].filter((line) => tableAt(line.at.table) === table);
       const there = table.querySelector<HTMLElement>(':scope > .hoard-status-said');
       if (!mine.length) { there?.remove(); continue; }
       const said = there ?? el('div', `hoard-status-said ${CHOOSING}`);
@@ -318,7 +331,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     const word = picked ?? (typed === null ? null : settled(input.value, own(o.known()?.fixed, STATUS)));
     const was = wordsOf(at);
     shut(back);
-    if (word !== null && word !== was) change(at, word);
+    if (word !== null && word !== was) change(at, word, was);
   }
 
   const closed = whenLeft(o.box, inField, () => {
@@ -332,7 +345,7 @@ export function startStatusCells(o: StatusCellsOptions) {
     if (open) take(undefined, false);
     const from = shown!.view.posAtDOM(table);
     const reason = at.title || (o.note()?.waits ? t('Choose which text of this note to keep first.') : '');
-    if (reason) say(id, from, reason);
+    if (reason) say({ id, table: from }, reason);
     else if (busy.has(id)) busy.get(id)!.again = true;
     else openRow(table, at, letter);
   }
@@ -383,18 +396,18 @@ export function startStatusCells(o: StatusCellsOptions) {
   }
 
   /** One piece of work on a piece, after those before it, and said if it is slow. */
-  function inTurn(at: { id: string; title: string; table: number }, slow: string, work: () => Promise<void>, failed: (why: string) => void) {
-    if (!waiting) typedSince = false;
-    waiting++;
+  function inTurn(at: Spot, work: () => Promise<void>, failed: (why: string) => void) {
+    typedSince = false;
+    waiting.add(at);
     const mine = busy.get(at.id) ?? { again: false };
     busy.set(at.id, mine);
-    const timer = setTimeout(() => { if (o.note()) say(at.id, at.table, slow); }, SLOW);
+    const timer = setTimeout(() => { if (o.note()) say(at, t('Saving the draft status of {title}…', { title: at.title })); }, SLOW);
     queue = queue.then(work).catch((err: unknown) => {
       console.warn('hoard: page column: a draft status was not written', { id: at.id }, err);
       failed(why(err));
     }).finally(() => {
       clearTimeout(timer);
-      waiting--;
+      waiting.delete(at);
       busy.delete(at.id);
       const button = mine.again && !open ? buttonFor(tableAt(at.table), idNow(at.id)) : null;
       if (button && (document.activeElement === button || document.activeElement === document.body)) press(shown!.view, button, '');
@@ -402,42 +415,61 @@ export function startStatusCells(o: StatusCellsOptions) {
   }
 
   /** What came of it, by the table, or where the page says things once that is gone. */
-  function report(hub: string, ...[id, table, words, how]: Parameters<typeof say>) {
-    if (o.note()?.id === idNow(hub)) say(id, table, words, how);
-    else if (how?.alert) o.tell(words);
+  function report(hub: string, at: Spot, words: string, how?: Parameters<typeof say>[2]) {
+    if (o.note()?.id !== idNow(hub)) {
+      if (how?.alert) o.tell(words);
+      return;
+    }
+    // the hub may have been left and come back to, or its text put in anew
+    if (!buttonFor(tableAt(at.table), idNow(at.id))) at.table = tableOf(idNow(at.id)) ?? at.table;
+    say(at, words, how);
   }
 
-  function change(at: Pick<Open, 'id' | 'title' | 'table'>, word: string) {
-    const { id, title, table } = at;
+  /** What a piece has now, with an Undo for the change that gave it that, where there was one. */
+  function reportNow(hub: string, at: Spot, word: string, step: Step | null) {
+    const words = word ? t('{title} is {status} now.', { title: at.title, status: word }) : t('{title} has no draft status now.', { title: at.title });
+    report(hub, at, words, step ? { undo: true, act: [t('Undo'), () => { takeBack(reversed(step), 'undo', at); }] } : {});
+  }
+
+  /** The status changed to `word` in a row that said `was`. */
+  function change(at: Spot, word: string, was: string) {
+    const { id, title } = at;
     const hub = o.note()!.id;
+    const mine = { back: false };
+    const done = () => { if (latest === mine) latest = null; };
     const failed = (reason: string) => {
-      wantsBack = false;
-      report(hub, id, table, t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }), { alert: true, act: [t('Try again'), () => { change(at, word); }] });
+      done();
+      report(hub, at, t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }), { alert: true, act: [t('Try again'), () => { change(at, word, was); }] });
     };
-    inTurn(at, t('Saving the draft status of {title}…', { title }), async () => {
-      let first: string | null = null;
-      const done = await write(id, (html) => {
-        const status = statusOf(html);
-        first ??= status;
-        if (status !== first) return { why: status ? t('it was just changed to {status} somewhere else', { status }) : t('it was just taken off somewhere else'), theirs: html };
+    inTurn(at, async () => {
+      const written = await write(id, (html) => {
+        const status = oneLine(statusOf(html));
+        if (status === word) return { html };
+        if (status !== was) return { why: status, theirs: html };
         const { html: now, refused } = edited(html, STATUS, { set: word }, { today: today(), vocabulary: vocabulary(), path: id });
         return refused === null ? { html: now } : { why: refused };
       });
-      if ('why' in done) {
-        if (done.theirs) follow(hub, id, done.theirs, null);
-        failed(done.why);
+      if ('why' in written) {
+        if (written.theirs === undefined) { failed(written.why); return; }
+        done();
+        follow(hub, id, written.theirs, null);
+        report(hub, at, written.why ? t('The draft status of {title} was not changed: it was changed to {status} somewhere else. The row shows that now, so pick again to change it.', { title, status: written.why })
+          : t('The draft status of {title} was not changed: it was taken off somewhere else. The row shows that now, so pick again to change it.', { title }), { alert: true });
         return;
       }
-      const { before, now, after } = done;
-      follow(hub, id, after, now === before ? null : { n: ++steps, id, title, change: { key: STATUS, from: headOf(before), to: headOf(now) } });
-      report(hub, id, table, word ? t('{title} is {status} now.', { title, status: word }) : t('{title} has no draft status now.', { title }), { undo: true, act: [t('Undo'), () => { history('undo'); }] });
-      if (wantsBack) setTimeout(() => { history('undo'); });
-      wantsBack = false;
+      const { before, now, after } = written;
+      const step = now === before ? null : { n: ++steps, id, title, change: { key: STATUS, from: headOf(before), to: headOf(now) } };
+      done();
+      follow(hub, id, after, step);
+      reportNow(hub, at, word, step);
+      if (mine.back && step) setTimeout(() => { if (o.note()?.id === idNow(hub)) takeBack(reversed(step), 'undo', at); });
     }, failed);
+    latest = mine;
   }
 
   // ---- taken back, and put back ----------------------------------------------------------
 
+  /** What the writer's own keys ask for, whatever is next in the hub's history. */
   function history(command: 'undo' | 'redo') {
     const note = o.note();
     if (note) noteHistory(note.editor, command);
@@ -452,9 +484,12 @@ export function startStatusCells(o: StatusCellsOptions) {
   /** Whether an undo or redo waits: one of a status until its note is written, and any while a change is on its way that nothing was typed after. */
   function holds(tr: Transaction): boolean {
     const step = stepIn(tr);
-    if (step && step.n === goes?.n) return false;
-    if (waiting && !typedSince) {
-      wantsBack ||= tr.isUserEvent('undo') && ![...busy.keys()].some((id) => taking.has(id));
+    if (goes) {
+      goes.went = step?.n === goes.n;
+      return !goes.went;
+    }
+    if (waiting.size && !typedSince) {
+      if (latest && tr.isUserEvent('undo')) latest.back = true;
       holdStill();
       return true;
     }
@@ -466,25 +501,28 @@ export function startStatusCells(o: StatusCellsOptions) {
   /** The pieces whose status is being taken back or put back. */
   const taking = new Set<string>();
 
-  /** The table a step's row is in now. */
-  const tableOf = (id: string): number => {
+  /** Where the table with a piece in it begins now, or null where none is drawn. */
+  const tableOf = (id: string): number | null => {
     const at = tables().find((table) => buttonFor(table, id));
-    return at ? shown!.view.posAtDOM(at) : lines.get(id)?.table ?? -1;
+    return at ? shown!.view.posAtDOM(at) : null;
   };
 
-  function takeBack(step: Step, way: 'undo' | 'redo') {
+  /** The change a step stands for, made in the note and then in the row; `step` is as the history would take it now. */
+  function takeBack(step: Step, way: 'undo' | 'redo', by?: Spot) {
     const { title } = step;
     const id = idNow(step.id);
-    const table = tableOf(id);
+    if (taking.has(id)) return;
+    const at = by ?? { id, title, table: tableOf(id) ?? lines.get(id)?.at.table ?? -1 };
     const hub = o.note()!.id;
-    const pressed = document.activeElement?.closest('.hoard-status-said') !== null && document.activeElement?.closest('.hoard-status-said') !== undefined;
+    const pressed = !!document.activeElement?.closest('.hoard-status-said');
     const failed = (reason: string) => {
       taking.delete(id);
-      report(hub, id, table, way === 'undo' ? t('The draft status of {title} was not changed back: {why}.', { title, why: unstopped(reason) }) : t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }),
-        { alert: true, act: [t('Try again'), () => { history(way); }] });
+      report(hub, at, way === 'undo' ? t('The draft status of {title} was not changed back: {why}.', { title, why: unstopped(reason) }) : t('The draft status of {title} was not changed: {why}.', { title, why: unstopped(reason) }),
+        { alert: true, act: [t('Try again'), () => { takeBack(step, way, at); }] });
     };
     taking.add(id);
-    inTurn({ id, title, table }, t('Saving the draft status of {title}…', { title }), async () => {
+    latest = null;
+    inTurn(at, async () => {
       const wanted = statusOf(step.change.to);
       let kept = false;
       const done = await write(id, (html) => {
@@ -494,25 +532,33 @@ export function startStatusCells(o: StatusCellsOptions) {
       });
       taking.delete(id);
       if ('why' in done) { failed(done.why); return; }
-      release(hub, step, way, done.after);
-      const back = wanted ? t('{title} is {status} again.', { title, status: wanted }) : t('{title} has no draft status again.', { title });
-      if (kept) report(hub, id, table, t('The draft status of {title} was changed somewhere else since, so it stays as it is.', { title }));
-      else if (way === 'undo') report(hub, id, table, back);
-      else report(hub, id, table, wanted ? t('{title} is {status} now.', { title, status: wanted }) : t('{title} has no draft status now.', { title }), { undo: true, act: [t('Undo'), () => { history('undo'); }] });
-      if (pressed) buttonFor(tableAt(table), id)?.focus({ preventScroll: true });
-      if (o.note()?.id === idNow(hub) && !inSight(tableAt(table))) o.tell(back);
+      const next = release(hub, step, way, done);
+      const back = kept ? t('The draft status of {title} was changed somewhere else since, so it stays as it is.', { title })
+        : wanted ? t('{title} is {status} again.', { title, status: wanted }) : t('{title} has no draft status again.', { title });
+      if (kept || way === 'undo') report(hub, at, back);
+      else reportNow(hub, at, wanted, next);
+      if (pressed) buttonFor(tableAt(at.table), id)?.focus({ preventScroll: true });
+      if (o.note()?.id === idNow(hub) && !inSight(tableAt(at.table))) o.tell(back);
     }, failed);
   }
 
-  /** The note has the step's status, or another's: the step is taken in the hub's history, or its row alone brought up where other words came on top of it. */
-  function release(hub: string, { n, id }: Step, way: 'undo' | 'redo', html: string) {
-    if (o.note()?.id === idNow(hub) && !typedSince) {
-      goes = { n, html };
+  /**
+   * The note has the step's status, or another's, and the hub is brought up to it. The one place that moves the hub's
+   * history: by this step where it is the next, and else not at all, as words were typed or statuses picked on top of
+   * it. A change put back then is a new step. What an Undo would take back now, or null.
+   */
+  function release(hub: string, step: Step, way: 'undo' | 'redo', { before, now, after }: { before: string; now: string; after: string }): Step | null {
+    let went = false;
+    if (o.note()?.id === idNow(hub)) {
+      goes = { n: step.n, html: after, went };
       holdStill();
       history(way);
+      ({ went } = goes);
       goes = null;
     }
-    follow(hub, idNow(id), html, null);
+    const anew = !went && way === 'redo' && now !== before ? { ...step, n: ++steps } : null;
+    follow(hub, idNow(step.id), after, anew);
+    return went ? step : anew;
   }
 
   function inSight(table: HTMLElement | null): boolean {
@@ -531,7 +577,8 @@ export function startStatusCells(o: StatusCellsOptions) {
 
   /** The tables move with the text above them, and so do the lines and the open row that stand by one. */
   function moveAlong(update: ViewUpdate) {
-    for (const at of [...lines.values(), ...(open ? [open] : [])]) at.table = update.changes.mapPos(at.table, 1);
+    const at = new Set([...waiting, ...[...lines.values()].map((line) => line.at), ...(open ? [open] : [])]);
+    for (const one of at) if (one.table >= 0) one.table = update.changes.mapPos(one.table, 1);
   }
 
   /** Something else was typed, so the last step is no longer a status and no line's Undo is the next one back. */
@@ -608,6 +655,8 @@ export function startStatusCells(o: StatusCellsOptions) {
       const editor = o.note()?.editor ?? null;
       if (editor === shown) return;
       shown = editor;
+      // what waits still is of a table in a text that is no longer here
+      for (const at of waiting) at.table = -1;
       open = null;
       closed();
       lines.clear();
