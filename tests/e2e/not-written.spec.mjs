@@ -398,10 +398,9 @@ for (const [name, ready] of Object.entries({
     for (const [place, open] of Object.entries(IN_BOTH)) {
       await open()(async ({ page, fixture }) => {
         await page.evaluate(ready);
-        if (shots) {
-          const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
-          await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
-        }
+        const cdp = await page.context().newCDPSession(page);
+        const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
+        if (shots) await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
         const look = async (state) => {
           const what = `${name}, ${place}, ${state}`;
           for (const root of [LIST, '.hoard-tree-unwritten']) expect((await contrast(page, root)).faint, what).toEqual([]);
@@ -411,7 +410,8 @@ for (const [name, ready] of Object.entries({
             const box = document.querySelector('.hoard-col-scroll');
             return [box.scrollWidth - box.clientWidth, ...[...document.querySelectorAll(`${list} *`)].filter((el) => !el.closest('.hoard-note-said')).map((el) => el.scrollWidth - el.clientWidth)].filter((over) => over > 1);
           }, LIST), `${what}: nothing is cut off at the side`).toEqual([]);
-          if (shots) await page.screenshot({ path: path.join(shots, `list-${state}-${place}-${name}.png`.replaceAll(' ', '-')) });
+          // playwright's own picture is at one pixel each in Electron
+          if (shots) await writeFile(path.join(shots, `list-${state}-${place}-${name}.png`.replaceAll(' ', '-')), (await cdp.send('Page.captureScreenshot')).data, 'base64');
         };
         await openList(page);
         await expect(title(page)).toHaveText('Not written yet (5)');
