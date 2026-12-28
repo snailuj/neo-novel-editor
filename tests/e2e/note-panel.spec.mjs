@@ -22,6 +22,8 @@ const NOTES = {
   'projects/Low Water.html': note('Low Water', '<p>The [[Harbour bells|bells]] are the clock, and the [[Harbour bells]] are the plot.</p>'),
   'projects/Only a topic.html': '<!doctype html>\n<meta charset="utf-8">\n<title>Only a topic</title>\n<link rel="topic" href="../lore/Coast/Harbour%20bells.html">\n<body>\n<h1>Only a topic</h1>\n<p>Nothing is said here.</p>\n</body>\n',
   'lore/The old wall.html': note('The old wall', '<p>Nobody knows who built it.</p>'),
+  // a block the editor draws whole, below the first screen
+  'lore/Boxes.html': note('Boxes', `<h2>Loose</h2>\n${lines('Loose', 30)}\n<div class="aside">\n<h3>In a box</h3>\n<p>Kept dry.</p>\n<h3>At its foot</h3>\n<table><tbody><tr><td><h3>In a table</h3></td></tr></tbody></table>\n</div>\n${lines('After', 30)}\n<h2>Last</h2>\n${lines('Last', 20)}`),
   'lore/Long almanac.html': note('Long almanac', Array.from({ length: SECTIONS }, (_, i) => `<h2>Day ${i + 1}</h2>\n${lines(`Day ${i + 1}`, 10 + (i % 7) * 4)}`).join('\n')),
   [ADA]: `<p data-block="b1">Ada keeps the harbour lamp.</p><p class="wiki-h2" data-block="b2">Her <b>lamp</b></p>${Array.from({ length: 40 }, (_, i) => `<p data-block="c${i}">Lamp line ${i + 1}, about the harbour.</p>`).join('')}<p class="wiki-h3" data-block="b3">Its oil</p>${Array.from({ length: 40 }, (_, i) => `<p data-block="d${i}">Oil line ${i + 1}, about the harbour.</p>`).join('')}`,
 };
@@ -154,6 +156,27 @@ test('a heading far off in a long note is gone to as well', () => onVault(async 
   await expect.poll(async () => (await outline(page))[29]).toBe('Late on Day 30');
 }));
 
+test('a heading in a box that is drawn whole is gone to as well, and one in a table is not in the outline', () => onVault(async ({ page }) => {
+  await openNote(page, 'Boxes', 'Lore');
+  await expect.poll(() => outline(page)).toEqual(['Loose', '.In a box', '.At its foot', 'Last']);
+  const under = (words) => page.locator(PAGE).evaluate((frame, words) => {
+    const line = [...frame.querySelectorAll('.hne-block h3')].find((el) => el.textContent === words);
+    return line ? Math.round(line.getBoundingClientRect().top - frame.querySelector('.hoard-col-bar').getBoundingClientRect().bottom) : null;
+  }, words);
+  for (const words of ['At its foot', 'Last', 'In a box', 'Loose', 'At its foot']) {
+    await heading(page, words).click();
+    if (words.includes(' ')) await expect.poll(async () => { const at = await under(words); return at !== null && at >= 0 && at <= 40 ? 'under the toolbar' : at; }).toBe('under the toolbar');
+    else await inSight(page, words);
+    await expect.poll(() => current(page)).toBe(words);
+  }
+  // read past, and not only picked
+  await page.locator(EDITOR).hover();
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => current(page)).toBe('At its foot');
+  await page.mouse.wheel(0, -700);
+  await expect.poll(() => current(page)).toBe('Loose');
+}));
+
 test('a page of NEO\'s own has its outline, as it is typed', () => onVault(async ({ page }) => {
   await openNote(page, 'Ada Vell', 'Wiki');
   await expect.poll(() => outline(page)).toEqual(['Her lamp', '.Its oil']);
@@ -235,6 +258,28 @@ test('an answer that comes late is not another note\'s', () => onVault(async ({ 
   await expect(panel(page).locator('.hoard-backlink')).toHaveCount(0);
 }));
 
+test('a note renamed is listed by its new name, and the one shown keeps its panel under its own', () => onVault(async ({ page }) => {
+  await openNote(page, 'Harbour bells', 'Lore', 'Coast');
+  await expect(panel(page).locator('.hoard-backlink')).toHaveCount(3);
+  const rename = async (from, to) => {
+    await row(page, from).click({ button: 'right' });
+    await page.locator('.pop-menu').getByText('Rename page…').click();
+    await expect(page.locator('#notes-list input:focus')).toBeVisible();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type(to);
+    await page.keyboard.press('Enter');
+    await expect(row(page, to)).toBeVisible();
+  };
+  await rename('The chain', 'The boom');
+  await expect(panel(page).locator('.hoard-backlink strong')).toHaveText(['Low Water', 'Only a topic', 'The boom']);
+  await rename('Harbour bells', 'Harbour gongs');
+  await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Harbour gongs');
+  await expect(panel(page)).toBeVisible();
+  await expect(countButton(page)).toHaveText('3 backlinks');
+  await backlink(page, 'The boom').click();
+  await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The boom');
+}));
+
 test('a list on screen stays as it is while it is asked for again', () => onVault(async ({ app, page, library }) => {
   await openNote(page, 'Harbour bells', 'Lore', 'Coast');
   await expect(panel(page).locator('.hoard-backlink')).toHaveCount(3);
@@ -290,6 +335,13 @@ test('with no room beside the text the panel lies over it, until it is done with
   await panel(page).getByRole('button', { name: 'Close outline and backlinks' }).click();
   await expect(panel(page)).toBeHidden();
   await expect(toggle(page)).toBeFocused();
+
+  // the keyboard gone back out of it: what it would lie over is not to have the focus unseen
+  await page.keyboard.press('Enter');
+  await heading(page, 'This week').focus();
+  for (let i = 0; i < 4 && await panel(page).isVisible(); i++) await page.keyboard.press('Shift+Tab');
+  await expect(panel(page)).toBeHidden();
+  await focusIn(page, '.hoard-col-scroll');
 
   // the count opens it at the backlinks, and Esc goes back to it
   await countButton(page).click();
