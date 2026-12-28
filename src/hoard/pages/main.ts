@@ -10,6 +10,8 @@ import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { NoteIndex } from '../names/note-index.ts';
+import type { KnownProperties } from '../names/types.ts';
+import { libraryScheme, SCHEME_FILE } from '../scheme-file.ts';
 import { PageStore } from './store.ts';
 import { typedNotes } from './typed.ts';
 
@@ -46,6 +48,13 @@ export function startPages(
     await look();
     return notes.deadNames(since);
   });
+  /** What a note's properties may be, and the values the notes hold. */
+  const properties = async (): Promise<KnownProperties> => {
+    const scheme = await libraryScheme(host.paths.library(), (why) => host.log('warn', 'pages.properties: the scheme will not load, so the neutral one is used', { path: SCHEME_FILE, why }));
+    const { types: type, draftStatuses: draft_status, stages: stage, roles } = scheme;
+    return { keys: scheme.vocabulary, fixed: { type, draft_status, stage, ...(roles.length ? { role: roles } : {}) }, used: await notes.values() };
+  };
+  host.handle('pages.properties', () => thenLook(properties()));
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));
   host.handle('pages.write', async (payload) => {
     const { id, before, after } = checked('pages.write', validateHoardPagesWriteV1, payload);

@@ -68,7 +68,7 @@ import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
-import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
+import { isStarted, type KnownProperties, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { folderFor, namesFile } from '../pages/file-name.ts';
 import { parseId, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
@@ -80,7 +80,8 @@ import { resolverOf } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
-import { namedBy, startLine, startOf, typedOver, type Unmade } from './note-start.ts';
+import { noteProperties } from './note-properties.ts';
+import { namedBy, startLine, startOf, typedOver, wordsOver, type Unmade } from './note-start.ts';
 import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 import { saveWarning, type Warnings } from './save-warning.ts';
@@ -125,6 +126,8 @@ interface Pane {
   head(control: HTMLElement): void;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
+  /** Where the page stands, and the page it is to show there (places.ts). */
+  readonly place?: { trail: { readonly current: string | null } };
 }
 
 export interface NoteEditOptions extends Warnings {
@@ -540,7 +543,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function drawState() {
     const at = session;
     const conflicting = typeof at?.conflict === 'string';
-    const now = at ? startLine({ ...at, typed: hasWords(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
+    const now = at ? startLine({ ...at, typed: hasWords(at) && !waitsForName(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
     if (line.textContent !== now.text) line.textContent = now.text;
     // the room for what it says as a note begins is kept until another is shown, or its first letter would move the text
     if (now.state === 'empty') line.dataset['room'] = now.text;
@@ -617,6 +620,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       removing(false);
     }
     if (follow && other && words) inView();
+    properties.refresh();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -745,10 +749,19 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   const words = noteWords({ chose: o.chose, toCard: o.toCard });
 
+  const properties = noteProperties({
+    note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
+    known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
+    host, folded: () => onPhone.matches, tell: o.tell,
+  });
+  aside.after(properties.element);
+
   // ---- saving -------------------------------------------------------------------------
   /** Whether a note with no file holds more than it began with; one to be made again, whatever it holds. */
   const hasWords = (at: Session) => at.base === '' || typedOver(at.base, at.editor.getSettled());
   const isBegun = (at: Session) => !!at.unmade && !at.unmade.gone;
+  /** Whether it has a property set but no word yet, nor a name: a file made now would be called by the time of day, so it waits for the heading, or for the note to be left. */
+  const waitsForName = (at: Session) => isBegun(at) && !at.unmade!.name && at.sent === undefined && !wordsOver(at.base, at.editor.getSettled());
   const nothingToSave = (at: Session) => at.conflict === null
     && (isBegun(at) ? !hasWords(at) : at.sent === undefined && at.editor.getSettled() === at.base);
   // words taken out again after their save failed are not kept from then
@@ -867,7 +880,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** Something was typed in it, or taken out: its file is asked for a moment after the first of its words, and not at all for none. */
   function typedUnmade(at: Session) {
-    if (hasWords(at) || at.unmade!.gone) {
+    if (hasWords(at) && waitsForName(at)) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      keep(at);
+    } else if (hasWords(at) || at.unmade!.gone) {
       if (!timer) later();
     } else if (at.conflict !== null) chosen(false)();
     else asBegun(at);
@@ -933,6 +950,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const fresh = !leaving && await readInTime(readNames(), 'the names of the notes');
     if (session !== at || !isBegun(at) || at.conflict !== null) return;
     if (!hasWords(at)) { asBegun(at); return; }
+    if (!now && waitsForName(at)) { keep(at); drawState(); return; }
     if (!settleName(at, now, fresh)) { keep(at); later(); return; }
     // the same words until it is known what came of them, so that a file that has just these is known for this note
     at.sent ??= at.editor.getSettled();
@@ -1116,7 +1134,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
       doc: base || typed, host, mode, label: `Text of ${page.title}`, readOnly: mode === 'live' && onPhone.matches && !page.unmade,
-      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard, letGoTyping],
+      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, properties.extension, clearOfCard, letGoTyping],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);
         else if (session) later();
@@ -1143,6 +1161,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The editor closed. Words the file does not have are kept for the note. */
   function close() {
     if (!session) return;
+    properties.leave();
     const { editor, base } = session;
     if (editor.getSettled() !== base) keep(session);
     clearTimeout(retry);
@@ -1284,13 +1303,19 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // nothing left to write.
   onLeaving(() => {
     if (!session) return;
+    properties.leave();
     keep(session);
     if (nothingToSave(session)) return;
     leaving++;
     flush(true).finally(() => { leaving--; });
   });
-  pane.beforeLeave(() => (session ? flush(true) : saving));
-  neo.on('book-close', () => (session ? flush(true) : saving));
+  const leave = () => {
+    properties.leave();
+    return session ? flush(true) : saving;
+  };
+  // the same note read again is not left, and what is half typed over it stays as it is
+  pane.beforeLeave(() => (session && pane.place?.trail.current === session.id ? flush(true) : leave()));
+  neo.on('book-close', leave);
 
   /** Whether a key puts a letter in HTML shown as such: the whole note's, or that of a piece of it. */
   const isMarkup = (e: KeyboardEvent) => {
@@ -1318,7 +1343,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     e.preventDefault();
     e.stopPropagation();
     // its own history, which sends no beforeinput
-    if (asksUndo(e)) showChange(session.editor.view.contentDOM);
+    if (asksUndo(e) && !properties.still()) showChange(session.editor.view.contentDOM);
   }, true);
 
   /** The same note shown again: it takes in what its file now holds, if it has one. */
@@ -1370,6 +1395,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     /** For the note's commands (note-commands.ts). */
     editor: () => session?.editor ?? null,
     setRaw,
+    properties,
     /** The note's text as the editor has it, saved or not; null while no note is open. */
     text: () => session?.editor.getDoc() ?? null,
     /** The same as its file is to have it, with no link half typed in it. */
