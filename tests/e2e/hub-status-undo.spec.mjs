@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { COLUMN, HUB } from '../support/hub-book.mjs';
 import { act, alarm, at, box, offer, onHub, pick, said, status, table, text, typeAfter } from '../support/hub-status.mjs';
-import { CHAIN, RINGS, clean, statusIn } from '../support/hub-tables.mjs';
+import { CHAIN, REGION, RINGS, clean, filledVault, statusIn } from '../support/hub-tables.mjs';
 import { answers, holding, release } from '../support/notes-vault.mjs';
 
 // Undo and Try again by a hub's table (wiki/status-cells.ts), with a real pointer and real keys. Rules:
@@ -153,6 +153,42 @@ for (const [what, how, words] of [
     });
   });
 }
+
+test('with a piece in two tables, what came of its save is said by the one it was picked in, though both moved down', async () => {
+  const notes = filledVault({ body: ['<h2>Pieces</h2>', REGION, '<h2>Again</h2>', REGION] });
+  await onHub(async (vault) => {
+    const { app, page } = vault;
+    const second = page.locator(`${COLUMN} .hne-table`).nth(1);
+    await answers(app, { 'pages.edit': 'hold' });
+    await second.getByRole('button', { name: `Draft status of ${RING}, revising` }).click();
+    await second.getByRole('option', { name: 'revised', exact: true }).click();
+    await expect.poll(() => holding(app)).toBe(1);
+    await typeAfter(page, 'The one about the chain', ' It is a long one.');
+    await answers(app, {});
+    await release(app);
+    await expect(second.locator('.hoard-status-said')).toContainText(`${RING} is revised now.`);
+    await expect(said(page)).toHaveCount(0);
+  }, { notes });
+});
+
+test('a hub left and come back to while a status is saved says what came of it by its table', async () => {
+  await onHub(async (vault) => {
+    const { app, page } = vault;
+    await answers(app, { 'pages.edit': 'fail late' });
+    await pick(page, RING, 'revised');
+    await expect.poll(() => holding(app)).toBe(1);
+    await table(page).getByText('What the bar keeps').click();
+    await expect(page.locator(`${COLUMN} .hoard-wiki-title`)).toHaveText('What the bar keeps');
+    await page.getByRole('button', { name: 'Back to Low Water' }).click();
+    await expect(page.locator(`${COLUMN} .hoard-wiki-title`)).toHaveText('Low Water');
+    await expect(status(page, RING)).toBeVisible();
+    await answers(app, {});
+    await release(app);
+    await expect(said(page)).toContainText('was not changed: the disk could not be reached.');
+    await act(page, 'Try again').click();
+    await at(vault, RING, RINGS, 'revised');
+  });
+});
 
 test('a row that was behind its note is brought up to it, the note left as it is, and picking again changes it', async () => {
   await onHub(async (vault) => {
