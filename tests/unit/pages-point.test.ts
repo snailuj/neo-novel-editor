@@ -6,6 +6,8 @@
 //   is and counted, and the others are done;
 // - Undo-Keeps-Typing: undoing gives back the bytes from before, and in a note typed in since
 //   only the links;
+// - Marks-Stay-On-Shown-Words: a comment or a suggestion on words the reader sees is on those
+//   words after, and after the undo, never in a name that is not shown;
 // - One-Change-In-The-History: one commit, the author's, beside what was waiting.
 // Every name here is made up.
 import assert from 'node:assert/strict';
@@ -15,6 +17,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { startPages } from '../../src/hoard/pages/main.ts';
+import { anchorAt, anchorPoint, locate } from '../../src/hoard/marks/anchor.ts';
+import { noteTexts } from '../../src/hoard/marks/note-places.ts';
 import { point } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore, type PageChange } from '../../src/hoard/pages/store.ts';
 import { readNote } from '../../src/hoard/names/facts.ts';
@@ -208,10 +212,55 @@ const PIECES = [
 const BLOCKS: ((words: string) => string)[] = [(w) => `<p>${w}</p>`, (w) => `<h2>${w}</h2>`, (w) => `<ul>\n<li>${w}</li>\n</ul>`, (w) => `<table><tr><td>${w}</td><td>x</td></tr></table>`, (w) => `<blockquote><p>${w}</p></blockquote>`, (w) => `<pre>${w}</pre>`];
 const HEADS = ['', '<meta name="topics" content="[[Ferry Toll]]">\n', '<meta name="topics" content="[[Kelp]]">\n', '<link rel="topic" href="Ferry%20Toll.html">\n', '<meta name="aliases" content="[[Ferry Toll]]">\n'];
 
+/** Stands for a note shown inside another, which pointing does change. */
+const EMBED = '\u0001';
+/** A paragraph's letters as a reader sees them, each with its place in the text: a link typed [[Name|words]] shows its words. Worked out the plain way. */
+function seenIn(text: string): { letter: string; at: number }[] {
+  const out: { letter: string; at: number }[] = [];
+  for (let i = 0; i < text.length;) {
+    const embed = /^!\[\[[^\][]+\]\]/.exec(text.slice(i))?.[0];
+    if (embed) { out.push({ letter: EMBED, at: i }); i += embed.length; continue; }
+    const close = text.startsWith('[[', i) ? text.indexOf(']]', i) : -1;
+    const inner = close === -1 ? '' : text.slice(i + 2, close);
+    if (!inner || inner.includes('[[')) { out.push({ letter: text[i]!, at: i++ }); continue; }
+    const words = inner.slice(inner.indexOf('|') + 1);
+    const from = close - words.length + words.length - words.trimStart().length;
+    for (let k = from; k < from + words.trim().length; k++) out.push({ letter: text[k]!, at: k });
+    i = close + 2;
+  }
+  return out;
+}
+
+/** Marks made anywhere on what is seen of `was` are on the same letters as `now` shows them, and nearly always the same copy: links alike in a row can't be told apart. */
+function marksStay(was: readonly string[], now: readonly string[], pick: (n: number) => number, about: string, seen: { marks: number; moved: number }): void {
+  for (const [pIdx, text] of was.entries()) {
+    const [a, b] = [seenIn(text), seenIn(now[pIdx]!)];
+    assert.equal(b.map((s) => s.letter).join(''), a.map((s) => s.letter).join(''), about);
+    for (let k = 0; k < 6 && a.length; k++) {
+      const from = pick(a.length);
+      const to = Math.min(a.length - 1, from + pick(12));
+      const span = { pIdx, off: a[from]!.at, len: a[to]!.at + 1 - a[from]!.at };
+      // a mark over a line's end was never found again, and one over a note shown there goes with that note
+      if (a.slice(from, to + 1).some(({ letter }) => letter === '\n' || letter === EMBED)) continue;
+      const anchor = anchorAt(was, span);
+      const what = `${JSON.stringify(anchor)} in ${about}`;
+      const found = locate(now, anchor);
+      assert.ok(found, what);
+      const there = seenIn(now[found.pIdx]!).filter(({ at }) => at >= found.off && at < found.off + found.len);
+      assert.deepEqual([there.map((s) => s.letter).join(''), there[0]?.at, there.at(-1)?.at], [a.slice(from, to + 1).map((s) => s.letter).join(''), found.off, found.off + found.len - 1], what);
+      const point = locate(now, anchorPoint(was, { pIdx, off: a[from]!.at }));
+      assert.ok(point && seenIn(now[point.pIdx]!).some(({ at }) => at === point.off || at === point.off - 1), `a point before ${from}: ${what}`);
+      seen.marks++;
+      if (found.pIdx !== pIdx || found.off !== b[from]!.at) seen.moved++;
+    }
+  }
+}
+
 test('in any note the links that wait for the name lead to the note, and nothing else is another', async (t) => {
   const { put, get, call, store } = channels(t);
   put(TOLLS, note('<p>x</p>'));
   const seen = { pointed: 0, left: 0, none: 0 };
+  const stay = { marks: 0, moved: 0 };
   for (let seed = 0; seed < 150; seed++) {
     const pick = seeded(seed);
     const some = (list: readonly string[], n: number) => Array.from({ length: n }, () => list[pick(list.length)]!).join('');
@@ -234,11 +283,14 @@ test('in any note the links that wait for the name lead to the note, and nothing
     }
     seen[done.left ? 'left' : done.notes ? 'pointed' : 'none']++;
     assert.equal(done.left, after.some((l) => waits(l)) ? 1 : 0, html);
+    marksStay(noteTexts(html), noteTexts(now), pick, html, stay);
+    marksStay(noteTexts(now), noteTexts(html), pick, now, stay);
     if (done.undo) await call('pages.unpoint', { undo: done.undo });
     assert.equal(get(id), html);
     await store.write(id, html, note('<p>done</p>'));
   }
   assert.ok(seen.pointed > 50 && seen.left > 5 && seen.none > 10, JSON.stringify(seen));
+  assert.ok(stay.marks > 1000 && stay.moved < stay.marks / 50, JSON.stringify(stay));
 });
 
 test('pointing is one commit of the author\'s, beside the words that were waiting, and so is its undo', async (t) => {
