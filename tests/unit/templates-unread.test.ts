@@ -3,6 +3,8 @@
 // Ripple, the librarian's checks or hub tables. It is still a page to what keeps a page's
 // marks and history. One note is put in each tree, and each reader is asked which it returns.
 import './note-editor/kit.ts';
+import { offered } from './note-editor/link-draft.ts';
+import { host as plain, mount, press, select, type } from './note-editor/mount.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Companion } from '../../src/hoard/companion/store.ts';
@@ -155,4 +157,29 @@ test('the librarian reads nothing into a template that the writer leaves, and wr
 test('a template keeps its marks and history as any page does', () => {
   assert.equal(marksPathFor('templates/Deep/Sorrel.html'), '.neo/marks/templates/Deep/Sorrel.html.json');
   assert.ok(ATTRIBUTE_LINES.includes('templates/**/*.html diff=neochapter merge=neochapter -text'));
+});
+
+test('the [ list offers no template, not even by its whole name, and that name still leads to it', () => {
+  const pages = [ANCHOR, idOf('templates'), idOf('writing')].map((id) => {
+    const [tree, name] = id.split('/') as [Tree, string];
+    return { id, tree, path: name, title: name.replace('.html', '') };
+  });
+  const rows = pages.map(({ id, tree, title }) => ({ id, title, folder: tree, aliases: [], words: 40, mtime: 0 }));
+  const links = noteLinks({ from: () => ANCHOR, pages: () => pages, names: () => rows, recent: () => [], open() {}, missing() {}, outside() {} });
+  const rowsFor = (typed: string) => {
+    const editor = mount('<p></p>', { host: { ...plain, ...links } });
+    select(editor, 3);
+    type(editor, `[${typed}`);
+    return offered(editor);
+  };
+  assert.deepEqual(rowsFor(''), ['*Samphire']);
+  assert.deepEqual(rowsFor('Samphire'), ['*Samphire']);
+  assert.deepEqual(rowsFor('Sorrel'), ['*none Sorrel']);
+  // completed with Tab, the row chosen is still no template
+  const completed = mount('<p></p>', { host: { ...plain, ...links } });
+  select(completed, 3);
+  type(completed, '[Sorrel');
+  press(completed, 'Tab');
+  assert.deepEqual(offered(completed), ['*none Sorrel']);
+  assert.equal(links.noteNamed('Sorrel')!.href, '../templates/Sorrel.html');
 });

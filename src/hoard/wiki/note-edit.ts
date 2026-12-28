@@ -324,6 +324,7 @@ export function noteLinks(o: {
   const refTo = (id: string): NoteRef => ({
     title: titleOf(id), href: hrefTo(o.from() ?? '', id), detail: id.split('/').slice(0, -1).join(' / '),
     ...(startedOf(o.names()).has(id) && { started: true }),
+    ...(isUnread(id) && { unlisted: true }),
   });
   // no address is followed or checked until the editor has its note
   const pageAt = (href: string): string | null => {
