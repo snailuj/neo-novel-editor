@@ -126,6 +126,38 @@ test('a change made on another device in another place is joined in, and said', 
   await stands(page, before);
 });
 
+for (const [what, spoil] of [
+  ['a change was joined in', () => { change('nine lamps.', 'ten lamps.'); }],
+  ['a choice is to be made', () => { change('The last line.', 'No line is the last.'); }],
+]) {
+  test(`Done, once ${what}: the title is in sight at the top of the note, with nothing over it`, async () => {
+    const { page } = await typing();
+    spoil();
+    await page.keyboard.type(' And a tenth.');
+    await expect(card(page)).toBeVisible();
+    await button(page, 'Done').tap();
+    await page.evaluate(() => { visualViewport.height = innerHeight; visualViewport.dispatchEvent(new Event('resize')); });
+    await expect(button(page, 'Edit')).toBeVisible();
+    await page.waitForTimeout(300);
+    const { over, clear, moved } = await page.evaluate(() => {
+      const title = document.querySelector('#notes-page .hoard-pane-title, #notes-page h1, #notes-page h2');
+      const scroller = title.closest('.hoard-col-scroll');
+      const moved = scroller.scrollTop;
+      scroller.scrollTop = 0;
+      const { left, top, bottom } = title.getBoundingClientRect();
+      return { over: !!document.querySelector('.hoard-note-card.over:not([hidden])'), clear: title.contains(document.elementFromPoint(left + 4, (top + bottom) / 2)), moved };
+    });
+    expect({ over, clear }, `scrolled by ${moved}`).toEqual({ over: false, clear: true });
+    if (what === 'a change was joined in') {
+      const remark = page.locator('#notes-page .hoard-note-remark');
+      await expect(remark).toHaveText('A change made elsewhere was added.');
+      await expect(remark).toBeHidden({ timeout: 12_000 });
+    } else await button(page, 'Keep what I typed').tap();
+    await expect(card(page)).toBeHidden();
+    await expect.poll(() => v.read(HARBOUR)).toContain('The last line. And a tenth.');
+  });
+}
+
 test('a change made elsewhere waits for the word the on-screen keyboard is composing, and is joined in after it', async () => {
   const { page, context, before } = await typing();
   const ime = await context.newCDPSession(page);

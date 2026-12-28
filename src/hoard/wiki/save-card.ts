@@ -4,7 +4,8 @@
 //
 // Text-Stands-Still: a card that comes while the keyboard is in the text stands over the column
 // and not in it, under the toolbar, or below the text where it would cover the line being typed.
-// With room for neither, on a small phone, the line is scrolled clear of it, once.
+// With room for neither, on a small phone, the line is scrolled clear of it, once. Once the typing
+// ends it goes into the column, above the text, where scrolling brings all there is into sight.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
 // column cannot be scrolled so far, until another note is shown.
 import { EditorView } from '@codemirror/view';
@@ -165,7 +166,51 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     else word.after(remark);
   }
 
+  interface Now { saved: string; remark: string; both: readonly (readonly LostLine[])[] | null }
   let about = '';
+  let drawn: [SaveState, Now] = ['', { saved: '', remark: '', both: null }];
+  function draw(state: SaveState, now: Now) {
+    drawn = [state, now];
+    const isAsking = ['failed', 'choose', 'gone'].includes(state);
+    words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
+    // a toolbar has little room, and the card says the rest: a file that is gone, or two texts
+    shorter = isAsking ? WORDS.failed!() : words;
+    const next = bothTexts(now.both);
+    if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
+    texts.hidden = !next.length;
+    say(isAsking || state === 'offline' ? '' : now.remark);
+    const what = isAsking ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
+    card.hidden = !what;
+    asks.hidden = !isAsking;
+    card.classList.toggle('asks', isAsking);
+    card.classList.toggle('both', !!next.length);
+    if (what && what !== about) {
+      isPlaced = false;
+      card.classList.remove('foot');
+      card.classList.toggle('over', typing());
+      card.style.insetBlock = '';
+    }
+    about = what;
+    if (!depth && !isPlaced) stand();
+    else place();
+  }
+
+  /** The typing has ended, and nobody is at the card: it has no more reason to stand over the page. */
+  function settle() {
+    if (!isOver() || typing() || card.contains(document.activeElement)) return;
+    const [was, isAtTop] = [boxTop(), !scroller()?.scrollTop];
+    card.classList.remove('over', 'foot');
+    card.style.insetBlock = '';
+    // the word's place first, which what is said beside it goes by
+    place();
+    remark.textContent = '';
+    draw(...drawn);
+    // from the top of the note its title stays in sight, and further down the text stays where it is
+    if (!isAtTop) bringBack((boxTop() - was) / zoom());
+  }
+  // a moment later, by when it is known where the keyboard went
+  for (const part of [box, card]) part.addEventListener('focusout', () => { setTimeout(settle); });
+
   return {
     /** What is to be read and pressed there, from the top. */
     fill(says: readonly HTMLElement[], buttons: readonly HTMLElement[]) {
@@ -176,30 +221,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; typedIn(
     typing,
     still,
     /** `saved`: when it was, in words. `remark`: what else is said for a while. `both`: the two texts to choose from. */
-    draw(state: SaveState, now: { saved: string; remark: string; both: readonly (readonly LostLine[])[] | null }) {
-      const isAsking = ['failed', 'choose', 'gone'].includes(state);
-      words = state === 'saved' ? now.saved : WORDS[state]?.() ?? '';
-      // a toolbar has little room, and the card says the rest: a file that is gone, or two texts
-      shorter = isAsking ? WORDS.failed!() : words;
-      const next = bothTexts(now.both);
-      if (read(next) !== read(texts.children)) texts.replaceChildren(...next);
-      texts.hidden = !next.length;
-      say(isAsking || state === 'offline' ? '' : now.remark);
-      const what = isAsking ? state : !remark.hidden && remark.parentElement === card ? 'remark' : '';
-      card.hidden = !what;
-      asks.hidden = !isAsking;
-      card.classList.toggle('asks', isAsking);
-      card.classList.toggle('both', !!next.length);
-      if (what && what !== about) {
-        isPlaced = false;
-        card.classList.remove('foot');
-        card.classList.toggle('over', typing());
-        card.style.insetBlock = '';
-      }
-      about = what;
-      if (!depth && !isPlaced) stand();
-      else place();
-    },
+    draw,
     /** Another note: what the last one left above its text goes. */
     clear() {
       room.style.blockSize = '';

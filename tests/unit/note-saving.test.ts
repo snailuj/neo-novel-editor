@@ -216,9 +216,8 @@ test('a change made elsewhere in another place is joined in, and a line says so 
   await after(800);
   assert.ok(joined(), 'the next save does not take it away before it could be read');
   await after(10_000);
-  neo.typeAtEnd(' On.');
-  await after(800);
-  assert.equal(joined(), '');
+  assert.equal(joined(), '', 'it goes by itself after its time');
+  assert.match(word(), /^Saved/);
 });
 
 for (const mine of [true, false]) {
@@ -359,6 +358,53 @@ test('two texts that read the same show their HTML and say so, and the one not c
   library.files.set(ID, inFile(library).replace('</body>', `${bold}\n</body>`));
   await again.pane.reload();
   assert.equal(beside(), '');
+});
+
+test('as more is typed while the choice waits, it is shown there and kept', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  assert.deepEqual(texts(), ['Bells ring. Twice.', 'No bell rings.']);
+  neo.typeAtEnd(' More.');
+  assert.deepEqual(texts(), ['Bells ring. Twice. More.', 'No bell rings.'], 'with the letter');
+  await after(800);
+  assert.match(onDisk(), /Twice\. More\./);
+  assert.ok(inFile(library).includes('No bell rings.'));
+});
+
+test('the writer\'s own words stay kept until the save of Keep what I typed has gone through', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  const go = library.hold('pages.edit');
+  neo.button('Keep what I typed')!.click();
+  await turns();
+  assert.ok(inFile(library).includes('No bell rings.'), 'the save is out');
+  assert.match(onDisk(), /Bells ring\. Twice\./);
+  await go();
+  assert.match(inFile(library), /Bells ring\. Twice\./);
+  assert.equal(onDisk(), '');
+});
+
+test('Put back is of the choice made last, and there is none where that one left nothing out', async () => {
+  const { neo, library } = await open();
+  elsewhere(library, 'No bell rings.');
+  neo.typeAtEnd(' Twice.');
+  await after(800);
+  await neo.press('Use the file\'s text');
+  assert.ok(neo.button('Put back what I typed'));
+  neo.typeAtEnd(' Later.');
+  // the line taken out elsewhere is no line of the file's to leave out
+  library.files.set(ID, inFile(library).replace('\n<p>No bell rings.</p>', ''));
+  await after(800);
+  assert.equal(word(), 'Not saved');
+  assert.ok(!neo.button('Put back what I typed'), 'none while a choice waits');
+  await neo.press('Keep what I typed');
+  assert.match(inFile(library), /No bell rings\. Later\./);
+  assert.match(word(), /^Saved/);
+  assert.ok(!neo.button('Put back what I typed') && !neo.button('Put back the file\'s text'));
 });
 
 test('words typed after a choice stay as the other text is put back', async () => {

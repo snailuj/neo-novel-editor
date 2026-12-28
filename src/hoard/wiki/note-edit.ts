@@ -174,7 +174,7 @@ interface Session {
   /** When its file last took what was typed. */
   savedAt?: number;
   /** What is said beside that for a while. */
-  remark?: { words: string; at: number };
+  remark?: string;
   /** The text chosen last, and the one it was chosen over, which was the writer's or not. */
   choice?: { won: string; lost: string; mine: boolean };
   /** Its words, while the line above it counts them. */
@@ -193,7 +193,7 @@ const NOT_MADE: Record<Refused, () => string> = {
 const SAVE_AFTER = 800;
 /** How long a save is out before it is worth a word. */
 const SLOW_SAVE = 300;
-/** How long what is said beside the word stays, at the least. */
+/** How long what is said beside the word stays. */
 const REMARK_FOR = 10_000;
 /** How long after the browser had no room for words they are offered to it again. */
 const KEEP_AGAIN = 3000;
@@ -623,7 +623,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     unkept.textContent = isOnlyHere ? ONLY_HERE() : '';
     card.draw(says, {
       saved: at?.savedAt === undefined ? '' : savedAt(at.savedAt, Date.now()),
-      remark: at?.remark?.words ?? '',
+      remark: at?.remark ?? '',
       both: at && says === 'choose' ? bothOf(at) : null,
     });
   }
@@ -850,10 +850,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     failed: !!at.failed, offline: offline || cutOff(), slow: !!at.slow, saved: at.savedAt !== undefined,
   });
   const hear = (words: string) => { heard.replaceChildren(words); };
+  let remarked: ReturnType<typeof setTimeout> | undefined;
   /** Said beside the word for a while. */
   function remark(at: Session, words: string) {
-    at.remark = { words, at: Date.now() };
+    at.remark = words;
     hear(words);
+    clearTimeout(remarked);
+    remarked = setTimeout(() => {
+      at.remark = undefined;
+      card.still(drawSaved);
+    }, REMARK_FOR);
   }
 
   let midnight: ReturnType<typeof setTimeout> | undefined;
@@ -872,7 +878,6 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (at.failed) hear(savedAt(now, now));
     at.failed = false;
     at.savedAt = now;
-    if (at.remark && now - at.remark.at > REMARK_FOR) at.remark = undefined;
     if (joined) remark(at, t('A change made elsewhere was added.'));
     drawState();
     dated();
@@ -1333,6 +1338,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (editor.getSettled() !== base) keep(session);
     clearTimeout(retry);
     clearTimeout(midnight);
+    clearTimeout(remarked);
     warning.saved();
     session = null;
     card.clear();
