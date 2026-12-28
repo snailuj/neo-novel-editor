@@ -118,7 +118,7 @@ export function startWishes(o: WishesOptions) {
       each.setAttribute('aria-describedby', said.id);
       each.hidden = true;
     }
-    return { row: el('div', 'hoard-unmade-note', said, again, leave), said, again, leave };
+    return { row: el('div', 'hoard-unmade-note', said, el('div', 'hoard-wish-acts', again, leave)), said, again, leave };
   }
 
   function drawRows() {
