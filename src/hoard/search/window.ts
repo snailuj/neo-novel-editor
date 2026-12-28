@@ -6,12 +6,16 @@
 // Sources pages, then the open book, then the other books by title, titles that hold the
 // phrase first in each. With no book open, on a phone's Notes screen, there is none to choose.
 //
+// A key and a value, such as draft_status:revising, asks about a page's properties
+// (query.ts). Books have none, so a search with one leaves them out, the open book too.
+//
 // A result goes where it says. In the open book it selects the words. A page shows in the
-// Wiki section beside the book, at the words, so the writer keeps their place. Another
-// book is opened at the words.
+// Wiki section beside the book, at the words (from the top, for a title or a property), so
+// the writer keeps their place. Another book is opened at the words.
 //
 // Nothing here runs while the writer types in the manuscript.
 import { fold, type Folded } from './fold.ts';
+import { parseQuery, saying, type Query } from './query.ts';
 import { searchChapters, type ChapterText, type Hit } from './scan.ts';
 import type { BookGroup, Group, LibraryFound } from './library.ts';
 
@@ -48,17 +52,54 @@ const count = (n: number) => n.toLocaleString('en');
 
 const whereIs = (s: Scope) => (s === 'all' ? 'the library' : s === 'pages' ? 'your pages' : 'this book');
 
-/** What a search came to. Where a part of the library was not searched, it is not said to have nothing. */
-export function outcome(s: Scope, text: string, groups: Group[], found: LibraryFound | null, failed: string): string {
-  const total = groups.reduce((n, g) => n + g.total, 0);
+const PROMPT = 'Type words, or a property such as draft_status:revising.';
+
+/** Why there is nothing to search for yet; null when there is. The two letters are of the words: a filter alone runs at once. */
+export function notYet({ words, filters }: Query): string | null {
+  if (words) return [...words].length < MIN_LETTERS ? 'Type two letters or more.' : null;
+  return filters.length ? null : PROMPT;
+}
+
+/** A property's name in plain words, such as pipeline state. */
+export const plainName = (key: string) => key.replace(/[._-]+/g, ' ');
+
+/** Words picked off the page as they are to be typed: in quotes where they would read as a filter. */
+export const asWords = (text: string) => (parseQuery(text).filters.length && !/["“”]/.test(text) ? `"${text}"` : text);
+
+// What to say of a search that found nothing: what was asked, or the keys no note has.
+function nothing(s: Scope, { words, filters }: Query, unknown: readonly string[]): string {
+  if (unknown.length) return `No note has a property called ${unknown.map((key) => `“${key}”`).join(' or ')}. Put quotes round the words to look for them as typed.`;
+  if (!filters.length) return `Nothing in ${whereIs(s)} has “${words}”.`;
+  return words ? `No note that matches ${saying(filters)} has “${words}”.` : `No note matches ${saying(filters)}.`;
+}
+
+// How many matches there are, and how many of them are shown.
+function counted(total: number, groups: readonly Group[], capped: boolean): string[] {
   const shown = groups.reduce((n, g) => n + g.hits.length, 0);
+  const lines = [`${capped || total >= CAP ? `${count(CAP)} or more` : count(total)} match${total === 1 ? '' : 'es'} in ${groups.length} group${groups.length === 1 ? '' : 's'}.`];
+  if (shown < total) lines.push(`The first ${count(shown)} are shown.`);
+  return lines;
+}
+
+// The parts of the library the search could not read.
+function unread({ cloud, unreadable }: LibraryFound): string[] {
   const lines: string[] = [];
-  if (total) {
-    lines.push(`${found?.capped || total >= CAP ? `${count(CAP)} or more` : count(total)} match${total === 1 ? '' : 'es'} in ${groups.length} group${groups.length === 1 ? '' : 's'}.`);
-    if (shown < total) lines.push(`The first ${count(shown)} are shown.`);
-  } else if (!failed) lines.push(`Nothing in ${whereIs(s)} has “${text}”.`);
-  if (found?.cloud) lines.push(`${count(found.cloud)} file${found.cloud === 1 ? ' is' : 's are'} in iCloud and not on this computer yet, so not searched.`);
-  if (found?.unreadable) lines.push(`${count(found.unreadable)} book${found.unreadable === 1 ? '' : 's'} could not be read.`);
+  if (cloud) lines.push(`${count(cloud)} file${cloud === 1 ? ' is' : 's are'} in iCloud and not on this computer yet, so not searched.`);
+  if (unreadable) lines.push(`${count(unreadable)} book${unreadable === 1 ? '' : 's'} could not be read.`);
+  return lines;
+}
+
+/** What a search came to. Where a part of the library was not searched, it is not said to have nothing. */
+export function outcome(s: Scope, query: Query, groups: Group[], found: LibraryFound | null, failed: string): string {
+  if (s === 'book' && query.filters.length) return 'This book has no properties to search. Choose Pages or Everything.';
+  const total = groups.reduce((n, g) => n + g.total, 0);
+  const lines: string[] = [];
+  if (total) lines.push(...counted(total, groups, !!found?.capped));
+  else if (!failed) lines.push(nothing(s, query, found?.unknown ?? []));
+  if (found) {
+    if (s === 'all' && query.filters.length) lines.push('Books have no properties, so only notes were searched.');
+    lines.push(...unread(found));
+  }
   if (failed && s !== 'book') lines.push(notSearched(s, failed));
   return lines.join(' ');
 }
@@ -71,7 +112,7 @@ function selectedWords(): string {
   const start = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
   const p = start?.closest('.chapter-body p');
   if (!p || !p.contains(range.endContainer)) return '';
-  return sel.toString().trim().slice(0, 80);
+  return asWords(sel.toString().trim().slice(0, 80));
 }
 
 export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
@@ -143,7 +184,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   const go = async (hit: Hit) => {
     const at = hit.kind === 'title' ? { pIdx: 0, off: 0, len: 0 } : { pIdx: hit.pIdx, off: hit.off, len: hit.len };
     if ('page' in hit) {
-      await wiki.open(hit.page, hit.kind === 'title' ? undefined : at);
+      await wiki.open(hit.page, hit.kind === 'text' ? at : undefined);
       return;
     }
     const place = { chId: hit.chId, ...at };
@@ -172,7 +213,9 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
       el('mark', '', hit.match),
       document.createTextNode(hit.after),
     );
-    if (hit.kind === 'text') b.append(words);
+    if (hit.kind === 'property' && hit.property) words.prepend(`${plainName(hit.property)}: `);
+    // a title shows itself, and a property hit with no value shows the title alone
+    if (hit.kind === 'text' || (hit.kind === 'property' && hit.property)) b.append(words);
     b.addEventListener('click', () => { go(hit).catch((err: unknown) => { status.textContent = `That result could not be opened: ${String(err)}`; }); });
     return b;
   };
@@ -203,12 +246,15 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const text = field.value.trim();
     const s = scope.value as Scope;
     const mine = ++asked;
-    if ([...text].length < MIN_LETTERS) {
+    const query = parseQuery(text);
+    const waiting = notYet(query) ?? (s === 'book' && query.filters.length ? outcome(s, query, [], null, '') : null);
+    if (waiting) {
       draw([]);
-      status.textContent = text ? 'Type two letters or more.' : 'Type words to find them in your books and pages.';
+      status.textContent = waiting;
       return;
     }
-    const live = s === 'book' || s === 'all' ? openGroup(text) : null;
+    // a book has no properties, so a filter leaves the open one out as it does the rest
+    const live = s !== 'pages' && !query.filters.length ? openGroup(query.words) : null;
     let found: LibraryFound | null = null;
     let failed = '';
     if (s !== 'book') {
@@ -225,7 +271,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     const others = found?.groups ?? [];
     const groups = [...others.filter((g) => 'tree' in g), ...(live ? [live] : []), ...others.filter((g) => 'bookId' in g)];
     draw(groups);
-    status.textContent = outcome(s, text, groups, found, failed);
+    status.textContent = outcome(s, query, groups, found, failed);
   };
 
   field.addEventListener('input', () => {
@@ -245,7 +291,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     e.preventDefault();
     b.focus();
   });
-  status.textContent = 'Type words to find them in your books and pages.';
+  status.textContent = PROMPT;
 
   const open = (preset = '') => {
     if (!pane.show()) return false;

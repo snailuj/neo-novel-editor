@@ -58,6 +58,8 @@ export interface LibraryFound {
   groups: Group[];
   total: number;
   capped: boolean;
+  /** The filter keys that no note in the library has, as typed. */
+  unknown: string[];
   /** Files passed over: iCloud placeholders, and book.json files that did not read. */
   cloud: number;
   unreadable: number;
@@ -135,7 +137,7 @@ export class LibraryIndex {
   async search(root: string, query: LibraryQuery): Promise<LibraryFound> {
     await this.look(root);
     const start = performance.now();
-    const found: LibraryFound = { groups: [], total: 0, capped: false, cloud: this.#cloud, unreadable: this.#unreadable };
+    const found: LibraryFound = { groups: [], total: 0, capped: false, unknown: [], cloud: this.#cloud, unreadable: this.#unreadable };
     const shown = () => found.groups.reduce((n, g) => n + g.hits.length, 0);
     const room = (): { limit: number; cap: number } | null => {
       const cap = query.cap - found.total;
