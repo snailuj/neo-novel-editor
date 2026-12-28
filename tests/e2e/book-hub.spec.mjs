@@ -62,6 +62,24 @@ test('the row over the pages names the book\'s hub, opens it beside the book, an
   });
 });
 
+test('the arrows walk from the hub through what stands over the pages and into them, and back', async () => {
+  await withBook(async ({ page }) => {
+    const pane = page.locator('#nav-pane');
+    const walk = [hubRow(page), pane.locator('.hoard-tree-new'), pane.locator('.hoard-tree-unwritten'), pane.locator('.hoard-tree-list .hoard-tree-name').first()];
+    const tops = await Promise.all(walk.map(async (one) => (await one.boundingBox()).y));
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+    await walk[0].focus();
+    for (const next of walk.slice(1)) {
+      await page.keyboard.press('ArrowDown');
+      await expect(next).toBeFocused();
+    }
+    for (const next of walk.slice(0, -1).reverse()) {
+      await page.keyboard.press('ArrowUp');
+      await expect(next).toBeFocused();
+    }
+  });
+});
+
 test('a book with no hub has a quiet row, and the Notes screen has none', async () => {
   await withBook(async ({ page }) => {
     await expect(hubRow(page)).toHaveText('Choose this book’s hub');

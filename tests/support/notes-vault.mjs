@@ -92,7 +92,8 @@ export const onDisk = (library, id) => readFileSync(path.join(library, ...id.spl
 /**
  * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail',
  * 'hang', which never answers, 'hold' and 'fail late', which are made or fail once `release` is called,
- * 'made late', which is made at once and answers then, or 'lost', which is made and answers that it failed.
+ * 'made late', which is made at once and answers then, 'lost', which is made and fails, or an
+ * object, which has the answer changed by it.
  * The others go through, and with `only` so do those for a page whose id does not begin so.
  */
 export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
@@ -106,7 +107,8 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
     if (how[channel] === 'refuse') return Promise.resolve({ result: { ok: false, reason: 'refused', findings: [{ message: 'A tag is left open.' }] } });
     if (how[channel] === 'fail late') return new Promise((_resolve, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
     if (how[channel] === 'made late') return Promise.resolve(real(e, id, channel, payload)).then((answer) => new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(answer)); }));
-    if (how[channel] === 'lost') return Promise.resolve(real(e, id, channel, payload)).then(() => { throw new Error('the server did not answer'); });
+    if (how[channel] === 'lost') return Promise.resolve(real(e, id, channel, payload)).then(() => { throw new Error('the disk could not be reached'); });
+    if (typeof how[channel] === 'object') return Promise.resolve(real(e, id, channel, payload)).then(({ result }) => ({ result: { ...result, ...how[channel] } }));
     if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });
     return real(e, id, channel, payload);
   });

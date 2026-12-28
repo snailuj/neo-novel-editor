@@ -5,11 +5,14 @@
 //   was its file's name, and a link's words that were exactly that name; every other word,
 //   headings among them, is the writer's;
 // - Half-Done-Is-Finished: a rename stopped at any step is finished by the next start, to
-//   the same bytes as one that was not stopped.
+//   the same bytes as one that was not stopped;
+// - Another-Note-Is-Never-Written-Over: whatever number the disk gives a file, a rename that
+//   finds another note at its new place leaves both notes as they are.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import fs, { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { openTags, pathFrom } from '../../src/librarian/html-note.ts';
 import { movedNote, readdress } from '../../src/librarian/note-address.ts';
 import { pagesLibrary } from './pages-support.ts';
@@ -182,6 +185,49 @@ test('Half-Done-Is-Finished: a stop between writing a moved note and removing th
   assert.equal(get(from), FILES[from]);
   assert.equal(get(to), note('Ada', '<p>Another.</p>'));
 });
+
+// Windows numbers files in 64 bits, more than a JavaScript number holds, so two files beside
+// each other can round to one number. Only a stat that asks for a bigint tells them apart.
+function numberFilesAsWindowsDoes(t: TestContext): (file: string) => { rounded: number; whole: bigint } {
+  const real = fs.statSync;
+  const given = new Map<bigint, bigint>();
+  const wide = (file: fs.PathLike) => {
+    const { ino } = real(file, { bigint: true });
+    if (!given.has(ino)) given.set(ino, (4096n << 48n) + 500_000n + BigInt(given.size));
+    return given.get(ino)!;
+  };
+  const mocked = t.mock.method(fs, 'statSync', (file: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const s = real(file, options);
+    if (s) s.ino = typeof s.ino === 'bigint' ? wide(file) : Number(wide(file));
+    return s;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
+  return (file) => ({ rounded: statSync(file).ino, whole: statSync(file, { bigint: true }).ino });
+}
+
+for (const [from, to] of [['lore/People/Ada.html', 'lore/Ada.html'], ['lore/People/Ada.html', 'lore/People/Bea.html']] as const) {
+  test(`Another-Note-Is-Never-Written-Over: ${from} to ${to}, where Windows numbers the two files alike`, async (t) => {
+    const { library, store, put, get, has } = pagesLibrary(t);
+    const numbers = numberFilesAsWindowsDoes(t);
+    const another = note('Another', '<p>Another.</p>');
+    put(from, FILES[from]!);
+    put(to, another);
+    const [a, b] = [numbers(path.join(library, from)), numbers(path.join(library, to))];
+    assert.equal(a.rounded, b.rounded, 'the two numbers look alike');
+    assert.notEqual(a.whole, b.whole, 'and are not');
+    const journal = () => put('.neo/pages/.rename.json', JSON.stringify({ version: 1, from, to, titles: false, files: [], at: '2026-12-22T00:00:00.000Z' }));
+    journal();
+    assert.equal(await store.recover(null), null, 'the rename is set aside');
+    assert.equal(get(to), another);
+    assert.equal(get(from), FILES[from]);
+    // and with nothing in its way the same rename is finished
+    fs.rmSync(path.join(library, to));
+    journal();
+    assert.equal((await store.recover(null))?.id, to);
+    assert.equal(has(from), false);
+  });
+}
 
 test('a rename note naming a file it could not have planned is ignored', async (t) => {
   const { library, store, put, has, lines } = pagesLibrary(t);

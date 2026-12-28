@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { note, vaultProfile } from './notes-vault.mjs';
+import { withoutHooks } from './without-hooks.mjs';
 
 const EMAIL = { writer: 'wren@example.invalid', librarian: 'librarian@neo-hoard.invalid' };
 const DAY = 86_400_000;
@@ -32,6 +33,7 @@ export async function commitNote(library, id, when, by = 'writer', body = `<p>Th
 export async function datedProfile(dated = DATED) {
   const made = await vaultProfile({});
   execFileSync('git', ['init', '-q', '-b', 'main', made.library]);
+  withoutHooks(made.library);
   // the writer's own, for what the app commits as they work
   for (const [key, value] of [['user.name', 'Wren'], ['user.email', EMAIL.writer]]) execFileSync('git', ['-C', made.library, 'config', key, value]);
   await dated.toReversed().reduce((before, [id, days, by]) => before.then(() => commitNote(made.library, id, Date.now() - days * DAY, by)), Promise.resolve());

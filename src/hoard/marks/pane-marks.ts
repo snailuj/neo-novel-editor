@@ -35,7 +35,7 @@ import type { Unmade } from '../wiki/note-start.ts';
 import type { NotesParts } from '../wiki/notes-parts.ts';
 import { lift } from '../wiki/page-undo.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
-import type { ShownPage } from '../wiki/pane.ts';
+import { whoseIs, type ShownPage, type Whose } from '../wiki/pane.ts';
 import type { Listed } from '../wiki/tree.ts';
 import type { Place } from '../wiki/places.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
@@ -97,7 +97,6 @@ const button = (className: string, text: string) => {
 const when = (at: string) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const SENDING = 'Sending…';
 const NOT_YET = () => t('A note takes comments once it is made.');
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
@@ -108,7 +107,7 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
   let unreadable = false;
   let drawn: Drawn | null = null;
   let composing: Composing | null = null;
-  // the librarian's pages among those shown, read when a page is shown
+  // the librarian's pages among those shown, read with the page
   let librarians = new Set<string>();
   // whose the page shown is has been read: until it is, typing could be an edit of the
   // librarian's page that should have been a suggestion, so nothing is written
@@ -608,7 +607,7 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
     inLines = html;
     pane.filed(id, html, unmade);
     redraw();
-    if (!unmade) owners(page);
+    if (!unmade) owners(page, whoseIs(neo, id));
     load();
   }
 
@@ -849,23 +848,27 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
     if (e.key === 'Escape' && !e.isComposing && composing && e.target instanceof Node && (composer.contains(e.target) || suggester.contains(e.target))) doneComposing(page?.id);
   }, true);
 
-  // Whether the page is the librarian's, read again with each page shown, since an import
-  // can change its sidecar; a failure leaves the page the writer's, which nothing changes.
-  async function owners(forPage: ShownPage) {
-    try {
-      const answer = await neo.invoke('review.owners', { pages: [forPage.id] }) as { librarian: string[] };
-      if (page !== forPage) return;
-      librarians = new Set(answer.librarian);
-    } catch (err) {
-      if (page !== forPage) return;
-      librarians = new Set();
-      alert.textContent = `Whose page this is could not be read: ${message(err)}. It is treated as yours; open it again to read it again.`;
-    }
+  // A failure leaves the page the writer's, which nothing changes.
+  function ownedBy(id: string, whose: Whose) {
+    librarians = new Set('librarian' in whose && whose.librarian ? [id] : []);
     ownerKnown = true;
-    suggestButton.hidden = !librarians.has(forPage.id);
+  }
+
+  // What is offered on the page, by whose it is.
+  function drawOwner(id: string, whose: Whose) {
+    if ('why' in whose) alert.textContent = `Whose page this is could not be read: ${whose.why}. It is treated as yours; open it again to read it again.`;
+    suggestButton.hidden = !librarians.has(id);
+    render();
+  }
+
+  // Whose the page is, for one that was drawn before that was known.
+  async function owners(forPage: ShownPage, asking: Promise<Whose>) {
+    const whose = await asking;
+    if (page !== forPage) return;
+    ownedBy(forPage.id, whose);
     editing.refresh();
     notes.refresh();
-    render();
+    drawOwner(forPage.id, whose);
   }
 
   const warn = (text: string) => { alert.textContent = text; };
@@ -898,6 +901,7 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
     vault: o.vault,
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
+    ownerAwaited: () => !ownerKnown && page?.whose instanceof Promise,
     save: saveNote,
     create: createNote,
     filed,
@@ -953,6 +957,10 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
       // now, for a box typed in keeps its card from any later drawing of its own page
       render();
     }
+    const whose = shown?.whose;
+    const awaited = whose instanceof Promise;
+    // before the page is drawn, for the line above its text says whose it is
+    if (whose && !awaited) ownedBy(shown!.id, whose);
     editing.shown();
     notes.shown();
     typed.shown();
@@ -966,8 +974,10 @@ export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pa
     if (!samePage) {
       status.textContent = '';
     }
-    suggestButton.hidden = true;
-    if (shown && !shown.unmade) owners(shown);
+    // drawn again while the answer is awaited, it is still whose it was
+    suggestButton.hidden = !(awaited && ownerKnown && librarians.has(shown!.id));
+    if (awaited) owners(shown!, whose);
+    else if (whose) drawOwner(shown!.id, whose);
     load();
   });
 

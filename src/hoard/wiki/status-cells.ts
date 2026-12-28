@@ -315,7 +315,10 @@ export function startStatusCells(o: StatusCellsOptions) {
 
   function openRow(table: HTMLElement, at: HTMLElement) {
     const [id, title] = [at.dataset['page']!, titleOf(at.dataset['page']!)];
-    const tray = trayFor({ id: 'hoard-status', label: labelFor(title), holds: () => wordsOf(made), typed: () => { draw(); }, pick: ({ value }) => { take(value); } });
+    const tray = trayFor({
+      id: 'hoard-status', label: labelFor(title), goneTo: `.hoard-note-editor .hne-choice[data-page="${CSS.escape(id)}"]`,
+      holds: () => wordsOf(made), typed: () => { draw(); }, pick: ({ value }) => { take(value); },
+    });
     tray.input.setAttribute('aria-label', labelFor(title));
     const made: Open = {
       id, title, tray, table: shown!.view.posAtDOM(table), left: false,

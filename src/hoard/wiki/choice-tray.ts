@@ -61,6 +61,8 @@ export interface TrayOptions {
   /** What its parts are called in the page, each by its own ending. */
   id: string;
   label: string;
+  /** Where the keyboard goes back to once the box is gone, a selector (data-gone-to, palette/here.ts). */
+  goneTo: string;
   /** What the box holds with nothing typed in it. */
   holds(): string;
   /** Something was typed, or taken out again. */
@@ -87,6 +89,7 @@ export function trayFor(o: TrayOptions): Tray {
     role: 'combobox', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
     'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-describedby': note.id,
   })) input.setAttribute(name, value);
+  input.dataset['goneTo'] = o.goneTo;
   const made: Tray = { input, tray: el('div', 'hoard-props-tray', note, list), list, note, offers: [], typed: null, was: '', lit: -1, refused: '', pressed: false };
   input.addEventListener('pointerdown', () => { made.pressed = true; input.inputMode = ''; });
   input.addEventListener('input', () => {

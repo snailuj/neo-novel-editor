@@ -163,7 +163,7 @@ function* typedLinks(text: string): Generator<Typed> {
 const shownBy = (text: string, l: Typed) => text.slice(...l.display) || text.slice(...l.name) + text.slice(...l.anchor);
 
 /** Words as written, but for a break or a tab in them, which no name holds. */
-const nameIn = (written: string) => written.replace(/[ \t\r\n\f]+/g, (gap) => (/[^ ]/.test(gap) ? ' ' : gap));
+export const nameIn = (written: string) => written.replace(/[ \t\r\n\f]+/g, (gap) => (/[^ ]/.test(gap) ? ' ' : gap));
 
 /** The addresses of a block, read once it is whole: a look at its text while it grows costs the length of the text each time. */
 const hrefSpans = (run: Run): Span[] => run.hrefs.map((h) => {

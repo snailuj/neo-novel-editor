@@ -1,0 +1,10 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A request to give the links that one pages.point led elsewhere back to where they led, version 1. undo is what that answered.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["undo"],
+  "properties": {
+    "undo": { "type": "string", "minLength": 1 }
+  }
+}

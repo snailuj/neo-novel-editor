@@ -81,7 +81,9 @@ test('one opens with a press, and Back, its row in the list and the keys return 
     await expect(heading(page)).toBeVisible();
     await expect(topRow(page)).toBeFocused();
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
     await expect(page.locator('#notes-list .hoard-tree-list .hoard-tree-name').first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowUp');
     await expect(topRow(page)).toBeFocused();
     // by keys alone: F6 to the page, Tab to the rows, Enter

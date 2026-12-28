@@ -42,14 +42,18 @@ export interface TreeHost {
   show(): void;
   /** New note pressed: one begun with nothing asked. */
   start(): Promise<void>;
-  /** Up from the first row: to what stands over the rows, if anything does. */
-  above(): void;
+  /** What stands over the rows under New note, from the top down. */
+  tops(): HTMLElement[];
   /** Whether the writer will come back to the page's row in another list here, so that this one stays where it is. */
   elsewhere(id: string): boolean;
   /** What it says with no page in the library. */
   none(): string;
   /** That the list did not read, and why. */
   unread(why: string): string;
+  /** The row of the names with no note, over the list while the library has a page. */
+  readonly unwritten: HTMLElement;
+  /** The list has been read. */
+  listed(): void;
 }
 
 type Neo = PagesWindow & Pick<NeoApiV7, 'on'>;
@@ -119,8 +123,10 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   list.setAttribute('aria-label', 'Pages in your library');
   const empty = el('p', 'hoard-tree-empty');
   const none = el('p', 'hoard-tree-empty');
-  bodyEl.append(status, alert, againButton, list, empty, none);
+  bodyEl.append(status, alert, againButton, host.unwritten, list, empty, none);
   element.append(filterLabel, head, bodyEl);
+  /** The button of the row that is put under the filter (above). */
+  let first: HTMLElement | null = null;
   const listedListeners: ((pages: readonly Listed[]) => void)[] = [];
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
@@ -268,6 +274,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         stack.push(sub);
       }
     }
+    host.unwritten.hidden = !entries.length;
     list.hidden = !listedOnce; // with nothing read, no tree is drawn as empty
     empty.hidden = !listedOnce || entries.length > 0;
     empty.textContent = host.none();
@@ -308,6 +315,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     for (const fn of listedListeners) fn(entries);
     if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
     againButton.hidden = true;
+    host.listed();
   };
   // a field on a page the list no longer has goes, and the alert says why
   const dropVanished = () => {
@@ -544,10 +552,24 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     e.preventDefault();
     rowMenu(b, e.clientX, e.clientY).catch((err: unknown) => console.warn('hoard: pages tree: a row menu failed', err));
   });
+  /** The buttons over the rows that are there now; New note is under them on a phone. */
+  const tops = () => [...(first ? [first] : []), newButton, ...host.tops()].filter((b) => b.checkVisibility() && b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
   const goUp = (to: Row | undefined) => {
     if (to) focusRow(to.key);
-    else host.above();
+    else tops().at(-1)?.focus();
   };
+  // the arrows walk through them and on into the rows
+  element.addEventListener('keydown', (e) => {
+    if (modified(e) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    const all = tops();
+    const at = all.indexOf(e.target as HTMLElement);
+    if (at === -1) return;
+    e.preventDefault();
+    const down = e.key === 'ArrowDown';
+    const next = all[at + (down ? 1 : -1)];
+    if (next) next.focus();
+    else if (down && rows[0]) focusRow(rows[0].key);
+  });
   list.addEventListener('keydown', (e) => {
     const b = e.target as HTMLButtonElement;
     if (!b.classList.contains('hoard-tree-name')) return;
@@ -626,12 +648,13 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     body: bodyEl,
     head,
     list,
-    /** The keyboard on the first row. */
-    toFirst() { if (rows[0]) focusRow(rows[0].key); },
     refresh,
     status,
-    /** Puts an element straight under the filter: a row that is no page of the list. */
-    above(row: HTMLElement) { filterLabel.after(row); },
+    /** Puts a row that is no page of the list straight under the filter; the arrows go to its `press` as to the buttons under it. */
+    above(row: HTMLElement, press: HTMLElement) {
+      filterLabel.after(row);
+      first = press;
+    },
     /** Told of the pages each time they are read. */
     onListed(fn: (pages: readonly Listed[]) => void) { listedListeners.push(fn); },
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */

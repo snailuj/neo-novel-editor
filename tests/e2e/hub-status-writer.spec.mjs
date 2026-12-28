@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { COLUMN, HUB } from '../support/hub-book.mjs';
+import { GO, openGo } from '../support/go-to.mjs';
 import { act, at, box, offer, onHub, pick, said, status, text } from '../support/hub-status.mjs';
 import { RINGS, clean, statusIn } from '../support/hub-tables.mjs';
 import { answers, holding, release } from '../support/notes-vault.mjs';
@@ -258,5 +259,22 @@ test('in the raw HTML a sentence typed after Ctrl+Z or Ctrl+Y is whole in its li
     }
     await expect.poll(() => file(HUB)).toContain(`<p>${typed}</p>`);
     clean(library, notes);
+  });
+});
+
+test('a new note that does not open gives the keyboard back to the row whose box was open', async () => {
+  await onHub(async (vault) => {
+    const { app, page } = vault;
+    await status(page, RING).click();
+    await expect(box(page)).toBeFocused();
+    await answers(app, { 'pages.read': 'fail' });
+    await openGo(page, 'Harbour');
+    await expect(page.locator(`${GO} .go-tell p`)).not.toHaveText(/^Reading/);
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.locator('#hint:not([hidden])')).toContainText('The note did not open');
+    await expect(status(page, RING)).toBeFocused();
+    await answers(app, {});
+    await page.keyboard.press('Space');
+    await expect(box(page)).toBeFocused();
   });
 });

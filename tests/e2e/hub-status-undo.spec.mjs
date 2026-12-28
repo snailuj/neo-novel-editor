@@ -40,7 +40,7 @@ test('a save that landed with its answer lost, tried again, offers no Undo that 
     await expect.poll(() => file(HUB)).toContain(TYPED);
     await answers(app, { 'pages.edit': 'lost' });
     await pick(page, RING, 'revised');
-    await expect(said(page)).toContainText('was not changed: the server did not answer.');
+    await expect(said(page)).toContainText('was not changed: the disk could not be reached.');
     expect(statusIn(file(RINGS))).toBe('revised');
     await answers(app, {});
     await act(page, 'Try again').click();

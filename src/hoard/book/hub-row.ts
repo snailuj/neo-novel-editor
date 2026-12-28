@@ -62,8 +62,8 @@ export interface HubPane {
   onFiled(fn: (id: string) => void): void;
   readonly place: { openList(): void };
   readonly tree: {
-    /** Puts an element between the filter and the pages. */
-    above(element: HTMLElement): void;
+    /** Puts an element between the filter and the pages, `press` being its button. */
+    above(element: HTMLElement, press: HTMLElement): void;
     /** Told of the pages each time the tree reads them. */
     onListed(fn: (pages: readonly Listed[]) => void): void;
     refresh(quietly?: boolean): Promise<void>;
@@ -103,7 +103,7 @@ export function startHubRow(neo: NeoApiV9, { pane, choose }: HubRowOptions) {
   again.hidden = true;
   box.append(line, status, alert, again);
   box.hidden = true;
-  pane.tree.above(box);
+  pane.tree.above(box, row);
 
   // the ids of the library's pages as the tree last read them; null until it has
   let pages: ReadonlySet<string> | null = null;

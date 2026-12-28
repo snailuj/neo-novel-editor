@@ -223,7 +223,11 @@ export function noteProperties(o: PropertiesOptions) {
 
   function openField(row: Row | null): Open {
     const label = row ? row.label : t('Add which property?');
-    const tray = trayFor({ id: 'hoard-prop', label, typed: () => { draw(); }, pick: (offer) => { enter(offer); }, holds: () => heldBy(rowOpen(made)) });
+    const tray = trayFor({
+      id: 'hoard-prop', label, typed: () => { draw(); }, pick: (offer) => { enter(offer); }, holds: () => heldBy(rowOpen(made)),
+      // it at rest, or where another is added when the note has it no more
+      goneTo: [...(row ? [`.hoard-prop[data-key="${CSS.escape(row.key)}"] .hoard-prop-press`] : []), '.hoard-props-add'].join(', '),
+    });
     const { input } = tray;
     const name = el('label', 'hoard-prop-name', label);
     name.htmlFor = input.id;

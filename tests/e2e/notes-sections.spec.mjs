@@ -24,7 +24,7 @@ const NOTES = {
 
 const tab = (page, name) => page.locator('#notes-tabs').getByRole('button', { name, exact: true });
 const section = (page) => page.locator('#notes-section');
-const field = (page) => page.getByRole('searchbox', { name: 'Search the library' });
+const field = (page) => page.getByRole('combobox', { name: 'Search the library' });
 const hits = (page) => page.locator('.hoard-search-hit');
 const title = (page) => page.locator(`${PAGE} .hoard-wiki-title`);
 const said = (page) => page.locator('.hoard-ripple .hoard-status').first();
@@ -256,7 +256,7 @@ test('a book open has the sections beside it, where they work as before, and a r
 
     // the words chosen in the chapter are searched for in the pane beside it
     await menu(app, 'search-library');
-    await expect(page.locator('#side-pane').getByRole('searchbox', { name: 'Search the library' })).toBeFocused();
+    await expect(page.locator('#side-pane').getByRole('combobox', { name: 'Search the library' })).toBeFocused();
     await expect(field(page)).toHaveValue('past the shoal');
     await field(page).fill('chapel');
     await hits(page).filter({ hasText: 'under the chapel' }).click();
@@ -292,7 +292,7 @@ test('Tab goes through the section, the bar and on to the note, and back', async
     const stops = [];
     for (let n = 0; n < 12 && stops.at(-1) !== 'note'; n++) { stops.push(await at()); await page.keyboard.press('Tab'); if (await at() === 'note') stops.push('note'); }
     // the sync mark is there when there is something to say of the library's history
-    expect(stops.filter((stop) => stop !== 'sync-mark-notes')).toEqual(['hoard-search-field', 'hoard-search-scope', 'hoard-search-hit', 'Notes', 'Search', 'Ripple', 'notes-edge', 'note']);
+    expect(stops.filter((stop) => stop !== 'sync-mark-notes')).toEqual(['hoard-search-field', 'hoard-search-property', 'hoard-search-scope', 'hoard-search-hit', 'Notes', 'Search', 'Ripple', 'notes-edge', 'note']);
     await page.keyboard.press('Shift+Tab');
     expect(await at()).toBe('notes-edge');
   });

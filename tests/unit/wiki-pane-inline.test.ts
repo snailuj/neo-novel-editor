@@ -12,6 +12,8 @@ Object.assign(globalThis, {
   DOMParser: window.DOMParser, window, document: window.document, Node: window.Node, Element: window.Element,
   HTMLElement: window.HTMLElement, NodeFilter: window.NodeFilter, MutationObserver: window.MutationObserver, CSS: { escape: String },
 });
+// jsdom lays nothing out, so nothing is in sight
+window.Element.prototype.checkVisibility = () => false;
 const { startWikiPane } = await import('../../src/hoard/wiki/pane.ts');
 const { written } = await import('../../src/hoard/wiki/pane-edit.ts');
 const { editPage } = await import('../../src/hoard/wiki/edit.ts');

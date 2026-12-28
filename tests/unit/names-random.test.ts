@@ -46,7 +46,7 @@ async function answers(index: NoteIndex) {
   const { rows } = await index.names();
   const notes = [];
   for (const { id } of rows) notes.push({ id, facts: await index.facts(id), back: await index.backlinks(id) });
-  return { rows, notes, dead: await index.deadNames() };
+  return { rows, notes, dead: (await index.deadNames()).names };
 }
 
 async function run(t: { after(fn: () => void): void }, seed: number) {
