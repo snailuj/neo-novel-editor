@@ -139,6 +139,7 @@ export function newNotes(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
       now.ahead.hold();
       return now.done;
     }
+    letGo(true); // one hold on the keyboard at a time, or the earlier takes it back once this ends
     const ahead = typeAhead(ask.title || t('New note'), host, kept);
     const mine = { ask, ahead, done: run(ask, ahead).finally(() => { if (now === mine) now = null; }) };
     now = mine;
