@@ -18,9 +18,8 @@
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
 // the notes that have suggestions typed in them, whose cards are in the column
 // (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
-// (wiki/places.ts), and the Search and Ripple sections stand over that list, one at a time
-// (notes-sections.ts), as does one that has no place beside a book, the notes' tags (tags/window.ts).
-// A tag pressed there or in a note is searched for. A page of the writer's own can be turned into a book (book/window.ts), which
+// (wiki/places.ts), and the Tags, Search and Ripple sections stand over that list, one at a time
+// (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
 // needs API 8.
 import { startMadeLine } from './book/made.ts';
 import { startBookWindow } from './book/window.ts';
@@ -79,6 +78,7 @@ NeoPlugins.register({
     // with no book open their place is over the list of notes, where the bar at its foot leads too
     const inSections = whereShown(neo, (id) => sections.show(id));
     const search = startSearch(inSections, { open: (id, at) => wiki.pane.open(id, at) });
+    // pressed in the list of tags, which has no place beside a book, or among a note's properties
     const openTag = (value: string) => { search.openFilter({ property: 'tags', value }); };
     const tags = startTags(neo, { open: openTag });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
