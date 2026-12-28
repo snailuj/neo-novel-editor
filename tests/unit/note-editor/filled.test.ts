@@ -15,7 +15,8 @@ const locks = (body: string) => {
   const model = parseModel(`<body>\n${body}\n</body>`);
   const table = model.blocks.find((b) => b.tag === "table")!;
   const filled = filledIn(model, table);
-  return readGrid(model.source.slice(table.from, table.to))!.cells.map((c) => lockOf(c, filled));
+  const grid = readGrid(model.source.slice(table.from, table.to))!;
+  return grid.cells.map((c) => lockOf(c, filled, grid));
 };
 const LOCKED = ["heading", "heading", null, "name"];
 const FREE = [null, null, null, null];

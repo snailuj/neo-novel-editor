@@ -67,6 +67,25 @@ const table = {
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
   ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
+  // a draft status to choose: its button is as large as the cell, and a finger's width high
+  ".hne-table tr:has(> td > .hne-choice) > td": { height: "36px", verticalAlign: "middle" },
+  ".hne-table td:has(> .hne-choice)": { position: "relative" },
+  ".hne-choice": { minHeight: "36px", padding: "0", font: "inherit", color: "inherit", textAlign: "start", background: "none", border: "none", cursor: "pointer" },
+  ".hne-choice[hidden]": { display: "none" },
+  ".hne-choice::after": { content: "''", position: "absolute", inset: "0" },
+  ".hne-choice:hover .hne-choice-words": { color: accent },
+  ".hne-choice[aria-disabled=true]": { cursor: "default", "& .hne-choice-words": { color: "inherit" } },
+  // a cell with the caret has its own ring
+  ".hne-choice:focus-visible": { outline: "none" },
+  ".hne-cell-on > .hne-choice:focus-visible::after": { outline: "none" },
+  ".hne-choice:focus-visible::after": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
+  ".hne-choice-sign": { marginInlineStart: "8px", fontSize: "0.7em", color: muted },
+  ".hne-choice-odd": { fontSize: "0.85em", color: muted },
+  // what fills the table in is said in the room of the strip, and is out of its way while that shows
+  ".hne-table:has(> .hne-table-foot:not(:empty))": { paddingBlockEnd: "0" },
+  ".hne-table-foot": { boxSizing: "border-box", minHeight: room(0.8), margin: "0", padding: "8px 6px", fontSize: "0.8em", lineHeight: "1.5", color: muted, borderBlockStart: `1px solid ${border}` },
+  ".hne-table-foot:empty": { display: "none" },
+  ".hne-table:focus-within > .hne-table-foot": { visibility: "hidden" },
   // only read: a thinner, broken line, and no caret
   ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
   "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },
