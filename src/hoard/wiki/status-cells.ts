@@ -733,6 +733,8 @@ export function startStatusCells(o: StatusCellsOptions) {
     over: wishes.element,
     /** The notes may have changed, or gone; `id`: the writer has just changed this one. */
     look: wishes.look,
+    /** Another window may have asked for something else. */
+    follow: wishes.follow,
     renamed(from: string, to: string) {
       moved.set(from, to);
       moved.delete(to);

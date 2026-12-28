@@ -140,7 +140,7 @@ test('said by the hub\'s table and then the hub left, a status not written is ov
   expect(both()).toEqual(['pantsing', 'pantsing']);
 });
 
-test('a status let go in one tab leaves what another tab has asked for since', async () => {
+test('a tab says what another tab has asked for since, and Leave it as it is there lets go of that', async () => {
   test.setTimeout(120_000);
   const { page, context } = await v.phone();
   await openHub(page);
@@ -157,13 +157,12 @@ test('a status let go in one tab leaves what another tab has asked for since', a
   await expect(wish(other).locator('p')).toHaveText(NOT);
   await context.setOffline(true);
   await ask('published');
+  await expect(wish(other).locator('p')).toHaveText(NOT.replace('downdraft', 'published'));
   await context.setOffline(false);
   await wish(other).getByRole('button', { name: 'Leave it as it is' }).tap();
   await expect(wish(other)).toHaveCount(0);
   await page.reload();
-  await expect(wish(page).locator('p')).toHaveText(NOT.replace('downdraft', 'published'));
-  // and one let go where it was asked for last is gone from both
-  await wish(page).getByRole('button', { name: 'Leave it as it is' }).tap();
+  await expect(page.locator('#notes-list .hoard-tree-name').first()).toBeVisible();
   await expect(wish(page)).toHaveCount(0);
   await other.reload();
   await expect(other.locator('#notes-list .hoard-tree-name').first()).toBeVisible();

@@ -324,11 +324,15 @@ export function keptWords<T>(name: string, vault: string) {
     },
     keep(id: string, draft: T) { drafts.set(id, draft); due.add(id); write(); },
     drop(id: string) { if (drafts.delete(id)) { due.add(id); write(); } },
-    /** What the store has for the note now, by whatever window. */
-    there: (id: string) => new Map(read(own)).get(id),
+    /** What the store has for the note now, by whatever window, is this window's from here on. Its own stays where the store did not take that, or has nothing. */
+    take(id: string) {
+      const there = due.has(id) ? undefined : new Map(read(own)).get(id);
+      if (there) drafts.set(id, there);
+      return drafts.get(id);
+    },
     /** Let go in this window, and in the store too unless another window has put other words there for the note since. */
     letGo(id: string) {
-      if (due.has(id) || JSON.stringify(this.there(id)) === JSON.stringify(drafts.get(id))) this.drop(id);
+      if (due.has(id) || JSON.stringify(new Map(read(own)).get(id)) === JSON.stringify(drafts.get(id))) this.drop(id);
       else drafts.delete(id);
     },
   };
@@ -1450,7 +1454,10 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   statuses.look();
   window.addEventListener('focus', lookForLeft);
   // another window has saved some of them, or kept its own
-  window.addEventListener('storage', ({ key }) => { if (key === null || key === `${DRAFTS} ${o.vault}`) lookForLeft(); });
+  window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === `${DRAFTS} ${o.vault}`) lookForLeft();
+    else statuses.follow();
+  });
 
   // the caret's line is kept above a card that stands over the foot of the column
   const clearOfCard = EditorView.scrollMargins.of(() => {

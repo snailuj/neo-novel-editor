@@ -16,7 +16,8 @@
 //   by whatever hand. What the note has then is said, unless the writer has just set it in the note;
 // - One-Press-One-Row: a row that goes brings the next one under the pointer, or the keyboard to it, so
 //   what is pressed right after does nothing;
-// - Own-Wish-Only: what another window has kept for the piece since is not let go with this window's;
+// - Last-Asked-Wins: what another window has asked for the piece since takes the place of what this one
+//   holds, before that is said, pressed or kept again, and is not let go with it;
 // - Heard-Once: a reader is told as it fails, not again as it moves between the table and the list.
 import { titleOf } from '../pages/identity.ts';
 import { t } from '../say.ts';
@@ -35,7 +36,7 @@ export interface KeptWish { hub: string; word: string; was: string; why: string 
 export interface LineHow { alert?: boolean; act?: [string, () => void]; undo?: boolean }
 
 export interface WishesOptions {
-  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void; letGo(id: string): void; there(id: string): KeptWish | undefined };
+  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void; letGo(id: string): void; take(id: string): KeptWish | undefined };
   /** What a note's file holds, or null for one that is not there. */
   read(id: string): Promise<string | null>;
   statusOf(html: string): string;
@@ -201,10 +202,24 @@ export function startWishes(o: WishesOptions) {
     draw();
   }
 
+  /** Those that failed are what was asked for last, by whatever window. One still out has its own answer to come. */
+  function follow() {
+    for (const [id, wish] of wishes) {
+      const later = wish.why === null ? undefined : o.store.take(id);
+      if (!later || later.word === wish.word) continue;
+      // the other window's may be out still, and until it is made the reason here holds
+      Object.assign(wish, { word: later.word, was: later.was, why: later.why ?? wish.why, again: () => { o.again(wish); } });
+      // its table says it anew
+      o.unsay(wish.at.id);
+      draw();
+    }
+  }
+
   function failed(wish: Wish, why: string, gone = false) {
     Object.assign(wish, { why, gone });
     // a later one has taken its place
     if (wishes.has(wish.at.id) && wishes.get(wish.at.id) !== wish) return;
+    follow();
     keep(wish);
     say(wish);
   }
@@ -226,6 +241,7 @@ export function startWishes(o: WishesOptions) {
 
   /** Each is looked for in its note, whose status may have been changed by whatever hand; `id`: only the one of a note the writer has just changed. */
   async function look(id?: string) {
+    follow();
     for (const wish of [...wishes.values()].filter(({ at }) => id === undefined || at.id === id)) {
       const isStill = () => wishes.get(wish.at.id) === wish && !o.isBusy(wish.at.id);
       if (!isStill()) continue;
@@ -247,7 +263,7 @@ export function startWishes(o: WishesOptions) {
   draw();
 
   return {
-    element, begin, settle, failed, look, draw, tell,
+    element, begin, settle, failed, look, follow, draw, tell,
     /** One that has been out for a while. */
     slow(wish: Wish) {
       if (wish.said || wish.why !== null) return;
@@ -260,12 +276,10 @@ export function startWishes(o: WishesOptions) {
     spots: () => [...wishes.values()].map(({ at }) => at),
     /** The spots know their new names by now. */
     renamed(from: string) {
-      // another window may have asked for something else since, and that is what goes on under the new name
-      for (const [id, wish] of wishes) {
-        const later = wish.why === null ? undefined : o.store.there(id);
-        if (later && later.word !== wish.word) Object.assign(wish, { word: later.word, was: later.was, why: later.why ?? cutShort(), again: () => { o.again(wish); } });
-      }
+      follow();
       const old = wishes.get(from);
+      // one that has a new name is there, whatever was looked for under the old one
+      if (old) old.gone = false;
       if (old && old.at.id !== from) {
         wishes.delete(from);
         o.store.drop(from);
