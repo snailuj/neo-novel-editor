@@ -9,6 +9,7 @@
 // in what the reader sees, and nothing here goes back over a block for each link in it.
 import { attr, decode, markup, noteHref, pathFrom, propertyTags, type Markup } from '../../librarian/html-note.ts';
 import { maskCodeSpans, pageName } from '../../librarian/links.ts';
+import { noteValues } from '../../librarian/note-values.ts';
 import { titleOf } from '../pages/identity.ts';
 import type { ReadLink, ReadNote } from './types.ts';
 
@@ -256,5 +257,5 @@ export function readNote(id: string, html: string): ReadNote {
     links.push(...found.links);
     words += found.words;
   }
-  return { title: titleOf(id), folder: id.slice(0, id.lastIndexOf('/')), aliases, words, links };
+  return { title: titleOf(id), folder: id.slice(0, id.lastIndexOf('/')), aliases, words, links, values: noteValues(html) };
 }

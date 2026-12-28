@@ -28,6 +28,8 @@ export interface ReadNote {
   aliases: string[];
   words: number;
   links: ReadLink[];
+  /** Every property as noteValues gives it. */
+  values: Record<string, string[]>;
 }
 
 export interface NoteLink extends ReadLink {
@@ -67,6 +69,9 @@ export interface Backlink {
   topic: boolean;
   sentences: { text: string; at: [number, number] }[];
 }
+
+/** For each property, the values notes hold and how many notes hold each: the most used first, then by text. */
+export type UsedValues = Record<string, { value: string; count: number }[]>;
 
 /**
  * A name that links use and no note answers to, by title, in any tree. An address that

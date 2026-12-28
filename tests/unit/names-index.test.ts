@@ -438,3 +438,30 @@ test('after an edit no link name of another note is looked up again', async (t) 
   const [anew, more] = await lookups();
   assert.ok(anew! >= 950 && more === 49, `${anew} lookups, ${more} notes`);
 });
+
+test('used values count the notes that hold each, most used first then by text, and read nothing again', async (t) => {
+  const { index, store, put, readSince } = indexed(t);
+  const meta = (name: string, content: string) => `<meta name="${name}" content="${content}">\n`;
+  put('wiki/Ebb.html', note('<p>x</p>', meta('type', 'lore') + meta('tags', 'salt') + meta('tags', 'rope') + meta('tags', 'salt')
+    + meta('pipeline.state', 'sent') + meta('created', '2026-01-01') + meta('modified', '2026-01-02') + meta('aliases', 'Low water')
+    + meta('title', 'Ebb tide') + meta('provenance.origin', 'a drawer') + meta('constructor', 'c')));
+  put('wiki/Flow.html', note('<p>x</p>', meta('type', 'writing') + meta('tags', 'rope') + meta('tags', 'brine') + meta('provenance', 'by hand')
+    + meta('stage', '') + topicOf('Gull%20Rock.html')));
+  put('sources/Log.html', note('<p>x</p>', meta('type', 'writing') + meta('tags', 'rope') + meta('topics', '[[Gull Rock]]')));
+  await index.names();
+  readSince();
+  const used = (value: string, count: number) => ({ value, count });
+  assert.deepEqual(await index.values(), {
+    type: [used('writing', 2), used('lore', 1)],
+    tags: [used('rope', 3), used('brine', 1), used('salt', 1)],
+    'pipeline.state': [used('sent', 1)],
+    constructor: [used('c', 1)],
+    topics: [used('Gull Rock', 2)],
+  });
+  assert.deepEqual(readSince(), []);
+
+  await store.create('wiki', 'Moon.html', note('<p>x</p>', meta('type', 'lore') + meta('stage', 'baby')));
+  const now = await index.values();
+  assert.deepEqual([now['type'], now['stage']], [[used('lore', 2), used('writing', 2)], [used('baby', 1)]]);
+  assert.deepEqual(readSince(), ['wiki/Moon.html']);
+});
