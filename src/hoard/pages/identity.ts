@@ -23,6 +23,8 @@ export const UNREAD_TREES: ReadonlySet<Tree> = new Set<Tree>(['templates']);
 export const READ_TREES: readonly Tree[] = TREES.filter((tree) => !UNREAD_TREES.has(tree));
 /** Whether a page id, or a folder with its slash, is in a tree of blanks. */
 export const isUnread = (id: string): boolean => UNREAD_TREES.has(id.slice(0, id.indexOf('/')) as Tree);
+/** The pages whose names a page going to `to` (an id, or a folder with its slash) cannot have: a blank takes a name from a blank alone. */
+export const rivalsOf = <P extends { id: string }>(pages: readonly P[], to: string): readonly P[] => (isUnread(to) ? pages : pages.filter((p) => !isUnread(p.id)));
 
 /** Pages in the order a link prefers them: by tree, then by id. */
 export function byPreference(a: { id: string; tree: Tree }, b: { id: string; tree: Tree }): number {

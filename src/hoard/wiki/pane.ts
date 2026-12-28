@@ -36,7 +36,7 @@
 import { isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { paragraphHtml } from '../html.ts';
 import { key } from '../../librarian/links.ts';
-import { titleOf } from '../pages/identity.ts';
+import { rivalsOf, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -411,6 +411,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // the list last read
   let library: readonly Listed[] = [];
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
+  // a name may be a blank's, but an address that no page has is not the blank of its name
+  const listedAt = (target: string) => resolverOf(target.endsWith('.html') ? rivalsOf(library, target) : library).get(target);
   // A link found when it is followed, against the list read again, so a page made, moved or
   // removed outside the tree since the page was drawn is reached or said gone. Dropped if
   // the writer has gone to another page meanwhile.
@@ -421,12 +423,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       library = await readList();
     } catch (err) {
       // a note can be started with no answer, from the list last read
-      if (mine === moves && (!library.length || resolverOf(library).get(target))) throw err;
+      if (mine === moves && (!library.length || listedAt(target))) throw err;
       console.warn('hoard: page column: the list for a link did not read', err);
     }
     if (mine !== moves) return 'dropped';
     listedFor = mine;
-    const id = resolverOf(library).get(target);
+    const id = listedAt(target);
     if (!id) return 'missing';
     await open(id);
     return 'opened';
@@ -662,9 +664,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       library = await readList().catch((err: unknown) => { warn('the list for a new note did not read')(err); return library; });
       if (mine !== moves) return;
     }
-    const pages = resolverOf(library);
+    const to = `${ask.folder ?? ''}/`;
+    const pages = resolverOf(rivalsOf(library, to));
     // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
-    const starts = noteView?.starts() ?? [];
+    const starts = rivalsOf(noteView?.starts() ?? [], to);
     const name = ask.title?.trim() ?? '';
     const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
     const there = (name && pages.get(name)) || same?.id;

@@ -70,7 +70,7 @@ import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { linkedName, namesFile } from '../pages/file-name.ts';
-import { isUnread, parseId, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
+import { isUnread, parseId, rivalsOf, titleOf, VAULT_TREES, type Tree } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { openOutside } from '../web-link.ts';
@@ -705,8 +705,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   function startAt(id: string, title: string) {
     const folder = id.slice(0, id.lastIndexOf('/'));
-    const twin = resolverOf(pages).get(title);
-    const other = aliasIndex(names).get(key(title));
+    const twin = resolverOf(rivalsOf(pages, id)).get(title);
+    const other = aliasIndex(rivalsOf(names, id)).get(key(title));
     const fits = VAULT_TREES.has(folder.split('/')[0] as Tree) && id.endsWith('.html') && [...folder.split('/'), title].every((step) => linkedName(step) === step);
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
@@ -875,7 +875,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     drawState();
   }
 
-  const isOtherName = (name: string, but?: string) => names.some(({ id, aliases }) => id !== but && aliases.some((alias) => key(alias) === key(name)));
+  const isOtherName = (name: string, but?: string) => names.some(({ id, aliases }) => id !== but && !isUnread(id) && aliases.some((alias) => key(alias) === key(name)));
 
   /** Whether another note has taken its name since: its title, among the same notes, where no file is then ever made by it; or as another name, unless its file was made and the answer lost. */
   function isBeaten(at: Session, fresh: boolean): boolean {
@@ -890,7 +890,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
    */
   function settleName(at: Session, now: boolean, fresh = false): boolean {
     const taken = (title: string) => isOtherName(title, at.id)
-      || [...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].some((id) => key(titleOf(id)) === key(title));
+      || rivalsOf([...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].map((id) => ({ id })), at.id).some(({ id }) => key(titleOf(id)) === key(title));
     const { name } = at.unmade!;
     if (!isBeaten(at, fresh) && (name || at.sent !== undefined)) return true;
     const settled = at.editor.getSettled();
