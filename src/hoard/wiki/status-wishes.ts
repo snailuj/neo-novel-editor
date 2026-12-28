@@ -14,6 +14,9 @@
 // - One-Wish-A-Piece: a later one for the piece, picked or undone, takes the place of the one before;
 // - Settled-By-The-Note: it goes once the note has that status, or another one than it was asked over,
 //   by whatever hand. What the note has then is said, unless the writer has just set it in the note;
+// - One-Press-One-Row: a row that goes brings the next one under the pointer, or the keyboard to it, so
+//   what is pressed right after does nothing;
+// - Own-Wish-Only: what another window has kept for the piece since is not let go with this window's;
 // - Heard-Once: a reader is told as it fails, not again as it moves between the table and the list.
 import { titleOf } from '../pages/identity.ts';
 import { t } from '../say.ts';
@@ -32,7 +35,7 @@ export interface KeptWish { hub: string; word: string; was: string; why: string 
 export interface LineHow { alert?: boolean; act?: [string, () => void]; undo?: boolean }
 
 export interface WishesOptions {
-  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void };
+  store: { ids(): string[]; get(id: string): KeptWish | undefined; keep(id: string, wish: KeptWish): void; drop(id: string): void; letGo(id: string): void };
   /** What a note's file holds, or null for one that is not there. */
   read(id: string): Promise<string | null>;
   statusOf(html: string): string;
@@ -56,6 +59,8 @@ export interface WishesOptions {
 
 /** How long what came of one stays over the list. */
 const TOLD_FOR = 10_000;
+/** How soon a press on a button that has just moved is still the one before it, in milliseconds. */
+const TWICE = 500;
 
 /** What is said of one, by its table and over the list alike. */
 export function wishWords({ at: { title }, word, why, gone }: Wish): string {
@@ -104,16 +109,18 @@ export function startWishes(o: WishesOptions) {
   interface Drawn { row: HTMLElement; said: HTMLElement; again: HTMLButtonElement; leave: HTMLButtonElement }
   const rows = new Map<Wish, Drawn>();
   let made = 0;
+  let movedAt = -Infinity;
+  const acts = (act: () => void) => () => { if (performance.now() - movedAt > TWICE) act(); };
 
   function rowFor(wish: Wish): Drawn {
     const said = el('p');
     said.id = `hoard-wish-${++made}`;
-    const again = button('hoard-unmade-open', t('Try again'), () => { if (wish.why !== null) wish.again(); });
-    const leave = button('hoard-unmade-open', t('Leave it as it is'), () => {
+    const again = button('hoard-unmade-open', t('Try again'), acts(() => { if (wish.why !== null) wish.again(); }));
+    const leave = button('hoard-unmade-open', t('Leave it as it is'), acts(() => {
       if (wish.why === null) return;
       settle(wish);
       o.unsay(wish.at.id);
-    });
+    }));
     for (const each of [again, leave]) {
       each.setAttribute('aria-describedby', said.id);
       each.hidden = true;
@@ -141,6 +148,7 @@ export function startWishes(o: WishesOptions) {
       }
       const old = [...rows].filter(([wish]) => !over.includes(wish));
       const hadKeys = old.some(([, { row }]) => row.contains(document.activeElement));
+      if (old.some(([, { row }]) => row.checkVisibility())) movedAt = performance.now();
       for (const [wish, { row }] of old) {
         row.remove();
         rows.delete(wish);
@@ -181,7 +189,7 @@ export function startWishes(o: WishesOptions) {
   function settle(wish: Wish) {
     if (wishes.get(wish.at.id) !== wish) return;
     wishes.delete(wish.at.id);
-    o.store.drop(wish.at.id);
+    o.store.letGo(wish.at.id);
     draw();
   }
 
@@ -257,7 +265,8 @@ export function startWishes(o: WishesOptions) {
         wishes.delete(from);
         o.store.drop(from);
       }
-      for (const wish of old ? [old, ...wishes.values()] : wishes.values()) keep(wish);
+      if (old) keep(old);
+      for (const wish of wishes.values()) if (o.store.get(wish.at.id)?.hub !== wish.at.hub) keep(wish);
       draw();
     },
   };

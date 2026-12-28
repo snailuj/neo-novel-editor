@@ -209,6 +209,7 @@ test('two pieces have a row each, a later pick takes the place of the one before
     await expect(wish(page, RING)).toHaveCount(0);
     await expect(press(page, CHAINS, 'Try again')).toBeFocused();
     await answers(app, {});
+    await page.waitForTimeout(600); // Enter pressed again at once is still the press before
     await page.keyboard.press('Enter');
     await expect.poll(() => statusIn(file(CHAIN))).toBe('submitted');
     await expect(page.locator(OVER)).toBeFocused();
@@ -219,6 +220,33 @@ test('two pieces have a row each, a later pick takes the place of the one before
     await expect(said(page)).toHaveCount(0);
   });
 });
+
+for (const [how, again] of [
+  ['pressed twice by the mouse', async (page, { x, y }) => { await page.mouse.click(x, y, { clickCount: 2, delay: 20 }); }],
+  ['pressed by a slow hand, a fifth of a second apart', async (page, { x, y }) => { await page.mouse.click(x, y); await page.waitForTimeout(200); await page.mouse.click(x, y); }],
+  ['pressed twice by Enter', async (page) => { await press(page, CHAINS, 'Leave it as it is').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(100); await page.keyboard.press('Enter'); }],
+]) {
+  test(`one of two let go, ${how}, leaves the other said and not tried`, async () => {
+    await onHub(async (vault) => {
+      const { app, page, file, notes } = vault;
+      await refused(vault, CHAINS, 'submitted');
+      await refused(vault);
+      await leave(page);
+      await expect(page.locator(`${OVER} .hoard-unmade-note:visible`)).toHaveCount(2);
+      await answers(app, {});
+      const { x, y, width, height } = await press(page, CHAINS, 'Leave it as it is').boundingBox();
+      await again(page, { x: x + width / 2, y: y + height / 2 });
+      await expect(wish(page, CHAINS)).toHaveCount(0);
+      await page.waitForTimeout(700);
+      await expect(wish(page, RING).locator('p')).toHaveText(NOT(RING, 'revised'));
+      expect(file(RINGS)).toBe(notes[RINGS]);
+      expect(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('hoard-status-wishes')).map(([, kept]) => kept).join())).toContain('revised');
+      // and it is pressed as ever after that
+      await press(page, RING, 'Leave it as it is').click();
+      await expect(wish(page, RING)).toHaveCount(0);
+    });
+  });
+}
 
 test('typed in another note while Try again saves, every word is in it, the keyboard stays, and Ctrl+Z is that note\'s', async () => {
   await onHub(async (vault) => {
@@ -316,6 +344,7 @@ test('a piece renamed is followed, and one deleted says so', async () => {
     await press(page, 'Thirteen rings', 'Try again').click();
     await expect.poll(() => statusIn(file(to))).toBe('revised');
     await expect.poll(() => rowIn(file(HUB), 'Thirteen rings')).toBe('revised');
+    await page.waitForTimeout(600); // the row above it has just gone
     await press(page, CHAINS, 'Leave it as it is').click();
     await expect(press(page, CHAINS, /./)).toHaveCount(0);
   });
