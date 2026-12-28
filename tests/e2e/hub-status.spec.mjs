@@ -146,13 +146,13 @@ test('a save that fails leaves the row and the note as they were, says why, and 
     await answers(app, { 'pages.edit': 'refuse' });
     await status(page, 'Twelve iron rings').click();
     await offer(page, 'revised').click();
-    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed: the library check refused it: A tag is left open.Try again');
+    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed to revised: the library check refused it: A tag is left open.Try again');
     await expect(status(page, 'Twelve iron rings')).toHaveText('revising▾');
     expect(await text(page)).toBe(notes[HUB]);
     await answers(app, { 'pages.edit': 'fail' });
     await act(page, 'Try again').click();
-    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed: the disk could not be reached.');
-    await expect(alarm(page)).toHaveText('The draft status of Twelve iron rings was not changed: the disk could not be reached.');
+    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed to revised: the disk could not be reached.');
+    await expect(alarm(page)).toHaveText('The draft status of Twelve iron rings was not changed to revised: the disk could not be reached.');
     await expect(status(page, 'Twelve iron rings')).toHaveText('revising▾');
     expect(await text(page)).toBe(notes[HUB]);
     expect(file(RINGS)).toBe(notes[RINGS]);
@@ -163,7 +163,7 @@ test('a save that fails leaves the row and the note as they were, says why, and 
     // an undo that cannot be written leaves both, and can be asked for again
     await answers(app, { 'pages.edit': 'fail' });
     await act(page, 'Undo').click();
-    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed back: the disk could not be reached.');
+    await expect(said(page)).toContainText('The draft status of Twelve iron rings was not changed to revising: the disk could not be reached.');
     await expect(status(page, 'Twelve iron rings')).toHaveText('revised▾');
     expect(statusIn(file(RINGS))).toBe('revised');
     await answers(app, {});

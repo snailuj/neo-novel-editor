@@ -71,7 +71,7 @@ test('with the server out of reach the row keeps its status, the page says so, a
   await table(page).getByRole('option', { name: 'downdraft', exact: true }).tap();
   await expect(said(page)).toContainText('What the bar keeps');
   await expect(said(page)).toContainText('Saving the draft status of What the bar keeps…');
-  await expect(said(page)).toContainText('The draft status of What the bar keeps was not changed: the server does not answer.', { timeout: 15_000 });
+  await expect(said(page)).toContainText('The draft status of What the bar keeps was not changed to downdraft: the server does not answer.', { timeout: 15_000 });
   await expect.poll(() => inSight(said(page))).toBe(true);
   await expect(status(page, 'What the bar keeps')).toHaveAttribute('aria-label', 'Draft status of What the bar keeps, pantsing');
   expect(statusIn(v.read(BAR))).toBe('pantsing');
@@ -80,4 +80,91 @@ test('with the server out of reach the row keeps its status, the page says so, a
   await expect(said(page)).toContainText('What the bar keeps is downdraft now.');
   await expect.poll(() => [statusIn(v.read(BAR)), /What the bar keeps<\/a><\/td><td>(\w+)/.exec(v.read(HUB))[1]]).toEqual(['downdraft', 'downdraft']);
   expect(errors).toEqual([]);
+});
+
+// Rule: a status picked with no connection is still said once the hub is left, over the list, and is made from there.
+const wish = (page) => page.locator('.hoard-wishes .hoard-unmade-note:visible');
+const NOT = 'The draft status of What the bar keeps was not changed to downdraft: the server does not answer.';
+const allNotes = (page) => page.getByRole('button', { name: 'All notes', exact: true }).tap();
+const both = () => [statusIn(v.read(BAR)), /What the bar keeps<\/a><\/td><td>(\w+)/.exec(v.read(HUB))[1]];
+
+test('with no connection a status picked, and the hub left, is said over the list, there past a reload, and Try again writes both files once it is back', async () => {
+  test.setTimeout(90_000);
+  const { page, context, errors } = await v.phone();
+  await openHub(page);
+  await context.setOffline(true);
+  await status(page, 'What the bar keeps').tap();
+  await table(page).getByRole('option', { name: 'downdraft', exact: true }).tap();
+  await allNotes(page);
+  await expect(wish(page)).toContainText('Saving the draft status of What the bar keeps…');
+  await expect(wish(page).locator('p')).toHaveText(NOT, { timeout: 15_000 });
+  await expect(page.locator('.hoard-wishes [role=status]')).toHaveText(NOT);
+  await expect.poll(() => inSight(wish(page))).toBe(true);
+  expect(await small(page, '.hoard-wishes')).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'status-not-saved-phone.png') });
+  expect(both()).toEqual(['pantsing', 'pantsing']);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(wish(page).locator('p')).toHaveText(NOT);
+  await wish(page).getByRole('button', { name: 'Try again' }).tap();
+  await expect.poll(both).toEqual(['downdraft', 'downdraft']);
+  await expect(wish(page)).toHaveText('What the bar keeps is downdraft now.');
+  await openHub(page);
+  await expect(status(page, 'What the bar keeps')).toHaveAttribute('aria-label', 'Draft status of What the bar keeps, downdraft');
+  await expect(wish(page)).toHaveCount(0, { timeout: 15_000 });
+  expect(errors).toEqual([]);
+});
+
+test('said by the hub\'s table and then the hub left, a status not written is over the list, and by the table again; let go, it is neither', async () => {
+  test.setTimeout(90_000);
+  const { page, context } = await v.phone();
+  await openHub(page);
+  await context.setOffline(true);
+  await status(page, 'What the bar keeps').tap();
+  await table(page).getByRole('option', { name: 'downdraft', exact: true }).tap();
+  await expect(said(page)).toContainText(NOT, { timeout: 15_000 });
+  await expect(wish(page)).toHaveCount(0);
+  await context.setOffline(false);
+  await allNotes(page);
+  await expect(wish(page).locator('p')).toHaveText(NOT);
+  await page.locator(`#notes-list .hoard-tree-name[data-key="${HUB}"]`).tap();
+  await expect(said(page)).toContainText(NOT);
+  await expect(wish(page)).toHaveCount(0);
+  await allNotes(page);
+  await wish(page).getByRole('button', { name: 'Leave it as it is' }).tap();
+  await expect(wish(page)).toHaveCount(0);
+  await page.locator(`#notes-list .hoard-tree-name[data-key="${HUB}"]`).tap();
+  await expect(status(page, 'What the bar keeps')).toBeVisible();
+  await expect(said(page)).toHaveCount(0);
+  expect(both()).toEqual(['pantsing', 'pantsing']);
+});
+
+test('a tab says what another tab has asked for since, and Leave it as it is there lets go of that', async () => {
+  test.setTimeout(120_000);
+  const { page, context } = await v.phone();
+  await openHub(page);
+  await context.setOffline(true);
+  const ask = async (word) => {
+    await status(page, 'What the bar keeps').tap();
+    await table(page).getByRole('option', { name: word, exact: true }).tap();
+    await expect(said(page)).toContainText(NOT.replace('downdraft', word), { timeout: 15_000 });
+  };
+  await ask('downdraft');
+  await context.setOffline(false);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(wish(other).locator('p')).toHaveText(NOT);
+  await context.setOffline(true);
+  await ask('published');
+  await expect(wish(other).locator('p')).toHaveText(NOT.replace('downdraft', 'published'));
+  await context.setOffline(false);
+  await wish(other).getByRole('button', { name: 'Leave it as it is' }).tap();
+  await expect(wish(other)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#notes-list .hoard-tree-name').first()).toBeVisible();
+  await expect(wish(page)).toHaveCount(0);
+  await other.reload();
+  await expect(other.locator('#notes-list .hoard-tree-name').first()).toBeVisible();
+  await expect(wish(other)).toHaveCount(0);
 });
