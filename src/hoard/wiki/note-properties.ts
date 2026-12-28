@@ -65,6 +65,8 @@ interface Open {
   lit: number;
   /** Why what was typed was not taken. */
   refused: string;
+  /** The box itself was pressed, to type in it. */
+  pressed: boolean;
 }
 
 const FOLD = 'hoard-note-properties';
@@ -266,9 +268,7 @@ export function noteProperties(o: PropertiesOptions) {
       role: 'combobox', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
       'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-describedby': note.id,
     })) input.setAttribute(name, value);
-    // the list is what a finger wants first, and the keys on the screen would cover it: they come at a press on the box
-    if (row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) input.inputMode = 'none';
-    input.addEventListener('pointerdown', () => { input.inputMode = ''; });
+    input.addEventListener('pointerdown', () => { made.pressed = true; input.inputMode = ''; });
     const box = el('span', 'hoard-prop-box', input);
     if (row && !row.many) {
       // by keys, an emptied box does the same
@@ -279,7 +279,7 @@ export function noteProperties(o: PropertiesOptions) {
       box.append(off);
     }
     const chips = el('span', 'hoard-prop-value');
-    const made: Open = { key: row?.key ?? null, cell: el('div', 'hoard-prop on', name, chips, box), tray: el('div', 'hoard-props-tray', note, list), input, chips, list, note, offers: [], typed: null, was: '', lit: -1, refused: '' };
+    const made: Open = { key: row?.key ?? null, cell: el('div', 'hoard-prop on', name, chips, box), tray: el('div', 'hoard-props-tray', note, list), input, chips, list, note, offers: [], typed: null, was: '', lit: -1, refused: '', pressed: false };
     input.addEventListener('input', () => { typedIn(made); });
     // a press on the list, or on a button beside the box, leaves the keyboard in the box
     for (const part of [made.cell, made.tray]) part.addEventListener('mousedown', (e) => { if (e.target !== input) e.preventDefault(); });
@@ -312,7 +312,7 @@ export function noteProperties(o: PropertiesOptions) {
     }
     if (offList(word, own(known?.fixed, row.key))) return t('“{word}” is not on the list. Enter keeps it as you typed it.', { word });
     if (offers.length) return '';
-    if (row.key === 'topics' && word) return t('No note has that name. Enter keeps it, for a note you can write later.');
+    if (row.key === 'topics' && word) return t('No other note has that name. Enter keeps it, for a note you can write later.');
     return row.many ? t('Type one, then press Enter.') : t('Type a value, then press Enter.');
   }
 
@@ -365,6 +365,8 @@ export function noteProperties(o: PropertiesOptions) {
     const holds = row && !row.many ? texts(row) : '';
     if (at.typed === null && input.value !== holds) input.value = holds;
     input.readOnly = waits;
+    // the list is what a finger wants first, and the keys on the screen would cover it: they come at a press on the box
+    if (!at.pressed && row && own(known?.fixed, row.key) && window.matchMedia(TOUCHED).matches) input.inputMode = 'none';
     mark(input, 'aria-invalid', String(!!at.refused));
     drawChips(at, row);
     drawOffers(at);
@@ -684,7 +686,7 @@ export function noteProperties(o: PropertiesOptions) {
       if (editor) {
         folded = keptFold() ?? o.folded();
         read(editor.view.state.sliceDoc());
-        if (!folded) load();
+        if (!folded || !known) load();
       }
     }
     // a field with nothing typed in it is only in the way while the texts are chosen from
