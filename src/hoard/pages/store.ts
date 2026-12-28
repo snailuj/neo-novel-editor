@@ -25,7 +25,7 @@ import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
-import { editsFor, point, relink, retargeting, rewording, sparing, type WindowEdit } from './rewrite.ts';
+import { editsFor, point, relink, retargeting, rewording, sparing, type Pointing, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -100,6 +100,8 @@ export interface Renamed {
 
 /** One note that had its links changed. */
 type Pointed = Pick<PageChange, 'page' | 'before' | 'after'>;
+/** A change of links that can be undone, and how each note's were asked to lead. */
+interface PointedSet { notes: Pointed[]; how(page: string): Pointing }
 /** How many of the last changes of links can be undone. */
 const POINTED_KEPT = 20;
 
@@ -155,7 +157,7 @@ export class PageStore {
   // came by sync: the next title check walks again, from inside the queue
   #stale = false;
   /** The links last led to other pages, by what undoes them. */
-  readonly #pointed = new Map<string, Pointed[]>();
+  readonly #pointed = new Map<string, PointedSet>();
   readonly #listeners = new Set<(change: PageChange) => void>();
   readonly #stopListeners = new Set<() => void>();
 
@@ -585,8 +587,8 @@ export class PageStore {
     return files;
   }
 
-  /** The words that the open comments on a page or a chapter quote. A guess at a name that no one answered holds none: the librarian leaves one on most of them. */
-  #quotesOn(rel: string): string[] {
+  /** The marks that wait on a page or a chapter. */
+  #waitingOn(rel: string): Mark[] {
     const chapter = CHAPTER.exec(rel);
     if (!chapter && !(TREES as readonly string[]).includes(rel.split('/')[0]!)) return [];
     const file = chapter ? `.neo/${chapter[1]}/chapters/${chapter[2]}.json` : marksOf(rel);
@@ -594,12 +596,21 @@ export class PageStore {
     if (text === null) return [];
     try {
       const { marks } = JSON.parse(text) as HoardMarksV1;
-      const holds = (mark: Mark) => (mark.state === 'open' || mark.state === 'flagged') && mark.anchor.exact && !(isGuess(mark) && mark.thread.length === 1);
-      return marks.filter(holds).map(({ anchor }) => anchor.exact);
+      return marks.filter(({ state }) => state === 'open' || state === 'flagged');
     } catch (err) {
-      this.o.log('warn', `pages.rename: ${file} does not read, so a comment on words that are renamed may lose its place`, String(err));
+      this.o.log('warn', `pages: ${file} does not read, so a comment on words that are renamed or a link that is pointed may lose its place`, String(err));
       return [];
     }
+  }
+
+  /** The words that the open comments on a page or a chapter quote. A guess at a name that no one answered holds none: the librarian leaves one on most of them. */
+  #quotesOn(rel: string): string[] {
+    return this.#waitingOn(rel).filter((mark) => mark.anchor.exact && !(isGuess(mark) && mark.thread.length === 1)).map(({ anchor }) => anchor.exact);
+  }
+
+  /** `point` for a note as it is, with the marks that wait on it. */
+  #point(rel: string, html: string, how: Pointing): ReturnType<typeof point> {
+    return point(rel, html, how, this.#waitingOn(rel).map(({ anchor }) => anchor));
   }
 
   /** How a plan's rename rewords the links of a file, which goes by any of the names `at`; null where it keeps their words. */
@@ -710,7 +721,8 @@ export class PageStore {
 
   /**
    * Leads every link that waits for the name `name` in the notes `uses` to the page `id`, by its
-   * title or its address: `uses` has the addresses each note waits at. What a link shows stays.
+   * title or its address: `uses` has the addresses each note waits at. What a link shows stays,
+   * and so do the marks on it: a note is left where one would go to other words.
    * A note that is written over at that moment, or does not write, is left and logged, and the
    * rest are done, as one commit of the author's. `undo` is what unpoint takes, the caller's own
    * where it gives one, or null when nothing changed. `recorded` says whether the history has it.
@@ -719,15 +731,16 @@ export class PageStore {
     return this.#serial(() => this.op('point', async () => {
       const index = await this.#checked();
       if (index.resolve(titleOf(id))?.id !== id) throw new PageRefused('missing', `there is no note at ${id} that a link by its title reaches`);
+      const how = (page: string): Pointing => ({ name, to: id, paths: uses.get(page)! });
       // a note of the name that came since is where its links lead now
       const { done, recorded } = index.resolve(name) ? { done: [], recorded: true } : await this.#rewrite([...uses.keys()], (rel, html) => {
-        const out = point(rel, html, { name, to: id, paths: uses.get(rel)! });
-        if (out.skipped) this.o.log('warn', `pages.point: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { name });
+        const out = this.#point(rel, html, how(rel));
+        if (out.skipped) this.o.log('warn', `pages.point: ${out.skipped} link(s) in ${rel} are left: ${out.strays ? 'a mark would go to other words' : 'markup stands in the way'}`, { name });
         return out.html;
       });
       this.o.log('info', 'pages.point', { name, id, uses: uses.size, notes: done.length });
       if (!done.length) return { notes: 0, undo: null, recorded };
-      this.#pointed.set(undo, done);
+      this.#pointed.set(undo, { notes: done, how });
       for (const old of [...this.#pointed.keys()].slice(0, -POINTED_KEPT)) this.#pointed.delete(old);
       return { notes: done.length, undo, recorded };
     }));
@@ -738,15 +751,16 @@ export class PageStore {
     return this.#serial(() => this.op('unpoint', async () => {
       const pointed = this.#pointed.get(undo);
       if (!pointed) return { notes: 0, left: 0, known: false, recorded: true };
-      const were = new Map(pointed.map((was) => [was.page, was]));
+      const were = new Map(pointed.notes.map((was) => [was.page, was]));
       const { done, recorded } = await this.#rewrite([...were.keys()], (rel, html) => {
         const { before, after } = were.get(rel)!;
         const back = merge(after, before, html);
         if (back === html) were.delete(rel);
-        return back ?? html;
+        // a mark made since would go to other words with the link as it was
+        return back === null || this.#point(rel, back, pointed.how(rel)).strays ? html : back;
       });
       for (const { page } of done) were.delete(page);
-      this.#pointed.set(undo, [...were.values()]);
+      this.#pointed.set(undo, { ...pointed, notes: [...were.values()] });
       this.o.log('info', 'pages.unpoint', { notes: done.length, left: were.size });
       return { notes: done.length, left: were.size, known: true, recorded };
     }));

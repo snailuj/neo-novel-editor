@@ -5,6 +5,8 @@ export const ACT = 'writing/Act Two.html';
 export const WINTER = 'writing/Winter Ferry.html';
 export const QUAY = 'lore/Low Quay.html';
 export const TOLLS = 'lore/Ferry Tolls.html';
+/** What a link to it becomes in one of the two notes in Writing, once it is pointed. */
+export const leads = (words) => `<a href="../lore/Ferry%20Tolls.html">${words}</a>`;
 
 export const LINKED = {
   [ACT]: note('Act Two', '<p>Nobody has settled what happens at [[The Drowned Fair|the drowned fair]], only that she gets there late.</p>\n<p>The letter from [[Harbor Master]] has to reach her before she pays the [[Ferry Toll]].</p>\n<p>Decide who signs the <a href="../lore/Kelp%20Treaty.html">treaty</a>.</p>'),

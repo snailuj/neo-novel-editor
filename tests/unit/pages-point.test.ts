@@ -6,8 +6,11 @@
 //   is and counted, and the others are done;
 // - Undo-Keeps-Typing: undoing gives back the bytes from before, and in a note typed in since
 //   only the links;
-// - Marks-Stay-On-Shown-Words: a comment or a suggestion on words the reader sees is on those
-//   words after, and after the undo, never in a name that is not shown;
+// - A-Real-Link: a typed link in an ordinary note is an <a> after, round the words it showed, byte
+//   for byte; an embed, and a link on one of NEO's own pages, stays typed;
+// - Marks-Stay-Or-Wait: a comment or a suggestion on words the reader sees is on those words
+//   after, and after the undo; one that has a link's brackets in it may have no place until the
+//   undo; and none is ever on other words, so a note where one would be is left and counted;
 // - One-Change-In-The-History: one commit, the author's, beside what was waiting.
 // Every name here is made up.
 import assert from 'node:assert/strict';
@@ -19,6 +22,8 @@ import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { startPages } from '../../src/hoard/pages/main.ts';
 import { anchorAt, anchorPoint, locate } from '../../src/hoard/marks/anchor.ts';
 import { noteTexts } from '../../src/hoard/marks/note-places.ts';
+import { reviewSuggestion } from '../../src/hoard/review/rules.ts';
+import type { Mark } from '../../src/generated/hoard-marks-v1.js';
 import { point } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore, type PageChange } from '../../src/hoard/pages/store.ts';
 import { readNote } from '../../src/hoard/names/facts.ts';
@@ -30,19 +35,25 @@ import { isolateGitConfig, log, tempDir, tempLibrary } from './server/history/gi
 type T = Parameters<typeof pagesLibrary>[0];
 const note = (body: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n${head}<body>\n${body}\n</body>\n`;
 const TOLLS = 'lore/Ferry Tolls.html';
+/** A link from a note in the folder of Ferry Tolls to it. */
+const LED = (words: string) => `<a href="Ferry%20Tolls.html">${words}</a>`;
 
 test('each way of writing a link leads to the note and shows what it did', () => {
   const at = 'writing/Act Two.html';
   const to = (html: string) => point(at, html, { name: 'Ferry Toll', to: TOLLS, paths: ['writing/Ferry Toll.html', 'lore/Ferry Toll.html'] });
+  const a = (words: string, heading = '') => `<a href="../lore/Ferry%20Tolls.html${heading}">${words}</a>`;
   const rows: [was: string, now: string][] = [
-    ['<p>[[Ferry Toll]]</p>', '<p>[[Ferry Tolls|Ferry Toll]]</p>'],
-    ['<p>[[ferry toll]] twice: [[Ferry Toll]]</p>', '<p>[[Ferry Tolls|ferry toll]] twice: [[Ferry Tolls|Ferry Toll]]</p>'],
-    ['<p>[[Ferry Toll|the fare]]</p>', '<p>[[Ferry Tolls|the fare]]</p>'],
-    ['<p>[[Ferry Toll|]]</p>', '<p>[[Ferry Tolls|Ferry Toll]]</p>'],
-    ['<p>[[ Ferry Toll ]]</p>', '<p>[[ Ferry Tolls |Ferry Toll]]</p>'],
-    ['<p>[[Ferry Toll#Winter]] [[Ferry Toll^b1|x]]</p>', '<p>[[Ferry Tolls#Winter|Ferry Toll#Winter]] [[Ferry Tolls^b1|x]]</p>'],
-    ['<p>[[Ferry Toll.html]] [[lore/Ferry Toll.HTML|x]]</p>', '<p>[[Ferry Tolls|Ferry Toll.html]] [[Ferry Tolls|x]]</p>'],
-    ['<p>[[Ferry\n  Toll]]</p>', '<p>[[Ferry Tolls|Ferry\n  Toll]]</p>'],
+    ['<p>[[Ferry Toll]]</p>', `<p>${a('Ferry Toll')}</p>`],
+    ['<p>[[ferry toll]] twice: [[Ferry Toll]]</p>', `<p>${a('ferry toll')} twice: ${a('Ferry Toll')}</p>`],
+    ['<p>[[Ferry Toll|the fare]]</p>', `<p>${a('the fare')}</p>`],
+    ['<p>[[Ferry Toll|&ldquo;x&rdquo; &#38; <br><em>y</em>]]</p>', `<p>${a('&ldquo;x&rdquo; &#38; <br><em>y</em>')}</p>`],
+    ['<td>[[Ferry Toll\\|the fare]]</td>', `<td>${a('the fare')}</td>`],
+    ['<p>[[Ferry Toll|]] [[Ferry Toll| ]]</p>', `<p>${a('Ferry Toll')} ${a('Ferry Toll')}</p>`],
+    // the space at its ends is the sentence's
+    ['<p>x[[ Ferry Toll ]]y[[Ferry Toll| the fare ]]</p>', `<p>x ${a('Ferry Toll')} y ${a('the fare')} </p>`],
+    ['<p>[[Ferry Toll#Winter]] [[Ferry Toll^b1|x]] [[Ferry Toll#Low &amp; slow|x]]</p>', `<p>${a('Ferry Toll#Winter', '#Winter')} ${a('x', '#%5Eb1')} ${a('x', '#Low%20%26%20slow')}</p>`],
+    ['<p>[[Ferry Toll.html]] [[lore/Ferry Toll.HTML|x]]</p>', `<p>${a('Ferry Toll.html')} ${a('x')}</p>`],
+    ['<p>[[Ferry\n  Toll]]</p>', `<p>${a('Ferry\n  Toll')}</p>`],
     ['<p>![[Ferry Toll]]</p>', '<p>![[Ferry Tolls]]</p>'],
     ['<p><a href="Ferry%20Toll.html#Winter">the <b>fare</b></a></p>', '<p><a href="../lore/Ferry%20Tolls.html#Winter">the <b>fare</b></a></p>'],
     // code is words, and so is what stands inside another link
@@ -52,18 +63,23 @@ test('each way of writing a link leads to the note and shows what it did', () =>
     ['<p>[[Ferry Tolls]] [[Ferry]] <a href="Ferry.html">x</a></p>', ''],
   ];
   for (const [was, now] of rows) assert.equal(to(note(was)).html, note(now || was), was);
-  assert.equal(to('<p>One of NEO\'s own: [[Ferry Toll]].</p>').html, '<p>One of NEO\'s own: [[Ferry Tolls|Ferry Toll]].</p>');
+  // on NEO's own pages a rename follows no address
+  for (const [was, now] of [
+    ['[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]'], ['[[Ferry Toll\\|the fare]]', '[[Ferry Tolls\\|the fare]]'], ['[[Ferry Toll#A &amp; b]]', '[[Ferry Tolls#A &amp; b|Ferry Toll#A &amp; b]]'],
+    ['[[Ferry Toll#Winter|x]]', '[[Ferry Tolls#Winter|x]]'], ['[[Ferry Toll|]]', '[[Ferry Tolls|Ferry Toll]]'], ['![[Ferry Toll]]', '![[Ferry Tolls]]'],
+  ]) assert.equal(to(`<p>Paid ${was}.</p>`).html, `<p>Paid ${now}.</p>`);
   const head = '<meta name="topics" content="[[Ferry Toll]]">\n<meta name=\'topics\' data-x=\'content="[[Ferry Toll]]"\' content=\'[[Ferry Toll|x]] [[Kelp]]\'>\n<link rel="topic" href="Ferry%20Toll.html">\n<meta name="aliases" content="[[Ferry Toll]]">\n';
   assert.equal(to(note('<p>x</p>', head)).html, note('<p>x</p>', '<meta name="topics" content="[[Ferry Tolls]]">\n<meta name=\'topics\' data-x=\'content="[[Ferry Toll]]"\' content="[[Ferry Tolls|x]] [[Kelp]]">\n<link rel="topic" href="../lore/Ferry%20Tolls.html">\n<meta name="aliases" content="[[Ferry Toll]]">\n'));
   // a name that formatting splits is left, and said
-  const split = to(note('<p>[[Ferry <b>Toll</b>]] [[Ferry Toll]]</p>'));
-  assert.deepEqual([split.html, split.rewritten, split.skipped], [note('<p>[[Ferry <b>Toll</b>]] [[Ferry Tolls|Ferry Toll]]</p>'), 1, 1]);
-  for (const was of ['[[<b>Ferry Toll</b>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[ <i>Ferry Toll</i>#Winter]]', '[[Ferry Toll#<i>Winter</i>]]']) {
+  const split = to(note('<p>[[Ferry <b>Toll</b>|x]] [[Ferry Toll]]</p>'));
+  assert.deepEqual([split.html, split.rewritten, split.skipped], [note(`<p>[[Ferry <b>Toll</b>|x]] ${a('Ferry Toll')}</p>`), 1, 1]);
+  // and so is one whose words are not whole, or that the editor takes for text
+  for (const was of ['[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[Ferry Toll#<i>Winter</i>|x]]', '[<b>[Ferry Toll]]</b>', '[[Ferry Toll|the <b>fare]]</b>', '[[Ferry Toll|<a id="x"></a>the fare]]', '[[Ferry Toll|the [[fare]]']) {
     const { html, rewritten, skipped } = to(note(`<p>${was}</p>`));
     assert.deepEqual([html, rewritten, skipped], [note(`<p>${was}</p>`), 0, 1], was);
   }
-  assert.equal(to(note('<p><b>[[Ferry Toll]]</b> [[Ferry Toll|<b>the fare</b>]]</p>')).html, note('<p><b>[[Ferry Tolls|Ferry Toll]]</b> [[Ferry Tolls|<b>the fare</b>]]</p>'));
-  assert.equal(point(at, note('<p>[[Ferry Toll]]</p>'), { name: 'Ferry Toll', to: 'lore/Salt &amp Oar.html', paths: [] }).html, note('<p>[[Salt &amp;amp Oar|Ferry Toll]]</p>'));
+  assert.equal(to(note('<p><b>[[Ferry Toll]]</b> [[Ferry Toll|<b>the fare</b>]]</p>')).html, note(`<p><b>${a('Ferry Toll')}</b> ${a('<b>the fare</b>')}</p>`));
+  assert.equal(point(at, note('<p>[[Ferry Toll]]</p>'), { name: 'Ferry Toll', to: 'lore/Salt &amp Oar.html', paths: [] }).html, note('<p><a href="../lore/Salt%20%26amp%20Oar.html">Ferry Toll</a></p>'));
 });
 
 /** The page channels over a library, as the window calls them. */
@@ -94,10 +110,11 @@ test('pointing changes every note that uses the name, undo gives the bytes back,
   const done = await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
   assert.deepEqual([done.notes, done.left, typeof done.undo], [3, 0, 'string']);
   assert.deepEqual(await dead(), [['Kelp', 2]]);
-  assert.equal(get('inbox/Quay.html'), note('<p>Paid the [[Ferry Tolls|Ferry Toll]].</p>'));
+  assert.equal(get('inbox/Quay.html'), note('<p>Paid the <a href="../lore/Ferry%20Tolls.html">Ferry Toll</a>.</p>'));
   assert.equal(get('lore/Act Two.html'), note('<p><a href="Ferry%20Tolls.html">fare</a> [[Kelp]]</p>', '<meta name="topics" content="[[Ferry Tolls]]">\n'));
   assert.deepEqual(changes.splice(0).map(({ page, kind, who, before, after }) => [page, kind, who, before === was[page as keyof typeof was], after === get(page)]),
     Object.keys(was).map((id) => [id, 'edit', 'author', true, true]));
+  assert.equal(get('wiki/Vell.html'), '<p>See [[Ferry Tolls|ferry toll]].</p>');
   assert.equal((await call('pages.backlinks', { id: TOLLS })).length, 4);
 
   assert.deepEqual(await call('pages.unpoint', { undo: done.undo }), { notes: 3, left: 0, known: true, recorded: true });
@@ -113,13 +130,13 @@ test('undo keeps what was typed since, says which notes it could not put back, a
   put('lore/B.html', note('<p>Paid the [[Ferry Toll]].</p>'));
   put('lore/C.html', note('<p>Paid the [[Ferry Toll]].</p>'));
   const { undo } = await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
-  const typed = note('<p>Paid the [[Ferry Tolls|Ferry Toll]].</p>\n<p>Fog on the water.</p>');
+  const typed = note(`<p>Paid the ${LED('Ferry Toll')}.</p>\n<p>Fog on the water.</p>`);
   assert.deepEqual(await call('pages.write', { id: 'lore/A.html', before: get('lore/A.html'), after: typed }), { ok: true });
   // the link itself was changed, so where it led before is no longer this one's to give back
-  put('lore/B.html', note('<p>Paid the [[Ferry Tolls|dues]].</p>'));
+  put('lore/B.html', note(`<p>Paid the ${LED('dues')}.</p>`));
   assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 2, left: 1, known: true, recorded: true });
   assert.equal(get('lore/A.html'), note('<p>Paid the [[Ferry Toll]].</p>\n<p>Fog on the water.</p>'));
-  assert.equal(get('lore/B.html'), note('<p>Paid the [[Ferry Tolls|dues]].</p>'));
+  assert.equal(get('lore/B.html'), note(`<p>Paid the ${LED('dues')}.</p>`));
   assert.equal(get('lore/C.html'), note('<p>Paid the [[Ferry Toll]].</p>'));
   assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 1, known: true, recorded: true }, 'again');
   assert.equal(get('lore/A.html'), note('<p>Paid the [[Ferry Toll]].</p>\n<p>Fog on the water.</p>'));
@@ -135,7 +152,7 @@ test('the undo can be named by who asks, and a note renamed since is said to be,
   assert.equal((await call('pages.point', { name: 'Ferry Toll', id: TOLLS, undo: 'mine' })).undo, 'mine');
   await store.rename('lore/A.html', 'B.html', null);
   await assert.rejects(call('pages.unpoint', { undo: 'mine' }), { name: 'PageRefused', message: '\u201cA\u201d was renamed, moved or deleted since' });
-  assert.equal(get('lore/B.html'), note('<p>[[Ferry Tolls|Ferry Toll]]</p>'));
+  assert.equal(get('lore/B.html'), note(`<p>${LED('Ferry Toll')}</p>`));
 });
 
 test('each change of links has an undo of its own', async (t) => {
@@ -146,7 +163,7 @@ test('each change of links has an undo of its own', async (t) => {
   const tolls = await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
   const kelp = await call('pages.point', { name: 'Kelp Treety', id: 'lore/Kelp Treaty.html' });
   await call('pages.unpoint', { undo: tolls.undo });
-  assert.equal(get('lore/A.html'), note('<p>[[Ferry Toll]] and the [[Kelp Treaty|Kelp Treety]].</p>'));
+  assert.equal(get('lore/A.html'), note('<p>[[Ferry Toll]] and the <a href="Kelp%20Treaty.html">Kelp Treety</a>.</p>'));
   await call('pages.unpoint', { undo: kelp.undo });
   assert.equal(get('lore/A.html'), note('<p>[[Ferry Toll]] and the [[Kelp Treety]].</p>'));
 });
@@ -204,6 +221,100 @@ test('nothing is changed for a name that has its note now, and a note that is go
   for (const payload of [undefined, {}, { undo: 3 }]) await assert.rejects(call('pages.unpoint', payload), { name: 'TypeError' });
 });
 
+test('a note renamed or moved later takes its pointed links with it, and they are links back to it still', async (t) => {
+  const { put, get, call, store } = channels(t);
+  put(TOLLS, note('<p>x</p>'));
+  put('writing/A.html', note('<h2>Of [[Ferry Toll#Winter]]</h2>\n<p>[[Ferry Toll]]</p>'));
+  await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
+  await store.rename(TOLLS, 'Coast/Ferry Dues.html', null);
+  assert.equal(get('writing/A.html'), note('<h2>Of <a href="../lore/Coast/Ferry%20Dues.html#Winter">Ferry Toll#Winter</a></h2>\n<p><a href="../lore/Coast/Ferry%20Dues.html">Ferry Toll</a></p>'));
+  assert.deepEqual((await call('pages.backlinks', { id: 'lore/Coast/Ferry Dues.html' })).map((b: { id: string }) => b.id), ['writing/A.html']);
+});
+
+const at = '2026-12-20T09:00:00.000Z';
+type Put = (id: string, text: string) => void;
+/** Has these marks wait on a note, a comment at each anchor. */
+const waiting = (put: Put, id: string, anchors: readonly ReturnType<typeof anchorAt>[]) => put(`.neo/marks/${id}.json`, JSON.stringify({
+  version: 1, marks: anchors.map((anchor, i) => ({ id: `m-any${i}`, kind: 'comment', anchor, state: 'open', created: { who: 'author', at }, thread: [], history: [] })),
+}));
+/** A mark over the nth of some words of a note. */
+const markOn = (html: string, words: string, pIdx: number) => {
+  const texts = noteTexts(html);
+  return anchorAt(texts, { pIdx, off: texts[pIdx]!.indexOf(words), len: words.length });
+};
+const wordsAt = (html: string, anchor: ReturnType<typeof anchorAt>) => {
+  const span = locate(noteTexts(html), anchor);
+  return span && [span.pIdx, span.off, noteTexts(html)[span.pIdx]!.slice(span.off, span.off + span.len)];
+};
+
+test('a mark over the brackets has no place until the undo, and one on the words changes them and not the link', async (t) => {
+  const { put, get, call } = channels(t);
+  put(TOLLS, note('<p>x</p>'));
+  const was = note('<p>Nobody has settled who at the quay pays the [[Ferry Toll]] at dusk.</p>\n<p>Pay the [[Bell Fee|toll]] at dusk.</p>');
+  put('lore/A.html', was);
+  const [words, over, sentence] = ['Ferry Toll', '[[Ferry Toll]]', 'pays the [[Ferry Toll]] at'].map((w) => markOn(was, w, 0)) as [ReturnType<typeof markOn>, ReturnType<typeof markOn>, ReturnType<typeof markOn>];
+  waiting(put, 'lore/A.html', [words, over, sentence]);
+  const { undo } = await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
+  const now = get('lore/A.html');
+  assert.equal(now, was.replace('[[Ferry Toll]]', LED('Ferry Toll')));
+  assert.deepEqual([words, over, sentence].map((a) => wordsAt(now, a)), [[0, 44, 'Ferry Toll'], null, null]);
+  const suggestion = { id: 'm-fare', kind: 'substitution', proposed: 'ferry fare', anchor: words, state: 'open', created: { who: 'librarian', at }, thread: [], history: [] } as Mark;
+  const review = (mark: Mark) => reviewSuggestion(mark, [mark], noteTexts(now), { get: () => undefined });
+  assert.deepEqual(review(suggestion), { verdict: 'accept', place: { pIdx: 0, off: 44, len: 10 }, expected: 'Ferry Toll', text: 'ferry fare' });
+  assert.equal(review({ ...suggestion, anchor: over }).verdict, 'flag');
+  await call('pages.unpoint', { undo });
+  assert.equal(get('lore/A.html'), was);
+  assert.deepEqual([words, over, sentence].map((a) => wordsAt(was, a)![2]), ['Ferry Toll', '[[Ferry Toll]]', 'pays the [[Ferry Toll]] at']);
+});
+
+test('of lines that read alike, a mark is on its own after pointing and after the undo, or the note is left and says so', async (t) => {
+  const { put, get, call, lines } = channels(t);
+  put('lore/Salt Taxes.html', note('<p>x</p>'));
+  const ways = { typed: (n: string) => `[[${n}|toll]]`, linked: (n: string) => (n === 'Salt Tax' ? '[[Salt Tax|toll]]' : `<a href="${n}.html">toll</a>`) };
+  const id = 'lore/A.html';
+  const tolls = (way: keyof typeof ways) => note(['Ferry Tolls', 'Harbour Dues', 'Salt Tax', 'Bell Fee', 'Lantern Rate'].map((n) => `<p>Pay the ${ways[way](n)} at dusk.</p>`).join('\n'));
+  const point = () => call('pages.point', { name: 'Salt Tax', id: 'lore/Salt Taxes.html' });
+  for (const [way, words, moves] of [['typed', 'toll', true], ['typed', '[[Salt Tax|toll]]', false], ['linked', 'toll', false], ['linked', '[[Salt Tax|toll]]', false], ['typed', 'the', false]] as const) {
+    const was = tolls(way);
+    put(id, was);
+    const mark = markOn(was, words, 2);
+    waiting(put, id, [mark]);
+    lines.length = 0;
+    const done = await point();
+    assert.deepEqual([done.notes, done.left], moves ? [0, 1] : [1, 0], `${way}, ${words}`);
+    assert.equal(lines.some((l) => l.message.includes('a mark would go to other words')), moves);
+    const there = wordsAt(get(id), mark);
+    if (words.includes('[')) assert.equal(there, null);
+    else assert.deepEqual([there![0], there![2]], [2, words]);
+    if (done.undo) await call('pages.unpoint', { undo: done.undo });
+    assert.equal(get(id), was);
+  }
+  // on a page where the link stays typed its new name has the marked words in it too, before them
+  for (const [before, moves] of [['Pay the ', false], ['Nobody at the quay pays the ', true]] as const) {
+    const was = `<p>${before}[[Salt Tax]] at dusk.</p>`;
+    put('wiki/B.html', was);
+    put(id, note('<p>x</p>'));
+    const mark = markOn(was, 'Salt Tax', 0);
+    waiting(put, 'wiki/B.html', [mark]);
+    const { undo } = await point();
+    assert.equal(get('wiki/B.html'), moves ? was : was.replace('[[', '[[Salt Taxes|'));
+    assert.deepEqual(wordsAt(get('wiki/B.html'), mark), [0, before.length + (moves ? 2 : 13), 'Salt Tax']);
+    if (undo) await call('pages.unpoint', { undo });
+    put('wiki/B.html', '<p>x</p>');
+  }
+  // a comment made on the pointed link, which the undo would send to another line
+  put(id, tolls('linked'));
+  waiting(put, id, []);
+  const { undo } = await point();
+  const now = get(id);
+  waiting(put, id, [markOn(now, 'toll', 2)]);
+  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 0, left: 1, known: true, recorded: true });
+  assert.equal(get(id), now);
+  waiting(put, id, []);
+  assert.deepEqual(await call('pages.unpoint', { undo }), { notes: 1, left: 0, known: true, recorded: true });
+  assert.equal(get(id), tolls('linked'));
+});
+
 // ---- any note ----------------------------------------------------------------------------
 
 function seeded(seed: number) {
@@ -220,7 +331,7 @@ function seeded(seed: number) {
 const PIECES = [
   '[[Ferry Toll]]', '[[ferry toll|the fare]]', '[[Ferry Toll#Stairs]]', '![[Ferry Toll]]', '[[Ferry Toll.html|x &amp; y]]', '[[ Ferry  Toll]]',
   '<a href="Ferry%20Toll.html">the <i>fare</i></a>', '<a href="../wiki/Ferry%20Toll.html">[[Ferry Toll]]</a>', '<a href=\'Ferry Toll.html\'></a>',
-  '[[Kelp]]', '[[Kelp|Ferry Toll]]', '[[Ferry Tolls]]', '<a href="Kelp.html">Ferry Toll</a>', '<a href="https://example.com/Ferry%20Toll.html">out</a>',
+  '[[Ferry Toll| x ]]', '[[Ferry Toll|<b>x]]</b>', '[[Kelp]]', '[[Kelp|Ferry Toll]]', '[[Ferry Tolls]]', '<a href="Kelp.html">Ferry Toll</a>', '<a href="https://example.com/Ferry%20Toll.html">out</a>',
   '<code>[[Ferry Toll]]</code>', '`[[Ferry Toll]]`', '[[Ferry Toll', 'Ferry Toll]]', '<b>[[Ferry Toll]]</b>', '[[<b>Ferry Toll</b>]]', '[[Ferry <b>Toll</b>]]', '[[Ferry Toll|<em>words</em>]]', '&#91;[Ferry Toll]]',
   ' She paid. ', ' Fog &amp; rain; ', '<br>', '\n', ' ', '&nbsp;',
 ];
@@ -238,74 +349,108 @@ function seenIn(text: string): { letter: string; at: number }[] {
     const close = text.startsWith('[[', i) ? text.indexOf(']]', i) : -1;
     const inner = close === -1 ? '' : text.slice(i + 2, close);
     if (!inner || inner.includes('[[')) { out.push({ letter: text[i]!, at: i++ }); continue; }
-    const words = inner.slice(inner.indexOf('|') + 1);
-    const from = close - words.length + words.length - words.trimStart().length;
-    for (let k = from; k < from + words.trim().length; k++) out.push({ letter: text[k]!, at: k });
+    for (let k = i + 2 + inner.indexOf('|') + 1; k < close; k++) out.push({ letter: text[k]!, at: k });
     i = close + 2;
   }
-  return out;
+  // a page shows no space at either end of a paragraph
+  const shown = out.map(({ letter }) => /\S/.test(letter));
+  return out.slice(shown.indexOf(true), shown.lastIndexOf(true) + 1);
 }
 
-/** Marks made anywhere on what is seen of `was` are on the same letters as `now` shows them, and nearly always the same copy: links alike in a row can't be told apart. */
-function marksStay(was: readonly string[], now: readonly string[], pick: (n: number) => number, about: string, seen: { marks: number; moved: number }): void {
-  for (const [pIdx, text] of was.entries()) {
-    const [a, b] = [seenIn(text), seenIn(now[pIdx]!)];
-    assert.equal(b.map((s) => s.letter).join(''), a.map((s) => s.letter).join(''), about);
-    for (let k = 0; k < 6 && a.length; k++) {
-      const from = pick(a.length);
-      const to = Math.min(a.length - 1, from + pick(12));
-      const span = { pIdx, off: a[from]!.at, len: a[to]!.at + 1 - a[from]!.at };
-      // a mark over a line's end was never found again, and one over a note shown there goes with that note
-      if (a.slice(from, to + 1).some(({ letter }) => letter === '\n' || letter === EMBED)) continue;
-      const anchor = anchorAt(was, span);
-      const what = `${JSON.stringify(anchor)} in ${about}`;
-      const found = locate(now, anchor);
-      assert.ok(found, what);
-      const there = seenIn(now[found.pIdx]!).filter(({ at }) => at >= found.off && at < found.off + found.len);
-      assert.deepEqual([there.map((s) => s.letter).join(''), there[0]?.at, there.at(-1)?.at], [a.slice(from, to + 1).map((s) => s.letter).join(''), found.off, found.off + found.len - 1], what);
-      const point = locate(now, anchorPoint(was, { pIdx, off: a[from]!.at }));
-      assert.ok(point && seenIn(now[point.pIdx]!).some(({ at }) => at === point.off || at === point.off - 1), `a point before ${from}: ${what}`);
-      seen.marks++;
-      if (found.pIdx !== pIdx || found.off !== b[from]!.at) seen.moved++;
+interface Made { pIdx: number; from: number; to: number; anchor: ReturnType<typeof anchorAt> }
+/** Marks and points anywhere on what is seen of a note: letters `from` to `to` of a paragraph. */
+function marksIn(texts: readonly string[], pick: (n: number) => number): Made[] {
+  const pIdx = pick(texts.length);
+  const seen = seenIn(texts[pIdx] ?? '');
+  if (!seen.length) return [];
+  const from = pick(seen.length);
+  const to = Math.min(seen.length - 1, from + pick(12));
+  // a mark over a line's end was never found again, and one over a note shown there goes with that note
+  if (seen.slice(from, to + 1).some(({ letter }) => letter === '\n' || letter === EMBED)) return [];
+  const [off, last] = [seen[from]!.at, seen[to]!.at];
+  return [
+    { pIdx, from, to: to + 1, anchor: anchorAt(texts, { pIdx, off, len: last + 1 - off }) },
+    { pIdx, from, to: from, anchor: anchorPoint(texts, { pIdx, off }) },
+  ];
+}
+
+/** Each mark is on the letters it was made on, or has no place, which only a point or one with a bracket in it, before or now, may come to. Gives how many have none. */
+function marksStay(made: readonly Made[], now: readonly string[], about: string): number {
+  return made.filter(({ pIdx, from, to, anchor }) => {
+    const found = locate(now, anchor);
+    const what = `${JSON.stringify(anchor)} in ${about}`;
+    if (!found) {
+      const there = seenIn(now[pIdx]!);
+      assert.ok(from === to || anchor.exact.includes('[[') || anchor.exact.includes(']]') || there[to - 1]!.at - there[from]!.at > to - 1 - from, what);
+      return true;
     }
-  }
+    const seen = seenIn(now[found.pIdx]!);
+    const before = (off: number) => seen.filter((s) => s.at < off).length;
+    assert.deepEqual([found.pIdx, before(found.off), before(found.off + found.len)], [pIdx, from, to], what);
+    return false;
+  }).length;
 }
 
-test('in any note the links that wait for the name lead to the note, and nothing else is another', async (t) => {
-  const { put, get, call, store } = channels(t);
+const waits = (l: { name: string; path: string | null }) => (l.path ? /\/Ferry Toll\.html$/.test(l.path) : /^ferry\s+toll(?:\.html)?$/i.test(l.name) && !/ {2}/.test(l.name));
+/** Each link that waited leads to the note, unless something was in its way; every other, and every word seen, is as it was. Gives whether one waits still. */
+function linksLead(id: string, html: string, now: string, strays: boolean): boolean {
+  const [before, after] = [html, now].map((text) => readNote(id, text).links) as [ReturnType<typeof readNote>['links'], ReturnType<typeof readNote>['links']];
+  // an embed shows no words of its own, only what it holds
+  const same = readNote(id, now.replaceAll('![[Ferry Tolls]]', '![[Ferry Toll]]')).links;
+  // the space at a link's ends is the sentence's now, as the editor shows it
+  const words = (links: typeof same) => links.map((l) => (l.kind === 'topic' ? l.kind : [l.shown, l.sentence!.replace(/\s/g, ''), l.sentence!.slice(...l.at!)]));
+  assert.deepEqual(words(same), words(before), html);
+  const letters = (text: string) => noteTexts(text).map((p) => seenIn(p).map((s) => s.letter).join(''));
+  assert.deepEqual(letters(now), letters(html), html);
+  for (const [i, l] of before.entries()) {
+    if (!waits(l)) assert.deepEqual([same[i]!.kind, same[i]!.name, same[i]!.path], [l.kind, l.name, l.path], html);
+    else if (after[i]!.name === l.name) assert.ok(strays || /\[\[(?:Ferry )?<b>|<b>x\]\]/.test(html), `left with nothing in the way: ${html}`);
+    else assert.ok(after[i]!.path === TOLLS || after[i]!.name === 'Ferry Tolls', html);
+  }
+  return after.some(waits);
+}
+
+test('in any note the links that wait for the name lead to the note, nothing else is another, and no mark goes to other words', async (t) => {
+  const { put, get, call, store, lines } = channels(t);
   put(TOLLS, note('<p>x</p>'));
-  const seen = { pointed: 0, left: 0, none: 0 };
-  const stay = { marks: 0, moved: 0 };
-  for (let seed = 0; seed < 150; seed++) {
+  const seen = { pointed: 0, left: 0, none: 0, marks: 0, noPlace: 0, kept: 0, undoKept: 0 };
+  /** Marks made since stay through the undo, or it waits for them. */
+  const undoes = async (undo: string, id: string, made: Made[], pick: (n: number) => number) => {
+    const now = get(id);
+    const since = marksIn(noteTexts(now), pick);
+    seen.marks += since.length;
+    waiting(put, id, [...made, ...since].map((m) => m.anchor));
+    if ((await call('pages.unpoint', { undo })).left) {
+      assert.equal(get(id), now);
+      seen.undoKept++;
+      waiting(put, id, made.map((m) => m.anchor));
+      await call('pages.unpoint', { undo });
+    } else seen.noPlace += marksStay(since, noteTexts(get(id)), now);
+  };
+  for (let seed = 0; seed < 400; seed++) {
     const pick = seeded(seed);
     const some = (list: readonly string[], n: number) => Array.from({ length: n }, () => list[pick(list.length)]!).join('');
     const id = `lore/Any ${seed}.html`;
     const html = note(Array.from({ length: 1 + pick(3) }, () => BLOCKS[pick(BLOCKS.length)]!(some(PIECES, 1 + pick(5)))).join('\n'), some(HEADS, pick(3)));
     put(id, html);
-    const before = readNote(id, html).links;
-    const waits = (l: { name: string; path: string | null }) => (l.path ? /\/Ferry Toll\.html$/.test(l.path) : /^ferry\s+toll(?:\.html)?$/i.test(l.name) && !/ {2}/.test(l.name));
+    const made = marksIn(noteTexts(html), pick);
+    waiting(put, id, made.map((m) => m.anchor));
+    lines.length = 0;
     const done = await call('pages.point', { name: 'Ferry Toll', id: TOLLS });
+    const strays = lines.some((l) => l.message.includes('a mark would go to other words'));
     const now = get(id);
-    const after = readNote(id, now).links;
-    // an embed shows no words of its own, only what it holds
-    const same = readNote(id, now.replaceAll('![[Ferry Tolls]]', '![[Ferry Toll]]')).links;
-    const words = (links: typeof same) => links.map((l) => (l.kind === 'topic' ? l.kind : [l.kind, l.shown, l.sentence, l.at]));
-    assert.deepEqual(words(same), words(before), html);
-    for (const [i, l] of before.entries()) {
-      if (!waits(l)) assert.deepEqual(same[i], l, html);
-      else if (after[i]!.name === l.name) assert.ok(/\[\[(?:Ferry )?<b>/.test(html), `left without a tag in its name: ${html}`);
-      else assert.ok(after[i]!.path === TOLLS || after[i]!.name === 'Ferry Tolls', html);
-    }
+    if (strays) { assert.equal(now, html); seen.kept++; }
+    const still = linksLead(id, html, now, strays);
     seen[done.left ? 'left' : done.notes ? 'pointed' : 'none']++;
-    assert.equal(done.left, after.some((l) => waits(l)) ? 1 : 0, html);
-    marksStay(noteTexts(html), noteTexts(now), pick, html, stay);
-    marksStay(noteTexts(now), noteTexts(html), pick, now, stay);
-    if (done.undo) await call('pages.unpoint', { undo: done.undo });
+    assert.equal(done.left, still ? 1 : 0, html);
+    seen.noPlace += marksStay(made, noteTexts(now), html);
+    if (done.undo) await undoes(done.undo, id, made, pick);
     assert.equal(get(id), html);
+    assert.equal(marksStay(made, noteTexts(html), html), 0);
+    seen.marks += made.length;
     await store.write(id, html, note('<p>done</p>'));
   }
-  assert.ok(seen.pointed > 50 && seen.left > 5 && seen.none > 10, JSON.stringify(seen));
-  assert.ok(stay.marks > 1000 && stay.moved < stay.marks / 50, JSON.stringify(stay));
+  assert.ok(seen.pointed > 100 && seen.left > 20 && seen.none > 30 && seen.marks > 600 && seen.noPlace > 5 && seen.noPlace < seen.marks / 4 && seen.kept > 3 && seen.undoKept > 3 && seen.kept + seen.undoKept < 100, JSON.stringify(seen));
 });
 
 /** A library with a history of its own, opened. */
@@ -338,7 +483,7 @@ test('links changed that the history does not take are told, with the undo, and 
   store.onChange(({ page }) => { told.push(page); });
   const done = await store.point('Ferry Toll', TOLLS, new Map([['lore/A.html', []]]));
   assert.deepEqual([done.notes, done.recorded, typeof done.undo], [1, false, 'string']);
-  assert.equal(readFileSync(file('lore/A.html'), 'utf8'), note('<p>[[Ferry Tolls|Ferry Toll]]</p>'));
+  assert.equal(readFileSync(file('lore/A.html'), 'utf8'), note(`<p>${LED('Ferry Toll')}</p>`));
   assert.deepEqual([told, lines.filter((l) => l === 'error')], [['lore/A.html'], ['error']]);
   rmSync(lock);
   assert.deepEqual(await store.unpoint(done.undo!), { notes: 1, left: 0, known: true, recorded: false });

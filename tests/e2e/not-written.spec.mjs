@@ -7,7 +7,7 @@ import { pagesTab } from '../support/library-pages.mjs';
 import { answers, holding, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
 import { FIELD, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 import { marked, pageBeside } from '../support/pane-page.mjs';
-import { ACT, entries, ENTRIES, entry, LINKED, LIST, many, QUAY, TITLE, TOLLS, way, WINTER } from '../support/unwritten.mjs';
+import { ACT, entries, ENTRIES, entry, leads, LINKED, LIST, many, QUAY, TITLE, TOLLS, way, WINTER } from '../support/unwritten.mjs';
 
 // The Not written yet list (src/hoard/wiki/not-written.ts), with real keys and a real pointer. Rules:
 // - it stands where a note would, so Back returns from it and to it, at the same place;
@@ -139,7 +139,7 @@ for (const [place, open] of Object.entries(IN_BOTH)) {
       await page.keyboard.press('Enter');
       await expect(slip).toContainText('Ferry Toll now points to Ferry Tolls in 2 notes.');
       await expect(page.locator(`${LIST} [role=status]`, { hasText: 'now points to' })).toHaveText('Ferry Toll now points to Ferry Tolls in 2 notes.');
-      expect(files()).toEqual(was.map((html) => html.replace('[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]')));
+      expect(files()).toEqual(was.map((html) => html.replace('[[Ferry Toll]]', leads('Ferry Toll'))));
       // it stays where it was, and counts no more
       expect((await entries(page)).map(([name]) => name)).toEqual(ENTRIES.map(([name]) => name));
       await expect(title(page)).toHaveText('Not written yet (4)');
@@ -182,7 +182,7 @@ test('words typed in a note and not saved are in it still, links and all, when t
     await read(page, WINTER);
     await expect(page.locator(EDITOR)).toContainText('Fog holds.');
     await expect.poll(() => onDisk(library, WINTER)).toContain('shows. Fog holds.');
-    expect(onDisk(library, WINTER)).toContain('[[Ferry Tolls|Ferry Toll]]');
+    expect(onDisk(library, WINTER)).toContain(leads('Ferry Toll'));
   });
 });
 
@@ -272,13 +272,13 @@ test('pointing that is slow, fails, or leaves a note says so in its row, and is 
     await expect(slip).toContainText('The links were not put back: the disk could not be reached.');
     await answers(fixture.app, {});
     // the link typed over since is the writer's
-    await writeFile(path.join(library, ACT), was[0].replace('[[Ferry Toll]]', '[[Ferry Tolls|fare]]'));
+    await writeFile(path.join(library, ACT), was[0].replace('[[Ferry Toll]]', leads('fare')));
     await button(page, 'Undo Ferry Toll').focus();
     await page.keyboard.press('Enter');
     await expect(slip).toContainText('1 note was changed since, so its links still lead to Ferry Tolls.');
     // it can be asked for again, once the note can be changed
     await expect(button(page, 'Undo Ferry Toll')).toBeFocused();
-    expect(onDisk(library, ACT)).toContain('[[Ferry Tolls|fare]]');
+    expect(onDisk(library, ACT)).toContain(leads('fare'));
   });
 });
 
@@ -288,7 +288,7 @@ test('an undo that puts nothing back puts no name on the list, and one that puts
     await openList(page);
     await entry(page, 'Harbor Master').getByRole('button').click();
     await expect(title(page)).toHaveText('Not written yet (4)');
-    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('[[Harbour Master|Harbor Master]]', '[[Harbour Master|the master]]'));
+    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('>Harbor Master</a>', '>the master</a>'));
     // the list is read with that in it, so what is read after the undo is nothing new
     await comeBack(page);
     await button(page, 'Undo Harbor Master').click();
@@ -301,7 +301,7 @@ test('an undo that puts nothing back puts no name on the list, and one that puts
 
     await entry(page, 'Ferry Toll').getByRole('button').click();
     await expect(title(page)).toHaveText('Not written yet (3)');
-    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace('[[Ferry Tolls|Ferry Toll]]', '[[Ferry Tolls|the toll]]'));
+    await writeFile(path.join(library, ACT), onDisk(library, ACT).replace(leads('Ferry Toll'), leads('the toll')));
     await button(page, 'Undo Ferry Toll').click();
     await expect(title(page)).toHaveText('Not written yet (4)');
     await expect(entry(page, 'Ferry Toll')).toContainText('Used in 1 note');
@@ -315,7 +315,7 @@ test('links that were changed are said to be in their row, with Undo, when the a
     const slip = entry(page, 'Ferry Toll');
     const point = button(page, 'Point to Ferry Tolls in 2 notes Ferry Toll');
     const undo = button(page, 'Undo Ferry Toll');
-    const pointed = () => was.map((html) => html.replace('[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]'));
+    const pointed = () => was.map((html) => html.replace('[[Ferry Toll]]', leads('Ferry Toll')));
     const files = () => [ACT, WINTER].map((id) => onDisk(library, id));
     await openList(page);
     for (const [how, says] of [
@@ -374,14 +374,14 @@ test('some notes pointed to one of two equally near and the rest to the other ar
     await writeFile(path.join(library, QUAY), was[1]);
     await slip.getByRole('button', { name: 'Point to Ferry Tolls' }).click();
     await expect(slip.locator('.hoard-unwritten-said')).toHaveText('Ferry Tills now points to Ferry Tells. Ferry Tills now points to Ferry Tolls.');
-    expect(onDisk(library, QUAY)).toContain('[[Ferry Tolls|Ferry Tills]]');
+    expect(onDisk(library, QUAY)).toContain('<a href="Ferry%20Tolls.html">Ferry Tills</a>');
     await button(page, 'Undo Ferry Tills').click();
     await expect(slip).toContainText('Used in 2 notes');
     expect([WINTER, QUAY].map((id) => onDisk(library, id))).toEqual(was);
   });
 });
 
-// Rule: a mark on words the reader sees stays on words the reader sees (marks/anchor.ts).
+// Rule: a mark on words the reader sees stays on them, and what it changes is the words.
 test('a comment and a suggestion on a link\'s words stay on them once it is pointed, and the suggestion changes the words and not where the link leads', async () => {
   const text = 'Nobody has settled who at the quay pays the [[Ferry Toll]] at dusk.';
   const off = text.indexOf('Ferry Toll');
@@ -399,7 +399,7 @@ test('a comment and a suggestion on a link\'s words stay on them once it is poin
     await read(page, ACT);
     await looks();
     await page.locator('.hoard-mark[data-mark="m-word2"]').getByRole('button', { name: 'Accept', exact: true }).click({ force: true });
-    await expect.poll(() => onDisk(library, ACT)).toContain('pays the [[Ferry Tolls|ferry fare]] at dusk.');
+    await expect.poll(() => onDisk(library, ACT)).toContain(`pays the ${leads('ferry fare')} at dusk.`);
   });
 });
 
@@ -411,7 +411,7 @@ test('a name equally near two notes has a button for each, and NEO picks none', 
     await expect(slip.getByRole('button')).toHaveText(['Point to Ferry Tells', 'Point to Ferry Tolls']);
     await slip.getByRole('button', { name: 'Point to Ferry Tells' }).click();
     await expect(slip).toContainText('Ferry Tills now points to Ferry Tells.');
-    expect(onDisk(library, WINTER)).toContain('[[Ferry Tells|Ferry Tills]]');
+    expect(onDisk(library, WINTER)).toContain('<a href="../lore/Ferry%20Tells.html">Ferry Tills</a>');
   });
 });
 

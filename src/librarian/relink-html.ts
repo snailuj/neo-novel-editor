@@ -180,7 +180,8 @@ function textWithPlaces(html: string, start: number, end: number, masked: readon
   return { text, from, to };
 }
 
-function stuckBy(html: string, at: number, end: number, wordsAt: number, words: string): string | null {
+/** Why the markup of a typed link stops a rewrite of it, or null. */
+export function stuckBy(html: string, at: number, end: number, wordsAt: number, words: string): string | null {
   if (/<a[\s>]/i.test(words)) return 'has a link inside it';
   const around = html.slice(at, wordsAt) + html.slice(wordsAt + words.length, end);
   return around.includes('<') || !balanced(words) ? 'has markup inside its brackets' : null;

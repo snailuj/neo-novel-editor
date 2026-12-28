@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { small } from '../support/looks.mjs';
-import { ACT, entries, ENTRIES, entry, LINKED, LIST, TITLE, way, WINTER } from '../support/unwritten.mjs';
+import { ACT, entries, ENTRIES, entry, leads, LINKED, LIST, TITLE, way, WINTER } from '../support/unwritten.mjs';
 import { vault } from './support.mjs';
 
 /** Set to a folder to keep a picture of each state. */
@@ -50,7 +50,7 @@ for (const width of [412, 320]) {
     const was = [ACT, WINTER].map(read);
     await button(page, 'Point to Ferry Tolls in 2 notes Ferry Toll').tap();
     await expect(entry(page, 'Ferry Toll')).toContainText('Ferry Toll now points to Ferry Tolls in 2 notes.');
-    expect([ACT, WINTER].map(read)).toEqual(was.map((html) => html.replace('[[Ferry Toll]]', '[[Ferry Tolls|Ferry Toll]]')));
+    expect([ACT, WINTER].map(read)).toEqual(was.map((html) => html.replace('[[Ferry Toll]]', leads('Ferry Toll'))));
     expect(await cutOff()).toEqual([]);
     await shot(page, `pointed ${width}`);
     await button(page, 'Undo Ferry Toll').tap();

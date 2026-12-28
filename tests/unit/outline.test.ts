@@ -33,6 +33,7 @@ const CASES: readonly (readonly [name: string, body: string, ...expected: string
   ['headings by level, from the shallowest there is', '<h3>Tides</h3>\n<p>a</p>\n<h2>Bells</h2>\n<h5>Rope</h5>', '.Tides', 'Bells', '...Rope'],
   ['words without tags, with entities read and space as it is drawn', '<h2 id="a">Salt &amp; <em>old\n   rope</em><br>&#8212; &eacute;tude</h2>', 'Salt & old rope \u2014 \u00e9tude'],
   ['a typed link by its words', '<h2>To [[Keeper]] and [[Nobody|the old man]]</h2>', 'To Keeper and the old man'],
+  ['a link that was pointed by its words', '<h2>To <a href="../lore/Ferry%20Tolls.html#Winter">Ferry Toll#Winter</a></h2>', 'To Ferry Toll#Winter'],
   ['the words a suggestion leaves standing until it is settled',
     `<h2>The {${BY}~~timber~&gt;stone~~} wall{${BY}++ again++}{${BY}&gt;&gt;Why?&lt;&lt;}</h2>`, 'The timber wall again'],
   ['a heading in a block that is drawn whole', '<h2>One</h2>\n<div class="c"><h3>Two</h3><p>a</p></div>\n<section><h2>Three</h2></section>', 'One', '.Two', 'Three'],

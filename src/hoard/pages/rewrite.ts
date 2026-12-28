@@ -5,10 +5,12 @@
 // fenced code (wiki/convert.ts), so they are left alone. A target that markup splits
 // (`[[<b>Old</b>]]`) cannot be replaced without unbalancing the tags, so it is counted and
 // left. Pure: the caller says which targets resolve to the renamed page.
-import { escapeAttr, escapeHtml, isHtmlNote, noteBlocks, propertyTags, unitsOf, type Units } from '../../librarian/html-note.ts';
+import { escapeAttr, escapeHtml, hrefTo, isHtmlNote, noteBlocks, propertyTags, textOf, unitsOf, type Units } from '../../librarian/html-note.ts';
 import { key, maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
 import { readdress, rewordLinks, type Reword } from '../../librarian/note-address.ts';
+import { stuckBy } from '../../librarian/relink-html.ts';
 import { plainName } from '../../note-editor/names.ts';
+import { locate, type Anchor } from '../marks/anchor.ts';
 import { nameIn } from '../names/facts.ts';
 import { askedName } from './file-name.ts';
 import { titleOf } from './identity.ts';
@@ -149,8 +151,32 @@ function open(inner: string, units: Units): string {
   return maskCodeSpans(text);
 }
 
-/** Leads typed links to `title`, each with what it shows after a pipe where it had nothing there. One in code or in another link is words. */
-function pointTyped(html: string, leads: Leads, title: string): Rewritten {
+/**
+ * What leads one typed link to the page `to`, or null where markup stands in the way. In an ordinary
+ * note it becomes an <a> round the words it showed, their bytes as they were and any space at their
+ * ends outside it. An embed stays one, and so does a link on one of NEO's own pages stay typed, for a
+ * rename follows no address there: its words go behind a pipe where it had none.
+ */
+function led(rel: string, inner: string, units: Units, m: RegExpExecArray, to: string, note: boolean): Splice[] | null {
+  const { target, anchor, display } = m.indices!.groups!;
+  const [at, shut, end] = [units.start[m.index]!, units.start[m.index + m[0].length - 2]!, units.end[m.index + m[0].length - 1]!];
+  const [from, past] = [units.start[target![0]]!, units.end[target![1] - 1]!];
+  const title = escapeHtml(titleOf(to));
+  if (m.groups!['embed']) return inner.slice(from, past).includes('<') ? null : [{ at: from, to: past, with: title }];
+  const piped = !!m.groups!['display']?.replace(/^\\?\|/, '').trim();
+  const bare = display ? units.start[display[0]]! : shut;
+  const start = units.end[piped ? units.text.indexOf('|', display![0]) : m.index + 1]!;
+  const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner.slice(start, piped ? shut : bare))!;
+  const [first, last] = [start + before!.length, start + before!.length + words!.length];
+  if (words!.includes('[[') || stuckBy(inner, at, end, first, words!)) return null;
+  const heading = anchor ? units.text.slice(...anchor).trim() : '';
+  if (note) return [{ at, to: first, with: `${before}<a href="${escapeAttr(hrefTo(rel, to, heading))}">` }, { at: last, to: end, with: `</a>${after}` }];
+  return piped ? [{ at: from, to: past, with: title }] : [{ at: from, to: from, with: `${title}${escapeHtml(heading)}|` }, { at: bare, to: shut, with: '' }];
+}
+
+/** Leads typed links to the page `to`; what each shows stays. One in code or in another link is words. */
+function pointTyped(rel: string, html: string, leads: Leads, to: string): Rewritten & { splices: Splice[] } {
+  const note = isHtmlNote(html);
   const splices: Splice[] = [];
   let rewritten = 0;
   let skipped = 0;
@@ -158,21 +184,31 @@ function pointTyped(html: string, leads: Leads, title: string): Rewritten {
     if (code) continue;
     const units = unitsOf(inner);
     for (const m of open(inner, units).matchAll(new RegExp(WIKILINK.source, 'gud'))) {
-      const { target, anchor } = m.indices!.groups!;
-      if (m[0].includes('\n') || !leads(units.text.slice(...target!))) continue;
-      const bare = !m.groups!['embed'] && !m.groups!['display']?.replace(/^\\?\|/, '').trim();
-      const from = units.start[target![0]]!;
-      const end = units.start[m.index + m[0].length - 2]!;
-      const shown = inner.slice(from, units.end[(bare && anchor ? anchor : target!)[1] - 1]);
-      // from the brackets on: a tag that opens before the name is formatting of the name
-      const name = inner.slice(units.end[target![0] - 1], bare ? end : units.end[target![1] - 1]);
-      if (name.includes('<')) { skipped++; continue; }
+      if (m[0].includes('\n') || !leads(units.text.slice(...m.indices!.groups!['target']!))) continue;
+      const change = led(rel, inner, units, m, to, note);
+      if (!change) { skipped++; continue; }
       rewritten++;
-      splices.push({ at: innerAt + from, to: innerAt + units.end[target![1] - 1]!, with: escapeHtml(title) });
-      if (bare) splices.push({ at: innerAt + end, to: innerAt + end, with: (m.groups!['display'] ? '' : '|') + shown });
+      splices.push(...change.map((s) => ({ at: innerAt + s.at, to: innerAt + s.to, with: s.with })));
     }
   }
-  return { html: spliced(html, splices), rewritten, skipped };
+  return { html: spliced(html, splices), rewritten, skipped, splices };
+}
+
+/** Whether a mark that stands in the text on both sides of a change is on other words after it than before. */
+function strays(html: string, { html: now, splices }: { html: string; splices: Splice[] }): (anchor: Anchor) => boolean {
+  const [was, is] = [paragraphsOf(html), paragraphsOf(now)];
+  const [wasTexts, isTexts] = [was, is].map((all) => all.map(({ inner }) => textOf(inner))) as [string[], string[]];
+  return (anchor) => {
+    const [a, b] = [locate(wasTexts, anchor), locate(isTexts, anchor)];
+    if (!a || !b) return false;
+    const { innerAt, inner } = was[a.pIdx]!;
+    const place = innerAt + (unitsOf(inner).start[a.off] ?? inner.length);
+    // a place in what goes is after what comes in its stead
+    const moved = splices.reduce((by, s) => (s.at > place ? by : by + s.with.length + s.at - Math.min(place, s.to)), 0);
+    const there = is[a.pIdx]!;
+    const off = unitsOf(there.inner).start.filter((at) => there.innerAt + at < place + moved).length;
+    return a.pIdx !== b.pIdx || off !== b.off || a.len !== b.len;
+  };
 }
 
 const CONTENT = /^((?:[^"'>]|"[^"]*"|'[^']*')*?\scontent\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s"'>]+)/i;
@@ -188,19 +224,32 @@ function pointTopics(html: string, leads: Leads, title: string): Rewritten {
   return { html: spliced(html, splices), rewritten: splices.length, skipped: 0 };
 }
 
-/** Links of the note at `rel` that wait for the name `name`, typed or by one of the addresses `paths`, led to the page `to`. What each shows stays. */
-export function point(rel: string, html: string, { name, paths, to }: { name: string; paths: readonly string[]; to: string }): Rewritten {
+export interface Pointing {
+  name: string;
+  /** The addresses the note has for that name. */
+  paths: readonly string[];
+  /** The page they are to lead to. */
+  to: string;
+}
+
+/**
+ * Links of the note at `rel` that wait for a name, typed or by address, led to a page. What each
+ * shows stays. Where that would put one of the marks `anchors` on other words than it is on
+ * (`strays`), the note is left: a mark is found by its quote and the text beside it.
+ */
+export function point(rel: string, html: string, { name, paths, to }: Pointing, anchors: readonly Anchor[] = []): Rewritten & { strays: boolean } {
   const wanted = key(name);
   const leads: Leads = (target) => key(askedName(nameIn(target))) === wanted;
-  const typed = pointTyped(html, leads, titleOf(to));
+  const typed = pointTyped(rel, html, leads, to);
+  if (typed.rewritten && anchors.some(strays(html, typed))) return { html, rewritten: 0, skipped: typed.rewritten + typed.skipped, strays: true };
   const topics = pointTopics(typed.html, leads, titleOf(to));
   let [out, rewritten] = [topics.html, typed.rewritten + topics.rewritten];
   for (const path of paths) {
-    const led = readdress(rel, out, path, to);
-    out = led.html;
-    rewritten += led.changed;
+    const now = readdress(rel, out, path, to);
+    out = now.html;
+    rewritten += now.changed;
   }
-  return { html: out, rewritten, skipped: typed.skipped };
+  return { html: out, rewritten, skipped: typed.skipped, strays: false };
 }
 
 /** One link to change through the window's `replace`: the paragraph, the link's range in its text, what it reads and what it should. */

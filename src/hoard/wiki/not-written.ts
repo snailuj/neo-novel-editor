@@ -3,9 +3,9 @@
 // where a note would (pane.ts): a stop in the trail, which Back returns from and to. A row above
 // the Pages list opens it and carries its count, and so does the command palette.
 //
-// "Start this note" is a click on the link (pane.ts, start). "Point to Ferry Tolls" changes where
-// every link by the name leads, in every note that has one, and no word a reader sees
-// (pages/store.ts, point). Its row stays where it was, with Undo in it.
+// "Start this note" is a click on the link (pane.ts, start). "Point to Ferry Tolls" makes
+// every link by the name a real link to that note, in every note that has one, and changes no
+// word a reader sees (pages/store.ts, point). Its row stays where it was, with Undo in it.
 //
 // ---- State machine (ui-state-design) ------------------------------------------------------
 // The list. `names` null is Not read; `trouble` is Slow or Failed, over the old names if there
