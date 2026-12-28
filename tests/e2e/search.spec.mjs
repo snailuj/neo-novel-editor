@@ -415,7 +415,7 @@ test('lists that come late open nothing that was left, and a list that fails lea
 });
 
 test('what is found stays by what is typed: nothing old shows while a value is chosen, and once that is over it is searched for', async () => {
-  await withShelf(async ({ app, page }) => {
+  await withShelf(async ({ app, page, library }) => {
     await toSearch(page);
     const afresh = async (typed) => {
       await searched(page).fill('timber');
@@ -430,6 +430,16 @@ test('what is found stays by what is typed: nothing old shows while a value is c
     await expect(page.locator('.hoard-search-note')).toHaveText('Type a value for created.');
     await page.keyboard.press('ArrowDown');
     await expect(searched(page)).toBeFocused();
+    // where the same text has been searched for, its results stay, and so does the keyboard on one
+    await writeFile(path.join(library, 'inbox', 'Log.html'), note('Log', '<p>Each page says created: and a day.</p>'));
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => { await searched(page).press('Enter'); return found(page); }).toEqual(['Log']);
+    await byProperty(page).click();
+    await expect(page.locator('.hoard-search-note')).toHaveText('Type a value for created.');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('.hoard-search-tray')).toBeHidden();
+    await page.waitForTimeout(600);
+    await expect(page.locator('.hoard-search-hit')).toBeFocused();
     // the list goes with no letter typed: by the caret, a selection, a key, and an answer without the name
     for (const leave of ['Home', 'Shift+ArrowLeft', 'ControlOrMeta+a', 'Escape']) {
       await afresh('ferry tags:');

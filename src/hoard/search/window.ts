@@ -162,7 +162,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     else if (!thisBook.isConnected) scope.append(thisBook);
   };
   form.append(label, field, scope);
-  const offers = searchOffers({ form, field, pause: WAIT_MS, known: () => neo.invoke('pages.properties') as Promise<KnownProperties>, settled: () => { later(); } });
+  const offers = searchOffers({ form, field, pause: WAIT_MS, known: () => neo.invoke('pages.properties') as Promise<KnownProperties>, settled: () => { if (field.value.trim() !== ran) later(); } });
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
   const results = el('div', 'hoard-search-results');
@@ -170,6 +170,8 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
+  /** The text last searched for; null while there is nothing to search for. The same again would take the results from under the keyboard. */
+  let ran: string | null = null;
   let first: (() => void) | null = null;
 
   // Each paragraph folded once while its words stay the same.
@@ -262,6 +264,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   /** Nothing is searched for yet: what an older search found, or is still to find, is not what is typed. */
   const wait = (why: string) => {
     asked += 1;
+    ran = null;
     draw([]);
     status.textContent = why;
   };
@@ -280,6 +283,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
       wait(waiting);
       return;
     }
+    ran = text;
     // a book has no properties, so among everything a filter leaves the open one out as it does the rest
     const live = s === 'book' || (s === 'all' && !query.filters.length) ? openGroup(query.words) : null;
     let found: LibraryFound | null = null;
