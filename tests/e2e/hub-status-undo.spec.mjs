@@ -238,7 +238,7 @@ test('a note read again after its status was written, with no answer ever, does 
     await expect.poll(() => holding(app)).toBe(1);
     await table(page).getByText(RING).click();
     await expect(page.locator(`${COLUMN} .hoard-wiki-title`)).toHaveText(RING);
-    await answers(app, { 'pages.read': 'hold' });
+    await answers(app, { 'pages.read': 'made late' });
     await release(app);
     await expect.poll(() => statusIn(file(RINGS))).toBe('revised');
     await expect.poll(() => holding(app)).toBeGreaterThan(0);
@@ -246,7 +246,7 @@ test('a note read again after its status was written, with no answer ever, does 
     await typeAfter(page, 'Salt on the rope.', ' And rust.');
     await expect.poll(() => file(RINGS), { timeout: 10_000 }).toContain('Salt on the rope. And rust.');
     expect(statusIn(file(RINGS))).toBe('revised');
-    // and its answer, come after all, takes nothing back
+    // and its answer, the old text come after all, takes nothing back
     await release(app);
     await page.keyboard.type(' And salt.');
     await expect.poll(() => file(RINGS)).toContain('Salt on the rope. And rust. And salt.');
