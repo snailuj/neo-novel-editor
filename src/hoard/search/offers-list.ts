@@ -131,7 +131,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
   /** What is said under the rows, or in place of them. */
   function said(): [string, 'alert' | 'status'] {
     if (rows.length) return [rows.length > ROWS ? 'Type more letters to narrow these.' : '', 'status'];
-    if (known) return [piece && wantsValue(piece, known) ? `Type a value for ${piece.name}.` : asked && !piece?.text ? 'Your notes have no properties to search by yet.' : '', 'status'];
+    if (known) return [piece && wantsValue(piece, known) ? `Type a value for ${piece.name}.` : asked && !piece?.text ? 'Your notes have no properties yet. Add one to a note, and you can search by it.' : '', 'status'];
     if (!asked) return ['', 'status'];
     return pending ? ['Looking up the properties of your notes…', 'status']
       : ['The properties of your notes did not load. Press By property to try again, or type one, such as draft_status:revising.', 'alert'];

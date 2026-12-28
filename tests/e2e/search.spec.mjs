@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 import { contrast, small } from '../support/looks.mjs';
-import { answers, launchVault, note, PAGE, placeButton, release } from '../support/notes-vault.mjs';
+import { answers, holding, launchVault, note, PAGE, placeButton, release } from '../support/notes-vault.mjs';
 
 // Rules: Plugins > Search Library… opens a Search section beside the book with the focus
 // in its field; a phrase is found in the library's wiki and sources pages, in the open
@@ -175,6 +175,11 @@ const lit = (page) => page.evaluate(() => {
 const found = (page) => page.locator('.hoard-search-hit .hoard-search-where').allTextContents();
 const status = (page) => page.locator('.hoard-search > .hoard-status');
 
+const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const axe = async (page) => {
+  await page.evaluate(axeSource);
+  return page.evaluate(async () => (await window.axe.run({ include: [['.hoard-search-form']] })).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`));
+};
 /** The Search section over the list of the Notes screen. */
 async function toSearch(page) {
   await placeButton(page, 'notes').click();
@@ -405,12 +410,21 @@ test('lists that come late open nothing that was left, and a list that fails lea
 test('a writer who asks for the properties is told what became of them, and can ask again', async () => {
   await withShelf(async ({ app, page }) => {
     await toSearch(page);
-    await answers(app, { 'pages.properties': 'hang' });
+    await answers(app, { 'pages.properties': 'hold' });
     await byProperty(page).click();
     const said = page.locator('.hoard-search-note');
     await expect(said).toHaveText('Looking up the properties of your notes…');
+    // pressed again it closes, and a third time it waits for the same answer
+    await byProperty(page).click();
+    await expect(said).toBeHidden();
+    await byProperty(page).click();
+    await expect(said).toHaveText('Looking up the properties of your notes…');
+    expect(await holding(app)).toBe(1);
     await expect(said).toHaveAttribute('role', 'alert', { timeout: 8000 });
     await expect(said).toContainText('Press By property to try again');
+    expect(await axe(page)).toEqual([]);
+    expect((await contrast(page, '.hoard-search-form')).faint).toEqual([]);
+    expect(await cut(page)).toEqual({ ...WHOLE, covered: null });
     // whoever types on is not kept from what the words find
     await answers(app, { 'pages.properties': 'fail' });
     await page.keyboard.type('timber');
@@ -427,6 +441,15 @@ test('a writer who asks for the properties is told what became of them, and can 
     // a name with no values listed says what is to be typed
     await offers(page).getByRole('option', { name: 'created' }).click();
     await expect(said).toHaveText('Type a value for created.');
+
+    await app.evaluate(({ ipcMain }) => {
+      const real = globalThis.__real;
+      ipcMain._invokeHandlers.set('plugin:invoke', (e, id, channel, payload) => (channel === 'pages.properties' ? { result: { keys: [], fixed: {}, used: {} } } : real(e, id, channel, payload)));
+    });
+    await page.locator('.hoard-search-scope').focus();
+    await searched(page).fill('');
+    await byProperty(page).click();
+    await expect(said).toHaveText('Your notes have no properties yet. Add one to a note, and you can search by it.');
   });
 });
 
@@ -466,22 +489,17 @@ test('a value composed letter by letter is left alone until it is done', async (
 
 // ---- as drawn -------------------------------------------------------------------------
 
-const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
-const axe = async (page) => {
-  await page.evaluate(axeSource);
-  return page.evaluate(async () => (await window.axe.run({ include: [['.hoard-search-form']] })).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`));
-};
-/** What of the list is off the window or the pane it is in, and whether its lit row is what a press there lands on. */
+/** What of the list is off the window or the pane it is in, and whether something lies over its lit row, if one is lit. */
 const cut = (page) => page.evaluate(() => {
   const box = (el) => el.getBoundingClientRect();
   const tray = box(document.querySelector('.hoard-search-tray'));
   const pane = box(document.querySelector('.hoard-search').closest('#side-pane, #notes-section'));
   const row = document.querySelector('.hoard-search-offer[aria-selected=true]');
-  const at = box(row);
+  const at = row && box(row);
   const field = box(document.querySelector('.hoard-search-field'));
   return {
     sides: tray.left < pane.left - 1 || tray.right > pane.right + 1, foot: tray.bottom > Math.min(innerHeight, pane.bottom) + 1,
-    covered: !row.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
+    covered: row && !row.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
     field: field.top < pane.top - 1 || field.bottom > tray.top,
   };
 });
