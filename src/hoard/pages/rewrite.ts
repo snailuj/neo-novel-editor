@@ -162,12 +162,14 @@ function pointTyped(html: string, leads: Leads, title: string): Rewritten {
       if (m[0].includes('\n') || !leads(units.text.slice(...target!))) continue;
       const bare = !m.groups!['embed'] && !m.groups!['display']?.replace(/^\\?\|/, '').trim();
       const from = units.start[target![0]]!;
+      const end = units.start[m.index + m[0].length - 2]!;
       const shown = inner.slice(from, units.end[(bare && anchor ? anchor : target!)[1] - 1]);
-      if (shown.includes('<')) { skipped++; continue; }
+      // from the brackets on: a tag that opens before the name is formatting of the name
+      const name = inner.slice(units.end[target![0] - 1], bare ? end : units.end[target![1] - 1]);
+      if (name.includes('<')) { skipped++; continue; }
       rewritten++;
       splices.push({ at: innerAt + from, to: innerAt + units.end[target![1] - 1]!, with: escapeHtml(title) });
-      const end = innerAt + units.start[m.index + m[0].length - 2]!;
-      if (bare) splices.push({ at: end, to: end, with: (m.groups!['display'] ? '' : '|') + shown });
+      if (bare) splices.push({ at: innerAt + end, to: innerAt + end, with: (m.groups!['display'] ? '' : '|') + shown });
     }
   }
   return { html: spliced(html, splices), rewritten, skipped };

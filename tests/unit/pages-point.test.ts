@@ -58,6 +58,11 @@ test('each way of writing a link leads to the note and shows what it did', () =>
   // a name that formatting splits is left, and said
   const split = to(note('<p>[[Ferry <b>Toll</b>]] [[Ferry Toll]]</p>'));
   assert.deepEqual([split.html, split.rewritten, split.skipped], [note('<p>[[Ferry <b>Toll</b>]] [[Ferry Tolls|Ferry Toll]]</p>'), 1, 1]);
+  for (const was of ['[[<b>Ferry Toll</b>]]', '[[<b>Ferry Toll</b>|the fare]]', '[[<b>Ferry Toll|the fare</b>]]', '[[ <i>Ferry Toll</i>#Winter]]']) {
+    const { html, rewritten, skipped } = to(note(`<p>${was}</p>`));
+    assert.deepEqual([html, rewritten, skipped], [note(`<p>${was}</p>`), 0, 1], was);
+  }
+  assert.equal(to(note('<p><b>[[Ferry Toll]]</b> [[Ferry Toll|<b>the fare</b>]]</p>')).html, note('<p><b>[[Ferry Tolls|Ferry Toll]]</b> [[Ferry Tolls|<b>the fare</b>]]</p>'));
   assert.equal(point(at, note('<p>[[Ferry Toll]]</p>'), { name: 'Ferry Toll', to: 'lore/Salt &amp Oar.html', paths: [] }).html, note('<p>[[Salt &amp;amp Oar|Ferry Toll]]</p>'));
 });
 
@@ -278,7 +283,7 @@ test('in any note the links that wait for the name lead to the note, and nothing
     assert.deepEqual(words(same), words(before), html);
     for (const [i, l] of before.entries()) {
       if (!waits(l)) assert.deepEqual(same[i], l, html);
-      else if (after[i]!.name === l.name) assert.ok(/\[\[Ferry <b>/.test(html), `left without a tag in its name: ${html}`);
+      else if (after[i]!.name === l.name) assert.ok(/\[\[(?:Ferry )?<b>/.test(html), `left without a tag in its name: ${html}`);
       else assert.ok(after[i]!.path === TOLLS || after[i]!.name === 'Ferry Tolls', html);
     }
     seen[done.left ? 'left' : done.notes ? 'pointed' : 'none']++;
