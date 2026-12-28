@@ -150,6 +150,24 @@ describe('the empty line a template was picked in', () => {
   });
 });
 
+describe('what was chosen as a template was picked', () => {
+  it('goes where it is whole and nothing has touched it', () => {
+    expect(read('<p>one |two| three</p>', (editor) => { caretAfter(editor, 'one'); type(editor, ' and'); }, SIGNED)).toBe(note('<p>one and signed <em>off</em> three</p>'));
+    expect(read('<p>one |two| three</p>', (editor) => { outside(editor, 'three', 'four'); }, SIGNED)).toBe(note('<p>one signed <em>off</em> four</p>'));
+  });
+
+  it('stays whole, with the template after it, where another hand or the writer wrote on at it', () => {
+    const cases: [string, string][] = [['two', 'twos'], ['two', 'atwo'], [' two', ' two!'], ['two', 'four']];
+    for (const [was, now] of cases) {
+      const got = read('<p>one |two| three</p>', (editor) => { outside(editor, was, now); }, BAGS);
+      const [before, after] = got.split(BAGS);
+      expect((before! + after!).replace(/<\/?p>|\n/g, ''), now).toBe(note(`<p>one ${now.trim()} three</p>`).replace(/<\/?p>|\n/g, ''));
+      expect(before, now).toContain(`<p>one ${now.trim()}</p>\n`);
+    }
+    expect(read('<p>one |two|</p>', (editor) => { caretAfter(editor, 'two'); type(editor, ' more'); }, BAGS)).toBe(note(`<p>one two</p>\n${BAGS}\n<p> more</p>`));
+  });
+});
+
 describe('a place in a table', () => {
   const table = (row: string) => `<table>\n<tr><td>a</td></tr>${row}\n</table>`;
   it('that has lost its row, or gone, joins no words of another cell or of the text', () => {

@@ -130,7 +130,7 @@ function moved(spot: Spot, tr: Transaction, by: By): Spot {
   if (from < to) {
     let [touched, cut] = [false, false];
     changes.iterChangedRanges((a, b) => {
-      touched ||= a < to && b > from;
+      touched ||= a <= to && b >= from;
       cut ||= a < to && b > from;
     });
     if (!touched) return { ...spot, from: changes.mapPos(from, 1), to: changes.mapPos(to, -1) };
