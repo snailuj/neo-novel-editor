@@ -212,9 +212,9 @@ test('in a note that is read, a tap on the last word of a link to a web page, wh
   expect(errors).toEqual([]);
 });
 
-// The Edit and Done button shares the toolbar with the way back, and the state line stands between it and the text.
+// The Edit and Done button shares the toolbar with the way back, and under the toolbar come the title, the state line and the text.
 for (const width of [412, 320]) {
-  test(`at ${width} pixels, Edit and Done cover no other control nor the line above the note, and move no text`, async () => {
+  test(`at ${width} pixels, Edit and Done cover no other control nor the title under them, and move no text`, async () => {
     const { page, errors } = await served();
     await page.setViewportSize({ width, height: 800 });
     await row(page, 'lore').tap();
@@ -234,6 +234,7 @@ for (const width of [412, 320]) {
       return {
         covered,
         toggle: box(document.querySelector('#notes-page .hoard-note-toggle')),
+        title: box(document.querySelector('#notes-page .hoard-wiki-title')),
         state: box(document.querySelector('#notes-page .hoard-note-state')),
         text: box(document.querySelector('#notes-page .hoard-note-editor .cm-line')),
       };
@@ -247,12 +248,14 @@ for (const width of [412, 320]) {
       const now = await layout();
       expect(now.covered, what).toEqual([]);
       expect(now.toggle.right, what).toBeLessThanOrEqual(width);
-      expect(now.toggle.bottom, what).toBeLessThanOrEqual(now.state.top);
+      expect(now.toggle.bottom, what).toBeLessThanOrEqual(now.title.top);
+      expect(now.title, what).toEqual(read.title);
       expect(now.state, what).toEqual(read.state);
       expect(now.text, what).toEqual(read.text);
     }
     expect(read.covered).toEqual([]);
-    expect(read.toggle.bottom).toBeLessThanOrEqual(read.state.top);
+    expect(read.toggle.bottom).toBeLessThanOrEqual(read.title.top);
+    expect(read.title.bottom).toBeLessThanOrEqual(read.state.top);
     expect(errors).toEqual([]);
   });
 }
