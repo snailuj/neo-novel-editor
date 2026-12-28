@@ -29,6 +29,7 @@ const NOTES = {
   'lore/Long almanac.html': note('Long almanac', Array.from({ length: SECTIONS }, (_, i) => `<h2>Day ${i + 1}</h2>\n${lines(`Day ${i + 1}`, 10 + (i % 7) * 4)}`).join('\n')),
   'lore/Marked up.html': note('Marked up', `<h2>Ropes &lt;i&gt;&amp; knots</h2>\n<p>The splice.</p>`),
   'lore/A <b>.html': note('Ends &lt;b&gt;bold&lt;/b&gt;', '<p>Use &lt;u&gt;care&lt;/u&gt; with the <a href="Marked%20up.html">marked &lt;s&gt; page</a> here.</p>'),
+  'lore/The pier.html': note('The pier', '<p>The pier ends at the [[Signal hut]] nobody has seen.</p>'),
   [ADA]: `<p data-block="b1">Ada keeps the harbour lamp.</p><p class="wiki-h2" data-block="b2">Her <b>lamp</b></p>${Array.from({ length: 40 }, (_, i) => `<p data-block="c${i}">Lamp line ${i + 1}, about the harbour.</p>`).join('')}<p class="wiki-h3" data-block="b3">Its oil</p>${Array.from({ length: 40 }, (_, i) => `<p data-block="d${i}">Oil line ${i + 1}, about the harbour.</p>`).join('')}`,
 };
 const PANEL = '.hoard-note-panel';
@@ -743,3 +744,19 @@ test('trouble that comes late is not another note\'s', () => onVault(async ({ ap
   await expect(panel(page).getByRole('alert')).toBeHidden();
   await expect(panel(page)).toContainText('No notes link here yet.');
 }));
+
+test('a note begun from a link says why nothing is listed, and lists the note the link is in once its file is made', async () => {
+  await onVault(async ({ page }) => {
+    await openNote(page, 'The pier', 'Lore');
+    await page.locator(`${EDITOR} .hne-link-missing`).click();
+    await expect(panel(page)).toContainText('This note is made once you write in it.');
+    await expect(panel(page).getByRole('button', { name: 'Try again' })).toBeHidden();
+    await expect(countButton(page)).toBeHidden();
+    await page.keyboard.type('Tarred black.');
+    await expect(backlink(page, 'The pier')).toContainText('The pier ends at the Signal hut nobody has seen.');
+    await expect(panel(page)).not.toContainText('This note is made once');
+    // the keyboard is still in the note
+    await page.keyboard.type(' Locked.');
+    await expect(page.locator(EDITOR)).toContainText('Tarred black. Locked.');
+  });
+});
