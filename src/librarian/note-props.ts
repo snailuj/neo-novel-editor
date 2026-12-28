@@ -168,6 +168,17 @@ export function removeProperty(html: string, key: string, options: WriteOptions)
 }
 
 /**
+ * The note without the `nth` value of a property, counted over those that are not empty. The
+ * tags of the others stay, so of two values that read alike the right one goes. The last one
+ * off takes the property.
+ */
+export function removeValue(html: string, key: string, nth: number, options: WriteOptions): PropertyWrite {
+  const left = tagsOf(html, key, options.path).filter((t) => t.value.trim()).toSpliced(nth, 1).map((t) => t.text);
+  const why = refusal(html, key, left, options);
+  return why === null ? write(html, key, left, options, true) : refused(html, why);
+}
+
+/**
  * The note with one more value on a property that may hold several, once. `modified` stays:
  * the use of this is a note's place in a project's list, which is no change to the note.
  */

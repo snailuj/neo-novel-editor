@@ -120,6 +120,20 @@ test('a name typed is one the note has or can have, or a new one of letters, dig
   for (const typed of ['two words', 'a.b', '"x"', '<b>', 'created', 'modified', 'provenance', 'legacy_frontmatter', 'viewport']) assert.ok('why' in said(typed), typed);
 });
 
+test('a name the library has is that name in any letter case, also while the lists are not read, and one NEO keeps is refused in any', () => {
+  const html = note(meta('Mood', 'grey'), meta('mood', 'low'));
+  for (const known of [KNOWN, null]) {
+    const said = (typed: string) => nameTyped(typed, rowsOf(html, known), known);
+    for (const [typed, key] of [['Tags', 'tags'], ['TAGS', 'tags'], ['Draft_Status', 'draft_status'], ['old names', 'aliases'], ['Pipeline State', 'pipeline.state'], ['PIPELINE.state', 'pipeline.state'],
+      // the note's own are told apart by their letters
+      ['Mood', 'Mood'], ['mood', 'mood'], ['MOOD', 'Mood'], ['Weather', 'Weather']] as const) assert.deepEqual(said(typed), { key }, `${typed}, ${known ? 'lists' : 'no lists'}`);
+    for (const typed of ['Created', 'MODIFIED', 'Provenance', 'provenance.Origin', 'Legacy_Frontmatter', 'Pipeline']) {
+      const { why } = said(typed) as { why?: string };
+      assert.match(why ?? '', typed === 'Pipeline' ? /^Choose which part/ : /^NEO keeps/, typed);
+    }
+  }
+});
+
 test('a word that is on the set list but for its letter case is that word', () => {
   assert.deepEqual([settled(' Updraft ', KNOWN.fixed['draft_status']), settled('Second Pass', KNOWN.fixed['draft_status']), settled(' Tide ', undefined)], ['updraft', 'Second Pass', 'Tide']);
 });
@@ -169,6 +183,16 @@ test('a value added or taken off leaves the others\' tags byte for byte, whateve
   // where it was is not where it is, after a change made elsewhere
   assert.equal(became(html, 'topics', { off: '[[Bell signals|the bells]]', at: 0 }), day.replace(`${tags[2]}\n`, ''));
   assert.equal(became(html, 'topics', { off: 'gone since', at: 0 }), html);
+});
+
+test('of values that read alike, the one pressed is the one taken off', () => {
+  const tags = ['<link rel="topic" href="A/Harbour.html">', meta('topics', '[[The Weir]]'), '<link rel="topic" href="B/Harbour.html">', meta('topics', ' ')];
+  const html = note(DAY, ...tags);
+  for (const [at, left] of [[0, [tags[1], tags[2]]], [2, [tags[0], tags[1]]]] as const) {
+    assert.equal(became(html, 'topics', { off: '[[Harbour]]', at }), note(DAY, ...left as string[]));
+  }
+  const twice = note(DAY, meta('tags', 'tide'), '<meta  name=tags content=tide>');
+  assert.equal(became(twice, 'tags', { off: 'tide', at: 0 }), note(DAY, '<meta  name=tags content=tide>'));
 });
 
 test('a value already there is not added again, and the last one off takes the property', () => {

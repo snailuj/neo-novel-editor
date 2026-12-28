@@ -2,7 +2,7 @@
 // fields there are and in what order, what each one offers, what is off the library's lists,
 // and the note's new text for each edit. Pure.
 import { addressStep, noteHref, pathFrom, propertyTags } from '../../librarian/html-note.ts';
-import { LIST_KEYS, propertyTag, type PropertyWrite, removeProperty, setProperty, type WriteOptions } from '../../librarian/note-props.ts';
+import { LIST_KEYS, propertyTag, type PropertyWrite, removeProperty, removeValue, setProperty, type WriteOptions } from '../../librarian/note-props.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { t } from '../say.ts';
 import { fold, foldQuery, originalSpan } from '../search/fold.ts';
@@ -222,14 +222,16 @@ export function addable(rows: readonly Row[], typed: string | null, known: Known
 /** Whether a tag of this name reads back as a property: some are a web page's own. */
 const isProperty = (key: string) => [...propertyTags(propertyTag(key, 'x', { path: '' }))].length === 1;
 
-/** The property a typed name is, or why it cannot be one. */
+/** The property a typed name is, or why it cannot be one. A name the note or the library has is that one in any letter case. */
 export function nameTyped(typed: string, rows: readonly Row[], known: KnownProperties | null): { key: string } | { why: string } {
   const name = typed.trim();
-  const same = (key: string) => key === name || folded(labelOf(key)) === folded(name);
-  const key = [...rows.map((row) => row.key), ...addable(rows, null, known).map((one) => one.key)].find(same);
+  const small = name.toLowerCase();
+  if (KEPT.has(topOf(small))) return { why: t('NEO keeps {name} itself.', { name }) };
+  // the names of the block's own are known without the library's lists
+  const names = [...rows.map((row) => row.key), ...addable(rows, null, known).map((one) => one.key), ...ORDER];
+  const key = names.find((one) => one === name) ?? names.find((one) => one.toLowerCase() === small || folded(labelOf(one)) === folded(name));
   if (key !== undefined) return { key };
-  if (name === 'pipeline') return { why: t('Choose which part of the pipeline: its state, its venue or its date.') };
-  if (KEPT.has(name)) return { why: t('NEO keeps {name} itself.', { name }) };
+  if (small === 'pipeline') return { why: t('Choose which part of the pipeline: its state, its venue or its date.') };
   if (!NAME.test(name)) return { why: t('A property\'s name has letters, digits, - and _ only, with no spaces.') };
   return isProperty(name) ? { key: name } : { why: t('Web pages use {name} for something else. Choose another name.', { name }) };
 }
@@ -273,6 +275,5 @@ export function edited(html: string, key: string, change: Change, options: Write
   if ('add' in change) return change.add ? setProperty(html, key, withOne(key, held, change.add, may), may) : { html, wrote: false, refused: null };
   const at = raws[change.at] === change.off ? change.at : raws.indexOf(change.off);
   if (at === -1) return { html, wrote: false, refused: null };
-  const left = raws.toSpliced(at, 1);
-  return left.length ? setProperty(html, key, left, may) : removeProperty(html, key, may);
+  return removeValue(html, key, at, may);
 }
