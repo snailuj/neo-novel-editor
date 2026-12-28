@@ -4,6 +4,7 @@ import { it, describe, expect } from './kit.ts';
 import { undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
 import { reveal } from '../../../src/note-editor/state.ts';
+import { noteSigns, titled } from '../../../src/hoard/marks/note-signs.ts';
 import type { Template } from '../../../src/note-editor/insert-template.ts';
 import { marked, withCursor } from './marked.ts';
 import { mount, type } from './mount.ts';
@@ -214,6 +215,19 @@ describe('one undo', () => {
     editor.insertTemplate(PACK);
     undo(editor.view);
     expect(editor.getDoc()).toBe(note('<p>abc</p>'));
+  });
+});
+
+describe('a note whose title stands above it, as the app shows one', () => {
+  it('takes the properties in its head all the same, for a template put in is no typing', () => {
+    const source = note('<h1>Trip</h1>\n<p></p>');
+    const refused: string[] = [];
+    const editor = mount(source, { extensions: [noteSigns('Trip', (why) => { refused.push(why); })] });
+    editor.view.dispatch({ effects: titled.of('Trip') });
+    editor.view.dispatch({ selection: { anchor: source.indexOf('<p></p>') + 3 } });
+    expect(editor.insertTemplate(template('<h2>x</h2>', '<meta name="tags" content="travel">'))).toBe(true);
+    expect(editor.getDoc()).toBe(note('<h1>Trip</h1>\n<h2>x</h2>', '<meta charset="utf-8">\n<title>Trip</title>\n<meta name="tags" content="travel">'));
+    expect(refused).toEqual([]);
   });
 });
 

@@ -61,6 +61,14 @@ test('spaces, empty lines and emptied blocks are nothing typed, and any letter, 
   assert.ok(typedOver(html, html.replace('<h1>Night Ferry</h1>', '<h1></h1>')), 'a heading taken out is a change');
 });
 
+test('a property put in the head is something put in the note, and one that was there all along is not', () => {
+  const { html } = startOf({ title: 'Night Ferry' }, none, NOW);
+  const tagged = html.replace('<body>', '<meta name="tags" content="travel">\n<body>');
+  assert.ok(typedOver(html, tagged));
+  assert.ok(typedOver(html, html.replace('<body>', '<link rel="topic" href="../lore/Harbour.html">\n<body>')));
+  assert.ok(!typedOver(tagged, tagged.replace('<p></p>', '<p> </p>')));
+});
+
 test('each state has its own words, and only the line of a short note counts', () => {
   const note = { id: 'inbox/Who holds the lamp.html', title: 'Who holds the lamp', unmade: { name: 'Who holds the lamp?' }, typed: false, failed: false, twin: false, words: null, phone: false };
   const line = (change: object) => startLine({ ...note, ...change });

@@ -19,10 +19,28 @@ function typeOn(root: HTMLElement, text: string) {
   for (const letter of text) view.dispatch({ ...view.state.replaceSelection(letter), userEvent: 'input.type', scrollIntoView: true });
 }
 
+/** The Notes screen, where the shelf shows. */
+const arrive = () => { (window as unknown as { NeoNotes?: { arrive(): void } }).NeoNotes?.arrive(); };
+
+/**
+ * Starts a note and gives it the keyboard, with what was typed since it was asked for; `first`
+ * is done in it before that. It fails where the note does not show.
+ */
+export async function startNote(
+  pane: Pick<Pane, 'start' | 'shown' | 'root'>, { title, folder, first }: { title: string; folder: string; first?(): void }, ahead: { settled(): Promise<void>; text(): string; waiting(): boolean },
+) {
+  arrive();
+  let id: string | undefined; // not currentPage(), which is of a note with a file
+  await pane.start({ title, folder, shown: () => { id = pane.shown()?.id; return ahead.settled(); } });
+  if (id && pane.shown()?.id === id) {
+    first?.();
+    typeOn(pane.root, ahead.text());
+  // the writer may have gone elsewhere meanwhile; else what stood in the way is where the note would be
+  } else if (ahead.waiting()) throw new Error(pane.root.querySelector('.hoard-wiki-status')?.textContent || t('the note did not show'));
+}
+
 export function startGoTo(neo: NeoApiV7, pane: Pane) {
   const shown = () => (pane.seen() ? pane.currentPage() : null);
-  /** The Notes screen, where the shelf shows. */
-  const arrive = () => { (window as unknown as { NeoNotes?: { arrive(): void } }).NeoNotes?.arrive(); };
   const went = window.NeoPalette?.notes({
     names: (since) => neo.invoke('pages.names', since === undefined ? {} : { since }) as Promise<NamesAnswer>,
     key,
@@ -37,14 +55,7 @@ export function startGoTo(neo: NeoApiV7, pane: Pane) {
       await opening;
       if (onNotes && document.activeElement === page && pane.shown()) pane.root.querySelector<HTMLElement>('.hoard-wiki-title')!.focus();
     },
-    async start(title, ahead) {
-      arrive();
-      let id: string | undefined; // not currentPage(), which is of a note with a file
-      await pane.start({ title, folder: 'inbox', shown: () => { id = pane.shown()?.id; return ahead.settled(); } });
-      if (id && pane.shown()?.id === id) typeOn(pane.root, ahead.text());
-      // the writer may have gone elsewhere meanwhile; else what stood in the way is where the note would be
-      else if (ahead.waiting()) throw new Error(pane.root.querySelector('.hoard-wiki-status')?.textContent || t('the note did not show'));
-    },
+    start: (title, ahead) => startNote(pane, { title, folder: 'inbox' }, ahead),
   });
   if (!went) return;
   // one with no file yet counts too: it may have one by the next time, and is no row till then

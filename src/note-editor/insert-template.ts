@@ -141,8 +141,9 @@ export function templateSpec(state: EditorState, { body, props }: Template): Tra
     selection: { anchor: (edit?.cursor ?? from) + (head?.insert.length ?? 0) },
     // the cell's own check refuses a change outside the cell, which new properties are
     effects: cell && !head ? throughCell.of(cell.from) : [],
+    // no userEvent, so that what guards typing (the title above the note, among it) leaves the
+    // head alone; this is how the properties panel writes too
     annotations: [trusted.of(true), isolateHistory.of('full')],
-    userEvent: 'input.template',
     scrollIntoView: true,
   };
 }

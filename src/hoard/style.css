@@ -695,3 +695,11 @@ li:not(:first-child) > .hoard-book-part { border-block-start: 1px solid var(--bo
   .hoard-book-form { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .hoard-book .hoard-book-hint { grid-column: 1; margin-block-start: 0; }
 }
+
+/* "Start from a template", over a new note with nothing in it (wiki/templates.ts). */
+.hoard-template-line { display: flex; margin-block-end: 8px; }
+.hoard-template-line button {
+  min-block-size: 44px; padding-inline: 14px; border-radius: 6px; font-size: 13px; color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+}
+.hoard-template-line button:hover { border-color: currentColor; color: inherit; }

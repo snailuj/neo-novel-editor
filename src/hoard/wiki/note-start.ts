@@ -16,7 +16,7 @@
 //
 // What each does with a key, a link, Back or a closed window is in note-edit.ts, beside the rest
 // of what a note does with them.
-import { escapeAttr, escapeHtml, newNote, textOf } from '../../librarian/html-note.ts';
+import { escapeAttr, escapeHtml, newNote, propertyTags, textOf } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { WRITTEN } from '../names/types.ts';
 import { datedName, isoDay, linkedName } from '../pages/file-name.ts';
@@ -59,8 +59,10 @@ const reads = (html: string) => html
   .replace(/<\/?(?!(?:img|hr|input|audio|video|object|embed|iframe|svg|table)\b)[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi, '')
   .replace(/(?:\s|&nbsp;|\u200b)+/g, '');
 
-/** Whether anything was typed in a note that began as `base`: a space or an empty line is nothing. */
-export const typedOver = (base: string, now: string): boolean => now !== base && reads(now) !== reads(base);
+const properties = (html: string) => [...propertyTags(html)].map(({ at, end }) => html.slice(at, end)).join('\n');
+
+/** Whether anything was put in a note that began as `base`, words or a property: a space or an empty line is nothing. */
+export const typedOver = (base: string, now: string): boolean => now !== base && (reads(now) !== reads(base) || properties(now) !== properties(base));
 
 /** Why the note's file has another name than the note, or ''. */
 function renamed(name: string, title: string): string {

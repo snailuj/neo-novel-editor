@@ -974,6 +974,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   return {
     commentOnSelection,
     suggestChange,
+    /** The editor of the note shown; null while none is. */
+    editor: notes.editor,
     /** The page's HTML with one change made, as the pane makes it (wiki/edit.ts). */
     editPage,
     /** What was typed in the page, saved now. */

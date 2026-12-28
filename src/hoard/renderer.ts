@@ -29,6 +29,7 @@ import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
 import { startGoTo } from './wiki/go-to.ts';
+import { startTemplates } from './wiki/templates.ts';
 import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
 
@@ -80,6 +81,7 @@ NeoPlugins.register({
     });
     const ripple = startRipple(neo, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
     startGoTo(neo, wiki.pane);
+    startTemplates(neo, wiki.pane, { editor: paneMarks.editor, say: wiki.say });
     const line = startMadeLine(neo, wiki.pane, wiki.say);
     const book = startBookWindow(neo, { pane: wiki.pane, typed: paneMarks, say: wiki.say, madeFrom: line.madeFrom, made: () => line.ask() });
     Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple, book }) });

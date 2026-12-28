@@ -15,6 +15,7 @@ import { ACTS, inTheWay } from '../../note-editor/table-widget.ts';
 import type { Command } from '../../palette/commands.ts';
 import type { Source } from '../../palette/sources.ts';
 import { t } from '../say.ts';
+import { pickTemplate } from './templates.ts';
 
 /** What one of the page's own buttons does, and why it can't now, in words; null when it can. */
 interface Act { blocked(): string | null; run(): void }
@@ -44,6 +45,15 @@ const keyOf = (command: CommandName): string | null => {
 type Make = (id: string, words: string, key: string | null, blocked: string | null, run: () => unknown) => Command;
 /** What is said of one the editor found nothing to do for. */
 const did = (done: boolean) => (done ? null : t('There is nothing here for it to change. Put the caret somewhere else.'));
+
+/** A template is no words to type in a name being typed, or in a note that cannot change. */
+function templateCommand(editor: HtmlEditor | null, outside: string | null, make: Make): Command {
+  const state = outside ? null : editorAtCaret(editor!.view).state;
+  const blocked = outside
+    ?? (state!.readOnly ? t('This note is only being read.') : null)
+    ?? (readDraft(state!) ? t('Finish the link you are typing first.') : null);
+  return make('insert-template', t('Insert a template'), null, blocked, pickTemplate);
+}
 
 /** A link's: begun or changed by its key, and what the strip under it offers. While its name is typed the list of notes has the keys, and nothing else can be done with it. */
 function linkCommands(editor: HtmlEditor | null, outside: string | null, make: Make): Command[] {
@@ -78,6 +88,7 @@ export const noteCommands = (note: NoteParts): Source => ({ element }) => {
       const bar = place && inTheWay(place, act);
       return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => did(alter(editor!.view, act)));
     }),
+    templateCommand(editor, outside, make),
     make('raw-html', raw ? t('Show live preview') : t('Show raw HTML'), 'CmdOrCtrl+Shift+H', editor ? null : t('Open a note first.'), () => { note.setRaw(!raw); }),
     make('comment', t('Comment on selection'), null, note.comment.blocked(), () => { note.comment.run(); }),
     make('suggest', t('Suggest change'), null, note.suggest.blocked(), () => { note.suggest.run(); }),
