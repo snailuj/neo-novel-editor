@@ -8,18 +8,26 @@
 //   event                      Notes                      a section
 //   its own button             no-op                      no-op, but it reads again
 //   another button             that section, read again   that one; the first goes back to the pane
-//   its command, a pane's      that section; the note,    the same; its own command changes nothing
-//     show()                   where it hid it, steps aside
+//   Search Library…            Search, with the keyboard  the same: in Search the words are chosen,
+//                              in its field and the words to be typed over
+//                              chosen in the note in it
+//   Run Ripple, or Ripple      Ripple, which says what    the same
+//     This Page                it does; the keyboard
+//                              stays where it is
 //   a note opens from it       the note                   the note, and what was pressed is marked; the
 //                                                         section stays, and the way back has its name
 //   All notes, Esc, Back       the list, on the row       the section, on what opened the note, or
 //     in the note                                         where it was left
 //   F6                         to the other side, where   the same
 //                              it was left
+//   Esc in it                  as the list has it         closes nothing
 //   Back                       leaves, as before          Notes
 //   "Show in the list"         the list, on the row       Notes, on the row
 //   a book or the shelf shows  -                          back to the pane; Notes, when the screen returns
-// Which one shows is not kept over a restart. Each choice is undone by another button of the bar.
+// On the shelf Search Library… chooses Notes first, and Run Ripple says what it did in a box of the
+// system's. With a book open each command shows its section beside it. Where the note hides the
+// list's side, as on a phone, a command turns back to it. Which one shows is not kept over a restart.
+// Each choice is undone by another button of the bar, and nothing here waits for an answer.
 export interface NotesScreen {
   isOpen(): boolean;
   /** Whether the note hides the list's side. */

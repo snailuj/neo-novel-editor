@@ -1,8 +1,8 @@
-// The Ripple section beside the book: what waits for the judge, and each proposal the
+// The Ripple section, beside the book or over the list of notes: what waits for the judge, and each proposal the
 // judge made, for the writer to apply, reject or set aside. Nothing here runs unless the
 // writer asks: Plugins > Run Ripple, Plugins > Ripple This Page, or a button here.
 // The section is drawn when it is shown or after a run, never while the writer types.
-// A proposal's buttons stay hidden until its card is hovered or holds the focus.
+// Beside a book a proposal's buttons stay hidden until its card is hovered or holds the focus.
 // Below them are the notes that have suggestions typed in their text (typed-notes.ts).
 import { startTypedNotes } from './typed-notes.ts';
 
@@ -181,9 +181,12 @@ export function startRipple(neo: NeoApiV4, o: {
     if (busy) return;
     hold(true);
     const book = neo.book();
+    const onNotes = !book && pane.show();
     say('Ripple is running…');
+    if (onNotes) draw();
     try {
-      const ran = await neo.invoke('ripple.run', { tell: !book }) as Ran;
+      // on the shelf there is nowhere here to say it
+      const ran = await neo.invoke('ripple.run', { tell: !book && !onNotes }) as Ran;
       say(`${ran.said.message} ${ran.said.detail}`);
     } catch (err) {
       say(`Ripple stopped: ${err instanceof Error ? err.message : String(err)}`, true);

@@ -279,7 +279,7 @@ body.light .hoard-tree-input[aria-invalid='true'] { border-color: var(--red); }
 .hoard-tree-input[aria-busy='true'] { opacity: 0.6; }
 .hoard-tree-hint, .hoard-tree-error { margin-block: 4px 0; font-size: 12px; }
 .hoard-tree-hint { color: var(--muted); }
-:is(.hoard-tree-error, #notes-section .hoard-alert) { color: color-mix(in srgb, var(--red) 70%, var(--paper)); }
+:is(.hoard-tree-error, #notes-section .hoard-alert) { color: color-mix(in srgb, var(--red) 60%, white); }
 body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--red); }
 .hoard-tree-error:empty { display: none; }
 .hoard-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -327,19 +327,22 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-ripple-head button) {
   min-block-size: 44px; min-inline-size: 0; border: 1px solid var(--muted); border-radius: 6px; background: transparent; color: inherit;
 }
-#notes-section .hoard-search-field { padding-inline: 10px; }
+#notes-section .hoard-search-field { flex-basis: 8em; padding-inline: 10px; }
 #notes-section .hoard-search-scope { padding-inline: 6px; background: var(--pane); }
 #notes-section .hoard-search .hoard-status { margin-block: 10px; }
 #notes-section .hoard-ripple-head button { padding-inline: 14px; }
 #notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
 #notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
 #notes-section .hoard-ripple-card .s-actions { display: flex; gap: 8px; margin-inline: -8px; }
-#notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: var(--text); }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: inherit; }
 #notes-section .hoard-ripple-card .s-actions button:hover { color: var(--accent); }
+/* a row's words start where the headings do, and its ground reaches past them */
+#notes-section :is(.hoard-search-hit, .hoard-typed-note) { inline-size: calc(100% + 8px); margin-inline: -4px; }
+#notes-section .hoard-typed-refresh { margin-inline-end: -4px; padding-inline-end: 4px; }
 #notes-section [aria-current='page'] { position: relative; font-weight: 600; }
-#notes-section [aria-current='page'] .hoard-search-words { font-weight: normal; }
+#notes-section [aria-current='page'] :is(.hoard-search-words, .hoard-typed-note-title .hoard-search-where, .hoard-typed-note-count) { font-weight: normal; }
 #notes-section [aria-current='page']::before {
-  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -10px; inline-size: 3px; border-radius: 2px; background: var(--accent);
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -8px; inline-size: 3px; border-radius: 2px; background: var(--accent);
 }
 
 /* Editing in the column (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
@@ -567,7 +570,8 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple-group { margin-block: 12px 4px; font-size: 12px; font-weight: 600; }
 .hoard-ripple-jobs { margin: 0; padding-inline-start: 1.2em; font-size: 12px; }
 .hoard-ripple-problem { display: block; margin: 2px 0 0; }
-.hoard-ripple-card { cursor: default; }
+/* the pane's muted is made for the pane, and a card is a shade lighter */
+.hoard-ripple-card { cursor: default; --muted: color-mix(in srgb, currentColor 72%, transparent); }
 .hoard-ripple-card[data-status="deferred"] { opacity: 0.75; border-inline-start-style: dashed; }
 .hoard-ripple-change { margin-block: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hoard-ripple-change del { text-decoration: line-through; color: var(--muted); }

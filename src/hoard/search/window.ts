@@ -252,12 +252,24 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
     if (preset) field.value = preset;
     field.focus();
     field.select();
-    if (field.value.trim()) run();
+    run(); // with no words it says what it searches, which differs with no book open
     return true;
   };
 
+  // The same for the note on the Notes screen, when the words are on one line of it.
+  const selectedInNote = () => {
+    const sel = getSelection();
+    if (!sel?.rangeCount || !document.getElementById('notes-page')?.contains(sel.getRangeAt(0).commonAncestorContainer)) return '';
+    const words = sel.toString().trim();
+    return words.includes('\n') ? '' : words.slice(0, 80);
+  };
+
   neo.addCommand('search-library', () => {
-    if (!open(selectedWords())) neo.status('Open a book to search.');
+    const words = selectedWords() || selectedInNote();
+    if (open(words)) return;
+    // on the shelf neither place shows: the switch beside NEO's name leads to the notes, unless a dialog asks something first
+    if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) document.querySelector<HTMLButtonElement>('#places [data-place="notes"]')?.click();
+    if (!open(words)) neo.status('Open a book to search.');
   });
 
   return { open, run, field, scope };
