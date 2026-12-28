@@ -59,10 +59,10 @@ export interface ShownPage { id: string; title: string; html: string; unmade?: U
 export type Whose = { librarian: boolean } | { why: string };
 type StoredRead = ShownPage;
 /** Asked with each page shown, since an import can change its sidecar. */
-export const whoseIs = (neo: Pick<NeoApiV7, 'invoke'>, id: string): Promise<Whose> => neo.invoke('review.owners', { pages: [id] }).then(
-  (answer) => ({ librarian: (answer as { librarian: string[] }).librarian.includes(id) }),
-  (err: unknown) => ({ why: why(err) }),
-);
+export const whoseIs = (neo: Pick<NeoApiV7, 'invoke'>, id: string): Promise<Whose> => neo.invoke('review.owners', { pages: [id] })
+  .then((answer) => ({ librarian: (answer as { librarian: string[] }).librarian.includes(id) }))
+  // an answer that cannot be read as well: it never keeps the page from being shown
+  .catch((err: unknown) => ({ why: why(err) }));
 /** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
 export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
 
