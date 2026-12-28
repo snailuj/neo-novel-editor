@@ -93,6 +93,23 @@ test('the panel fills a phone, goes to a heading by scrolling alone, and opens a
   expect(errors).toEqual([]);
 });
 
+test('a heading picked while a note is typed in on a phone brings no keyboard back up', async () => {
+  const { page } = await v.phone();
+  await open(page, HARBOUR);
+  await tapStuck(page, '#notes-page .hoard-note-toggle');
+  await expect(page.locator('.hoard-note-editor .cm-content')).toBeFocused();
+  await show(page);
+  await expect(page.locator('.hoard-note-editor .cm-content')).not.toBeFocused();
+  expect(await typing(page)).toEqual([]);
+  await heading(page, 'Their oil').tap();
+  await expect.poll(async () => { const at = await under(page, 'Their oil'); return at >= 0 && at <= 40 ? 'under the toolbar' : at; }).toBe('under the toolbar');
+  await expect(panel(page)).toBeHidden();
+  expect(await typing(page), 'the page alone moved').toEqual([]);
+  // a tap in the words is what brings it up
+  await page.locator('.cm-line', { hasText: 'Oil, line 2.' }).tap();
+  expect(await typing(page)).not.toEqual([]);
+});
+
 test('what is at the foot of a long panel is reached with its Close still in sight, and the list of notes leaves it closed', async () => {
   const { page } = await v.phone({ device: 'iPhone SE' });
   await open(page, HARBOUR);
