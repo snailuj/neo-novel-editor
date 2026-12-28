@@ -54,8 +54,15 @@ import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
 
 /** The page shown, as the column's editing and marks see it. `unmade`: it has no file, as it is only being started or its file has gone. */
-export interface ShownPage { id: string; title: string; html: string; unmade?: Unmade }
+export interface ShownPage { id: string; title: string; html: string; unmade?: Unmade; whose?: Whose }
+/** Whose a page is, or why that did not read. */
+export type Whose = { librarian: boolean } | { why: string };
 type StoredRead = ShownPage;
+/** Asked with each page shown, since an import can change its sidecar. */
+export const whoseIs = (neo: Pick<NeoApiV7, 'invoke'>, id: string): Promise<Whose> => neo.invoke('review.owners', { pages: [id] }).then(
+  (answer) => ({ librarian: (answer as { librarian: string[] }).librarian.includes(id) }),
+  (err: unknown) => ({ why: why(err) }),
+);
 /** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
 export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
 
@@ -482,8 +489,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       // read for each page drawn, so its links reach the library as it is now; this showing's
       // own list, so one read earlier and answered later never decides them
       const listed = await readList();
-      const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
-      return { page: page ?? noteView?.unmade(id, true) ?? null, library: listed };
+      // whose it is comes with it: a line above the text says so, and one that came later would move the text
+      const [page, whose] = await Promise.all([neo.invoke('pages.read', { id }) as Promise<StoredRead | null>, whoseIs(neo, id)]);
+      return { page: page ? { ...page, whose } : noteView?.unmade(id, true) ?? null, library: listed };
     } catch (err) {
       const page = noteView?.unmade(id, false);
       if (!page) throw err;
@@ -650,7 +658,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const left = stored;
     starting = null;
     unwritten.hide();
-    stored = page ? { id, title: page.title, html: page.html, unmade: page.unmade } : null;
+    stored = page ? { id, title: page.title, html: page.html, unmade: page.unmade, whose: page.whose } : null;
     drawCrumbs(stored ? id : null);
     let found: Element | undefined;
     if (!page) {
