@@ -21,6 +21,7 @@
 // (wiki/places.ts), and the Tags, Search and Ripple sections stand over that list, one at a time
 // (notes-sections.ts). A page of the writer's own can be turned into a book (book/window.ts), which
 // needs API 8. A book has a hub, the note that keeps its facts (book/hub-row.ts), which needs API 9.
+import { dropRest } from '../note-editor/press.ts';
 import { chooseHub } from './book/choose-hub.ts';
 import { startHubRow } from './book/hub-row.ts';
 import { startMadeLine } from './book/made.ts';
@@ -81,7 +82,10 @@ NeoPlugins.register({
     const inSections = whereShown(neo, (id) => sections.show(id));
     const search = startSearch(inSections, { open: (id, at) => wiki.pane.open(id, at) });
     // pressed in the list of tags, which has no place beside a book, or among a note's properties
-    const openTag = (value: string) => { search.openFilter({ property: 'tags', value }); };
+    const openTag = (value: string) => {
+      search.openFilter({ property: 'tags', value });
+      dropRest({ dom: document.body }); // Enter held would go on in Search's field, and open the first note found
+    };
     const tags = startTags(neo, { open: openTag });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {

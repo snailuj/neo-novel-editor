@@ -38,7 +38,6 @@
 //   logged, and said only to a writer who asked by the button. They are read at the first letter
 //   after the keyboard comes to the field, for a note may have changed since, and where that fails
 //   once more for each word begun.
-import type { EditorView } from '@codemirror/view';
 import { dropRest, onPress } from '../../note-editor/press.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { step } from '../wiki/property-rows.ts';
@@ -285,7 +284,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
     const { start, end, text, value } = piece!;
     if (field.value.slice(start, end) !== text) return;
     // what comes under the pointer once the list is gone, or a held Enter goes on to, was not chosen
-    dropRest({ dom: field as HTMLElement } as EditorView);
+    dropRest({ dom: field });
     asked = false;
     put(start, end, words, caret);
     if (value === null) refresh();

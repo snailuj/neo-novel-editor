@@ -297,6 +297,45 @@ test('a tag pressed in a note shows its notes beside it, and what was half typed
   }, {}, false);
 });
 
+test('a press that goes on, a key held or a double click, is one press: it opens no note, and the keyboard is in Search', async () => {
+  await withTags(async ({ page }) => {
+    const held = async (at) => {
+      await at.focus();
+      for (let n = 0; n < 6; n++) {
+        await page.keyboard.down('Enter'); // again without being let go of, it is a repeat
+        await page.waitForTimeout(150);
+      }
+      await page.keyboard.up('Enter');
+    };
+    const still = async (words, title) => {
+      await page.waitForTimeout(600); // what a repeat would have searched for and opened is there
+      await expect(search(page)).toHaveValue(`tags:"${words}"`);
+      await expect(search(page)).toBeFocused();
+      await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText(title);
+    };
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await tab(page, 'Tags').click();
+    await held(tag(page, 'buoy 7, 1 note'));
+    await still('buoy 7', 'Tide tables');
+    await tab(page, 'Tags').click();
+    await tag(page, 'buoy 8, 1 note').dblclick();
+    await still('buoy 8', 'Tide tables');
+    await tab(page, 'Tags').click();
+    await held(block(page).getByRole('button', { name: 'sea-glass', exact: true }));
+    await still('sea-glass', 'Tide tables');
+    await tab(page, 'Tags').click();
+    await block(page).getByRole('button', { name: 'tide', exact: true }).dblclick();
+    await still('tide', 'Tide tables');
+    // the next press is one of its own: Enter in the field opens the first note found
+    await page.keyboard.press('Enter');
+    await search(page).fill('tags:"buoy 9"');
+    await expect(hits(page)).toHaveCount(1);
+    await expect(hits(page)).toContainText('Buoy 9');
+    await search(page).press('Enter');
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Buoy 9');
+  }, {}, false);
+});
+
 test('beside a book there is no list of tags, and a tag pressed in a note there is searched for beside the book', async () => {
   await withTags(async ({ page }) => {
     await placeButton(page, 'books').click();
