@@ -74,11 +74,16 @@ test('the note a finger lifts from is the one it came down on, though one change
   for (const [n, name] of ['One', 'Two', 'Three'].entries()) {
     const pressed = (await titles(page))[0];
     await commitNote(v.repo, `inbox/${name}.html`, Date.now() - (3 - n) * 1_000, 'writer', '<p>New.</p>');
-    await hand.down(rows(page).nth(0));
-    // it is let go before the phone takes it for a long press, which opens nothing
-    const read = page.waitForResponse(LATELY_OP);
+    // the first read is answered from memory; the finger is down for the second, a second later, and
+    // lifts before the phone takes it for a long press, which opens nothing
+    const first = page.waitForResponse(LATELY_OP);
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
-    await (await read).finished();
+    await (await first).finished();
+    const second = page.waitForResponse(LATELY_OP);
+    await page.waitForTimeout(800);
+    await hand.down(rows(page).nth(0));
+    const answer = await second;
+    expect((await answer.text()).includes(name)).toBe(true);
     await page.waitForTimeout(100);
     expect((await titles(page))[0]).toBe(pressed);
     await hand.up();
