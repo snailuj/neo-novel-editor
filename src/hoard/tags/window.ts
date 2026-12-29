@@ -218,6 +218,17 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   });
   draw();
 
+  // a row the keyboard comes to, or has, is clear of what stands over the rows, however much that says
+  let edge = 0;
+  new ResizeObserver(() => {
+    if (!top.offsetHeight) return; // out of sight
+    list.style.setProperty('--hoard-tags-top', `${top.offsetHeight}px`);
+    const [was, at] = [edge, buttons().find((b) => b === document.activeElement)];
+    edge = top.getBoundingClientRect().bottom;
+    const up = at?.getBoundingClientRect().top ?? edge;
+    if (up < edge && up >= was) at!.scrollIntoView({ block: 'nearest' });
+  }).observe(top);
+
   /** `saved`: a note was saved, whose tags may have changed. */
   return { read: reads.fresh, saved: look };
 }

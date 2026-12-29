@@ -36,6 +36,18 @@ const write = ({ library }, id, html) => writeFile(path.join(library, ...id.spli
 /** NEO's window come back to, as after a change made in another program. */
 const comeBack = (page) => page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
 
+/** Whether the row that has the keyboard has its top behind the filter and what is said under it. */
+const covered = (page) => page.evaluate(() => document.activeElement.getBoundingClientRect().top < document.querySelector('.hoard-tags-top').getBoundingClientRect().bottom - 1);
+/** The rows that `steps` presses of Up come to, those that are so. */
+async function behind(page, steps) {
+  const all = [];
+  for (let n = 0; n < steps; n++) {
+    await page.keyboard.press('ArrowUp');
+    if (await covered(page)) all.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label')));
+  }
+  return all;
+}
+
 async function withTags(run, options = {}, list = true) {
   const vault = await launchVault({ notes: NOTES, ...options });
   const errors = [];
@@ -132,13 +144,7 @@ test('with keys alone: to the list, down it, a tag, and back to where the list w
     await expect(rows(page).last()).toBeFocused();
     await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
     // a row the arrows come to is never behind the filter, at any step: some come to rest in the middle of the list
-    const head = await place(page).locator('.hoard-tags-top').evaluate((el) => el.getBoundingClientRect().bottom);
-    const tops = [];
-    for (let n = 0; n < 30; n++) {
-      await page.keyboard.press('ArrowUp');
-      tops.push(await page.evaluate(() => document.activeElement.getBoundingClientRect().top));
-    }
-    expect(tops.filter((at) => at < head - 1)).toEqual([]);
+    expect(await behind(page, 30)).toEqual([]);
     const name = await page.evaluate(() => document.activeElement.getAttribute('aria-label'));
     await page.keyboard.press('Enter');
     await expect(search(page)).toBeFocused();
@@ -182,6 +188,26 @@ test('the list says that it reads, that it is slow, that it did not and that the
     await expect(alert).toBeVisible();
     await expect(rows(page)).toHaveCount(66);
   }, {}, false);
+});
+
+for (const size of [1, 2]) test(`a row the keyboard comes to, or has, is in full sight whatever is said over the rows, at Interface size ${size}`, async () => {
+  await withTags(async ({ app, page }) => {
+    const [status, alert, again] = [place(page).getByRole('status'), place(page).getByRole('alert'), place(page).getByRole('button', { name: 'Try again' })];
+    await interfaceSize(page, size);
+    await rows(page).last().focus();
+    expect(await behind(page, 30)).toEqual([]);
+    // it is the first one under the filter now, where the words come
+    await answers(app, { 'pages.tags': 'fail' });
+    await comeBack(page);
+    await expect(alert).toBeVisible();
+    await expect.poll(() => covered(page)).toBe(false);
+    expect(await behind(page, 20)).toEqual([]);
+    await answers(app, { 'pages.tags': 'hang' });
+    await again.click();
+    await expect(status).toHaveText('This is taking a while.', { timeout: 6_000 });
+    await rows(page).last().focus();
+    expect(await behind(page, 30)).toEqual([]);
+  });
 });
 
 test('a library with no tags says how to add one, and the one added shows', async () => {

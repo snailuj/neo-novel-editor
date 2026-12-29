@@ -20,7 +20,8 @@ function section(t: TestContext, { storage = true } = {}) {
   let sight = true;
   window.Element.prototype.checkVisibility = () => sight;
   if (!storage) Object.defineProperty(window, 'localStorage', { get: () => { throw new Error('storage is off'); } });
-  Object.assign(globalThis, { document, window, MutationObserver: window.MutationObserver, CSS: { escape: (text: string) => text } });
+  class ResizeObserver { observe() {} }
+  Object.assign(globalThis, { document, window, ResizeObserver, MutationObserver: window.MutationObserver, CSS: { escape: (text: string) => text } });
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => window.localStorage });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(console, 'warn', () => {});
