@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { commitNote, titleOf } from '../support/dated-vault.mjs';
 import { contrast, small } from '../support/looks.mjs';
-import { note, vault } from './support.mjs';
+import { finger, note, vault } from './support.mjs';
 
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
@@ -64,6 +64,27 @@ test('four notes changed lately are over the folders, all ten when asked for, ea
   await expect(front(page)).toBeHidden();
   await page.locator('#notes-list .hoard-tree-filter-input').fill('');
   await expect(rows(page)).toHaveCount(4);
+  expect(errors).toEqual([]);
+});
+
+test('the note a finger lifts from is the one it came down on, though one changed since came over it', async () => {
+  const { page, errors } = await dated();
+  await expect.poll(() => titles(page)).toEqual(TEN.slice(0, 4));
+  const hand = await finger(page);
+  const was = await titles(page);
+  for (const [n, name] of ['One', 'Two', 'Three'].entries()) {
+    const pressed = (await titles(page))[1];
+    await hand.down(rows(page).nth(1));
+    await commitNote(v.repo, `inbox/${name}.html`, Date.now() - (3 - n) * 1_000, 'writer', '<p>New.</p>');
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(1_500); // both of its reads have answered
+    expect((await titles(page))[1]).toBe(pressed);
+    await hand.up();
+    await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText(pressed);
+    await button(page, 'All notes').tap();
+    await expect.poll(async () => (await titles(page))[0]).toBe(name);
+  }
+  expect(was).not.toContain('Three');
   expect(errors).toEqual([]);
 });
 

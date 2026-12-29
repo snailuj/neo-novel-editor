@@ -203,6 +203,21 @@ test('nothing is drawn while a pointer or a key is down on it, and what was pres
   assert.deepEqual([s.opened, s.rows().length], [['café'], 5]);
   await s.wait(0);
   assert.equal(s.rows().length, 6);
+  // a finger's click comes some while after it lifts, and one that scrolled has none
+  for (const click of [true, false]) {
+    const at = s.rows()[0]!;
+    const had = s.rows().length;
+    s.pointer('pointerdown', at);
+    s.tags.read();
+    await s.answer(had === 5 ? [{ value: 'algae', count: 1 }, ...SOME] : SOME);
+    s.pointer('pointerup', at);
+    await s.wait(300);
+    assert.ok(at.isConnected, 'the click is still to come');
+    if (click) at.click();
+    await s.wait(click ? 0 : 300);
+    assert.equal(s.rows().length, 11 - had, click ? 'the click has come' : 'none is to come');
+  }
+  assert.deepEqual(s.opened, ['café', 'algae']);
   s.rows()[2]!.focus();
   s.down('Enter');
   s.tags.read();

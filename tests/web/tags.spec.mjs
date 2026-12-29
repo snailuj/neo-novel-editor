@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
-import { vault } from './support.mjs';
+import { finger, vault } from './support.mjs';
 
 const SHOTS = process.env.PHONE_SHOTS;
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
@@ -94,6 +94,37 @@ test('a tag pressed in a note open to read shows its notes, what was half typed 
   await tab(page, 'Tags').tap();
   await expect(rows(page).first()).toHaveAccessibleName('algae, 1 note');
   await expect(tag(page, 'tide, 1 note')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('the tag a finger lifts from is the one it came down on, though tags came over it meanwhile', async () => {
+  const { page, errors } = await v.phone();
+  await toTags(page);
+  const hand = await finger(page);
+  /** A note with a tag over all the others, and the list looked at again. */
+  const comes = async (name) => {
+    v.write(`lore/${name}.html`, tagged(name, [name]));
+    const read = page.waitForResponse('**/v1/ops/pages.tags');
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await (await read).finished();
+    await page.waitForTimeout(200);
+  };
+  for (const [name, count] of [['aa 3', 33], ['aa 2', 34], ['aa 1', 35]]) {
+    await hand.down(tag(page, 'buoy 2, 1 note'));
+    await comes(name);
+    await expect(rows(page)).toHaveCount(count);
+    await hand.up();
+    await expect(search(page)).toHaveValue('tags:"buoy 2"');
+    await tab(page, 'Tags').tap();
+    await expect(rows(page).first()).toHaveAccessibleName(`${name}, 1 note`);
+  }
+  // a finger that goes on to scroll presses nothing, and the new tag comes
+  await hand.down(tag(page, 'buoy 2, 1 note'));
+  await comes('aa 0');
+  await expect(rows(page)).toHaveCount(36);
+  await hand.away();
+  await expect(rows(page).first()).toHaveAccessibleName('aa 0, 1 note');
+  await expect(tab(page, 'Tags')).toHaveAttribute('aria-current', 'page');
   expect(errors).toEqual([]);
 });
 

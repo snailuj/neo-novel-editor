@@ -23,6 +23,7 @@
 //   the keyboard keeps it, or the row that took its place has it.
 //   (1) not asked for, so not told of: the rows are still what was last known.
 import type { TagUse } from '../names/types.ts';
+import { pressHold } from '../press-hold.ts';
 import { count, t, why } from '../say.ts';
 import { needleOf } from '../search/query.ts';
 import { sayingWhenSlow } from '../slow.ts';
@@ -86,8 +87,10 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   let drawn = '';
   /** The tag whose row Tab stops at. */
   let active = '';
-  let held = false;
   let due = false;
+
+  // Try again too: as it goes, the rows come up under the pointer
+  const press = pressHold({ pointer: [list, again], keys: [list], letGo: () => { if (due) draw(); } });
 
   const scroller = () => element.closest('#notes-section');
   const buttons = () => [...list.querySelectorAll('button')];
@@ -138,8 +141,8 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
       : t('No tags yet. Add a tag in a note\'s properties, and it shows here.');
   };
   const draw = () => {
-    due = held;
-    if (held) return;
+    due = press.held;
+    if (due) return;
     drawRows();
     say(status, words());
     say(alert, problem);
@@ -188,12 +191,6 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   if (view) new MutationObserver(look).observe(view, { attributes: true, attributeFilter: ['data-side'] });
 
   // ---- what is pressed ----
-  const hold = () => { held = true; };
-  // the click comes after the pointer is up, and is of what it went down on
-  const letGo = () => { setTimeout(() => { held = false; if (due) draw(); }, 0); };
-  for (const down of ['pointerdown', 'keydown']) list.addEventListener(down, hold);
-  for (const up of ['pointerup', 'pointercancel', 'keyup', 'blur']) window.addEventListener(up, letGo);
-
   const fromTop = () => {
     const at = scroller();
     if (at) at.scrollTop = 0;
