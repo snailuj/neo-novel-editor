@@ -32,6 +32,8 @@ const tag = (page, name) => place(page).getByRole('button', { name, exact: true 
 const search = (page) => place(page).getByRole('combobox', { name: 'Search the library' });
 const hits = (page) => page.locator('.hoard-search-hit');
 const scrolled = (page) => place(page).evaluate((el) => el.scrollTop);
+/** Whether the keyboard rests on what the section says: with it on the page, a screen reader starts again at the top. */
+const atSection = (page) => place(page).evaluate((el) => el.contains(document.activeElement));
 /** Whether a field has the caret, which brings a phone's keyboard up. */
 const typing = (page) => page.evaluate(() => document.activeElement.matches('input, textarea, [contenteditable=true]'));
 
@@ -54,7 +56,7 @@ test('a tag pressed in the list shows its notes with no keyboard over them, and 
   await tag(page, 'buoy 27, 1 note').tap();
   await expect(search(page)).toHaveValue('tags:"buoy 27"');
   await expect(hits(page)).toHaveCount(1);
-  expect(await typing(page)).toBe(false);
+  expect([await typing(page), await atSection(page)]).toEqual([false, true]);
   await hits(page).tap();
   await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Buoy 27');
   await page.locator('#notes-all').tap();
@@ -83,11 +85,14 @@ test('a tag pressed in a note open to read shows its notes, what was half typed 
   await page.keyboard.type('venue');
   await page.keyboard.press('Enter');
   await page.keyboard.type('The Reef');
+  const answered = page.waitForResponse('**/v1/ops/search.query');
   await block.getByRole('button', { name: 'sea-glass', exact: true }).tap();
   await expect(place(page)).toBeVisible();
   await expect(search(page)).toHaveValue('tags:"sea-glass"');
+  await (await answered).finished();
+  await page.waitForTimeout(200); // the results are drawn again, the one that led to the note among them
   await expect(hits(page)).toHaveCount(3);
-  expect(await typing(page)).toBe(false);
+  expect([await typing(page), await atSection(page)]).toEqual([false, true]);
   await expect.poll(() => v.read(TIDES)).toContain('<meta name="venue" content="The Reef">');
   // changed by another program, it shows as the list is looked at next
   v.write('lore/New.html', tagged('New', ['algae']));

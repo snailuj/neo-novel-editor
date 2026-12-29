@@ -166,6 +166,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
   const results = el('div', 'hoard-search-results');
+  results.tabIndex = -1; // it takes the keyboard of a result that goes
   root.append(form, status, results);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +245,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
 
   const draw = (groups: Group[]) => {
     first = null;
+    const had = results.contains(document.activeElement);
     results.replaceChildren(...groups.map((group) => {
       const section = el('section', 'hoard-search-group');
       const name = 'tree' in group ? group.title : `${group.bookTitle}${neo.book()?.id === group.bookId ? ' (open)' : ''}`;
@@ -259,6 +261,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
       section.append(list);
       return section;
     }));
+    if (had) results.focus({ preventScroll: true });
   };
 
   /** Nothing is searched for yet: what an older search found, or is still to find, is not what is typed. */
