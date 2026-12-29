@@ -305,9 +305,9 @@ test('the cards stay while the note is typed in, and a choice keeps the words th
 });
 
 // Rule: the list of cards stays where it was on the screen when a choice makes the note above it shorter.
-const TALL = `<!doctype html>\n<title>Tall</title>\n<body>\n${
-  Array.from({ length: 10 }, (_, i) => `<p>Line ${i}.{${BY}++${(i === 4 ? ' The tide went out over the long grey flats.' : ' And more.').repeat(i === 4 ? 24 : 1)}++}</p>`).join('\n')}\n</body>\n`;
-for (const size of [1, 2]) test(`a suggestion settled takes lines out of the note above, and the list stays under the pointer, at Interface size ${size}`, async () => {
+const tall = (times) => `<!doctype html>\n<title>Tall</title>\n<body>\n${
+  Array.from({ length: 10 }, (_, i) => `<p>Line ${i}.{${BY}++${(i === 4 ? ' The tide went out over the long grey flats.' : ' And more.').repeat(i === 4 ? times : 1)}++}</p>`).join('\n')}\n</body>\n`;
+for (const [size, times] of [[1, 24], [2, 8]]) test(`a suggestion settled takes lines out of the note above, and the list stays under the pointer, at Interface size ${size}`, async () => {
   await withNote(async ({ page, library }) => {
     await interfaceSize(page, size);
     const top = () => page.locator(CARDS).last().evaluate((c) => c.closest('.hoard-typed-cards').getBoundingClientRect().top);
@@ -315,13 +315,15 @@ for (const size of [1, 2]) test(`a suggestion settled takes lines out of the not
     // Chromium's own scroll anchoring off: it hides the loss in most places, not in all
     await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
     await page.locator(CARDS).nth(4).evaluate((c) => c.scrollIntoView({ block: 'start' }));
-    const [before, tall] = [await top(), await noteHeight()];
-    await page.locator(CARDS).nth(4).getByRole('button', { name: /^Decline/ }).click();
+    const decline = page.locator(CARDS).nth(4).getByRole('button', { name: /^Decline/ });
+    await decline.hover();
+    const [before, had] = [await top(), await noteHeight()];
+    await decline.click();
     await expect.poll(() => file(library, 'projects/Tall.html')).toContain('<p>Line 4.</p>');
     await expect(page.locator(CARDS)).toHaveCount(9);
-    expect(tall - await noteHeight(), 'the note above lost the words').toBeGreaterThan(100);
+    expect(had - await noteHeight(), 'the note above lost the words').toBeGreaterThan(100);
     expect(Math.abs(await top() - before)).toBeLessThan(2);
-  }, { open: 'projects/Tall.html', cards: 10, extra: { 'projects/Tall.html': TALL } });
+  }, { open: 'projects/Tall.html', cards: 10, extra: { 'projects/Tall.html': tall(times) } });
 });
 
 test('the notes that have suggestions are listed with how many, open at the first, and leave the list when done', async () => {

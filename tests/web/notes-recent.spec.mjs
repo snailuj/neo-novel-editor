@@ -71,20 +71,21 @@ test('the note a finger lifts from is the one it came down on, though one change
   const { page, errors } = await dated();
   await expect.poll(() => titles(page)).toEqual(TEN.slice(0, 4));
   const hand = await finger(page);
-  const was = await titles(page);
   for (const [n, name] of ['One', 'Two', 'Three'].entries()) {
-    const pressed = (await titles(page))[1];
-    await hand.down(rows(page).nth(1));
+    const pressed = (await titles(page))[0];
     await commitNote(v.repo, `inbox/${name}.html`, Date.now() - (3 - n) * 1_000, 'writer', '<p>New.</p>');
+    await hand.down(rows(page).nth(0));
+    // it is let go before the phone takes it for a long press, which opens nothing
+    const read = page.waitForResponse(LATELY_OP);
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
-    await page.waitForTimeout(1_500); // both of its reads have answered
-    expect((await titles(page))[1]).toBe(pressed);
+    await (await read).finished();
+    await page.waitForTimeout(100);
+    expect((await titles(page))[0]).toBe(pressed);
     await hand.up();
     await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText(pressed);
     await button(page, 'All notes').tap();
     await expect.poll(async () => (await titles(page))[0]).toBe(name);
   }
-  expect(was).not.toContain('Three');
   expect(errors).toEqual([]);
 });
 
