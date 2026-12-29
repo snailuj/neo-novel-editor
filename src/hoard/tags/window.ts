@@ -3,14 +3,14 @@
 // (names/tags.ts), by the folding a search compares with, so the number is what the press shows.
 //
 // ---- State machine (ui-state-design) ------------------------------------------------------
-//   It has          | what is there           | a read answers    | a read fails | 3 s pass    | Try again
+//   It has          | what is there           | a read answers    | a read fails | 3 s pass (1)| Try again
 //   nothing yet     | "Reading your tags…"    | Rows or No tags   | Not read     | Slow        | -
-//   Rows            | those the filter leaves,| the rows, as they | Not read     | nothing (1) | -
+//   Rows            | those the filter leaves,| the rows, as they | Not read     | Slow        | -
 //                   |   or that it leaves none|   are now         |              |             |
-//   No tags         | how to add one          | Rows, if any      | Not read     | nothing (1) | -
+//   No tags         | how to add one          | Rows, if any      | Not read     | Slow        | -
 //   Not read        | why, Try again, and any | Rows or No tags   | the same     | Slow        | reads, and says so; a second
 //                   |   rows it had           |                   |              |             |   press adds nothing
-//   Slow            | that it is, Try again,  | Rows or No tags   | Not read     | the same    | reads anew, as the one out
+//   Slow (2)        | that it is, Try again,  | Rows or No tags   | Not read     | the same    | reads anew, as the one out
 //                   |   and any rows          |                   |              |             |   may never answer
 //
 //   A row pressed shows its notes in Search in every state that has rows; pressed again it does so
@@ -21,7 +21,8 @@
 //   Drawn again: while a pointer or a key is down on a row nothing moves, and it is drawn once that is
 //   let go; the first row in sight stays where it is, unless the list is at its top; the tag that has
 //   the keyboard keeps it, or the row that took its place has it.
-//   (1) not asked for, so not told of: the rows are still what was last known.
+//   (1) ten for a read that was not asked for, as the rows are still what was last known.
+//   (2) looked at again it reads anew too, for the one out may never answer; otherwise a look waits for that.
 import { bringBack } from '../keep-place.ts';
 import type { TagUse } from '../names/types.ts';
 import { pressHold } from '../press-hold.ts';
@@ -32,6 +33,9 @@ import { sharedReads } from '../wiki/tree.ts';
 
 /** Kept on the device: 'count' for the most used first. */
 const SORT = 'hoard-tags-sort';
+
+/** A read that the writer did not ask for is told to be slow after this long, and no sooner. */
+const QUIET_MS = 10_000;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { className, textContent: text });
 const say = (line: HTMLElement, words: string) => { if (line.textContent !== words) line.textContent = words; };
@@ -84,6 +88,8 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   let waits: '' | 'reading' | 'slow' = '';
   /** Try again was pressed, and nothing has come of it yet. */
   let byHand = false;
+  /** The read that is out has been so for long, and may never answer. */
+  let late = false;
   let rows: Tag[] = [];
   let drawn = '';
   /** The tag whose row Tab stops at. */
@@ -157,14 +163,17 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   let asked = 0;
   const reads = sharedReads(async () => {
     const mine = ++asked;
-    if (!tags && !problem) waits = 'reading';
+    late = false;
+    if (!tags && !problem && !waits) waits = 'reading';
     draw();
     try {
       const answer = await sayingWhenSlow(neo.invoke('pages.tags'), () => {
-        if (mine !== asked || !waits) return;
+        if (mine !== asked) return;
+        late = true;
         waits = 'slow';
+        problem = '';
         draw();
-      }) as TagUse[];
+      }, waits ? undefined : QUIET_MS) as TagUse[];
       if (mine !== asked) return;
       tags = answer.map((tag) => ({ ...tag, key: needleOf(tag.value) }));
       problem = '';
@@ -185,7 +194,8 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
     reads.again();
   });
   // a read that is out may have looked at the disk before what changed, and no timer would put that right
-  const look = () => { if (element.checkVisibility({ visibilityProperty: true })) reads.fresh(); };
+  const read = () => (late ? reads.again() : reads.fresh());
+  const look = () => { if (element.checkVisibility({ visibilityProperty: true })) read(); };
   window.addEventListener('focus', look);
   // a phone's list side turned back to
   const view = document.getElementById('notes-view');
@@ -230,5 +240,5 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   }).observe(top);
 
   /** `saved`: a note was saved, whose tags may have changed. */
-  return { read: reads.fresh, saved: look };
+  return { read, saved: look };
 }

@@ -83,7 +83,7 @@ test('each state has its own words, and leads out of itself', async (t) => {
   s.tags.read();
   assert.equal(s.said().status, 'No tags yet. Add a tag in a note\'s properties, and it shows here.', 'a read nobody asked for says nothing');
   await s.wait(3_000);
-  assert.equal(s.said().again, false, 'nor that it is slow');
+  assert.equal(s.said().again, false, 'nor that it is slow, for a while');
   await s.answer(SOME);
   assert.deepEqual(s.said(), { ...NONE, rows: 5 });
   s.type(' moss ');
@@ -111,6 +111,40 @@ test('Try again reads once however often it is pressed, and anew where the read 
   slow.resolve([{ value: 'old', count: 1 }]);
   await s.settle();
   assert.equal(s.rows().length, 5, 'the late answer is dropped');
+});
+
+test('a read nobody asked for that never answers is told of too, the rows still there, and a look at the list then reads anew', async (t) => {
+  const s = section(t);
+  s.tags.read();
+  await s.answer(SOME);
+  for (const look of [() => { s.tags.read(); }, () => { s.window.dispatchEvent(new s.window.Event('focus')); }, () => { s.tags.saved(); }]) {
+    look();
+    await s.wait(9_999);
+    assert.deepEqual(s.said(), { ...NONE, rows: 5 });
+    look();
+    assert.equal(s.calls.length, 1, 'before that one read at a time');
+    await s.wait(1);
+    assert.deepEqual(s.said(), { status: 'This is taking a while.', alert: '', again: true, rows: 5 });
+    look();
+    assert.equal(s.calls.length, 2);
+    s.calls.shift(); // it never answers
+    await s.answer([...SOME, { value: 'algae', count: 1 }]);
+    assert.deepEqual(s.said(), { ...NONE, rows: 6 });
+    s.tags.read();
+    await s.answer(SOME);
+  }
+  // one that did not read before says that alone
+  s.tags.read();
+  await s.fail('gone');
+  s.tags.read();
+  await s.wait(10_000);
+  assert.deepEqual(s.said(), { status: 'This is taking a while.', alert: '', again: true, rows: 5 });
+  // and Try again, pressed then, reads and says so
+  s.again.click();
+  assert.deepEqual([s.calls.length, s.said().status], [2, 'Reading your tags…']);
+  s.calls.shift();
+  await s.answer(SOME);
+  assert.deepEqual(s.said(), { ...NONE, rows: 5 });
 });
 
 test('a row says its tag and its number of notes, by name or by number, and which is kept on this device', async (t) => {

@@ -210,6 +210,24 @@ for (const size of [1, 2]) test(`a row the keyboard comes to, or has, is in full
   });
 });
 
+test('a read that never answers is told of, though the rows are there, and the list looked at again reads anew', async () => {
+  await withTags(async (vault) => {
+    const { app, page } = vault;
+    const [status, again] = [place(page).getByRole('status'), place(page).getByRole('button', { name: 'Try again' })];
+    await answers(app, { 'pages.tags': 'hang' });
+    await comeBack(page);
+    await expect(status).toHaveText('This is taking a while.', { timeout: 15_000 });
+    await expect(rows(page)).toHaveCount(66);
+    await expect(again).toBeVisible();
+    await answers(app, {});
+    await write(vault, 'lore/New.html', tagged('New', ['algae']));
+    await comeBack(page);
+    await expect(rows(page).first()).toHaveAccessibleName('algae, 1 note');
+    await expect(again).toBeHidden();
+    await expect(place(page).locator('[role=status]')).toBeEmpty();
+  });
+});
+
 test('a library with no tags says how to add one, and the one added shows', async () => {
   await withTags(async ({ page, library }) => {
     await tab(page, 'Tags').click();
