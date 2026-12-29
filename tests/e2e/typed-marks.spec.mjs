@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { interfaceSize } from '../support/notes-vault.mjs';
 import { dragOver, marked, NOTE as EDITOR, NOTE_LINES as LINES, pageAuthors, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
 
 // Suggestions typed in an ordinary HTML note (marks/note-signs.ts, marks/typed-cards.ts,
@@ -306,8 +307,9 @@ test('the cards stay while the note is typed in, and a choice keeps the words th
 // Rule: the list of cards stays where it was on the screen when a choice makes the note above it shorter.
 const TALL = `<!doctype html>\n<title>Tall</title>\n<body>\n${
   Array.from({ length: 10 }, (_, i) => `<p>Line ${i}.{${BY}++${(i === 4 ? ' The tide went out over the long grey flats.' : ' And more.').repeat(i === 4 ? 24 : 1)}++}</p>`).join('\n')}\n</body>\n`;
-test('a suggestion settled takes lines out of the note above, and the list stays under the pointer', async () => {
+for (const size of [1, 2]) test(`a suggestion settled takes lines out of the note above, and the list stays under the pointer, at Interface size ${size}`, async () => {
   await withNote(async ({ page, library }) => {
+    await interfaceSize(page, size);
     const top = () => page.locator(CARDS).last().evaluate((c) => c.closest('.hoard-typed-cards').getBoundingClientRect().top);
     const noteHeight = () => page.locator(EDITOR).evaluate((p) => p.getBoundingClientRect().height);
     // Chromium's own scroll anchoring off: it hides the loss in most places, not in all

@@ -54,6 +54,7 @@ import type { Near } from '../names/slips.ts';
 import type { DeadName, DeadNamesAnswer } from '../names/types.ts';
 import { key } from '../../librarian/links.ts';
 import type { Command } from '../../palette/commands.ts';
+import { bringBack } from '../keep-place.ts';
 import { count, t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 
@@ -291,7 +292,7 @@ export function startNotWritten(neo: Pick<NeoApiV7, 'invoke'>, host: Host) {
     lists.replaceChildren(...(['names', 'slips', 'files'] as const).flatMap((of) => group(of, all.filter((name) => groupOf(name) === of), waiting)));
     if (names && !all.length) lists.append(el('p', 'hoard-wiki-empty', t('Every link leads to a note. A link to a name with no note shows up here.')));
     const still = seen.find(({ at }) => byKey(at));
-    if (still) host.scroller.scrollTop += byKey(still.at)!.getBoundingClientRect().top - still.box.top;
+    if (still) bringBack(host.scroller, byKey(still.at)!.getBoundingClientRect().top, still.box.top);
     if (had === null) return;
     // what the writer was looking at stays in sight, even when the keyboard was left elsewhere
     const next = byAct(pressed) ?? byKey(had)?.querySelector<HTMLElement>('button:last-of-type') ?? host.title;

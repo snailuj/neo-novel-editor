@@ -7,7 +7,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
 import { contrast, small } from '../support/looks.mjs';
-import { PAGE, answers, holding, launchVault, onDisk, openNote, placeButton, release } from '../support/notes-vault.mjs';
+import { PAGE, answers, holding, interfaceSize, launchVault, onDisk, openNote, placeButton, release } from '../support/notes-vault.mjs';
 
 const attr = (text) => text.replaceAll('"', '&quot;');
 const tagged = (title, tags, body = '<p>Low water at noon.</p>') => `<!doctype html>\n<meta charset="utf-8">\n<title>${title}</title>\n${tags.map((tag) => `<meta name="tags" content="${attr(tag)}">\n`).join('')}<body>\n<h1>${title}</h1>\n${body}\n</body>\n`;
@@ -201,9 +201,10 @@ test('a library with no tags says how to add one, and the one added shows', asyn
   }, { notes: { 'lore/Ferry.html': tagged('Ferry', []), 'templates/Person.html': tagged('Person', ['character']) } }, false);
 });
 
-test('drawn again, nothing moves: not the rows in sight, not the keyboard, not the row under a pressed pointer', async () => {
+for (const size of [1, 1.1, 1.5, 2]) test(`drawn again, nothing moves: not the rows in sight, not the keyboard, not the row under a pressed pointer, at Interface size ${size}`, async () => {
   await withTags(async (vault) => {
     const { page } = vault;
+    await interfaceSize(page, size);
     const row = tag(page, 'buoy 33, 1 note');
     await row.focus();
     await row.scrollIntoViewIfNeeded();

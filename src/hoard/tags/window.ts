@@ -22,6 +22,7 @@
 //   let go; the first row in sight stays where it is, unless the list is at its top; the tag that has
 //   the keyboard keeps it, or the row that took its place has it.
 //   (1) not asked for, so not told of: the rows are still what was last known.
+import { bringBack } from '../keep-place.ts';
 import type { TagUse } from '../names/types.ts';
 import { pressHold } from '../press-hold.ts';
 import { count, t, why } from '../say.ts';
@@ -130,7 +131,7 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
     const now = new Map(buttons().map((b) => [b.dataset['tag'], b]));
     setActive(now.has(active) ? active : rows[Math.min(Math.max(had, 0), rows.length - 1)]?.key ?? '');
     const stays = were.find(({ key }) => now.has(key));
-    if (stays) scroller()!.scrollTop += now.get(stays.key)!.getBoundingClientRect().top - stays.at;
+    if (stays) bringBack(scroller()!, now.get(stays.key)!.getBoundingClientRect().top, stays.at);
     if (had >= 0) settleOn();
   };
 
