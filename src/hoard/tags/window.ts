@@ -36,6 +36,8 @@ const SORT = 'hoard-tags-sort';
 
 /** A read that the writer did not ask for is told to be slow after this long, and no sooner. */
 const QUIET_MS = 10_000;
+/** What is left at the least for the rows under what stands over them: two, or one with its name in full. */
+const ROWS_ROOM = 100;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { className, textContent: text });
 const say = (line: HTMLElement, words: string) => { if (line.textContent !== words) line.textContent = words; };
@@ -228,16 +230,26 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
   });
   draw();
 
-  // a row the keyboard comes to, or has, is clear of what stands over the rows, however much that says
-  let edge = 0;
-  new ResizeObserver(() => {
+  // A row the keyboard comes to, or has, is clear of what stands over the rows, however much that says.
+  // Where that would leave too little room for the rows, its own top, the filter, is scrolled away.
+  let over = 0;
+  const stand = new ResizeObserver(() => {
     if (!top.offsetHeight) return; // out of sight
-    list.style.setProperty('--hoard-tags-top', `${top.offsetHeight}px`);
-    const [was, at] = [edge, buttons().find((b) => b === document.activeElement)];
-    edge = top.getBoundingClientRect().bottom;
-    const up = at?.getBoundingClientRect().top ?? edge;
-    if (up < edge && up >= was) at!.scrollIntoView({ block: 'nearest' });
-  }).observe(top);
+    const away = Math.max(0, top.offsetHeight + ROWS_ROOM - (scroller()?.clientHeight ?? Infinity));
+    const more = top.offsetHeight - away - over;
+    over += more;
+    top.style.insetBlockStart = `${-away}px`;
+    list.style.setProperty('--hoard-tags-top', `${over}px`);
+    // the browser first scrolls the rows back to where they were, under what has come over them
+    requestAnimationFrame(() => {
+      const at = buttons().find((b) => b === document.activeElement);
+      const under = top.getBoundingClientRect().bottom - (at?.getBoundingClientRect().top ?? Infinity);
+      if (under > 0 && under <= more * top.currentCSSZoom) at!.scrollIntoView({ block: 'nearest' });
+    });
+  });
+  stand.observe(top);
+  const place = document.getElementById('notes-section');
+  if (place) stand.observe(place);
 
   /** `saved`: a note was saved, whose tags may have changed. */
   return { read, saved: look };
