@@ -4,19 +4,25 @@
 //
 // An empty new note that was begun with no name is begun again (new-note.ts), under the template's
 // name and the day, for a note is named as it is begun; the template is read first, so that one that
-// can't be leaves the note there is. Everywhere else the template goes where the caret was when it was
-// picked, however long the read takes: what the writer has done since stays theirs (held-place.ts).
+// can't be leaves the note there is. Not one begun with a type: a book waits for its hub. Everywhere
+// else the template goes where the caret was when it was picked, however long the read takes: what
+// the writer has done since stays theirs (held-place.ts).
+//
+// One-At-A-Time: while a template is on its way into the note shown, or a note is being begun for one,
+// another picked goes nowhere, and the writer is told. One that has failed, or was picked in a note
+// the writer has gone from, is in no one's way.
 import { key } from '../../librarian/links.ts';
+import { noteValues } from '../../librarian/note-values.ts';
 import { typedMarks } from '../../librarian/typed-marks.ts';
 import { LOCKED } from '../../note-editor/filled.ts';
 import { editorAtCaret } from '../../note-editor/cell-state.ts';
 import { isLeftOpen, type Refused } from '../../note-editor/insert-template.ts';
 import { onPress } from '../../note-editor/press.ts';
 import type { HeldPlace, HtmlEditor } from '../../note-editor/index.ts';
-import type { Choosing } from '../../palette/choose.ts';
+import type { NoteChoice } from '../../palette/choose-list.ts';
 import type { NamesAnswer, NameRow } from '../names/types.ts';
 import { isoDay } from '../pages/file-name.ts';
-import { isUnread } from '../pages/identity.ts';
+import { isUnread, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { ToSay } from './new-note.ts';
@@ -25,7 +31,7 @@ import type { ShownPage, startWikiPane } from './pane.ts';
 import { templateFor } from './template-fill.ts';
 import { isNowhere } from './typed-ahead.ts';
 
-type Pane = Pick<ReturnType<typeof startWikiPane>, 'onShown' | 'root' | 'shown' | 'start'>;
+type Pane = Pick<ReturnType<typeof startWikiPane>, 'letGo' | 'onShown' | 'root' | 'shown' | 'start'>;
 interface Notes {
   editor(): HtmlEditor | null;
   say(text: string): void;
@@ -50,14 +56,18 @@ const REFUSED: Record<Refused, () => string> = {
   name: () => `${t('Nothing went in.')} ${LOCKED.name}`,
   heading: () => `${t('Nothing went in.')} ${LOCKED.heading}`,
   blocks: () => `${t('Nothing went in.')} ${LOCKED.blocks}`,
+  choice: () => `${t('Nothing went in.')} ${LOCKED.choice}`,
 };
 
 /** Whether the keyboard is in the note or nowhere, and not in another text the writer has gone to. */
 const isFree = (at: HtmlEditor) => isNowhere(document.activeElement) || at.view.dom.contains(document.activeElement);
 
-let insert = () => {};
-/** "Insert a template", as the command runs it. */
-export const pickTemplate = () => { insert(); };
+/** A template picked. */
+type Picked = Pick<NameRow, 'id' | 'title'>;
+
+let insert = async () => {};
+/** "Insert a template", as the command runs it: done once the template is in, or none is to go in. */
+export const pickTemplate = (): Promise<void> => insert();
 
 export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }: Notes) {
   const tell = (text: string) => {
@@ -67,7 +77,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   };
   const names = async (): Promise<readonly NameRow[]> => ((await neo.invoke('pages.names', {})) as NamesAnswer).rows ?? [];
   /** A template's file; where it can't be read, it fails with all there is to say of that. `slow` is what is said of one that is long on its way. */
-  const source = async (row: NameRow, slow: () => void): Promise<string> => {
+  const source = async (row: Picked, slow: () => void): Promise<string> => {
     try {
       const got = (await sayingWhenSlow(neo.invoke('pages.read', { id: row.id }), slow, SLOW_MS)) as { html: string } | null;
       if (!got) throw new Error(t('it is no longer there'));
@@ -81,7 +91,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   const untouched = (page: ShownPage | null) => !!page?.unmade && !page.unmade.gone && !isUnread(page.id) && !typedOver(page.html, editor()?.getSettled() ?? page.html);
 
   /** Puts a template's file in the note shown, filled for it, at the place held or where the caret is. Whether it went in. */
-  function put(row: NameRow, html: string, place?: HeldPlace): boolean {
+  function put(row: Picked, html: string, place?: HeldPlace): boolean {
     const [page, at] = [pane.shown()!, editor()!];
     const { from, to } = place ?? at.view.state.selection.main;
     // a suggestion's signs stay together, as under a paste
@@ -96,12 +106,30 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     return !refused;
   }
 
-  const changed = (row: NameRow) => { tell(t('The note changed, so “{name}” did not go in.', { name: row.title })); };
+  /** The template on its way, if one is. `still`: it can go in yet. */
+  let coming: { name: string; still(): boolean } | null = null;
+  async function oneAtATime(name: string, still: () => boolean, work: () => Promise<void>) {
+    // a note awaited for one that the writer went on from is not to show over the next
+    if (coming) pane.letGo();
+    const mine = { name, still };
+    coming = mine;
+    try {
+      await work();
+    } finally {
+      if (coming === mine) coming = null;
+    }
+  }
 
-  async function intoShown(row: NameRow, at: HtmlEditor) {
+  const changed = (row: Picked) => t('The note changed, so “{name}” did not go in.', { name: row.title });
+
+  function intoShown(row: Picked, at: HtmlEditor): Promise<void> {
     const place = at.holdPlace();
     // a note shown has an editor of its own; its id is another once it is named
     const still = () => editor() === at && !!pane.shown() && !place.lost;
+    return oneAtATime(row.title, still, () => readInto(row, at, place, still));
+  }
+
+  async function readInto(row: Picked, at: HtmlEditor, place: HeldPlace, still: () => boolean) {
     let told = false;
     try {
       const html = await source(row, () => {
@@ -112,7 +140,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       // a word being composed is let end: the writer went on typing, as they were told they could
       while (still() && place.left && editorAtCaret(at.view).compositionStarted) await new Promise((resolve) => { setTimeout(resolve, COMPOSING_MS); });
       if (!still()) {
-        changed(row);
+        tell(changed(row));
         return;
       }
       if (put(row, html, place) && told) tell(t('“{name}” is in the note.', { name: row.title }));
@@ -126,7 +154,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   }
 
   /** The note begun again under the template's name and the day, with the template in it. */
-  function beginAs(row: NameRow, page: ShownPage): Promise<void> {
+  function beginAs(row: Picked, page: ShownPage): Promise<void> {
     const day = `${row.title} ${isoDay(new Date())}`;
     return pane.start({
       title: day,
@@ -145,8 +173,9 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
         for (let n = 2; used.has(key(title)); n++) title = `${day} ${n}`;
         return {
           title,
+          unshown: told ? changed(row) : undefined,
           put() {
-            if (!untouched(pane.shown())) changed(row);
+            if (!untouched(pane.shown())) tell(changed(row));
             else if (put(row, html) && told) tell(t('“{name}” is in the note.', { name: row.title }));
           },
         };
@@ -154,28 +183,37 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     });
   }
 
-  const choosing = (): Choosing => ({
-    id: 'templates', box: 'template-choose', name: t('Insert a template'),
-    words: {
+  /** The template picked goes in the note shown, or one is begun for it. */
+  function use(row: Picked): Promise<void> | void {
+    const [page, at] = [pane.shown(), editor()];
+    if (!page || !at) return tell(t('Put the caret in a note first.'));
+    if (coming?.still()) return tell(t('“{name}” is still on its way in. Pick again once it is in.', { name: coming.name }));
+    if (untouched(page) && !page.unmade!.name && !noteValues(page.html)['type']) {
+      const still = () => editor() === at && untouched(pane.shown()) && !at.view.dom.contains(document.activeElement);
+      return oneAtATime(row.title, still, () => beginAs(row, page));
+    }
+    return intoShown(row, at);
+  }
+
+  const choice = (): NoteChoice => ({
+    name: t('Insert a template'),
+    rows: {
+      // each folder as it is inside theirs
+      read: async () => (await names()).filter(({ id }) => id.startsWith(`${FOLDER}/`)).map((row) => ({ ...row, folder: row.folder.split('/').slice(1).join('/') })),
       reading: t('Reading the templates…'), slow: t('Reading the templates is taking a while.'),
       failed: (reason) => t('The templates did not load: {why}.', { why: reason }),
-      none: t('There are no templates yet.'), unmatched: t('No template has those letters. Try fewer.'),
-      waiting: t('The best match goes in as soon as the list is here.'), enter: t('Insert'),
+      waiting: t('The best match goes in as soon as the list is here.'),
     },
-    read: async () => (await names()).filter(({ id }) => id.startsWith(`${FOLDER}/`)),
-    place: ({ folder }) => folder.split('/').slice(1).join(' / '),
-    pick(row) {
-      const [page, at] = [pane.shown(), editor()];
-      if (!page || !at) return tell(t('Put the caret in a note first.'));
-      if (untouched(page) && !page.unmade!.name) return beginAs(row, page);
-      return intoShown(row, at);
-    },
-    last: {
-      words: t('Make a new template'),
-      run: () => pane.start({ folder: FOLDER }),
-    },
+    first: null, hub: null, make: { words: t('Make a new template'), place: '' },
+    misses: 'nothing',
+    words: { none: t('There are no templates yet.'), unmatched: t('No template has those letters. Try fewer.'), enter: t('Insert'), make: t('Make a new template') },
   });
-  insert = () => { window.NeoPalette?.choose(choosing()); };
+  insert = async () => {
+    const chosen = await window.NeoPalette?.chooseNote(choice());
+    if (!chosen) return;
+    if (chosen.id === null) await pane.start({ folder: FOLDER });
+    else await use({ id: chosen.id, title: titleOf(chosen.id) });
+  };
 
   // ---- on an empty new note ----
   let watching: MutationObserver | undefined;
@@ -191,7 +229,10 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
       return;
     }
     editor()?.focus();
-    insert();
+    insert().catch((err: unknown) => {
+      console.warn('hoard: templates: one picked did not go in', err);
+      tell(t('That did not work: {why}. Try again.', { why: why(err) }));
+    });
   });
   function drop() {
     watching?.disconnect();

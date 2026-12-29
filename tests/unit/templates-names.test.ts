@@ -85,3 +85,12 @@ it('an address with no note there starts it, whatever template has its name; a n
   await neo.follow('<a href="../lore/Dock.html">');
   expect(neo.shown).toBe('lore/Dock.html');
 });
+
+it('a row of a hub\'s table that leads to a template has no draft status to change', async () => {
+  const rows = ['sources/Tollen', 'templates/Sorrel'].map((page) => `<tr><td><a href="../${page}.html">${page.split('/')[1]}</a></td><td>revising</td></tr>`);
+  library.files.set('projects/Fair.html', note('Fair', `<!-- hoard-table\nwhere: {project: Fair}\ncolumns: [page, draft_status]\n-->\n<table>\n<tr><th>Page</th><th>Draft status</th></tr>\n${rows.join('\n')}\n</table>\n<!-- /hoard-table -->`));
+  await neo.pane.open('projects/Fair.html');
+  await turns();
+  const said = [...document.querySelectorAll<HTMLElement>('.hne-choice')].map(({ title, dataset }) => [dataset['page'], title]);
+  expect(said).toEqual([['sources/Tollen.html', ''], ['', 'This row leads to no note, so there is no draft status to change.']]);
+});

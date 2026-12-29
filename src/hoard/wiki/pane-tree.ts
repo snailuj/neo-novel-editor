@@ -42,7 +42,7 @@ export interface TreeHost {
   show(): void;
   /** New note pressed: one begun with nothing asked. */
   start(): Promise<void>;
-  /** What stands over the rows besides New note, from the top down. */
+  /** What stands over the rows under New note, from the top down. */
   tops(): HTMLElement[];
   /** Whether the writer will come back to the page's row in another list here, so that this one stays where it is. */
   elsewhere(id: string): boolean;
@@ -125,6 +125,9 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   const none = el('p', 'hoard-tree-empty');
   bodyEl.append(status, alert, againButton, host.unwritten, list, empty, none);
   element.append(filterLabel, head, bodyEl);
+  /** The button of the row that is put under the filter (above). */
+  let first: HTMLElement | null = null;
+  const listedListeners: ((pages: readonly Listed[]) => void)[] = [];
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
   const form = el('form', 'hoard-tree-editor');
@@ -309,6 +312,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     dropVanished();
     dispatch({ type: 'listed' });
     draw();
+    for (const fn of listedListeners) fn(entries);
     if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
     againButton.hidden = true;
     host.listed();
@@ -549,7 +553,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     rowMenu(b, e.clientX, e.clientY).catch((err: unknown) => console.warn('hoard: pages tree: a row menu failed', err));
   });
   /** The buttons over the rows that are there now; New note is under them on a phone. */
-  const tops = () => [newButton, ...host.tops()].filter((b) => b.checkVisibility() && b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const tops = () => [...(first ? [first] : []), newButton, ...host.tops()].filter((b) => b.checkVisibility() && b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
   const goUp = (to: Row | undefined) => {
     if (to) focusRow(to.key);
     else tops().at(-1)?.focus();
@@ -641,11 +645,18 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   return {
     element,
     again: againButton,
-    filter: filterLabel,
+    body: bodyEl,
     head,
     list,
     refresh,
     status,
+    /** Puts a row that is no page of the list straight under the filter; the arrows go to its `press` as to the buttons under it. */
+    above(row: HTMLElement, press: HTMLElement) {
+      filterLabel.after(row);
+      first = press;
+    },
+    /** Told of the pages each time they are read. */
+    onListed(fn: (pages: readonly Listed[]) => void) { listedListeners.push(fn); },
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */
     markShown(id: string | null) {
       const moved = id !== shownId; // the same page drawn again leaves the list as the writer has it

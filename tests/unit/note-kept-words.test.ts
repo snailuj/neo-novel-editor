@@ -3,6 +3,7 @@
 //   going out of sight, so each of them keeps the words and saves them, and all of them together
 //   write the file once;
 // - two windows on one store of kept words each change only their own.
+import { mock } from 'node:test';
 import { afterEach, expect, it } from './note-editor/kit.ts';
 import { type } from './note-editor/mount.ts';
 import { keptWords, startNoteEdit } from '../../src/hoard/wiki/note-edit.ts';
@@ -43,17 +44,19 @@ function open() {
   let file = HTML;
   const writes: string[] = [];
   const answers: (() => void)[] = [];
-  const page = { id: ID, title: 'Quay', html: HTML };
-  const note = startNoteEdit({ invoke: async () => null, on: () => {} } as unknown as Parameters<typeof startNoteEdit>[0], {
-    body, go: async () => {}, open: async () => {}, start: async () => {}, moves: () => 0, named: () => {}, offer: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {}, held: async () => {},
+  let page: { id: string; title: string; html: string } | null = { id: ID, title: 'Quay', html: HTML };
+  const note = startNoteEdit({ book: () => null, invoke: async () => null, on: () => {} } as unknown as Parameters<typeof startNoteEdit>[0], {
+    body, root: body, go: async () => {}, open: async () => {}, start: async () => {}, moves: () => 0, named: () => {}, offer: () => {}, alsoOver: () => {}, library: () => [], noteView: () => {}, head: () => {}, beforeLeave: () => {}, held: async () => {},
   }, {
-    vault: 'v', page: () => page, isLibrarians: () => false, ownerAwaited: () => false, create: async () => ({ why: 'it has a file' }), filed: () => {}, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {}, unwarn: () => {},
+    vault: 'v', page: () => page, isLibrarians: () => false, ownerAwaited: () => false, create: async () => ({ why: 'it has a file' }), filed: () => {}, changed: () => {}, chose: () => {}, toCard: () => false, covered: () => null, tell: () => {}, warn: () => {},
     save: (_id, _before, after) => new Promise((resolve) => {
       writes.push(after);
       answers.push(() => { file = after; resolve({ html: after }); });
     }),
   });
   note.shown();
+  // a note left open waits for midnight, to say which day it was saved
+  listening.push(() => { page = null; note.shown(); });
   const editor = () => ({ view: (document.querySelector('.hoard-note-editor .cm-content') as unknown as { cmTile: { view: Parameters<typeof type>[0]['view'] } }).cmTile.view });
   return {
     write: (text: string) => { type(editor(), text); },
@@ -118,6 +121,19 @@ it('two windows with one store each keep and drop their own words alone', () => 
   expect(stored()).toEqual({ d: '5' });
 });
 
+it('words let go in one window leave the store with them, but not what another has kept there since, nor ever its own', () => {
+  const [one, two] = [keptWords<{ typed: string }>('words', 'v'), keptWords<{ typed: string }>('words', 'v')];
+  const stored = () => JSON.parse(localStorage.getItem('words v') ?? '{}') as Record<string, { typed: string }>;
+  one.keep('a', { typed: 'first' });
+  one.keep('b', { typed: 'mine' });
+  two.keep('a', { typed: 'first and more' });
+  one.letGo('a');
+  one.letGo('b');
+  expect([one.ids(), stored()]).toEqual([[], { a: { typed: 'first and more' } }]);
+  one.keep('c', { typed: 'c' });
+  expect(stored()).toEqual({ a: { typed: 'first and more' }, c: { typed: 'c' } });
+});
+
 it('words the store had no room for are written with the next it takes', () => {
   const words = keptWords<string>('words', 'v');
   const { setItem } = Storage.prototype;
@@ -126,4 +142,18 @@ it('words the store had no room for are written with the next it takes', () => {
   expect([words.get('a'), localStorage.getItem('words v')]).toEqual(['1', null]);
   words.keep('b', '2');
   expect(JSON.parse(localStorage.getItem('words v')!)).toEqual({ a: '1', b: '2' });
+});
+
+it('words let go are not counted as words with no room, though the browser refuses to take them out; words kept are', () => {
+  const kept = keptWords<string>('refused', 'v');
+  const refuse = () => { throw new Error('access is denied'); };
+  for (const call of ['getItem', 'setItem', 'removeItem'] as const) mock.method(Object.getPrototypeOf(localStorage), call, refuse);
+  mock.method(console, 'warn', () => {});
+  listening.push(() => { mock.restoreAll(); });
+  kept.keep('a', 'typed');
+  expect([kept.stored(), kept.stored('a')]).toEqual([false, false]);
+  kept.drop('a');
+  expect([kept.stored(), kept.stored('a')]).toEqual([true, true]);
+  kept.keep('b', 'more');
+  expect([kept.stored(), kept.stored('a'), kept.stored('b')]).toEqual([false, true, false]);
 });

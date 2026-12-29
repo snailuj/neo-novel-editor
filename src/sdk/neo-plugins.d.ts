@@ -1,4 +1,4 @@
-// The plugin API, versions 1 to 8, as types. plugins.js implements the window half
+// The plugin API, versions 1 to 9, as types. plugins.js implements the window half
 // (what activate(neo) receives) and plugins-main.js the main half (what a manifest's
 // `main` entry's activate(host) receives); this file follows them.
 
@@ -49,6 +49,8 @@ interface NeoEvents {
   /** API 7: the Notes screen came into view, or gave way to the shelf or a book. */
   'notes-open': Record<string, never>;
   'notes-close': Record<string, never>;
+  /** API 9: the open book's own facts changed here (its title, its goal, its hub), and are saved shortly. book() has them now. */
+  'book-change': { readonly bookId: string };
 }
 
 type NeoEventName = keyof NeoEvents;
@@ -57,6 +59,10 @@ type NeoEventName = keyof NeoEvents;
 interface NeoBook {
   id: string;
   title?: string;
+  /** The words the book aims for; 0 or none when no goal is set. */
+  wordGoal?: number;
+  /** The page id of the book's hub, set by setHub. */
+  hub?: string;
   chapterOrder: string[];
   [key: string]: unknown;
 }
@@ -351,6 +357,16 @@ interface NeoApiV8 extends NeoApiV7 {
   addBook(draft: NeoBookDraft): Promise<{ id: string; shelved: boolean }>;
 }
 
+/** What activate(neo) receives for API 9: API 8, and a book's hub. */
+interface NeoApiV9 extends NeoApiV8 {
+  /**
+   * Names the hub of the open book, a page id under projects/, or takes it off with null.
+   * Resolves once the book is saved so. Rejects, and changes nothing, when the id is not such a
+   * page's, when no book is open, or when the book did not save.
+   */
+  setHub(id: string | null): Promise<void>;
+}
+
 interface NeoPluginBase {
   /** The id in the plugin's plugin.json. */
   id: string;
@@ -408,10 +424,15 @@ interface NeoPluginV8 extends NeoPluginBase {
   activate(neo: NeoApiV8): void | Promise<void>;
 }
 
-type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7 | NeoPluginV8;
+interface NeoPluginV9 extends NeoPluginBase {
+  apiVersion: 9;
+  activate(neo: NeoApiV9): void | Promise<void>;
+}
+
+type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7 | NeoPluginV8 | NeoPluginV9;
 
 declare const NeoPlugins: {
-  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[];
+  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)[];
   register(plugin: NeoPlugin): void;
   /**
    * true when a value is a place: an object with chId a non-empty string, pIdx, off and

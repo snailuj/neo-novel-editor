@@ -41,7 +41,7 @@ export async function openGo(page, typed = '') {
   if (typed) await page.keyboard.type(typed);
 }
 /** Each row as a writer reads it: its name, whose it is where it is an old one, and its place. */
-export const goRows = (page) => page.locator(`${GO} .palette-row`).evaluateAll((els) => els.map((el) => {
+export const goRows = (page, box = GO) => page.locator(`${box} .palette-row`).evaluateAll((els) => els.map((el) => {
   const words = el.querySelector('.palette-words');
   const under = words.querySelector('small')?.textContent;
   return [under ? words.textContent.slice(0, -under.length).trim() : words.textContent, under, el.querySelector('.palette-place').textContent].filter(Boolean).join(' | ');

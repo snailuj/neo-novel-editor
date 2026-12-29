@@ -302,8 +302,8 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
     // Windows takes either slash, and JSON doubles one of them
     const folded = (text: string) => text.replace(/[\\/]+/g, '/');
     const own = folded(`${decodeURIComponent(said.path)} ${JSON.stringify(said.json ?? '')}`);
-    // a time in milliseconds can hold the size's digits
-    assert.doesNotMatch(answer, new RegExp(`(?<!\\d)${SIZE}(?!\\d)`), `${what} says a size`);
+    // a time in milliseconds can hold the size's digits, and so can a commit's id, between letters
+    assert.doesNotMatch(answer, new RegExp(`(?<![\\da-f])${SIZE}(?![\\da-f])`), `${what} says a size`);
     for (const no of [SECRET, blobId(TRUTH), ...[HID, NAME, folded(root)].filter((word) => !own.includes(word))]) {
       assert.ok(!folded(answer).includes(no), `${what} says ${no}: ${answer.slice(0, 600)}`);
     }

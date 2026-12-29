@@ -550,6 +550,24 @@ function metaSig(m) {
 function scheduleMetaSave() {
   clearTimeout(saveTimers.meta);
   saveTimers.meta = setTimeout(saveMeta, 800);
+  if (window.NeoPlugins && book) NeoPlugins.emit('book-change', { bookId: book.id });
+}
+// A plugin names the open book's hub (plugins.js, setHub), or takes it off with null. The book is
+// saved now, not when the timer comes round, so that the plugin can say it is done; one that did
+// not save has the hub it had.
+async function setHubForPlugin(id) {
+  const { id: bookId, hub: before } = book;
+  const put = (hub) => {
+    if (hub) book.hub = hub; else delete book.hub;
+    scheduleMetaSave();
+  };
+  put(id);
+  try {
+    await saveMeta();
+  } catch (err) {
+    if (book && book.id === bookId && (book.hub || null) === id) put(before);
+    throw err;
+  }
 }
 // Chapters taken out of the book here since book.json was last saved are
 // named in it, so another device can tell "deleted there" from "never heard

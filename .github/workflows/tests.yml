@@ -54,25 +54,27 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run test:e2e
 
-  # The tests in tests/e2e, in groups of about 10 minutes side by side. The last group is
+  # The tests in tests/e2e, in groups of 11 to 17 minutes side by side (28 Dec 2026). The last group is
   # every file the others don't name, so a new file is run without a change here.
   playwright:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - tests: two windows
-            files: two-windows.spec
+          - tests: two windows, and typing in a note
+            files: two-windows.spec /note-edit.spec
           - tests: word loss and tables
             files: older-word-loss.spec quit-saves.spec table-cells.spec
           - tests: notes
             files: /notes- undo-places.spec press.spec
           - tests: one open note
-            files: /note-
+            files: '"/note-(?!edit.spec)"'
+          - tests: hubs and keys
+            files: /hub- /book-hub /own-keys /set-key.spec
           - tests: side pane and palette
             files: /pane- /palette
           - tests: all others
-            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|pane-[a-z-]+.spec|palette[a-z-]*.spec|undo-places.spec|press.spec"
+            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|pane-[a-z-]+.spec|palette[a-z-]*.spec|undo-places.spec|press.spec|hub[a-z-]*.spec|own-keys[a-z-]*.spec|set-key.spec"
     name: playwright (${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -95,7 +97,7 @@ jobs:
   # Playwright's own Chromium, which npm ci does not bring.
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25 # the tests take about 12 (28 Dec 2026), and fetching the browser has taken 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

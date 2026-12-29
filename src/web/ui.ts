@@ -10,7 +10,11 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<H
 
 /** The line and the notices take room at the top; the words stay where they were on the screen. */
 function makeRoom(height: number, before: number): void {
-  document.documentElement.style.setProperty('--net', `${height}px`);
+  const make = () => document.documentElement.style.setProperty('--net', `${height}px`);
+  // a note holds its own text still (wiki/save-card.ts)
+  const { hoard } = window as unknown as { hoard?: { paneMarks: { still(draw: () => void): void } } };
+  if (hoard) hoard.paneMarks.still(make);
+  else make();
   const scroller = document.getElementById('paper-scroll');
   if (!scroller) return;
   scroller.scrollTop += height - before;

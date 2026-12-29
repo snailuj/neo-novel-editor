@@ -2,7 +2,6 @@
 // cell back into the note it shows, and splice the tables into their pages. `--check` takes
 // the same path up to the writing. A writer's bytes are written over only where the run can
 // account for them. Ported from hoard's tables/apply.py. Disk and git arrive as `io`.
-import { createHash } from 'node:crypto';
 import { FrontmatterError, type Frontmatter } from '../frontmatter.ts';
 import { noteHref, noteProperties, pathFrom, propertyTags, textOf } from '../html-note.ts';
 import { isFence, key as nameKey, pageName } from '../links.ts';
@@ -19,6 +18,7 @@ import { type Table, pageOf, parseTable, readCell } from './read-table.ts';
 import { type Grid, type Reconciled, type SourceEdit, mergeEdits, reconcileRegion } from './reconcile.ts';
 import { type Linking, LIST_SEP, cellHtml, headerText, pageLink, parseCallout, renderCallout, renderTable, valueText } from './render.ts';
 import { type Region, type Spec, findRegions } from './spec.ts';
+import { digestOf } from './stamp.ts';
 
 const log = getLogger('librarian.tables');
 
@@ -75,7 +75,6 @@ interface Host {
   work: Work[];
 }
 
-const digestOf = (block: string) => createHash('sha256').update(block, 'utf8').digest('hex').slice(0, 8);
 const lf = (text: string) => text.replace(/\r\n/g, '\n');
 const at = (rel: string, line: number | null, message: string) => (line === null ? `${rel}: ${message}` : `${rel}:${line}: ${message}`);
 

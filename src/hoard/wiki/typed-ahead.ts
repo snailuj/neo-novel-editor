@@ -4,6 +4,7 @@
 // browser breaks it where the keyboard moves on.
 import { hereNow } from '../../palette/here.ts';
 import { keepWords, type Step } from '../../palette/kept-words.ts';
+import { isText } from '../stayed.ts';
 import { asksUndo } from './page-undo.ts';
 
 /** The letters, for whoever shows the note. */
@@ -30,7 +31,6 @@ export interface Around {
   walk(e: KeyboardEvent): void;
 }
 
-const isText = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'));
 /** What the page gives the keyboard to when nothing has a use for it (app/startup.js). */
 export const isNowhere = (el: Element | null) => !el || el === document.body || el.matches('[tabindex="-1"]');
 

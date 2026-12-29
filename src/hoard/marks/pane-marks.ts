@@ -65,6 +65,7 @@ interface Pane {
   named(from: string, to: string): void;
   filed(id: string, html: string, unmade?: Unmade): void;
   offer(notes: readonly { id: string; words: string; shown: boolean }[]): void;
+  alsoOver(rows: HTMLElement): void;
   library(): readonly Listed[];
   noteView(view: NoteView): void;
   head(control: HTMLElement): void;
@@ -101,7 +102,7 @@ const SENDING = 'Sending…';
 const NOT_YET = () => t('A note takes comments once it is made.');
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
 
-export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void; openTag?: (tag: string) => void }) {
+export function startPaneMarks(neo: NeoApiV9, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void; openTag?: (tag: string) => void }) {
   let page: ShownPage | null = null;
   let marks: Mark[] = [];
   let unreadable = false;
@@ -920,7 +921,6 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     covered: () => (said.over() ?? pinned.over())?.getBoundingClientRect().top ?? null,
     tell: (text) => { say(status, text); },
     warn: (text) => { say(alert, text); },
-    unwarn: (text) => { if (alert.textContent === text) say(alert, ''); },
   });
 
   window.NeoPalette?.add(noteCommands({
@@ -991,6 +991,11 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     flush: async () => { await editing.flush(); await notes.flush(); },
     /** Whether a note has words that are still not in its file after a flush. */
     unsaved: (id: string) => notes.unsaved(id),
+    /** The phone's page has lost its server, or has it again (src/web/bridge.ts). */
+    offline: notes.offline,
+    stored: notes.stored,
+    /** What changes above a note's text, with the text left where it is while it is typed in. */
+    still: notes.still,
     /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */
     editor: notes.editor,
     reload: load,

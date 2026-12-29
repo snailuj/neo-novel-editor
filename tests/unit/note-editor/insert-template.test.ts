@@ -7,6 +7,7 @@ import { reveal } from '../../../src/note-editor/state.ts';
 import { noteSigns, titled } from '../../../src/hoard/marks/note-signs.ts';
 import { editorAtCaret } from '../../../src/note-editor/cell-state.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
+import { statusCells, type StatusCells } from '../../../src/note-editor/status-cell.ts';
 import type { Template } from '../../../src/note-editor/insert-template.ts';
 import { marked, withCursor } from './marked.ts';
 import { mount, paste, type } from './mount.ts';
@@ -282,6 +283,27 @@ describe('a table the librarian fills', () => {
   it('so do words, but in a cell that takes them', () => {
     gives(at('</table>\n'), WORDS, `${region}\n<p>RED <em>kite|</em></p>`);
     gives(at('draft'), WORDS, region.replace('draft', 'draftRED <em>kite</em>|'));
+  });
+
+  it('so do blocks picked at a draft status that is chosen and not typed, and words picked there go nowhere', () => {
+    const table = region.replace('state]', 'draft_status]');
+    const page: StatusCells = { look: () => ({ id: 'Fen', label: 'Fen', odd: '', fixed: '' }), press: () => {}, foot: () => '' };
+    const put = (given: Template) => {
+      const { source, from } = marked(note(`${table.replace('draft</td>', 'draft|</td>')}\n<p>z</p>`));
+      const editor = mount(source, { extensions: [statusCells.of(page)] });
+      editor.view.dispatch({ selection: { anchor: from } });
+      return [editor.insertTemplate(given), editor.getDoc()];
+    };
+    expect(put(WORDS)).toEqual(['choice', note(`${table}\n<p>z</p>`)]);
+    expect(put(PACK)).toEqual([null, note(`${table}\n${BAGS}\n<p>z</p>`)]);
+  });
+
+  it('one with no table yet has nothing put in it, for the librarian to fill it in', () => {
+    const [head, tail] = ['<!-- hoard-table\nwhere: {project: self}\ncolumns: [page, draft_status]\n-->', '<!-- /hoard-table -->'];
+    for (const given of [PACK, WORDS]) {
+      const end = given === PACK ? BAGS_END : '<p>RED <em>kite|</em></p>';
+      gives(`<p>y</p>\n${head}\n|\n${tail}\n<p>z</p>`, given, `<p>y</p>\n${head}\n\n${tail}\n${end}\n<p>z</p>`);
+    }
   });
 
   it('is left behind by a place before or after it', () => {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { answers, EDITOR as ON_NOTES, holding, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
 import { pageBeside, pageFile } from '../support/pane-page.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 // A note begun from a link that leads nowhere (wiki/note-start.ts, note-edit.ts), with real keys
 // and a real pointer. What each state does with each thing that can happen is held by the unit
@@ -126,6 +127,56 @@ for (const [place, open] of Object.entries(IN_BOTH)) {
   });
 }
 
+// The writer who presses Save again and goes on in the chapter keeps the keyboard there, whatever comes of it; one who waits has it in the note.
+for (const how of ['hold', 'fail late']) {
+  test(`Save again on a note whose file was not made, and the writer goes on in the chapter: the sentence is whole there, and the note ${how === 'hold' ? 'is made' : 'is not made'} without it`, async () => {
+    await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+      const chapter = page.locator('#chapters p').first();
+      const was = await chapter.innerText();
+      await WAYS['a click in the text'](page);
+      await expect(line(page)).toHaveText(EMPTY);
+      await answers(fixture.app, { 'pages.create': 'fail' });
+      await page.keyboard.type('Fog on the water.');
+      await expect(button(page, 'Save again')).toBeVisible();
+      await answers(fixture.app, { 'pages.create': how });
+      await pressOnCard(button(page, 'Save again'));
+      await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+      await chapter.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' The rope went slack,');
+      if (how === 'hold') await answers(fixture.app, {});
+      await release(fixture.app);
+      if (how === 'hold') await expect.poll(() => existsSync(path.join(library, FERRY))).toBe(true);
+      else await expect(alert(page)).toBeVisible();
+      await page.waitForTimeout(200);
+      await page.keyboard.type(' and Ness let it go.');
+      await expect(chapter).toHaveText(`${was} The rope went slack, and Ness let it go.`);
+      await expect(page.locator(EDITOR)).not.toContainText('Ness');
+      if (how === 'hold') expect(pageFile(library, FERRY)).toMatch(made('<p>Fog on the water.</p>'));
+      else expect(inbox(library)).toEqual(['Quay.html', 'Rope.html']);
+      expect(pageFile(library, QUAY)).toBe(NOTES[QUAY]);
+    });
+  });
+}
+
+test('Save again pressed twice by a writer who waits leaves the keyboard in the note, where the next words go', async () => {
+  await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+    await WAYS['a click in the text'](page);
+    await expect(line(page)).toHaveText(EMPTY);
+    await answers(fixture.app, { 'pages.create': 'fail' });
+    await page.keyboard.type('Fog on the water.');
+    await expect(button(page, 'Save again')).toBeVisible();
+    await answers(fixture.app, { 'pages.create': 'hold' });
+    await pressOnCard(button(page, 'Save again'), 'dblclick');
+    await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+    await answers(fixture.app, {});
+    await release(fixture.app);
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await page.keyboard.type(' Nobody rows.');
+    await expect.poll(() => pageFile(library, FERRY)).toMatch(made('<p>Fog on the water. Nobody rows.</p>'));
+  });
+});
+
 test('letters typed and undone before a moment has passed leave no file, and undoing more takes back nothing of the book\'s', async () => {
   await IN_BOTH['beside a book'](async ({ page, library }) => {
     const book = () => page.locator('#chapters').innerText();
@@ -164,7 +215,7 @@ test('words whose note could not be made are there after NEO is closed and opene
     await WAYS['a click in the text'](first.page);
     await expect(line(first.page)).toHaveText(EMPTY);
     await first.page.keyboard.type('Fog on the water.');
-    await expect(alert(first.page)).toHaveText('This note was not made: the disk could not be reached. Your words are still here.');
+    await expect(alert(first.page)).toHaveText('This note was not made: the disk could not be reached. Your words are kept on this computer.');
   } finally {
     await first.fixture.app.close();
   }
@@ -181,6 +232,75 @@ test('words whose note could not be made are there after NEO is closed and opene
     await fixture.close();
   }
 });
+
+// Late-Comes-Quietly: a note asked for and slow to open takes the keyboard only from a writer who has gone on in no other text,
+// whichever call is slow: the save of the page left, the list the link is looked up in, or the names read before it.
+const TO_FERRY = {
+  'its row': { press: (page) => button(page, 'Open it').click(), slow: ['pages.edit'] },
+  'a link to it': { press: (page) => page.locator(`${EDITOR} a, ${EDITOR} [class*=hne-link]`, { hasText: 'the ferry' }).first().click(), slow: ['pages.edit'] },
+  'a link by its name': { press: (page) => page.locator(`${EDITOR} .hne-link-missing`, { hasText: 'Night Ferry' }).first().click(), slow: ['pages.list', 'pages.names', 'pages.edit'], isNotShown: true },
+  'a link to it, its file gone': { press: (page) => page.locator(`${EDITOR} a, ${EDITOR} [class*=hne-link]`, { hasText: 'the ferry' }).first().click(), slow: ['pages.list', 'pages.edit'], isGone: true },
+};
+for (const [how, { press, slow, isNotShown, isGone }] of Object.entries(TO_FERRY)) {
+  const cases = slow.flatMap((channel) => ['goes on in the chapter', 'waits', ...(channel === 'pages.list' ? ['types on in the note left'] : [])].map((writer) => [channel, writer]));
+  for (const [channel, writer] of cases) {
+    const goesOn = writer === 'goes on in the chapter';
+    test(`a note with kept words, opened by ${how} while ${channel} is slow, ${goesOn ? 'leaves the keyboard with' : 'has the keyboard of'} a writer who ${writer}`, async () => {
+      await IN_BOTH['beside a book'](async ({ fixture, page, library }) => {
+        const open = (id) => page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
+        const refused = { 'pages.create': 'fail', ...(isGone && { 'pages.edit': 'fail' }) };
+        if (isGone) {
+          await writeFile(path.join(library, ...FERRY.split('/')), note('Night Ferry', '<p>Dusk.</p>'));
+          await open(FERRY);
+          await expect(title(page)).toHaveText('Night Ferry');
+          await page.locator(`${EDITOR} .cm-line`, { hasText: 'Dusk.' }).click();
+          await page.keyboard.press('End');
+        }
+        await answers(fixture.app, refused);
+        if (!isGone) {
+          await WAYS['a click in the text'](page);
+          await expect(line(page)).toHaveText(EMPTY);
+        }
+        await page.keyboard.type('Fog on the water.');
+        await expect(button(page, 'Save again')).toBeVisible();
+        await writeFile(path.join(library, 'inbox', 'Rope.html'), note('Rope', '<p>Rope remembers the last knot.</p>\n<p>See <a href="Night%20Ferry.html">the ferry</a> or the [[Night Ferry]].</p>'));
+        await open('inbox/Rope.html');
+        await expect(title(page)).toHaveText('Rope');
+        await expect(offer(page)).toContainText('Night Ferry');
+        await page.waitForTimeout(1500); // it reads the notes to link to once more
+        if (isGone) await rm(path.join(library, ...FERRY.split('/')));
+        await page.locator(`${EDITOR} .cm-line`, { hasText: 'last knot' }).click();
+        await page.keyboard.press('End');
+        await answers(fixture.app, { 'pages.create': 'fail', [channel]: 'hold' });
+        await page.keyboard.type(' Twice.');
+        await press(page);
+        await expect.poll(() => holding(fixture.app)).toBeGreaterThan(0);
+        const chapter = page.locator('#chapters p').first();
+        const was = await chapter.innerText();
+        if (goesOn) {
+          await chapter.click();
+          await page.keyboard.press('End');
+          await page.keyboard.type(' The rope went slack,');
+        } else if (writer !== 'waits') {
+          await page.locator(`${EDITOR} .cm-line`, { hasText: 'last knot' }).click();
+          await page.keyboard.press('End');
+          await page.keyboard.type(' Thrice.');
+        }
+        await expect(title(page)).toHaveText('Rope');
+        await answers(fixture.app, { 'pages.create': 'fail' });
+        await release(fixture.app);
+        if (goesOn && isNotShown) await page.waitForTimeout(500);
+        else await expect(title(page)).toHaveText('Night Ferry');
+        await page.waitForTimeout(300);
+        await page.keyboard.type(' and Ness let it go.');
+        await expect(chapter).toHaveText(goesOn ? `${was} The rope went slack, and Ness let it go.` : was);
+        if (goesOn) await expect(page.locator(EDITOR)).not.toContainText('Ness');
+        else await expect(page.locator(EDITOR)).toContainText('Ness');
+        await expect.poll(() => pageFile(library, 'inbox/Rope.html')).toContain('last knot. Twice.');
+      });
+    });
+  }
+}
 
 // Kept-Words-Are-Offered-In-Sight: whichever side of the Notes screen's bar is chosen.
 for (const side of ['Notes', 'Search', 'Ripple']) {
@@ -224,6 +344,16 @@ test('an offer leaves the bar at the foot of the Notes screen in reach at twice 
   });
 });
 
+/** Whether the card lies over any words of the line that the caret is in. */
+const coversCaret = () => {
+  const [card, spot] = [document.querySelector('.hoard-note-card'), getSelection().focusNode];
+  const line = (spot instanceof Element ? spot : spot?.parentElement)?.closest('.hoard-note-editor .cm-line');
+  if (!line || !card.checkVisibility()) return false;
+  const words = document.createRange();
+  words.selectNodeContents(line);
+  const [over, under] = [card.getBoundingClientRect(), words.getBoundingClientRect()];
+  return over.top < under.bottom - 1 && under.top < over.bottom - 1;
+};
 for (const [name, ready] of Object.entries({
   dark: () => {},
   light: () => { document.body.classList.replace('night', 'light'); },
@@ -243,11 +373,13 @@ for (const [name, ready] of Object.entries({
         }
         const look = async (state, buttons = []) => {
           const what = `${name}, ${place}, ${state}`;
-          for (const root of ['.hoard-note-mode', '.hoard-unmade']) {
+          for (const root of ['.hoard-note-mode', '.hoard-note-card', '.hoard-unmade']) {
             expect((await contrast(page, root)).faint, what).toEqual([]);
             expect(await small(page, root), what).toEqual([]);
           }
           for (const words of buttons) await expect(button(page, words), what).toBeInViewport({ ratio: 1 });
+          // where both texts and their buttons fill the window, there is no room beside the line typed in
+          if (name !== 'twice the size' || state !== 'made elsewhere') expect(await page.evaluate(coversCaret), what).toBe(false);
           if (shots) await page.screenshot({ path: path.join(shots, `start-${state}-${place}-${name}.png`.replaceAll(' ', '-')) });
         };
         await WAYS['a click in the text'](page);
@@ -257,10 +389,11 @@ for (const [name, ready] of Object.entries({
         await answers(fixture.app, { 'pages.create': 'fail' });
         await page.keyboard.type('Fog on the water. ');
         await expect(alert(page)).toBeVisible();
-        await look('not made', ['Try again']);
+        await look('not made', ['Save again']);
         // it stays in sight however far down the note the writer is
         for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
-        await expect(button(page, 'Try again')).toBeInViewport({ ratio: 1 });
+        await expect(button(page, 'Save again')).toBeInViewport({ ratio: 1 });
+        expect(await page.evaluate(coversCaret), `${name}, ${place}, far down`).toBe(false);
         for (let i = 0; i < 30; i++) await page.keyboard.press('Backspace');
         await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'inbox/Rope.html');
         await expect(title(page)).toHaveText('Rope');
@@ -277,7 +410,7 @@ for (const [name, ready] of Object.entries({
         await expect(button(page, 'Keep what I typed')).toBeVisible();
         await look('made elsewhere', ['Keep what I typed', 'Use the file\'s text']);
         expect(pageFile(library, FERRY)).toBe(theirs);
-        await button(page, 'Keep what I typed').click();
+        await pressOnCard(button(page, 'Keep what I typed'));
         await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.');
         await answers(fixture.app, {});
         await expect.poll(() => pageFile(library, FERRY)).toContain('Fog on the water.');
@@ -286,10 +419,10 @@ for (const [name, ready] of Object.entries({
         await rm(path.join(library, FERRY));
         await page.locator(EDITOR).click();
         await page.keyboard.type('More fog.');
-        await expect(button(page, 'Make it again')).toBeVisible();
-        await look('gone', ['Make it again']);
+        await expect(button(page, 'Save as a new note')).toBeVisible();
+        await look('gone', ['Save as a new note']);
         expect(existsSync(path.join(library, FERRY))).toBe(false);
-        await button(page, 'Make it again').click();
+        await pressOnCard(button(page, 'Save as a new note'));
         await expect.poll(() => existsSync(path.join(library, FERRY))).toBe(true);
         expect(pageFile(library, FERRY)).toContain('More fog.');
       });

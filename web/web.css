@@ -1,7 +1,8 @@
 /* What the browser's page adds to Pocket's (src/web/ui.ts). */
 
 /* the line at the top takes room rather than lying over the page */
-:root { --net: 0px; }
+/* and what will stand at the foot of a note says here how tall it is: the note and its panel end above it */
+:root { --net: 0px; --note-foot: 0px; }
 #bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
@@ -9,7 +10,9 @@
 
 /* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
 #notes-view { bottom: var(--kb); }
+#notes-page { margin-block-end: var(--note-foot); }
 #notes-left, #notes-page .hoard-page-column { padding-block-start: 0; }
+#notes-page .hoard-note-card.over:not(.foot) { inset-block-start: 48px; }
 #notes-top h1 { letter-spacing: 2px; }
 #notes-all { display: none; }
 /* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
@@ -71,6 +74,10 @@
   #notes-left #notes-list .hoard-tree-new { min-block-size: 48px; border: 0; background: var(--accent); color: var(--pane); font-size: 15px; }
   /* with the list alone in sight, the note shown is not there to say that it is not made */
   #notes-view:not([data-side="note"]) .hoard-unmade-note.shown { display: flex; }
+}
+/* while a phone's note is typed in, how its saving stands takes the room of Back and Forward, which All notes stands in for */
+@media (max-width: 479.98px) {
+  #notes-page .hoard-col-bar:has(> .hoard-note-save:not([hidden])) :is(.hoard-wiki-back, .hoard-wiki-forward, .hoard-crumbs) { display: none; }
 }
 /* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
 @media (max-width: 343.98px) {

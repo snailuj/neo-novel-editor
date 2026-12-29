@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { note, vault } from './support.mjs';
+import { pressOnCard } from '../support/save-card.mjs';
 
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
@@ -88,9 +89,9 @@ test('with no connection it opens as well, and its words are kept, offered on th
   await page.locator('.hoard-note-editor .hne-link-missing').tap();
   await expect(line(page)).toContainText('Nothing is saved until you type', { timeout: 15_000 });
   await page.keyboard.type('Fog on the water.');
-  await expect(alert(page)).toHaveText('This note was not made: the server does not answer. Your words are still here.', { timeout: 15_000 });
-  await expect(line(page)).toHaveText('This note isn\'t made yet. What you typed is kept in this browser.');
-  await inReach(page, 'Try again');
+  await expect(line(page)).toHaveText('This note isn\'t made yet. What you typed is kept.', { timeout: 15_000 });
+  await expect(page.locator('#notes-page .hoard-note-save')).toHaveText('Offline');
+  await expect(page.locator('#web-net')).toHaveText('Offline. Your words are kept on this phone and saved when it is back online with the note open.');
   await shot(page, 'not made');
   await page.goBack();
   await expect(offer(page)).toContainText('Night Ferry is not made yet. What you typed is kept.');
@@ -127,7 +128,7 @@ test('a folder the server does not share is why it is not made', async () => {
   const { page } = await served('lore,projects');
   await begin(page);
   await page.keyboard.type('Fog');
-  await expect(alert(page)).toHaveText('This note was not made: the server does not share the inbox folder. Your words are still here.', { timeout: 15_000 });
+  await expect(alert(page)).toHaveText('This note was not made: the server does not share the inbox folder. Your words are kept on this phone.', { timeout: 15_000 });
   expect(read(FERRY)).toBe('');
 });
 
@@ -146,7 +147,7 @@ test('one made somewhere else as the writer types stands beside its file until o
   await inReach(page, 'Keep what I typed', 'Use the file\'s text');
   await shot(page, 'made elsewhere');
   expect(read(FERRY)).toBe(theirs);
-  await button(page, 'Keep what I typed').tap();
+  await pressOnCard(button(page, 'Keep what I typed'), 'tap');
   await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog on the water.']);
 });
 
@@ -256,7 +257,8 @@ for (const [whose, folder, id, comes] of [['the librarian\'s', 'lore', QUAY, tru
     await row(page, id).tap();
     await expect(content(page)).toBeVisible({ timeout: 1500 });
     await button(page, 'Edit').tap();
-    await content(page).locator('.cm-line').last().tap();
+    // at its start: a link is in the middle of the line, and a tap there opens it
+    await content(page).locator('.cm-line').last().tap({ position: { x: 4, y: 8 } });
     await page.keyboard.press('End');
     await page.keyboard.type(' Still typing');
     await expect.poll(() => read(id)).toContain('Still typing');

@@ -1,6 +1,6 @@
 // What the palette's lists of names have in common, "Go to a note or book" (go-to.ts) and the
-// chooser (choose.ts): a list read while the dialog is up, the line that says how the read goes
-// with "Try again", and the drawing of a row.
+// chooser (choose.ts): a list read while the dialog is up, and the line that says how the read goes,
+// with "Try again".
 import { t, why } from '../hoard/say.ts';
 import { sayingWhenSlow } from '../hoard/slow.ts';
 import { make } from './make.ts';
@@ -54,37 +54,4 @@ export function telling(list: HTMLElement, field: HTMLElement) {
     told.textContent = text;
   }
   return { say, again };
-}
-
-const svg = (path: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-const ICONS = {
-  note: svg('<path d="M9.5 1.8H4.2v12.4h7.6V4.1z"/><path d="M9.3 2v2.4h2.4"/>'),
-  book: svg('<path d="M12.8 11.2V1.8H4.6a1.4 1.4 0 0 0-1.4 1.4v9.6"/><path d="M12.8 11.2H4.6a1.5 1.5 0 0 0 0 3h8.2z"/>'),
-  make: svg('<path d="M8 3v10M3 8h10"/>'),
-};
-
-export interface Drawn {
-  kind: keyof typeof ICONS;
-  name: string;
-  /** [from, to) pairs of the name to underline. */
-  ranges: readonly (readonly [number, number])[];
-  under?: string;
-  place: string;
-}
-
-/** One row of a list; `id` is that of its dialog's rows, which `index` completes. */
-export function drawRow(id: string, { kind, name, ranges, under, place }: Drawn, index: number): HTMLElement {
-  const el = make('div', `palette-row go-row go-${kind}`, '', { id: `${id}-row-${index}`, role: 'option', 'aria-selected': 'false' });
-  const icon = make('span', 'go-icon');
-  icon.innerHTML = ICONS[kind];
-  const words = make('span', 'palette-words');
-  let at = 0;
-  for (const [from, to] of ranges) {
-    words.append(name.slice(at, from), make('b', '', name.slice(from, to)));
-    at = to;
-  }
-  words.append(name.slice(at));
-  if (under) words.append(' ', make('small', '', under));
-  el.append(icon, words, ' ', make('span', 'palette-place', place));
-  return el;
 }

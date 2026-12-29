@@ -33,6 +33,8 @@ const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="
 const list = (page) => page.locator('#notes-left');
 const body = (page) => page.locator('#notes-page .hoard-col-inner');
 const all = (page) => page.getByRole('button', { name: 'All notes' });
+/** What a note's page says of its saving. */
+const word = (page) => page.locator('#notes-page .hoard-note-save');
 
 /** The note opened from the list, by its row. */
 async function open(page, id) {
@@ -167,16 +169,16 @@ test('words typed with no connection are said to be unsaved, go when the connect
   await expect.poll(() => v.read(HARBOUR)).toContain('line. Typed');
   await context.setOffline(true);
   await page.keyboard.type(' in the tunnel.');
-  await expect(body(page)).toContainText('Your change was not saved: the server does not answer.', { timeout: 15_000 });
+  await expect(word(page)).toHaveText('Offline', { timeout: 15_000 });
   await shot(page, 'offline');
   expect(v.read(HARBOUR)).not.toContain('tunnel');
   // still in front of the writer when the connection returns: nothing more to do
   await context.setOffline(false);
   await expect.poll(() => v.read(HARBOUR), { timeout: 20_000 }).toContain('line. Typed in the tunnel.');
-  await expect(body(page)).not.toContainText('was not saved');
+  await expect(word(page)).toHaveText(/^Saved/);
   await context.setOffline(true);
   await page.keyboard.type(' And out.');
-  await expect(body(page)).toContainText('Your change was not saved', { timeout: 15_000 });
+  await expect(word(page)).toHaveText('Offline', { timeout: 15_000 });
   await context.setOffline(false);
   await page.reload();
   await open(page, HARBOUR);
@@ -193,11 +195,13 @@ for (const [kind, id, line, lines] of [['a note', HARBOUR, 'The last line.', '.h
     for (const [words, other] of [[' One.', ''], [' Two.', 'Something else to know.']]) {
       await context.setOffline(true);
       await page.keyboard.type(words);
-      await expect.poll(() => alerts(page), { timeout: 15_000 }).toEqual([expect.stringContaining('was not saved')]);
+      if (id === HARBOUR) await expect(word(page)).toHaveText('Offline', { timeout: 15_000 });
+      else await expect.poll(() => alerts(page), { timeout: 15_000 }).toEqual([expect.stringContaining('was not saved')]);
       if (other) await page.locator('#notes-page .hoard-pane-marks [role=alert]').first().evaluate((el, text) => { el.textContent = text; }, other);
       await context.setOffline(false);
       await expect.poll(() => v.read(id), { timeout: 20_000 }).toContain(words);
       await expect.poll(() => alerts(page)).toEqual(other ? [other] : []);
+      if (id === HARBOUR) await expect(word(page)).toHaveText(/^Saved/);
     }
   });
 }

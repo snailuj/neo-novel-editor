@@ -8,8 +8,8 @@ import { CHOSEN, FIELD, openPalette, PALETTE, rows as paletteRows } from '../sup
 // a real pointer, the file read off the disk. Where each part of a template goes is held byte for
 // byte by tests/unit/note-editor/insert-template.test.ts.
 
-const PICKER = '#template-choose';
-const PICK = '#templates-field';
+const PICKER = '#choose-note';
+const PICK = '#choose-field';
 const CHOICE = `${PICKER} .palette-row[aria-selected="true"]`;
 const TELL = `${PICKER} .go-tell p`;
 const START = '.hoard-template-start';
@@ -392,6 +392,60 @@ test('a template slow to read goes where it was picked: the words typed and chos
     await file(library, 'inbox/Trip.html').toBe(TRIP.replace('soon.', 'soon. more words'));
     await page.keyboard.type('Aye.');
     await file(library, 'inbox/Trip.html').toContain('<p>Aye.</p>');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a second template picked while the first is read goes nowhere, and the first is after the words undone and redone meanwhile', async () => {
+  const { page, app, library, fixture } = await launch();
+  try {
+    await openNote(page, 'Trip', 'Inbox');
+    await page.waitForTimeout(1500);
+    await page.locator(`${EDITOR} .cm-line`, { hasText: 'We sail soon.' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Aye');
+    await pickHeld(page, app, 'ferry');
+    await page.keyboard.press('Control+z');
+    await expect(page.locator(EDITOR)).not.toContainText('Aye');
+    await page.keyboard.press('Control+Shift+z');
+    await expect(page.locator(EDITOR)).toContainText('soon. Aye');
+    await insert(page);
+    await page.keyboard.type('sign');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#hint')).toHaveText('“Ferry crossing” is still on its way in. Pick again once it is in.');
+    await letGo(app);
+    await expect(page.locator('#hint')).toHaveText('“Ferry crossing” is in the note.');
+    const filled = TRIP.replace('soon.</p>', 'soon. Aye</p>\n<h2>Crossing</h2>\n<p>Deck or cabin.</p>');
+    await file(library, 'inbox/Trip.html').toBe(filled);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a writer who goes back into the empty note, or to another, while a slow template is read is told that it did not go in', async () => {
+  const { page, app, library, fixture } = await launch();
+  try {
+    const changed = 'The note changed, so “Sign off” did not go in.';
+    for (const goOn of [
+      async () => { await page.locator(`${COLUMN} .cm-content`).click(); await page.keyboard.type('Oars', { delay: 30 }); },
+      async () => { await answers(app, {}); await openNote(page, 'Harbour', 'Lore'); },
+    ]) {
+      await begin(page);
+      await insert(page);
+      await page.keyboard.type('sign');
+      await answers(app, { 'pages.read': 'hold' });
+      await page.keyboard.press('Enter');
+      await expect.poll(() => holding(app)).toBeGreaterThan(0);
+      await expect(page.locator('#hint')).toHaveText('Reading “Sign off”… What you type goes after it.');
+      await goOn();
+      await letGo(app);
+      await expect(page.locator('#hint')).toHaveText(changed);
+      await page.waitForTimeout(1500);
+      expect(readdirSync(path.join(library, 'inbox')).filter((f) => f.startsWith('Sign off'))).toEqual([]);
+    }
+    await expect.poll(() => read(library, 'inbox/Oars.html')).toContain('<h1>Oars</h1>');
+    expect(read(library, 'lore/Harbour.html')).toBe(NOTES['lore/Harbour.html']);
   } finally {
     await fixture.close();
   }

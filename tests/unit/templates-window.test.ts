@@ -8,7 +8,7 @@ import { type as typeIn } from './note-editor/mount.ts';
 import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
 import { pickTemplate, startTemplates } from '../../src/hoard/wiki/templates.ts';
 import { editorAtCaret } from '../../src/note-editor/cell-state.ts';
-import type { Choosing } from '../../src/palette/choose.ts';
+import type { NoteChoice, Reading } from '../../src/palette/choose-list.ts';
 
 const TABLE = '<table>\n<tr><td>plain</td><td><ul><li>oar</li></ul></td></tr>\n</table>';
 const LOG = note('Log', TABLE);
@@ -18,9 +18,14 @@ const FILES = {
   'templates/Bare.html': note('Bare', ''),
 };
 
+// jsdom has neither, and a writer back in a note is known by the second
+document.queryCommandEnabled = () => false;
+Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get(this: HTMLElement) { return !!this.closest('[contenteditable="true"]'); } });
+
 let library: Library;
 let neo: NeoWindow;
-let picking: Choosing;
+let choice: NoteChoice;
+let answer: (chosen: { id: string | null }) => void;
 let told: string[];
 
 beforeEach(async () => {
@@ -29,7 +34,7 @@ beforeEach(async () => {
   neo = new NeoWindow(library);
   await neo.start();
   told = [];
-  Object.assign(window, { toast: (text: string) => { told.push(text); }, NeoPalette: { choose: (from: Choosing) => { picking = from; } } });
+  Object.assign(window, { toast: (text: string) => { told.push(text); }, NeoPalette: { chooseNote: (asked: NoteChoice) => new Promise((resolve) => { [choice, answer] = [asked, resolve]; }) } });
   startTemplates({ invoke: (channel: string, ask: never) => library.answer(channel, ask) } as never, neo.pane, { editor: neo.marks.editor, say: () => {}, line: document.createElement('div') });
 });
 afterEach(async () => {
@@ -40,11 +45,15 @@ afterEach(async () => {
   mock.timers.reset();
 });
 
-/** Picks a template from the line over a new note, or by the command, as the dialog does once it has closed. */
+/** Picks a template by the command, as the dialog answers once it has closed; done once it is in, or is not to be. */
+async function picking(title: string) {
+  const picked = pickTemplate();
+  const row = (await (choice.rows as Reading).read()).find((r) => r.title === title)!;
+  answer({ id: row.id });
+  return { picked };
+}
 async function pick(title: string, meanwhile = async () => {}) {
-  pickTemplate();
-  const row = (await picking.read()).find((r) => r.title === title)!;
-  const picked = picking.pick(row);
+  const { picked } = await picking(title);
   await meanwhile();
   await picked;
   await turns();
@@ -166,7 +175,7 @@ async function slowly(choose: () => void, meanwhile: () => void | Promise<void>)
   await neo.pane.open('inbox/Harbour.html');
   await turns();
   choose();
-  const go = library.hold('pages.read');
+  const go = library.hold('pages.read', 'templates/Bags.html');
   await pick('Bags', async () => {
     await turns();
     await meanwhile();
@@ -307,4 +316,264 @@ it('a slow one goes in the note it was picked for when that has got its name and
     await go();
   });
   expect(neo.text).toContain('<h1>Night boat</h1>\n<h2>Bags for Night boat</h2>\n<p>Oars</p>');
+});
+
+// ---- one at a time, and what is said last ----
+
+const COMING = '“Bags” is still on its way in. Pick again once it is in.';
+const LEFT = '“Bags” did not go in.';
+const closing = () => told.filter((words) => !words.startsWith('Reading') && words !== COMING);
+
+it('a second one picked while one is on its way into the note goes nowhere, says so, and goes in once the first has', async () => {
+  await slowly(() => { caretAfter('bee'); }, async () => {
+    await pick('Sign off');
+    expect(told).toEqual([COMING]);
+    caretAfter('last');
+    await pick('Bags');
+    expect(told).toEqual([COMING, COMING]);
+  });
+  expect(neo.text).toBe(HARBOUR.replace('<p>bee ant</p>', `<p>bee</p>\n${BAGS}\n<p> ant</p>`));
+  caretAfter('last');
+  await pick('Sign off');
+  expect(neo.text).toContain('<p>lastYours, the keeper</p>');
+  expect(told).toEqual([COMING, COMING]);
+});
+
+it('nor does one picked while a note is being begun for another', async () => {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  const { picked: first } = await picking('Bags');
+  await turns();
+  for (const title of ['Sign off', 'Bags']) await (await picking(title)).picked;
+  expect(told).toEqual([COMING, COMING]);
+  await go();
+  await first;
+  await turns();
+  expect(neo.shown).toBe('inbox/Bags 2026-12-24.html');
+  expect(neo.text).toContain(`<h1>Bags 2026-12-24</h1>\n${BAGS}\n`);
+  expect(neo.text).not.toContain('keeper');
+  caretAfter('Socks');
+  await pick('Sign off');
+  expect(neo.text).toContain('<li>SocksYours, the keeper</li>');
+});
+
+it('one can be picked again after one that could not be read or was refused, and in another note while the first is read', async () => {
+  library.files.set('templates/Half.html', note('Half', '<p>oar</p>\n<!-- mast'));
+  await slowly(() => { caretAfter('bee'); }, () => { library.broken.add('pages.read'); });
+  library.broken.clear();
+  await pick('Half');
+  expect(told.length).toBe(2);
+  await pick('Sign off');
+  expect(neo.text).toContain('<p>beeYours, the keeper ant</p>');
+  await neo.pane.start();
+  await turns();
+  library.broken.add('pages.read');
+  await pick('Sign off');
+  library.broken.clear();
+  await pick('Sign off');
+  expect(neo.shown).toBe('inbox/Sign off 2026-12-24.html');
+
+  told = [];
+  await slowly(() => { caretAfter('bee'); }, async () => {
+    await neo.pane.open('inbox/Log.html');
+    await turns();
+    caretAfter('plain');
+    await pick('Sign off');
+  });
+  await turns();
+  expect(neo.text).toBe(LOG.replace('plain', 'plainYours, the keeper'));
+  expect(library.files.get('inbox/Harbour.html')).toBe(HARBOUR);
+  expect(told).toEqual([`The note changed, so ${LEFT}`]);
+});
+
+/** A note begun with no name, a slow template picked for it that the writer was told of, and what they do then. */
+async function begunSlowly(ms: number, meanwhile: () => Promise<unknown>) {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  library.files.set('inbox/Harbour.html', HARBOUR);
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  await pick('Bags', async () => {
+    await after(ms);
+    await meanwhile();
+    await turns();
+    await go();
+  });
+}
+const CHANGED = `The note changed, so ${LEFT}`;
+const typeInOld = async () => {
+  neo.view.focus();
+  neo.type('Oars');
+};
+
+it('in a note begun for it, one the writer went on from says so, once, wherever they went and however long they waited', async () => {
+  for (const ms of [600, 4000]) {
+    await begunSlowly(ms, () => neo.pane.open('inbox/Log.html'));
+    expect(neo.text).toBe(LOG);
+    expect(closing().filter((words) => !words.startsWith('The note is taking a while'))).toEqual([CHANGED]);
+    told = [];
+    await begunSlowly(ms, typeInOld);
+    expect(neo.text).toContain('Oars');
+    expect(neo.text).not.toContain('Socks');
+    expect(closing().filter((words) => !words.startsWith('The note is taking a while'))).toEqual([CHANGED]);
+    told = [];
+    await neo.pane.open('inbox/Log.html');
+    await after(2000);
+  }
+  // one that took no time to speak of was not said to be on its way
+  await begunSlowly(100, () => neo.pane.open('inbox/Log.html'));
+  expect(told).toEqual([]);
+});
+
+it('and what was typed for it is in a note of its own, which the same words say', async () => {
+  await begunSlowly(600, async () => {
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = 'Oars';
+    await neo.pane.open('inbox/Log.html');
+  });
+  expect(closing()).toEqual([`${CHANGED} What you typed is in a new note, “Bags 2026-12-24”, in inbox.`]);
+  expect(linesOf(library.files.get('inbox/Bags 2026-12-24.html')!)).toEqual(['Bags 2026-12-24', 'Oars']);
+});
+
+it('a writer back in the empty note may pick again, and only the second goes in', async () => {
+  library.files.set('templates/Bags.html', note('Bags', BAGS));
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read', 'templates/Bags.html');
+  let second: void | Promise<unknown>;
+  await pick('Bags', async () => {
+    await after(600);
+    await typeInOld();
+    second = (await picking('Sign off')).picked;
+    await turns();
+    (document.activeElement as HTMLElement).blur(); // the first must not take this for waiting
+    await go();
+  });
+  await second!;
+  await turns();
+  expect(neo.text).toContain('<h1>Oars</h1>\n<p>Yours, the keeper</p>');
+  expect(neo.text).not.toContain('Socks');
+  expect(closing()).toEqual([CHANGED]);
+});
+
+it('{{title}} is no heading in a comment', async () => {
+  library.files.set('templates/Bags.html', note('Bags', '<h2>Bags for {{title}}</h2>'));
+  library.files.set('inbox/Remarked.html', note('Remarked', '<p>x</p>').replace('<h1>', '<!-- was <h1>Old name</h1> -->\n<h1>New <!-- <b> --> '));
+  await neo.pane.open('inbox/Remarked.html');
+  await turns();
+  caretAfter('<p>x');
+  await pick('Bags');
+  expect(neo.text).toContain('<h2>Bags for New Remarked</h2>');
+});
+
+it('a note begun for something, as a hub is for its book, takes the template itself, and keeps what it was begun with', async () => {
+  const filed: string[] = [];
+  neo.pane.onFiled((id) => { filed.push(id); });
+  await neo.pane.start({ type: 'project', folder: 'projects' });
+  await turns();
+  const begun = neo.shown;
+  await pick('Sign off');
+  expect([neo.shown, told]).toEqual([begun, []]);
+  await after(800);
+  expect(filed.length).toBe(1);
+  const file = library.files.get(filed[0]!)!;
+  expect(file).toContain('<meta name="type" content="project">');
+  expect(file).toContain('Yours, the keeper');
+});
+
+// ---- beside what is said of the note's saving ----
+
+const seen = (selector: string) => {
+  const at = document.querySelector<HTMLElement>(selector);
+  return at && !at.closest('[hidden]') ? at.textContent! : '';
+};
+const saving = () => seen('.hoard-note-save');
+const inFile = (id: string) => library.files.get(id) ?? '';
+
+it('a note is said to be saved only once the template in it is in the file too', async () => {
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  await pick('Sign off');
+  expect([saving(), inFile('inbox/Log.html')]).toEqual(['Editing', LOG]);
+  await after(800);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Log.html')).toBe(neo.text);
+  expect(neo.text).toContain('keeper');
+});
+
+it('while a slow one is read the words typed are saved and said to be, and again once it is in', async () => {
+  await slowly(() => { caretAfter('last'); }, async () => {
+    neo.type(' oar');
+    expect(saving()).toBe('Editing');
+    await after(800);
+    expect(told.length).toBe(1);
+    expect(saving()).toMatch(/^Saved/);
+    expect(inFile('inbox/Harbour.html')).toBe(HARBOUR.replace('last', 'last oar'));
+  });
+  expect(told.at(-1)).toBe('“Bags” is in the note.');
+  expect(saving()).toBe('Editing');
+  await after(800);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Harbour.html')).toContain('Socks');
+  expect(inFile('inbox/Harbour.html')).toBe(neo.text);
+});
+
+it('one that does not go in takes nothing from what is said of the words typed meanwhile', async () => {
+  await slowly(() => { caretAfter('last'); }, async () => {
+    neo.type(' oar');
+    await after(800);
+    library.broken.add('pages.read');
+  });
+  expect(told.at(-1)).toMatch(/so nothing went in/);
+  expect(saving()).toMatch(/^Saved/);
+  expect(inFile('inbox/Harbour.html')).toBe(neo.text);
+  expect(neo.text).toBe(HARBOUR.replace('last', 'last oar'));
+});
+
+it('where the save is refused, the card says so with the template in the note and not in the file', async () => {
+  library.broken.add('pages.edit');
+  await neo.pane.open('inbox/Log.html');
+  await turns();
+  caretAfter('plain');
+  await pick('Sign off');
+  await after(800);
+  expect(saving()).toBe('Not saved');
+  expect(seen('.hoard-note-card')).toContain('Your change was not saved');
+  expect(inFile('inbox/Log.html')).toBe(LOG);
+  library.broken.clear();
+  await neo.press('Save again');
+  expect(inFile('inbox/Log.html')).toContain('keeper');
+  expect(saving()).toMatch(/^Saved/);
+});
+
+it('a note begun for one is said not to be made until its file is, and then to be saved', async () => {
+  await neo.pane.start();
+  await turns();
+  library.broken.add('pages.create');
+  await pick('Sign off');
+  expect(neo.line).toBe('Making this note in inbox…');
+  await after(800);
+  expect([saving(), neo.alert]).toEqual(['Not saved', 'This note was not made: the server does not answer. Your words are kept on this computer.']);
+  expect(inFile(neo.shown!)).toBe('');
+  library.broken.clear();
+  neo.typeAtEnd(' Oars');
+  for (let n = 0; n < 3; n++) await after(1000); // made first, and then the words typed since
+  expect(inFile(neo.shown!)).toBe(neo.text);
+  expect(neo.text).toContain('keeper Oars');
+  expect([saving(), seen('.hoard-note-card')]).toEqual([expect.stringMatching(/^Saved/), '']);
+});
+
+it('where the words typed for one that did not go in get no file either, both are said', async () => {
+  await neo.pane.start();
+  await turns();
+  const go = library.hold('pages.read');
+  await pick('Sign off', async () => {
+    document.querySelector<HTMLTextAreaElement>('.typed-ahead')!.value = 'Oars';
+    library.broken.add('pages.read');
+    library.broken.add('pages.create');
+    await go();
+  });
+  expect(told).toEqual(['“Sign off” could not be read, so nothing went in: the server does not answer. The new note, “Sign off 2026-12-24”, was not made: the server does not answer. What you typed is kept. Choose Open it, beside your notes, to go on with it.']);
 });
