@@ -183,3 +183,19 @@ describe('a task whose words are changed elsewhere', () => {
     expect(box.getAttribute('aria-label')).toBe('Oil the hinges');
   });
 });
+
+// a page that hears a tap on the words (the card of a comment, the caret where it fell) does not hear one on a box
+describe('a tap on a box of a note that is read', () => {
+  const heard = (options: Parameters<typeof mount>[1]) => {
+    const editor = mount(NOTE, options);
+    let taps = 0;
+    editor.view.contentDOM.addEventListener('click', () => { taps++; });
+    boxes(editor)[0]!.click();
+    return [taps, editor.getDoc() === FIRST_TICKED];
+  };
+
+  it('ticks and is nothing else to the page, while one in a note that is typed in is heard as before', () => {
+    expect(heard({ reading: true })).toEqual([0, true]);
+    expect(heard({})).toEqual([1, true]);
+  });
+});
