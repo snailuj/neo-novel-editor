@@ -2,9 +2,12 @@
 // gets an ID. The ID comes from the task's words, so that a command which only reads shows
 // the one the next write will give.
 import { createHash } from 'node:crypto';
-import { rewrite } from './edit.ts';
-import { type Item, type Tail, parseNote, walk } from './parse.ts';
+import { removeItem, rewrite } from './edit.ts';
+import { type Item, type Tail, parseNote, tailText, walk } from './parse.ts';
+import { getLogger } from '../log.ts';
 import type { Which } from './query.ts';
+
+const log = getLogger('librarian.tasks');
 
 export type Notes = Record<Which, string>;
 
@@ -53,6 +56,50 @@ export const usedIds = (draft: Draft): Set<string> =>
   new Set(itemsOf(draft).flatMap(([, items]) => items.flatMap((i) => (i.tail ? [i.tail.id] : []))));
 
 const untagged = (item: Item): boolean => item.task && !item.unclear && !item.tail;
+
+// ---- a move cut short -----------------------------------------------------------------------
+
+/** An item and all under it as a move carries them: words, ticks and tails, not their lines' bytes. */
+const carried = (item: Item, tail: Tail | null = item.tail): string =>
+  JSON.stringify([item.words, item.ticked, tail && tailText(tail), item.children.map((child) => carried(child))]);
+
+/**
+ * Which of two copies of one task, one in each note, a cut-short move has still to take
+ * away, or null for a copy a person made. A move writes the new place first, so: a retiring
+ * has put the retired day on the copy in the done note alone; a filing has two ticked
+ * copies alike; an undo has opened the task where it stood before it wrote the other copy.
+ */
+function leftOver(inTasks: Item, inDone: Item): Which | null {
+  const tail = inDone.tail!;
+  if (tail.dates.retired && !inTasks.tail!.dates.retired) {
+    const { retired: _retired, ...dates } = tail.dates;
+    return carried(inDone, { ...tail, dates }) === carried(inTasks) ? 'tasks' : null;
+  }
+  if (tail.dates.retired || carried(inDone) !== carried(inTasks)) return null;
+  return inDone.ticked ? 'tasks' : 'done';
+}
+
+/** One copy of a task a move left in both notes, taken away; false when there is none. */
+function finishOne(draft: Draft): boolean {
+  const here = new Map([...walk(draft.doc('tasks').items)].map(([item, above]) => [item.tail?.id, [item, above] as const]));
+  for (const [inDone, above] of walk(draft.doc('done').items)) {
+    const twin = inDone.tail && here.get(inDone.tail.id);
+    if (!twin || twin[0].unclear || inDone.unclear) continue;
+    const from = leftOver(twin[0], inDone);
+    if (!from) continue;
+    const [item, over] = from === 'tasks' ? twin : [inDone, above];
+    draft.put(from, removeItem(draft.notes[from], item, over.at(-1)));
+    log.warning(`${inDone.tail!.id} was in both notes: finished the move that was cut short`);
+    return true;
+  }
+  return false;
+}
+
+export function finishMoves(draft: Draft): void {
+  while (finishOne(draft));
+}
+
+// ---- IDs ------------------------------------------------------------------------------------
 
 /** Gives every task without an ID one; returns how many. */
 export function assignIds(draft: Draft): number {

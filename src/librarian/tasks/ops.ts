@@ -2,7 +2,7 @@
 // order that never loses a task. Text in, writes out; nothing here touches a file.
 import { type Change, insertItem, linesOf, newItemLine, removeItem, rewrite } from './edit.ts';
 import { type Item, type Section, type Tail, parseNote, walk } from './parse.ts';
-import { type Entry, type Which, entriesOf, foldWords, holdsWords, isOpen } from './query.ts';
+import { type Entry, type Which, entriesOf, foldWords, holdsWords, isDone, isOpen } from './query.ts';
 import { type Draft, bareTail, newId, usedIds } from './tidy.ts';
 
 /** What a command did, or found, about one task. */
@@ -265,4 +265,30 @@ export function retire(draft: Draft, ids: readonly string[], on: string): Result
   draft.put('done', byDate(draft, 'Retired', 'retired', blocks.map((block) => ({ block, date: on }))));
   draft.put('tasks', rest);
   return results;
+}
+
+// ---- file -----------------------------------------------------------------------------------
+
+/** Gives every ticked task of the backlog that has no day it was done the day given. */
+function stampDone(draft: Draft, today: string): void {
+  const ticks = entriesOf(draft.doc('tasks'), 'tasks').map((e) => e.item)
+    .filter((i): i is Item & { tail: Tail } => i.ticked && !i.unclear && !!i.tail && !i.tail.dates.done);
+  draft.put('tasks', rewrite(draft.notes.tasks, ticks.map((item) => ticked(item, today))));
+}
+
+/** The ticked tasks that hang under no other and have no task open under them. */
+function finished(draft: Draft): Entry[] {
+  const all = entriesOf(draft.doc('tasks'), 'tasks');
+  return all.filter((e) => !e.above.length && isDone(e) && !openUnder(all, e).length);
+}
+
+export function file(draft: Draft, today: string): Result[] {
+  stampDone(draft, today);
+  const filed = finished(draft).map(writable);
+  if (!filed.length) return [];
+  sectionNamed(draft, 'done', 'Done');
+  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(filed));
+  draft.put('done', byDate(draft, 'Done', 'done', blocks.map((block, i) => ({ block, date: filed[i]!.item.tail!.dates.done! }))));
+  draft.put('tasks', rest);
+  return filed.map((e) => resultOf(e, 'filed'));
 }

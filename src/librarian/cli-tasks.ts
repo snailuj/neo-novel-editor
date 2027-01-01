@@ -8,10 +8,10 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
-import { Refusal, type Result, type Settings, add, done, retire, sectionNamed, set, undo } from './tasks/ops.ts';
+import { Refusal, type Result, type Settings, add, done, file, retire, sectionNamed, set, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
-import { Draft, type Notes, type Write, assignIds } from './tasks/tidy.ts';
+import { Draft, type Notes, type Write, assignIds, finishMoves } from './tasks/tidy.ts';
 import { inVault, readExact, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.tasks');
@@ -135,14 +135,29 @@ function refuse(context: Context, err: Refusal): number {
 
 // ---- running one ----------------------------------------------------------------------------
 
-/** Runs a command that changes tasks: IDs first, then its own work, and nothing of either if it refuses. */
-function changing(context: Context, work: (draft: Draft) => void | ((given: number) => void)): number {
+/** Reads the two notes and finishes any move a run before this one was cut short in. */
+function ready(context: Context): Loaded {
   const loaded = open(context);
   noteUnread(loaded);
-  const given = assignIds(loaded.draft);
-  const tell = work(loaded.draft);
-  save(context, loaded, loaded.draft.writes);
-  tell?.(given);
+  finishMoves(loaded.draft);
+  return loaded;
+}
+
+/** Runs a command that changes tasks: IDs first, then its own work, and nothing of either if it refuses. */
+function changing(context: Context, work: (draft: Draft) => (given: number) => void): number {
+  const loaded = ready(context);
+  const { draft } = loaded;
+  const finishing = draft.writes.length;
+  const given = assignIds(draft);
+  let tell: (given: number) => void;
+  try {
+    tell = work(draft);
+  } catch (err) {
+    if (err instanceof Refusal) save(context, loaded, draft.writes.slice(0, finishing));
+    throw err;
+  }
+  save(context, loaded, draft.writes);
+  tell(given);
   return 0;
 }
 
@@ -204,6 +219,11 @@ function retireTasks(context: Context): number {
   return telling(context, (draft) => retire(draft, context.args.positional, on));
 }
 
+function fileTasks(context: Context): number {
+  const on = today(context);
+  return telling(context, (draft) => file(draft, on));
+}
+
 // ---- listing --------------------------------------------------------------------------------
 
 /** A task in its parts, for a program. */
@@ -258,9 +278,9 @@ function checkHeading(draft: Draft, heading: string): void {
 function listTasks(context: Context): number {
   const filter = filterOf(context);
   const counts = { oldest: countValue(context, '--oldest'), limit: countValue(context, '--limit') };
-  const loaded = open(context);
-  noteUnread(loaded);
+  const loaded = ready(context);
   const { draft } = loaded;
+  save(context, loaded, draft.writes);
   assignIds(draft); // in memory only: a listing shows the IDs the next write will give
   if (context.args.flags.has('--headings')) {
     listHeadings(context, draft);
@@ -301,6 +321,7 @@ export const taskCommands: Record<string, Command> = {
   'tasks undo': command({ positional: ['ID'] }, undoTask),
   'tasks set': command({ positional: ['ID...'], values: ['--due', '--planned', '--heading'], repeated: ['--role'] }, setTasks),
   'tasks retire': command({ positional: ['ID...'], values: ['--on'] }, retireTasks),
+  'tasks file': command({}, fileTasks),
   'tasks list': command({
     values: ['--added', '--due-by', '--planned-before', '--done-since', '--heading', '--role', '--oldest', '--limit'],
     flags: ['--overdue', '--headings'],
