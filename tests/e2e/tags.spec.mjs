@@ -190,25 +190,27 @@ test('the list says that it reads, that it is slow, that it did not and that the
   }, {}, false);
 });
 
-for (const size of [1, 2]) test(`a row the keyboard comes to, or has, is in full sight whatever is said over the rows, at Interface size ${size}`, async () => {
-  await withTags(async ({ app, page }) => {
-    const [status, alert, again] = [place(page).getByRole('status'), place(page).getByRole('alert'), place(page).getByRole('button', { name: 'Try again' })];
-    await interfaceSize(page, size);
-    await rows(page).last().focus();
-    expect(await behind(page, 30)).toEqual([]);
-    // it is the first one under the filter now, where the words come
-    await answers(app, { 'pages.tags': 'fail' });
-    await comeBack(page);
-    await expect(alert).toBeVisible();
-    await expect.poll(() => covered(page)).toBe(false);
-    expect(await behind(page, 20)).toEqual([]);
-    await answers(app, { 'pages.tags': 'hang' });
-    await again.click();
-    await expect(status).toHaveText('This is taking a while.', { timeout: 6_000 });
-    await rows(page).last().focus();
-    expect(await behind(page, 30)).toEqual([]);
+for (const size of [1, 2]) {
+  test(`a row the keyboard comes to, or has, is in full sight whatever is said over the rows, at Interface size ${size}`, async () => {
+    await withTags(async ({ app, page }) => {
+      const [status, alert, again] = [place(page).getByRole('status'), place(page).getByRole('alert'), place(page).getByRole('button', { name: 'Try again' })];
+      await interfaceSize(page, size);
+      await rows(page).last().focus();
+      expect(await behind(page, 30)).toEqual([]);
+      // it is the first one under the filter now, where the words come
+      await answers(app, { 'pages.tags': 'fail' });
+      await comeBack(page);
+      await expect(alert).toBeVisible();
+      await expect.poll(() => covered(page)).toBe(false);
+      expect(await behind(page, 20)).toEqual([]);
+      await answers(app, { 'pages.tags': 'hang' });
+      await again.click();
+      await expect(status).toHaveText('This is taking a while.', { timeout: 6_000 });
+      await rows(page).last().focus();
+      expect(await behind(page, 30)).toEqual([]);
+    });
   });
-});
+}
 
 test('a read that never answers is told of, though the rows are there, and the list looked at again reads anew', async () => {
   await withTags(async (vault) => {
@@ -245,41 +247,43 @@ test('a library with no tags says how to add one, and the one added shows', asyn
   }, { notes: { 'lore/Ferry.html': tagged('Ferry', []), 'templates/Person.html': tagged('Person', ['character']) } }, false);
 });
 
-for (const size of [1, 1.1, 1.5, 2]) test(`drawn again, nothing moves: not the rows in sight, not the keyboard, not the row under a pressed pointer, at Interface size ${size}`, async () => {
-  await withTags(async (vault) => {
-    const { page } = vault;
-    await interfaceSize(page, size);
-    const row = tag(page, 'buoy 33, 1 note');
-    await row.focus();
-    await row.scrollIntoViewIfNeeded();
-    const was = await top(row);
-    expect(await scrolled(page)).toBeGreaterThan(300);
-    // rows come over it, made by another program
-    await write(vault, 'lore/New.html', tagged('New', ['algae', 'anchor', 'bilge']));
-    await comeBack(page);
-    await expect(rows(page)).toHaveCount(69);
-    await expect(row).toBeFocused();
-    expect(await top(row)).toBe(was);
-    // and go again while the pointer is down on it
-    await row.hover();
-    await page.mouse.down();
-    await write(vault, 'lore/New.html', tagged('New', []));
-    await comeBack(page);
-    await page.waitForTimeout(600);
-    expect([await rows(page).count(), await top(row)]).toEqual([69, was]);
-    await page.mouse.up();
-    await expect(search(page)).toHaveValue('tags:"buoy 33"');
-    await tab(page, 'Tags').click();
-    await expect(rows(page)).toHaveCount(66);
-    // at the top of the list a new tag comes into sight, and the list stays at its top
-    await place(page).evaluate((el) => { el.scrollTop = 0; });
-    await write(vault, 'lore/New.html', tagged('New', ['algae']));
-    await comeBack(page);
-    await expect(rows(page).first()).toHaveAccessibleName('algae, 1 note');
-    await expect(rows(page).first()).toBeInViewport();
-    expect(await scrolled(page)).toBe(0);
+for (const size of [1, 1.1, 1.5, 2]) {
+  test(`drawn again, nothing moves: not the rows in sight, not the keyboard, not the row under a pressed pointer, at Interface size ${size}`, async () => {
+    await withTags(async (vault) => {
+      const { page } = vault;
+      await interfaceSize(page, size);
+      const row = tag(page, 'buoy 33, 1 note');
+      await row.focus();
+      await row.scrollIntoViewIfNeeded();
+      const was = await top(row);
+      expect(await scrolled(page)).toBeGreaterThan(300);
+      // rows come over it, made by another program
+      await write(vault, 'lore/New.html', tagged('New', ['algae', 'anchor', 'bilge']));
+      await comeBack(page);
+      await expect(rows(page)).toHaveCount(69);
+      await expect(row).toBeFocused();
+      expect(await top(row)).toBe(was);
+      // and go again while the pointer is down on it
+      await row.hover();
+      await page.mouse.down();
+      await write(vault, 'lore/New.html', tagged('New', []));
+      await comeBack(page);
+      await page.waitForTimeout(600);
+      expect([await rows(page).count(), await top(row)]).toEqual([69, was]);
+      await page.mouse.up();
+      await expect(search(page)).toHaveValue('tags:"buoy 33"');
+      await tab(page, 'Tags').click();
+      await expect(rows(page)).toHaveCount(66);
+      // at the top of the list a new tag comes into sight, and the list stays at its top
+      await place(page).evaluate((el) => { el.scrollTop = 0; });
+      await write(vault, 'lore/New.html', tagged('New', ['algae']));
+      await comeBack(page);
+      await expect(rows(page).first()).toHaveAccessibleName('algae, 1 note');
+      await expect(rows(page).first()).toBeInViewport();
+      expect(await scrolled(page)).toBe(0);
+    });
   });
-});
+}
 
 const block = (page) => page.getByRole('region', { name: 'Properties' });
 
