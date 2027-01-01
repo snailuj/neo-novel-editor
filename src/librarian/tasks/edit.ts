@@ -1,0 +1,97 @@
+// The writes the task commands make to one note's text: a line added, ticked or given a new
+// tail, and an item's lines taken out or put in. Each touches only the lines it must, and
+// every other byte stays as it was. Text in, text out. Pure.
+import { escapeHtml } from '../html-note.ts';
+import { type Item, type List, type Section, type Tail, attrSpans, lineEnd, lineStart, tailText } from './parse.ts';
+
+const splice = (text: string, at: number, end: number, insert: string): string => text.slice(0, at) + insert + text.slice(end);
+
+export const eolOf = (text: string): string => (text.includes('\r\n') ? '\r\n' : '\n');
+
+const codeOf = (tail: Tail): string => escapeHtml(tailText(tail));
+
+/** A new open task, as its line is written. */
+export const newItemLine = (words: string, tail: Tail): string =>
+  `<li><input type="checkbox"> ${escapeHtml(words)} <code>${codeOf(tail)}</code></li>`;
+
+/** What may stand behind an item's words: space, the end of a paragraph, line breaks, comments. */
+const BEHIND = /(?:\s|<\/p\s*>|<br\b[^>]*>|<!--(?:(?!-->)[\s\S])*-->)*$/;
+
+/** The text with the item's tail written: over the one it has, or behind its words. */
+function withTail(text: string, item: Item, tail: Tail): string {
+  if (item.code) return splice(text, item.code.at, item.code.end, codeOf(tail));
+  const own = text.slice(item.openEnd, item.ownEnd);
+  const at = item.ownEnd - BEHIND.exec(own)![0].length;
+  return splice(text, at, at, ` <code>${codeOf(tail)}</code>`);
+}
+
+/** The text with the item's box ticked or not; only the `checked` of its tag changes. */
+function withTick(text: string, item: Item, ticked: boolean): string {
+  const box = item.box!;
+  if (ticked === item.ticked) return text;
+  if (ticked) {
+    const at = box.end - (text[box.end - 2] === '/' ? 2 : 1);
+    return splice(text, at, at, ' checked');
+  }
+  const attrs = box.at + '<input'.length;
+  return attrSpans(box.attrs).filter((a) => a.name === 'checked').reduceRight((out, a) => splice(out, attrs + a.at, attrs + a.end, ''), text);
+}
+
+export interface Change { tail?: Tail; ticked?: boolean }
+
+/** The text with each item changed. */
+export function rewrite(text: string, changes: readonly (readonly [Item, Change])[]): string {
+  // from the end of the file, so that the places still to be written stay where they were
+  return changes.toSorted(([a], [b]) => b.at - a.at).reduce((out, [item, { tail, ticked }]) => {
+    const tailed = tail ? withTail(out, item, tail) : out;
+    return ticked === undefined ? tailed : withTick(tailed, item, ticked);
+  }, text);
+}
+
+/** An item's lines, as they are in the file. */
+export const linesOf = (text: string, item: Item): string => text.slice(lineStart(text, item.at), lineEnd(text, item.end));
+
+/** Whether the item is all that the one list of its parent holds, with nothing but space round it. */
+function onlyChild(text: string, item: Item, parent: Item | undefined): parent is Item {
+  if (!parent || parent.unclear || parent.lists.length !== 1) return false;
+  const [list] = parent.lists as [List];
+  return list.items.length === 1
+    && text.slice(list.openEnd, item.at).trim() === '' && text.slice(item.end, list.closeAt).trim() === '';
+}
+
+/** The text without the item's lines; a parent left with nothing under it closes on its own line again. */
+export function removeItem(text: string, item: Item, parent?: Item): string {
+  if (!onlyChild(text, item, parent)) return splice(text, lineStart(text, item.at), lineEnd(text, item.end), '');
+  const wrap = /\r?\n[ \t]*$/.exec(text.slice(parent.openEnd, parent.ownEnd))?.[0].length ?? 0;
+  return splice(text, parent.ownEnd - wrap, parent.end, '</li>');
+}
+
+/** Lines ready to put into a note: with its line ends, and one at the end. */
+const fitted = (block: string, eol: string): string => `${block.replace(/\r?\n/g, eol).replace(/\r?\n$/, '')}${eol}`;
+
+/** Puts whole lines at `at`, which has words before it on its line when it does not start one. */
+function putLines(text: string, at: number, block: string): string {
+  const start = lineStart(text, at);
+  const eol = eolOf(text);
+  if (text.slice(start, at).trim() === '') return splice(text, start, start, fitted(block, eol));
+  return splice(text, at, at, `${eol}${fitted(block, eol)}`);
+}
+
+/** A list for a section that has none, under its line of text. */
+function newList(text: string, section: Section, block: string): string {
+  const eol = eolOf(text);
+  const head = section.intro?.end ?? section.end;
+  const at = lineEnd(text, head);
+  const list = `<ul>${eol}${fitted(block, eol)}</ul>${eol}`;
+  return splice(text, at, at, text[at - 1] === '\n' ? list : `${eol}${list}`);
+}
+
+/**
+ * The text with an item's lines added to a section: before `next`, or at the end of the
+ * section's last list.
+ */
+export function insertItem(text: string, section: Section, block: string, next?: Item): string {
+  if (next) return putLines(text, next.at, block);
+  const list = section.lists.at(-1);
+  return list ? putLines(text, list.closeAt, block) : newList(text, section, block);
+}

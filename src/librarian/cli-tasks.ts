@@ -1,0 +1,263 @@
+// `librarian tasks ...`: the task backlog and the tasks done with, two web-page notes of the
+// library. The commands read both, put right what a hand left, and write each change so that
+// a run cut short never loses a task. Output is one task a line, short, and `--json` for a
+// program. The work itself is in tasks/, over text.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { type Args, type Command, type Context, type Spec, UsageError } from './command.ts';
+import { isHtmlNote } from './html-note.ts';
+import { within } from './cli-props.ts';
+import { getLogger } from './log.ts';
+import { Refusal, type Result, add, sectionNamed } from './tasks/ops.ts';
+import { tailText } from './tasks/parse.ts';
+import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
+import { Draft, type Notes, type Write, assignIds } from './tasks/tidy.ts';
+import { inVault, readExact, writeAtomic } from './vault-fs.ts';
+
+const log = getLogger('librarian.tasks');
+
+interface Deps {
+  now(): Date;
+  write(root: string, rel: string, text: string): void;
+}
+
+let deps: Deps = { now: () => new Date(), write: writeAtomic };
+
+/** Swaps the clock or the writer, for a test; returns what was there. */
+export function setTaskDeps(next: Partial<Deps>): Deps {
+  const before = deps;
+  deps = { ...before, ...next };
+  return before;
+}
+
+const DEFAULTS: Record<Which, [option: string, rel: string]> = {
+  tasks: ['--tasks', 'projects/Task Backlog.html'],
+  done: ['--tasks-done', 'projects/Tasks Done.html'],
+};
+
+// ---- the two notes on disk ------------------------------------------------------------------
+
+/** One note's path in the library and its text; a Refusal where it cannot be read as a note. */
+function load(root: string, given: string): [rel: string, text: string] {
+  const rel = within(root, given);
+  if (rel === null) throw new Refusal(`${given} is no file in the library.`);
+  if (!existsSync(path.join(root, rel))) throw new Refusal(`${rel} is missing.`);
+  let text: string;
+  try {
+    inVault(root, rel);
+    text = readExact(path.join(root, rel));
+  } catch (err) {
+    throw new Refusal(`${rel} cannot be read: ${(err as Error).message}`);
+  }
+  if (!isHtmlNote(text)) throw new Refusal(`${rel} is no web page.`);
+  return [rel, text];
+}
+
+interface Loaded { draft: Draft; rel: Record<Which, string> }
+
+function open({ args, root }: Context): Loaded {
+  const one = (which: Which) => load(root, args.values.get(DEFAULTS[which][0]) ?? DEFAULTS[which][1]);
+  const [tasks, done] = [one('tasks'), one('done')];
+  if (tasks[0] === done[0]) throw new Refusal(`${tasks[0]} cannot be both notes.`);
+  const notes: Notes = { tasks: tasks[1], done: done[1] };
+  return { draft: new Draft(notes), rel: { tasks: tasks[0], done: done[0] } };
+}
+
+function save({ root }: Context, { rel }: Loaded, writes: readonly Write[]): void {
+  for (const { note, text } of writes) deps.write(root, rel[note], text);
+}
+
+function noteUnread({ draft, rel }: Loaded): void {
+  for (const which of Object.keys(rel) as Which[]) {
+    const { unread } = draft.doc(which);
+    if (unread) log.warning(`${rel[which]}: ${unread} line(s) under its headings not understood, and left alone`);
+  }
+}
+
+// ---- the values given -----------------------------------------------------------------------
+
+function today({ args }: Context): string {
+  const zone = args.values.get('--zone') ?? 'Pacific/Auckland';
+  try {
+    return todayIn(zone, deps.now());
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    throw new UsageError(`--zone: no such time zone: '${zone}'`);
+  }
+}
+
+function dateValue(context: Context, name: string): string | undefined {
+  const given = context.args.values.get(name);
+  if (given === undefined) return undefined;
+  const date = readDate(given, today(context));
+  if (date === null) throw new UsageError(`${name}: not a date: '${given}' (YYYY-MM-DD, today or yesterday)`);
+  return date;
+}
+
+function shaped(name: string, value: string, shape: RegExp): string {
+  if (!shape.test(value)) throw new UsageError(`${name}: '${value}' is not one plain word`);
+  return value;
+}
+
+const ROLE = /^[\p{L}\p{N}_-]+$/u;
+const SLUG = /^[\p{L}\p{N}_./-]+$/u;
+
+const rolesOf = (args: Args): string[] => (args.repeated.get('--role') ?? []).map((r) => shaped('--role', r, ROLE));
+const tagsOf = (args: Args): string[] => (args.repeated.get('--tag') ?? []).map((t) => `#${shaped('--tag', t.replace(/^#/, ''), SLUG)}`);
+
+function countValue({ args }: Context, name: string): number | undefined {
+  const given = args.values.get(name);
+  if (given === undefined) return undefined;
+  if (!/^[1-9]\d*$/.test(given)) throw new UsageError(`${name}: not a count: '${given}'`);
+  return Number(given);
+}
+
+// ---- output ---------------------------------------------------------------------------------
+
+const asJson = ({ args, print }: Context, value: object): void => print(JSON.stringify(value));
+
+function report(context: Context, results: readonly Result[], given: number, line: (r: Result) => string, extra: object = {}): void {
+  if (context.args.flags.has('--json')) return asJson(context, { ok: true, ...extra, results, idsGiven: given });
+  results.map(line).forEach(context.print);
+  if (given) context.print(`Gave ${given} ${given === 1 ? 'task' : 'tasks'} an ID.`);
+}
+
+const said = (r: Result): string => `${r.id} ${r.what}: ${r.words}`;
+
+function refuse(context: Context, err: Refusal): number {
+  if (context.args.flags.has('--json')) asJson(context, { ok: false, error: err.message, matches: err.matches });
+  else {
+    context.print(err.message);
+    for (const m of err.matches) context.print(`${m.id} ${m.words}`);
+  }
+  return 1;
+}
+
+// ---- running one ----------------------------------------------------------------------------
+
+/** Runs a command that changes tasks: IDs first, then its own work, and nothing of either if it refuses. */
+function changing(context: Context, work: (draft: Draft) => void | ((given: number) => void)): number {
+  const loaded = open(context);
+  noteUnread(loaded);
+  const given = assignIds(loaded.draft);
+  const tell = work(loaded.draft);
+  save(context, loaded, loaded.draft.writes);
+  tell?.(given);
+  return 0;
+}
+
+function addTask(context: Context): number {
+  const { args } = context;
+  const words = args.positional.join(' ').replace(/\s+/g, ' ').trim();
+  if (!words) throw new UsageError('no words for the task');
+  const task = {
+    words, roles: rolesOf(args), tags: tagsOf(args),
+    added: dateValue(context, '--on') ?? today(context),
+    from: args.values.has('--from') ? shaped('--from', args.values.get('--from')!, SLUG) : null,
+    planned: dateValue(context, '--planned'), due: dateValue(context, '--due'),
+    seed: deps.now().toISOString(),
+  };
+  return changing(context, (draft) => {
+    const got = add(draft, task);
+    return (given) => report(context, [got], given, (r) => (r.what === 'added' ? r.id : `${r.id} ${r.what}, not added`), { id: got.id });
+  });
+}
+
+// ---- listing --------------------------------------------------------------------------------
+
+/** A task in its parts, for a program. */
+function jsonRow({ item, note, above, depth, context }: Row) {
+  const { roles = [], tags = [], dates = {}, from = null } = item.tail ?? {};
+  const { added = null, planned = null, due = null, done = null, retired = null } = dates;
+  return {
+    id: item.tail?.id ?? null, words: item.words, heading: item.heading, note, ticked: item.ticked, depth, context,
+    parent: above.at(-1)?.tail?.id ?? null, roles, tags, added, from, planned, due, done, retired,
+  };
+}
+
+/** A task as one line: ID, words, then the tail in brackets. */
+function textRow({ item, depth, context }: Row): string {
+  const tail = item.tail;
+  const parts = tail ? tailText(tail).slice(0, -tail.id.length).trim() : '';
+  return `${'  '.repeat(depth)}${tail?.id ?? '-----'} ${item.words}${parts ? ` [${parts}]` : ''}${context ? ' (parent)' : ''}`;
+}
+
+const DATE_FILTERS: [option: string, name: keyof Filter][] = [
+  ['--added', 'added'], ['--due-by', 'dueBy'], ['--planned-before', 'plannedBefore'], ['--done-since', 'doneSince'],
+];
+
+function filterOf(context: Context): Filter {
+  const { args } = context;
+  const filter: Filter = {};
+  for (const [option, name] of DATE_FILTERS) {
+    const date = dateValue(context, option);
+    if (date) filter[name] = date;
+  }
+  if (args.flags.has('--overdue')) filter.overdue = today(context);
+  const [heading, role] = [args.values.get('--heading'), args.values.get('--role')];
+  if (heading !== undefined) filter.heading = heading;
+  if (role !== undefined) filter.role = role;
+  return filter;
+}
+
+function listHeadings(context: Context, draft: Draft): void {
+  const doc = draft.doc('tasks');
+  const open = entriesOf(doc, 'tasks').filter(isOpen);
+  const headings = doc.sections.map(({ heading }) => ({ heading, open: open.filter((e) => e.item.heading === heading).length }));
+  if (context.args.flags.has('--json')) asJson(context, { ok: true, headings });
+  else for (const h of headings) context.print(`${h.heading} ${h.open}`);
+}
+
+/** The heading asked for, which either note may have. */
+function checkHeading(draft: Draft, heading: string): void {
+  const done = draft.doc('done').sections.some((s) => s.heading.toLowerCase() === heading.toLowerCase());
+  if (!done) sectionNamed(draft, 'tasks', heading);
+}
+
+function listTasks(context: Context): number {
+  const filter = filterOf(context);
+  const counts = { oldest: countValue(context, '--oldest'), limit: countValue(context, '--limit') };
+  const loaded = open(context);
+  noteUnread(loaded);
+  const { draft } = loaded;
+  assignIds(draft); // in memory only: a listing shows the IDs the next write will give
+  if (context.args.flags.has('--headings')) {
+    listHeadings(context, draft);
+    return 0;
+  }
+  if (filter.heading !== undefined) checkHeading(draft, filter.heading);
+  const all = [...entriesOf(draft.doc('tasks'), 'tasks'), ...entriesOf(draft.doc('done'), 'done')];
+  const rows = outline(select(all, filter, counts));
+  if (context.args.flags.has('--json')) asJson(context, { ok: true, tasks: rows.map(jsonRow) });
+  else rows.map(textRow).forEach(context.print);
+  return 0;
+}
+
+// ---- the table ------------------------------------------------------------------------------
+
+/** What every task command takes. */
+const SHARED = { values: ['--tasks', '--tasks-done', '--zone'], flags: ['--json'] };
+
+function command(spec: Spec, work: (context: Context) => number): Command {
+  return {
+    spec: { ...spec, values: [...SHARED.values, ...(spec.values ?? [])], flags: [...SHARED.flags, ...(spec.flags ?? [])] },
+    run: (context) => {
+      try {
+        return work(context);
+      } catch (err) {
+        if (err instanceof Refusal) return refuse(context, err);
+        if (!(err instanceof UsageError)) throw err;
+        context.io.stderr(`librarian ${context.args.cmd}: error: ${err.message}\n`);
+        return 2;
+      }
+    },
+  };
+}
+
+export const taskCommands: Record<string, Command> = {
+  'tasks add': command({ positional: ['WORDS...'], values: ['--due', '--planned', '--from', '--on'], repeated: ['--role', '--tag'] }, addTask),
+  'tasks list': command({
+    values: ['--added', '--due-by', '--planned-before', '--done-since', '--heading', '--role', '--oldest', '--limit'],
+    flags: ['--overdue', '--headings'],
+  }, listTasks),
+};
