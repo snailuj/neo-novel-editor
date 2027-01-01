@@ -32,13 +32,9 @@ test.afterEach(async () => { await v?.close(); });
 
 const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
 const text = (page) => page.locator('.hoard-note-editor .cm-content').first();
-const scroller = (page) => page.locator('#notes-page .hoard-col-scroll');
 const edit = (page) => page.locator('#notes-page').getByRole('button', { name: 'Edit', exact: true });
 const done = (page) => page.locator('#notes-page').getByRole('button', { name: 'Done', exact: true });
 const box = (page, name) => page.locator('.hoard-note-editor').getByRole('checkbox', { name, exact: true });
-/** The line of a task in the note's file. */
-const filed = (words) => v.read(JOBS).split('\n').find((line) => line.includes(words));
-const ticked = (words) => / checked>/.test(filed(words));
 /** The file with these tasks' ticks turned over, and nothing else of it changed. */
 const turned = (before, ...words) => before.split('\n').map((line) => (words.some((w) => line.includes(w))
   ? (line.includes(' checked>') ? line.replace(' checked>', '>') : line.replace('"checkbox">', '"checkbox" checked>')) : line)).join('\n');
