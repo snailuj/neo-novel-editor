@@ -141,9 +141,17 @@ test('with the server away the list keeps its rows and says why, and Try again r
   await expect(place(page).getByRole('alert')).toContainText('Your tags could not be read: the server does not answer', { timeout: 15_000 });
   await expect(rows(page)).toHaveCount(33);
   await context.setOffline(false);
-  await place(page).getByRole('button', { name: 'Try again' }).tap();
-  await expect(place(page).getByRole('button', { name: 'Try again' })).toBeHidden();
+  // tapped twice, it opens no tag of those that come up where it was
+  const again = place(page).getByRole('button', { name: 'Try again' });
+  const { x, y, width, height } = await again.boundingBox();
+  for (let n = 0; n < 2; n++) {
+    await page.touchscreen.tap(x + width / 2, y + height / 2);
+    await page.waitForTimeout(150);
+  }
+  await expect(again).toBeHidden();
+  await page.waitForTimeout(600);
   await expect(rows(page)).toHaveCount(33);
+  await expect(tab(page, 'Tags')).toHaveAttribute('aria-current', 'page');
 });
 
 for (const device of ['Pixel 7', 'iPhone SE']) {

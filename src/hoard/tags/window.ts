@@ -23,6 +23,7 @@
 //   the keyboard keeps it, or the row that took its place has it.
 //   (1) ten for a read that was not asked for, as the rows are still what was last known.
 //   (2) looked at again it reads anew too, for the one out may never answer; otherwise a look waits for that.
+import { dropRest } from '../../note-editor/press.ts';
 import { bringBack } from '../keep-place.ts';
 import type { TagUse } from '../names/types.ts';
 import { pressHold } from '../press-hold.ts';
@@ -189,6 +190,7 @@ export function startTags(neo: Pick<NeoApiV4, 'addPane' | 'invoke'>, { open }: {
     draw();
   });
   again.addEventListener('click', () => {
+    dropRest({ dom: again }); // the rows come up where it was, and the rest of a press would open one
     if (byHand && waits === 'reading') return;
     byHand = true;
     waits = 'reading';

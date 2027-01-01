@@ -319,6 +319,37 @@ test('a tag pressed in a note shows its notes beside it, and what was half typed
   }, {}, false);
 });
 
+test('Try again pressed on and on, by a key held or a double click, reads the tags again and opens none of them', async () => {
+  await withTags(async ({ app, page }) => {
+    const again = place(page).getByRole('button', { name: 'Try again' });
+    for (const press of [
+      () => again.click({ clickCount: 1, delay: 20 }).then(() => page.mouse.down({ clickCount: 2 })).then(() => page.mouse.up({ clickCount: 2 })),
+      async () => {
+        await again.focus();
+        for (let n = 0; n < 6; n++) {
+          await page.keyboard.down('Enter'); // again without being let go of, it is a repeat
+          await page.waitForTimeout(150);
+        }
+        await page.keyboard.up('Enter');
+      },
+    ]) {
+      await answers(app, { 'pages.tags': 'fail' });
+      await comeBack(page);
+      await expect(again).toBeVisible();
+      await answers(app, {}); // it answers at once, and the rows come up where the button was
+      await press();
+      await page.waitForTimeout(600);
+      await expect(again).toBeHidden();
+      await expect(rows(page)).toHaveCount(66);
+      await expect(search(page)).toBeHidden();
+      expect(await rows(page).evaluateAll((all) => all.includes(document.activeElement))).toBe(true);
+    }
+    // the next press is one of its own
+    await page.keyboard.press('Enter');
+    await expect(search(page)).toBeVisible();
+  });
+});
+
 test('a press that goes on, a key held or a double click, is one press: it opens no note, and the keyboard is in Search', async () => {
   await withTags(async ({ page }) => {
     const held = async (at) => {
