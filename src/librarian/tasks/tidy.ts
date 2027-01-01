@@ -36,12 +36,16 @@ export class Draft {
 }
 
 const SPACE = 36 ** 5;
+const DIGIT = /\d/;
 
-/** An ID no task holds yet, which the same seed gives again; it is added to `used`. */
+/**
+ * An ID no task holds yet, which the same seed gives again; it is added to `used`. It holds
+ * a digit, which tells it from a word a person wrote as code.
+ */
 export function newId(seed: string, used: Set<string>): string {
   for (let n = 0; ; n++) {
     const id = (createHash('sha256').update(`${n}\0${seed}`).digest().readUInt32BE(0) % SPACE).toString(36).padStart(5, '0');
-    if (used.has(id)) continue;
+    if (used.has(id) || !DIGIT.test(id)) continue;
     used.add(id);
     return id;
   }
@@ -83,7 +87,8 @@ function finishOne(draft: Draft): boolean {
   const here = new Map([...walk(draft.doc('tasks').items)].map(([item, above]) => [item.tail?.id, [item, above] as const]));
   for (const [inDone, above] of walk(draft.doc('done').items)) {
     const twin = inDone.tail && here.get(inDone.tail.id);
-    if (!twin || twin[0].unclear || inDone.unclear) continue;
+    // only a task moves: two notes alike under their tasks are nobody's copies
+    if (!twin || !twin[0].task || !inDone.task || twin[0].unclear || inDone.unclear) continue;
     const from = leftOver(twin[0], inDone);
     if (!from) continue;
     const [item, over] = from === 'tasks' ? twin : [inDone, above];
@@ -117,6 +122,7 @@ function rejoinOne(draft: Draft, note: Which): boolean {
     const i = items.findIndex((item, at) => at > 0 && splitOff(items[at - 1]!, item));
     if (i === -1) continue;
     draft.put(note, joinTail(draft.notes[note], items[i - 1]!, items[i]!));
+    log.info(`${items[i]!.tail!.id}: a tail split from its words is put back behind them`);
     return true;
   }
   return false;
@@ -139,12 +145,16 @@ function owners(tasks: readonly Item[]): Set<Item> {
   return new Set(held.values());
 }
 
+/** Whether a tail was made as one: a lone word with no digit may be the person's own, as code. */
+const madeAsTail = (tail: Tail): boolean => DIGIT.test(tail.id) || tailText(tail) !== tail.id;
+
 /** Gives every task without an ID one, and an open task holding another's ID a new one; returns how many. */
 export function assignIds(draft: Draft): number {
   const tasks = NOTES.map((note) => [note, itemsOf(draft, note).filter((i) => i.task)] as const);
   const own = owners(tasks.flatMap(([, items]) => items));
   const used = usedIds(draft);
-  const needs = (item: Item): boolean => !item.unclear && (!item.tail || (isOpenTask(item) && !own.has(item)));
+  const copied = (item: Item): boolean => !!item.tail && isOpenTask(item) && !own.has(item) && madeAsTail(item.tail);
+  const needs = (item: Item): boolean => !item.unclear && (!item.tail || copied(item));
   const given = tasks.map(([note, items]) => {
     const changes = items.filter(needs).map((item) => {
       const id = newId(item.words, used);
@@ -153,5 +163,8 @@ export function assignIds(draft: Draft): number {
     return [note, changes] as const;
   });
   for (const [note, changes] of given) draft.put(note, rewrite(draft.notes[note], changes));
+  for (const item of tasks.flatMap(([, items]) => items.filter((i) => needs(i) && i.tail))) {
+    log.info(`${item.tail!.id} was on two tasks: "${item.words}" gets a new ID`);
+  }
   return given.reduce((sum, [, changes]) => sum + changes.length, 0);
 }

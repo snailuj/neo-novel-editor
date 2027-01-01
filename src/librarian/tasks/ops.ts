@@ -47,7 +47,8 @@ export interface Added {
 
 export function add(draft: Draft, { words, roles, tags, added, from, planned, due, seed }: Added): Result {
   const open = entriesOf(draft.doc('tasks'), 'tasks').find((e) => isOpen(e) && foldWords(e.item.words) === foldWords(words));
-  if (open) return { id: open.item.tail?.id ?? '', what: 'already open', words: open.item.words };
+  // one with no ID stands on a line that none could be written to, which `writable` says
+  if (open) return resultOf(open.item.tail ? open : writable(open), 'already open');
   const section = sectionNamed(draft, 'tasks', 'New');
   const id = newId(`${words}\0${seed}`, usedIds(draft));
   const dates = { added, ...(planned && { planned }), ...(due && { due }) };
@@ -276,10 +277,10 @@ function stampDone(draft: Draft, today: string): void {
   draft.put('tasks', rewrite(draft.notes.tasks, ticks.map((item) => ticked(item, today))));
 }
 
-/** The ticked tasks that hang under no other and have no task open under them. */
+/** The ticked tasks that hang under no other task and have none open under them. */
 function finished(draft: Draft): Entry[] {
   const all = entriesOf(draft.doc('tasks'), 'tasks');
-  return all.filter((e) => !e.above.length && isDone(e) && !openUnder(all, e).length);
+  return all.filter((e) => !e.above.some((a) => a.task) && isDone(e) && !openUnder(all, e).length);
 }
 
 export function file(draft: Draft, today: string): Result[] {
