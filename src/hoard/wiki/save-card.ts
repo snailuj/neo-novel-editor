@@ -3,13 +3,14 @@
 // card under the title for what the writer must know or choose.
 //
 // Text-Stands-Still: a card that comes while the keyboard is in the text, or in the note's
-// properties (note-properties.ts), or while the note is read part way down, stands over the column and not in it, under the toolbar, or
+// properties (note-properties.ts), stands over the column and not in it, under the toolbar, or
 // lower down where it would cover the line being typed or the properties.
 // Where a small screen has no room for it clear of all the properties, it is clear of the one open.
 // With room for neither, on a small phone, the line is scrolled clear of it, once. Once the typing
 // ends it goes into the column, above the text, where scrolling brings all there is into sight.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
-// column cannot be scrolled so far, until another note is shown.
+// column cannot be scrolled so far, until another note is shown. So is what comes while a phone's
+// note is read part way down, where a box can be ticked: the card in the column sticks under the toolbar.
 import { EditorView } from '@codemirror/view';
 import { t } from '../say.ts';
 import { SAME_WORDS, shownAs, type LostLine, type SaveState } from './save-line.ts';
@@ -189,7 +190,6 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   /** How far down what the keyboard is in is: the line being typed while that is in sight, or the property. */
   function heldTop(): () => number {
     if (inBlock()) return fieldTop();
-    if (!typing()) return boxTop;
     const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
     return line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
   }
@@ -251,7 +251,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     if (what && what !== about) {
       isPlaced = false;
       card.classList.remove('foot');
-      card.classList.toggle('over', holds());
+      card.classList.toggle('over', typing());
       card.style.insetBlock = '';
     }
     about = what;
