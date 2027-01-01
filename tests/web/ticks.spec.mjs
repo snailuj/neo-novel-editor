@@ -49,6 +49,8 @@ async function opened({ device } = {}) {
   // the jobs in the middle of the screen, part way down a long note
   await page.getByText('Then the bell.').evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(box(page, 'Order whale oil')).toBeVisible();
+  // as on a phone whose browser does not keep the reader's place by itself
+  await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
   return phone;
 }
 
@@ -180,6 +182,13 @@ test('a tick of a task taken out elsewhere writes over nothing, asks which to ke
   await stillRead(page, top, 'asked to choose');
   await expect(box(page, 'Order whale oil')).toBeChecked();
   await shot(page, 'tick-choose');
+  // the card is there to be answered where the reader is, and the answer moves nothing either
+  const keep = page.locator('#notes-page').getByRole('button', { name: 'Keep what I typed' });
+  await expect(keep).toBeInViewport();
+  await page.waitForTimeout(700);
+  await keep.tap();
+  await expect.poll(() => v.read(JOBS)).toBe(turned(before, 'Order whale oil'));
+  await expect(page.locator('#notes-page .hoard-note-card')).toBeHidden();
 });
 
 test('a tick with no connection is kept, and saved once the phone is back, as typed words are', async () => {

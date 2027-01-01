@@ -508,7 +508,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   const toggle = button('hoard-col-button hoard-note-toggle', '');
   toggle.hidden = true;
   pane.head(toggle);
-  const card = startSaveCard({ box, bar: toggle, isOpen: () => !!session, typedIn: () => onPhone.matches && !!session?.typing });
+  const card = startSaveCard({ box, bar: toggle, isOpen: () => !!session, typedIn: () => onPhone.matches && !!session?.typing, read: () => !!session && readsOnly(session) });
   card.fill([problem, unkept], [mine, theirs, saveAgain, saveNew]);
   pane.body.before(mode, heard, card.card, aside);
   const readsOnly = (at: Session) => onPhone.matches && !at.typing && at.editor.getMode() === 'live';
