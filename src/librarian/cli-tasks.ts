@@ -8,7 +8,7 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
-import { Refusal, type Result, add, done, sectionNamed, undo } from './tasks/ops.ts';
+import { Refusal, type Result, type Settings, add, done, retire, sectionNamed, set, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
 import { Draft, type Notes, type Write, assignIds } from './tasks/tidy.ts';
@@ -179,6 +179,31 @@ function doneTasks(context: Context): number {
 
 const undoTask = (context: Context): number => telling(context, (draft) => [undo(draft, context.args.positional[0]!)]);
 
+/** A date of `set`: none takes it off. */
+const dateSetting = (context: Context, name: string): string | null | undefined =>
+  context.args.values.get(name) === 'none' ? null : dateValue(context, name);
+
+function settingsOf(context: Context): Settings {
+  const roles = context.args.repeated.get('--role');
+  return {
+    due: dateSetting(context, '--due'),
+    planned: dateSetting(context, '--planned'),
+    roles: roles && (roles.join() === 'none' ? [] : rolesOf(context.args)),
+    heading: context.args.values.get('--heading'),
+  };
+}
+
+function setTasks(context: Context): number {
+  const settings = settingsOf(context);
+  if (Object.values(settings).every((value) => value === undefined)) throw new UsageError('nothing to set: give --due, --planned, --role or --heading');
+  return telling(context, (draft) => set(draft, context.args.positional, settings));
+}
+
+function retireTasks(context: Context): number {
+  const on = dateValue(context, '--on') ?? today(context);
+  return telling(context, (draft) => retire(draft, context.args.positional, on));
+}
+
 // ---- listing --------------------------------------------------------------------------------
 
 /** A task in its parts, for a program. */
@@ -274,6 +299,8 @@ export const taskCommands: Record<string, Command> = {
   'tasks add': command({ positional: ['WORDS...'], values: ['--due', '--planned', '--from', '--on'], repeated: ['--role', '--tag'] }, addTask),
   'tasks done': command({ positional: ['WHICH...'], values: ['--on'], flags: ['--all'] }, doneTasks),
   'tasks undo': command({ positional: ['ID'] }, undoTask),
+  'tasks set': command({ positional: ['ID...'], values: ['--due', '--planned', '--heading'], repeated: ['--role'] }, setTasks),
+  'tasks retire': command({ positional: ['ID...'], values: ['--on'] }, retireTasks),
   'tasks list': command({
     values: ['--added', '--due-by', '--planned-before', '--done-since', '--heading', '--role', '--oldest', '--limit'],
     flags: ['--overdue', '--headings'],

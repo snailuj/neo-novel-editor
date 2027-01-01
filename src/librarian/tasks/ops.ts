@@ -1,7 +1,7 @@
 // What each task command does to the two notes: the checks first, then the writes, in the
 // order that never loses a task. Text in, writes out; nothing here touches a file.
 import { type Change, insertItem, linesOf, newItemLine, removeItem, rewrite } from './edit.ts';
-import type { Item, Section, Tail } from './parse.ts';
+import { type Item, type Section, type Tail, parseNote, walk } from './parse.ts';
 import { type Entry, type Which, entriesOf, foldWords, holdsWords, isOpen } from './query.ts';
 import { type Draft, bareTail, newId, usedIds } from './tidy.ts';
 
@@ -162,4 +162,107 @@ export function undo(draft: Draft, id: string): Result {
   draft.put(note, rewrite(draft.notes[note], [reopened(item)]));
   if (note === 'done') backUnderNew(draft, item.tail.id);
   return resultOf(entry, 'open again');
+}
+
+// ---- set and retire -------------------------------------------------------------------------
+
+/** The item of that ID in a note's text, with the items it hangs under. */
+function itemIn(text: string, id: string): [item: Item, above: readonly Item[]] {
+  for (const found of walk(parseNote(text).items)) if (found[0].tail?.id === id) return found;
+  throw new Error(`the task ${id} is no longer where it was`);
+}
+
+/** The text without the items of those IDs, and the lines each one had, once changed. */
+function takeOut(text: string, ids: readonly string[], change?: (item: Item & { tail: Tail }) => [Item, Change]): { rest: string; blocks: string[] } {
+  const blocks: string[] = [];
+  let rest = text;
+  for (const id of ids) {
+    if (change) rest = rewrite(rest, [change(itemIn(rest, id)[0] as Item & { tail: Tail })]);
+    const [item, above] = itemIn(rest, id);
+    blocks.push(linesOf(rest, item));
+    rest = removeItem(rest, item, above.at(-1));
+  }
+  return { rest, blocks };
+}
+
+/** The entries that hang under no other of them. */
+const outermost = (entries: readonly Entry[]): Entry[] =>
+  entries.filter((e) => !e.above.some((a) => entries.some((other) => other.note === e.note && other.item.at === a.at)));
+
+const idsOf = (entries: readonly Entry[]): string[] => entries.map((e) => e.item.tail!.id);
+
+/** One entry for each task the IDs name. */
+const named = (entries: readonly Entry[], ids: readonly string[]): Entry[] => [...new Set(ids.map((id) => known(entries, id)))];
+
+export interface Settings {
+  /** A date, null to take it off, or nothing to leave it. */
+  due?: string | null;
+  planned?: string | null;
+  roles?: string[];
+  heading?: string;
+}
+
+function settled(item: Item & { tail: Tail }, { due, planned, roles }: Settings): [Item, Change] {
+  const dates = { ...item.tail.dates };
+  for (const [key, value] of [['due', due], ['planned', planned]] as const) {
+    if (value === null) delete dates[key];
+    else if (value !== undefined) dates[key] = value;
+  }
+  return [item, { tail: { ...item.tail, dates, ...(roles && { roles }) } }];
+}
+
+/** A backlog's text with the task of that ID, and all under it, at the end of a heading. */
+function moved(text: string, id: string, heading: string): string {
+  const [item, above] = itemIn(text, id);
+  if (!above.length && foldWords(item.heading) === foldWords(heading)) return text;
+  const { rest, blocks } = takeOut(text, [id]);
+  const section = parseNote(rest).sections.find((s) => foldWords(s.heading) === foldWords(heading))!;
+  return insertItem(rest, section, blocks[0]!);
+}
+
+export function set(draft: Draft, ids: readonly string[], settings: Settings): Result[] {
+  const { heading } = settings;
+  if (heading !== undefined) sectionNamed(draft, 'tasks', heading);
+  const targets = named(everyTask(draft), ids).map(writable);
+  const filed = targets.find((e) => e.note === 'done');
+  if (filed) {
+    const id = filed.item.tail.id;
+    throw new Refusal(`${id} is filed; \`tasks undo ${id}\` brings it back first.`);
+  }
+  let text = rewrite(draft.notes.tasks, targets.map((e) => settled(e.item, settings)));
+  if (heading !== undefined) text = idsOf(outermost(targets)).reduce((out, id) => moved(out, id, heading), text);
+  draft.put('tasks', text);
+  return targets.map((e) => resultOf(e, 'set'));
+}
+
+interface Filed { block: string; date: string }
+
+/** The done note's text with lines put under a heading by their date, newest first, those of one date in their order. */
+function byDate(draft: Draft, heading: string, key: 'done' | 'retired', filed: readonly Filed[]): string {
+  let text = draft.notes.done;
+  for (const { block, date } of filed.toReversed().toSorted((a, b) => a.date.localeCompare(b.date))) {
+    const section = parseNote(text).sections.find((s) => foldWords(s.heading) === foldWords(heading))!;
+    const next = section.lists.flatMap((l) => l.items).find((i) => (i.tail?.dates[key] ?? '') <= date);
+    text = insertItem(text, section, block, next);
+  }
+  return text;
+}
+
+/** Why a task is not one to retire, or null. */
+const closedFor = ({ item, note }: Entry): string | null => {
+  if (item.tail?.dates.retired) return 'already retired';
+  return note === 'done' ? 'already done' : null;
+};
+
+export function retire(draft: Draft, ids: readonly string[], on: string): Result[] {
+  const targets = named(everyTask(draft), ids);
+  const moving = outermost(targets.filter((e) => !closedFor(e))).map(writable);
+  const results = targets.map((e) => resultOf(e, closedFor(e) ?? 'retired'));
+  if (!moving.length) return results;
+  sectionNamed(draft, 'done', 'Retired');
+  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(moving),
+    (item) => [item, { tail: { ...item.tail, dates: { ...item.tail.dates, retired: on } } }]);
+  draft.put('done', byDate(draft, 'Retired', 'retired', blocks.map((block) => ({ block, date: on }))));
+  draft.put('tasks', rest);
+  return results;
 }
