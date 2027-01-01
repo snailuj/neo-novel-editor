@@ -38,6 +38,24 @@ A filing that is cut short is finished by running the same command again.
 - `record`, `retire` and `move` write the list of where each note came from. `verify` checks it against the files.
 - `setkey PATH KEY VALUE` sets one property of an HTML note. `--append` adds to a list.
 
+## Tasks
+
+Two web-page notes hold the tasks: `projects/Task Backlog.html` (open) and `projects/Tasks Done.html` (done and retired). `--tasks` and `--tasks-done` name others. A task is one line, a checkbox, its words and a tail in `<code>`: roles, `#tags`, dates and an ID of five characters.
+
+- `tasks add WORDS [--role R] [--tag T] [--due D] [--planned D] [--from SLUG] [--on D]` writes a line under New and prints its ID. An open task of the same words is not added twice.
+- `tasks done WHICH... [--on D]` ticks and dates. `WHICH` is an ID, or words that one open task holds all of; a quoted phrase is one name. `--all` also ticks the open sub-tasks of a parent.
+- `tasks undo ID` opens a task again, and brings a filed or retired one back under New.
+- `tasks set ID... [--due D|none] [--planned D|none] [--role R|none] [--heading H]` changes the tail, or moves the task and all under it.
+- `tasks retire ID... [--on D]` moves a task and all under it to Retired.
+- `tasks file` moves every finished main task to Done, newest first.
+- `tasks list` prints the open tasks, one a line, or nothing when there is none. Filters combine: `--added D`, `--due-by D`, `--overdue`, `--planned-before D`, `--heading H`, `--role R`, `--done-since D`. `--oldest N` and `--limit N` cut the list. `--headings` counts the open tasks under each heading.
+
+A date `D` is `YYYY-MM-DD`, `today` or `yesterday`. The day is New Zealand's unless `--zone` names another. `--json` gives every answer for a program to read.
+
+A task typed with no ID gets one from the first command that changes anything; a listing already shows it. A copied line gets an ID of its own. A command that cannot read the lines near what it must change writes nothing. A move between the two notes that stops part way is finished by the next command.
+
+A `<code>` word of five letters or digits at the end of a line reads as a tail. Write such a word elsewhere in the line.
+
 ## Checks
 
 `lint`, `dangling`, `quotes`, `verify`, `duplicates` and `check` only report.
