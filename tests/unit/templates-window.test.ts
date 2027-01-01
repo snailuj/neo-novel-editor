@@ -336,7 +336,8 @@ it('a second one picked while one is on its way into the note goes nowhere, says
   caretAfter('last');
   await pick('Sign off');
   expect(neo.text).toContain('<p>lastYours, the keeper</p>');
-  expect(told).toEqual([COMING, COMING]);
+  // told to wait for it, the writer is told when it is in, however quick it was
+  expect(told).toEqual([COMING, COMING, '“Bags” is in the note.']);
 });
 
 it('nor does one picked while a note is being begun for another', async () => {
@@ -351,12 +352,29 @@ it('nor does one picked while a note is being begun for another', async () => {
   await go();
   await first;
   await turns();
+  expect(told).toEqual([COMING, COMING, '“Bags” is in the note.']);
   expect(neo.shown).toBe('inbox/Bags 2026-12-24.html');
   expect(neo.text).toContain(`<h1>Bags 2026-12-24</h1>\n${BAGS}\n`);
   expect(neo.text).not.toContain('keeper');
   caretAfter('Socks');
   await pick('Sign off');
   expect(neo.text).toContain('<li>SocksYours, the keeper</li>');
+});
+
+it('a second one refused before the first is said to be slow is the last thing said until the first is in, in a note shown and in one begun', async () => {
+  await slowly(() => { caretAfter('bee'); }, async () => {
+    await pick('Sign off');
+    await after(600);
+    expect(told).toEqual([COMING]);
+  });
+  expect(told).toEqual([COMING, '“Bags” is in the note.']);
+  told = [];
+  await begunSlowly(0, async () => {
+    await (await picking('Sign off')).picked;
+    await after(600);
+    expect(told).toEqual([COMING]);
+  });
+  expect(told).toEqual([COMING, '“Bags” is in the note.']);
 });
 
 it('one can be picked again after one that could not be read or was refused, and in another note while the first is read', async () => {

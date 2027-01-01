@@ -106,15 +106,16 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     return !refused;
   }
 
-  /** The template on its way, if one is. `still`: it can go in yet. */
-  let coming: { name: string; still(): boolean } | null = null;
-  async function oneAtATime(name: string, still: () => boolean, work: () => Promise<void>) {
+  /** The template on its way, if one is. `still`: it can go in yet. `told`: the writer was told of it, so they are told how it ended. */
+  interface Coming { name: string; still(): boolean; told: boolean }
+  let coming: Coming | null = null;
+  async function oneAtATime(name: string, still: () => boolean, work: (mine: Coming) => Promise<void>) {
     // a note awaited for one that the writer went on from is not to show over the next
     if (coming) pane.letGo();
-    const mine = { name, still };
+    const mine: Coming = { name, still, told: false };
     coming = mine;
     try {
-      await work();
+      await work(mine);
     } finally {
       if (coming === mine) coming = null;
     }
@@ -126,15 +127,16 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
     const place = at.holdPlace();
     // a note shown has an editor of its own; its id is another once it is named
     const still = () => editor() === at && !!pane.shown() && !place.lost;
-    return oneAtATime(row.title, still, () => readInto(row, at, place, still));
+    return oneAtATime(row.title, still, (mine) => readInto(row, at, place, mine));
   }
 
-  async function readInto(row: Picked, at: HtmlEditor, place: HeldPlace, still: () => boolean) {
-    let told = false;
+  async function readInto(row: Picked, at: HtmlEditor, place: HeldPlace, mine: Coming) {
+    const { still } = mine;
     try {
       const html = await source(row, () => {
-        if (!still()) return;
-        told = true;
+        // one told of already, as a second was picked, keeps what was said of that
+        if (!still() || mine.told) return;
+        mine.told = true;
         tell(t('Reading “{name}”… It goes in where you picked it. You can keep typing.', { name: row.title }));
       });
       // a word being composed is let end: the writer went on typing, as they were told they could
@@ -143,7 +145,7 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
         tell(changed(row));
         return;
       }
-      if (put(row, html, place) && told) tell(t('“{name}” is in the note.', { name: row.title }));
+      if (put(row, html, place) && mine.told) tell(t('“{name}” is in the note.', { name: row.title }));
       if (isFree(at)) at.focus();
     } catch (err) {
       if (!(err instanceof ToSay)) throw err;
@@ -154,15 +156,15 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   }
 
   /** The note begun again under the template's name and the day, with the template in it. */
-  function beginAs(row: Picked, page: ShownPage): Promise<void> {
+  function beginAs(row: Picked, page: ShownPage, mine: Coming): Promise<void> {
     const day = `${row.title} ${isoDay(new Date())}`;
     return pane.start({
       title: day,
       folder: page.id.slice(0, page.id.lastIndexOf('/')),
       async from() {
-        let told = false;
         const slow = () => {
-          told = true;
+          if (mine.told) return;
+          mine.told = true;
           tell(t('Reading “{name}”… What you type goes after it.', { name: row.title }));
         };
         const [html, taken] = await Promise.all([source(row, slow), names()]);
@@ -173,10 +175,10 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
         for (let n = 2; used.has(key(title)); n++) title = `${day} ${n}`;
         return {
           title,
-          unshown: told ? changed(row) : undefined,
+          get unshown() { return mine.told ? changed(row) : undefined; },
           put() {
             if (!untouched(pane.shown())) tell(changed(row));
-            else if (put(row, html) && told) tell(t('“{name}” is in the note.', { name: row.title }));
+            else if (put(row, html) && mine.told) tell(t('“{name}” is in the note.', { name: row.title }));
           },
         };
       },
@@ -187,10 +189,13 @@ export function startTemplates(neo: NeoApiV7, pane: Pane, { editor, say, line }:
   function use(row: Picked): Promise<void> | void {
     const [page, at] = [pane.shown(), editor()];
     if (!page || !at) return tell(t('Put the caret in a note first.'));
-    if (coming?.still()) return tell(t('“{name}” is still on its way in. Pick again once it is in.', { name: coming.name }));
+    if (coming?.still()) {
+      coming.told = true;
+      return tell(t('“{name}” is still on its way in. Pick again once it is in.', { name: coming.name }));
+    }
     if (untouched(page) && !page.unmade!.name && !noteValues(page.html)['type']) {
       const still = () => editor() === at && untouched(pane.shown()) && !at.view.dom.contains(document.activeElement);
-      return oneAtATime(row.title, still, () => beginAs(row, page));
+      return oneAtATime(row.title, still, (mine) => beginAs(row, page, mine));
     }
     return intoShown(row, at);
   }
