@@ -8,7 +8,7 @@ import { filledIn } from './filled.ts';
 import { readGrid } from './grid.ts';
 import { ARROW, linkLook, noteHost, notesSeen, outOfSight, type LinkLook, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
-import { composed, composing, modelField, revealed, showsSource } from './state.ts';
+import { composed, composing, mayTick, modelField, revealed, showsSource } from './state.ts';
 import { pieces, prevUnit } from './units.ts';
 import { WIKI } from './wiki.ts';
 import { TableWidget } from './table-widget.ts';
@@ -28,6 +28,7 @@ interface Build {
   host: NoteHost;
   seen: number;
   readOnly: boolean;
+  ticks: boolean;
   /** What the page hides of the text. */
   away: readonly { from: number; to: number }[];
   deco: Ranged<Decoration>[];
@@ -37,7 +38,7 @@ interface Build {
 function buildOf(state: EditorState): Build {
   const model = state.field(modelField);
   const away = state.facet(outOfSight).flatMap((spans) => spans(state));
-  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), readOnly: state.readOnly, away, deco: [], atomic: [] };
+  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), readOnly: state.readOnly, ticks: mayTick(state), away, deco: [], atomic: [] };
 }
 
 const hidden = Decoration.replace({});
@@ -93,8 +94,8 @@ function drawInline(build: Build, run: Run, elem: Elem): void {
 const checkboxAt = (model: Model, pos: number): Elem | undefined =>
   model.elements.find((e) => e.tag === "input" && e.from <= pos && pos < e.to);
 
-function checkbox(input: Elem): Decoration {
-  return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, checkboxAt, (v) => v.state.field(modelField)) });
+function checkbox({ ticks }: Build, input: Elem): Decoration {
+  return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, ticks, input.from, checkboxAt, (v) => v.state.field(modelField)) });
 }
 
 function drawPieces(build: Build, run: Run): void {
@@ -111,7 +112,7 @@ function drawPieces(build: Build, run: Run): void {
 function drawAtom(build: Build, elem: Elem): void {
   if (elem.tag === "br") swap(build, elem.from, elem.to, Decoration.replace({ widget: new BreakWidget() }));
   else if (elem.tag === "wbr") swap(build, elem.from, elem.to, hidden);
-  else if (elem.tag === "input" && elem.attrs["type"]?.toLowerCase() === "checkbox") swap(build, elem.from, elem.to, checkbox(elem));
+  else if (elem.tag === "input" && elem.attrs["type"]?.toLowerCase() === "checkbox") swap(build, elem.from, elem.to, checkbox(build, elem));
   else swap(build, elem.from, elem.to, Decoration.replace({ widget: new InlineWidget(build.source.slice(elem.from, elem.to)) }));
 }
 
@@ -173,7 +174,7 @@ function drawRun(build: Build, run: Run): void {
       build.deco.push(line.range(i + 1));
     }
   }
-  if (run.task) swap(build, run.task.from, run.from, checkbox(run.task));
+  if (run.task) swap(build, run.task.from, run.from, checkbox(build, run.task));
   for (const elem of run.inlines) {
     if (elem.role !== "inline" || elem.isVoid || elem.closeFrom <= elem.openTo) continue;
     drawInline(build, run, elem);
@@ -261,7 +262,7 @@ function composes(tr: Transaction): boolean {
 
 /** Whether something other than the text and the notes it links to changes what is drawn. */
 const turned = ({ startState, state }: Transaction): boolean =>
-  startState.field(revealed, false) !== state.field(revealed, false) || startState.facet(noteHost) !== state.facet(noteHost) || startState.readOnly !== state.readOnly;
+  startState.field(revealed, false) !== state.field(revealed, false) || startState.facet(noteHost) !== state.facet(noteHost) || startState.readOnly !== state.readOnly || mayTick(startState) !== mayTick(state);
 
 /** Whether the notes that links lead to are not what they were. */
 const relisted = ({ startState, state }: Transaction): boolean => startState.field(notesSeen, false) !== state.field(notesSeen);

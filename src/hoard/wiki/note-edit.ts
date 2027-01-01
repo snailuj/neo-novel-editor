@@ -519,9 +519,9 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     toggle.textContent = session?.typing ? t('Done') : t('Edit');
   }
 
-  /** The editor locked or opened as the note now stands, and the page drawn by it. */
+  /** The editor turned to reading or to typing as the note now stands, and the page drawn by it. */
   function lock() {
-    if (session) session.editor.setReadOnly(readsOnly(session));
+    if (session) session.editor.setReading(readsOnly(session));
     refresh();
   }
 
@@ -1471,7 +1471,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   function start(page: ShownPage, typed = page.html, base = page.html) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
-      doc: base || typed, host, mode, label: `Text of ${page.title}`, readOnly: mode === 'live' && onPhone.matches && !page.unmade,
+      doc: base || typed, host, mode, label: `Text of ${page.title}`, reading: mode === 'live' && onPhone.matches && !page.unmade,
       extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, properties.extension, statuses.extension, clearOfCard, card.margins, letGoTyping],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);
