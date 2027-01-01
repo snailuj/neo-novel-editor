@@ -213,7 +213,16 @@ export const theme = EditorView.baseTheme({
   },
   ".hne-line.hne-bullet::before": { content: '"\\2022"' },
   ".hne-line.hne-number::before": { content: 'attr(data-number) "."' },
-  ".hne-task": { marginLeft: "-1.5em", marginRight: "0.45em", verticalAlign: "middle", cursor: "pointer" },
+  ".hne-task": { marginLeft: "-1.5em", marginRight: "0.45em", verticalAlign: "middle", cursor: "pointer", touchAction: "manipulation" },
+  ".hne-task:disabled": { cursor: "default" },
+  // room for a finger round a box, which takes none in the line: it ends where the words begin
+  "@media (pointer: coarse)": {
+    ".hne-task": { position: "relative" },
+    ".hne-task:enabled::before, .hne-task:enabled::after": { content: '""', position: "absolute", top: "50%", insetInlineEnd: "-0.45em", width: "44px", transform: "translateY(-50%)" },
+    // on its own line a box comes before any neighbour's room
+    ".hne-task:enabled::before": { height: "26px", zIndex: "2" },
+    ".hne-task:enabled::after": { height: "44px", zIndex: "1" },
+  },
   ".hne-line.hne-pre, .hne-line.hne-source-block": { fontFamily: mono, backgroundColor: codeBg, fontSize: "0.9em" },
   ".hne-line.hne-caption": { color: muted, fontSize: "0.9em", textAlign: "center" },
   ".hne-strong": { fontWeight: "700" },
