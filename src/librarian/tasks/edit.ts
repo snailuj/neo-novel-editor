@@ -30,7 +30,9 @@ function withTick(text: string, item: Item, ticked: boolean): string {
   const box = item.box!;
   if (ticked === item.ticked) return text;
   if (ticked) {
-    const at = box.end - (text[box.end - 2] === '/' ? 2 : 1);
+    // behind the last attribute, so that unticking gives the tag back as it was
+    const closer = text[box.end - 2] === '/' ? 2 : 1;
+    const at = box.end - closer - (/\s*$/.exec(text.slice(box.at, box.end - closer))![0].length);
     return splice(text, at, at, ' checked');
   }
   const attrs = box.at + '<input'.length;

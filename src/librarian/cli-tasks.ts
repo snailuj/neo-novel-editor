@@ -8,7 +8,7 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
-import { Refusal, type Result, add, sectionNamed } from './tasks/ops.ts';
+import { Refusal, type Result, add, done, sectionNamed, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
 import { Draft, type Notes, type Write, assignIds } from './tasks/tidy.ts';
@@ -163,6 +163,22 @@ function addTask(context: Context): number {
   });
 }
 
+/** Runs a change that tells what it did to each task, one line each. */
+function telling(context: Context, work: (draft: Draft) => Result[]): number {
+  return changing(context, (draft) => {
+    const results = work(draft);
+    return (given) => report(context, results, given, said);
+  });
+}
+
+function doneTasks(context: Context): number {
+  const on = dateValue(context, '--on') ?? today(context);
+  const { positional, flags } = context.args;
+  return telling(context, (draft) => done(draft, positional, on, flags.has('--all')));
+}
+
+const undoTask = (context: Context): number => telling(context, (draft) => [undo(draft, context.args.positional[0]!)]);
+
 // ---- listing --------------------------------------------------------------------------------
 
 /** A task in its parts, for a program. */
@@ -256,6 +272,8 @@ function command(spec: Spec, work: (context: Context) => number): Command {
 
 export const taskCommands: Record<string, Command> = {
   'tasks add': command({ positional: ['WORDS...'], values: ['--due', '--planned', '--from', '--on'], repeated: ['--role', '--tag'] }, addTask),
+  'tasks done': command({ positional: ['WHICH...'], values: ['--on'], flags: ['--all'] }, doneTasks),
+  'tasks undo': command({ positional: ['ID'] }, undoTask),
   'tasks list': command({
     values: ['--added', '--due-by', '--planned-before', '--done-since', '--heading', '--role', '--oldest', '--limit'],
     flags: ['--overdue', '--headings'],
