@@ -114,7 +114,7 @@ function countValue({ args }: Context, name: string): number | undefined {
 
 // ---- output ---------------------------------------------------------------------------------
 
-const asJson = ({ args, print }: Context, value: object): void => print(JSON.stringify(value));
+const asJson = ({ print }: Context, value: object): void => print(JSON.stringify(value));
 
 function report(context: Context, results: readonly Result[], given: number, line: (r: Result) => string, extra: object = {}): void {
   if (context.args.flags.has('--json')) return asJson(context, { ok: true, ...extra, results, idsGiven: given });
