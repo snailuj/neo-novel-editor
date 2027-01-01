@@ -95,7 +95,7 @@ test('a task split inside an item written as a paragraph is still read, and can 
   assert.match(note, /<li><p><input type="checkbox"> Alert<\/p>\n<p> bracelet<\/p><\/li>/, note);
   const v = tasksVault(t, note);
   assert.equal(v.run('done', 'alert bracelet').code, 0);
-  assert.match(v.tasks(), /<li><p><input type="checkbox" checked> Alert<\/p>\n<p> bracelet <code>done:2027-03-05 \w{5}<\/code><\/p><\/li>/);
+  assert.match(v.tasks(), /<li><p><input type="checkbox" checked> Alert<\/p>\n<p> bracelet<\/p> <code>done:2027-03-05 \w{5}<\/code><\/li>/);
 });
 
 test('Enter on an empty task splits the list, and both halves are still the heading\'s', (t) => {

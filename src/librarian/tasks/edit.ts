@@ -14,14 +14,11 @@ const codeOf = (tail: Tail): string => escapeHtml(tailText(tail));
 export const newItemLine = (words: string, tail: Tail): string =>
   `<li><input type="checkbox"> ${escapeHtml(words)} <code>${codeOf(tail)}</code></li>`;
 
-/** What may stand behind an item's words: space, the end of a paragraph, line breaks, comments. */
-const BEHIND = /(?:\s|<\/p\s*>|<br\b[^>]*>|<!--(?:(?!-->)[\s\S])*-->)*$/;
-
-/** The text with the item's tail written: over the one it has, or behind its words. */
+/** The text with the item's tail written: over the one it has, or behind all that its line holds. */
 function withTail(text: string, item: Item, tail: Tail): string {
   if (item.code) return splice(text, item.code.at, item.code.end, codeOf(tail));
-  const own = text.slice(item.openEnd, item.ownEnd);
-  const at = item.ownEnd - BEHIND.exec(own)![0].length;
+  // behind a closing </p> too: inside it the tail would leave a space that changes the line's words
+  const at = item.ownEnd - /\s*$/.exec(text.slice(item.openEnd, item.ownEnd))![0].length;
   return splice(text, at, at, ` <code>${codeOf(tail)}</code>`);
 }
 
