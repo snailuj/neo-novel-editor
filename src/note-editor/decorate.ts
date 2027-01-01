@@ -94,8 +94,10 @@ function drawInline(build: Build, run: Run, elem: Elem): void {
 const checkboxAt = (model: Model, pos: number): Elem | undefined =>
   model.elements.find((e) => e.tag === "input" && e.from <= pos && pos < e.to);
 
-function checkbox({ ticks }: Build, input: Elem): Decoration {
-  return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, ticks, input.from, checkboxAt, (v) => v.state.field(modelField)) });
+function checkbox({ ticks, source }: Build, input: Elem): Decoration {
+  const end = source.indexOf("\n", input.to);
+  const task = `${input.from}:${source.slice(input.to, end < 0 ? source.length : end)}`;
+  return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, ticks, task, checkboxAt, (v) => v.state.field(modelField)) });
 }
 
 function drawPieces(build: Build, run: Run): void {

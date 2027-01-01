@@ -155,22 +155,22 @@ function taskName(line: Element | null): string {
 export class CheckboxWidget extends WidgetType {
   readonly checked: boolean;
   readonly ticks: boolean;
-  /** Where the box stands, which tells one task's from another's: drawn for the wrong one, it would keep that one's name. */
-  readonly at: number;
+  /** Where its task stands and what its line says, by which one box is told from another: drawn for the wrong one, it would keep that one's name. */
+  readonly task: string;
   readonly find: (model: Model, pos: number) => Elem | undefined;
   readonly modelOf: (view: EditorView) => Model;
 
-  constructor(checked: boolean, ticks: boolean, at: number, find: (model: Model, pos: number) => Elem | undefined, modelOf: (view: EditorView) => Model) {
+  constructor(checked: boolean, ticks: boolean, task: string, find: (model: Model, pos: number) => Elem | undefined, modelOf: (view: EditorView) => Model) {
     super();
     this.checked = checked;
     this.ticks = ticks;
-    this.at = at;
+    this.task = task;
     this.find = find;
     this.modelOf = modelOf;
   }
 
   override eq(other: CheckboxWidget): boolean {
-    return other.checked === this.checked && other.ticks === this.ticks && other.at === this.at;
+    return other.checked === this.checked && other.ticks === this.ticks && other.task === this.task;
   }
 
   toDOM(view: EditorView): HTMLElement {

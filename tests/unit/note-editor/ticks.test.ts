@@ -170,3 +170,16 @@ describe('boxes side by side', () => {
     expect(named(editor)).toEqual([['Oil', true], ['Rope', false], ['Tar', true], ['Nails', false]]);
   });
 });
+
+describe('a task whose words are changed elsewhere', () => {
+  it('has its box named by the new words, in the same element', async () => {
+    const editor = mount(NOTE, { reading: true });
+    const box = boxes(editor)[0]!;
+    await Promise.resolve();
+    expect(box.getAttribute('aria-label')).toBe('Oil the lamps');
+    editor.update(NOTE.replace('Oil the lamps', 'Oil the hinges'));
+    await Promise.resolve();
+    expect(boxes(editor)[0] === box).toBe(true);
+    expect(box.getAttribute('aria-label')).toBe('Oil the hinges');
+  });
+});
