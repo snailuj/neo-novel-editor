@@ -97,3 +97,18 @@ export function insertItem(text: string, section: Section, block: string, next?:
   const list = section.lists.at(-1);
   return list ? putLines(text, list.closeAt, block) : newList(text, section, block);
 }
+
+/**
+ * The text with the tail of `empty`, an item with no words, put back behind the words of the
+ * item before it, and that line gone; what hung under it hangs under the words again.
+ */
+export function joinTail(text: string, words: Item, empty: Item): string {
+  let joined: string;
+  if (empty.lists.length) {
+    const wrap = /\r?\n[ \t]*$/.exec(text.slice(empty.openEnd, empty.ownEnd))?.[0].length ?? 0;
+    joined = splice(text, words.closeAt, empty.ownEnd - wrap, '');
+  } else joined = removeItem(text, empty);
+  // over the space Enter left behind the words
+  const space = /[ \t]*$/.exec(text.slice(words.openEnd, words.closeAt))![0].length;
+  return splice(joined, words.closeAt - space, words.closeAt, ` <code>${codeOf(empty.tail!)}</code>`);
+}

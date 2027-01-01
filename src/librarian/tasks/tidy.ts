@@ -1,8 +1,9 @@
-// What is put right before any command acts on the two task notes: a task a person typed
-// gets an ID. The ID comes from the task's words, so that a command which only reads shows
+// What is put right before any command acts on the two task notes: a move cut short is
+// finished, a tail the editor split off goes back to its words, and a task with no ID of its
+// own gets one. The ID comes from the task's words, so that a command which only reads shows
 // the one the next write will give.
 import { createHash } from 'node:crypto';
-import { removeItem, rewrite } from './edit.ts';
+import { joinTail, removeItem, rewrite } from './edit.ts';
 import { type Item, type Tail, parseNote, tailText, walk } from './parse.ts';
 import { getLogger } from '../log.ts';
 import type { Which } from './query.ts';
@@ -50,12 +51,10 @@ export const bareTail = (id: string): Tail => ({ id, roles: [], tags: [], dates:
 
 const NOTES = ['tasks', 'done'] as const;
 
-const itemsOf = (draft: Draft) => NOTES.map((note) => [note, [...walk(draft.doc(note).items)].map(([item]) => item)] as const);
+const itemsOf = (draft: Draft, note: Which): Item[] => [...walk(draft.doc(note).items)].map(([item]) => item);
 
 export const usedIds = (draft: Draft): Set<string> =>
-  new Set(itemsOf(draft).flatMap(([, items]) => items.flatMap((i) => (i.tail ? [i.tail.id] : []))));
-
-const untagged = (item: Item): boolean => item.task && !item.unclear && !item.tail;
+  new Set(NOTES.flatMap((note) => itemsOf(draft, note).flatMap((i) => (i.tail ? [i.tail.id] : []))));
 
 // ---- a move cut short -----------------------------------------------------------------------
 
@@ -99,16 +98,60 @@ export function finishMoves(draft: Draft): void {
   while (finishOne(draft));
 }
 
+// ---- a tail split off -----------------------------------------------------------------------
+
+/** Whether the second item is the tail Enter split off the first: a box and a tail with no words, behind words with no tail. */
+const splitOff = (words: Item, empty: Item): boolean =>
+  words.task && !words.tail && !words.unclear && !words.lists.length
+  && !!empty.box && !empty.ticked && !empty.words && !!empty.tail && !empty.unclear;
+
+/** The items of each list of a note, list by list. */
+function listsOf(draft: Draft, note: Which): Item[][] {
+  const doc = draft.doc(note);
+  const under = itemsOf(draft, note).flatMap((item) => item.lists);
+  return [...doc.sections.flatMap((s) => s.lists), ...under].map((list) => list.items);
+}
+
+function rejoinOne(draft: Draft, note: Which): boolean {
+  for (const items of listsOf(draft, note)) {
+    const i = items.findIndex((item, at) => at > 0 && splitOff(items[at - 1]!, item));
+    if (i === -1) continue;
+    draft.put(note, joinTail(draft.notes[note], items[i - 1]!, items[i]!));
+    return true;
+  }
+  return false;
+}
+
+export function rejoinTails(draft: Draft): void {
+  for (const note of NOTES) while (rejoinOne(draft, note));
+}
+
 // ---- IDs ------------------------------------------------------------------------------------
 
-/** Gives every task without an ID one; returns how many. */
-export function assignIds(draft: Draft): number {
-  const used = usedIds(draft);
-  let given = 0;
-  for (const [note, items] of itemsOf(draft)) {
-    const changes = items.filter(untagged).map((item) => [item, { tail: bareTail(newId(item.words, used)) }] as const);
-    given += changes.length;
-    draft.put(note, rewrite(draft.notes[note], changes));
+const isOpenTask = (item: Item): boolean => !item.ticked && !item.tail?.dates.retired;
+
+/** The tasks whose ID is theirs: of those holding one, a closed task before an open one, else the first. */
+function owners(tasks: readonly Item[]): Set<Item> {
+  const held = new Map<string, Item>();
+  for (const item of tasks.toSorted((a, b) => Number(isOpenTask(a)) - Number(isOpenTask(b)))) {
+    if (item.tail && !held.has(item.tail.id)) held.set(item.tail.id, item);
   }
-  return given;
+  return new Set(held.values());
+}
+
+/** Gives every task without an ID one, and an open task holding another's ID a new one; returns how many. */
+export function assignIds(draft: Draft): number {
+  const tasks = NOTES.map((note) => [note, itemsOf(draft, note).filter((i) => i.task)] as const);
+  const own = owners(tasks.flatMap(([, items]) => items));
+  const used = usedIds(draft);
+  const needs = (item: Item): boolean => !item.unclear && (!item.tail || (isOpenTask(item) && !own.has(item)));
+  const given = tasks.map(([note, items]) => {
+    const changes = items.filter(needs).map((item) => {
+      const id = newId(item.words, used);
+      return [item, { tail: item.tail ? { ...item.tail, id } : bareTail(id) }] as const;
+    });
+    return [note, changes] as const;
+  });
+  for (const [note, changes] of given) draft.put(note, rewrite(draft.notes[note], changes));
+  return given.reduce((sum, [, changes]) => sum + changes.length, 0);
 }

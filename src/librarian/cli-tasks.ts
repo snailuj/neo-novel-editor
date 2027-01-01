@@ -11,7 +11,7 @@ import { getLogger } from './log.ts';
 import { Refusal, type Result, type Settings, add, done, file, retire, sectionNamed, set, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
-import { Draft, type Notes, type Write, assignIds, finishMoves } from './tasks/tidy.ts';
+import { Draft, type Notes, type Write, assignIds, finishMoves, rejoinTails } from './tasks/tidy.ts';
 import { inVault, readExact, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.tasks');
@@ -148,6 +148,7 @@ function changing(context: Context, work: (draft: Draft) => (given: number) => v
   const loaded = ready(context);
   const { draft } = loaded;
   const finishing = draft.writes.length;
+  rejoinTails(draft);
   const given = assignIds(draft);
   let tell: (given: number) => void;
   try {
@@ -281,7 +282,9 @@ function listTasks(context: Context): number {
   const loaded = ready(context);
   const { draft } = loaded;
   save(context, loaded, draft.writes);
-  assignIds(draft); // in memory only: a listing shows the IDs the next write will give
+  // in memory only: a listing shows the tasks and IDs as the next write will make them
+  rejoinTails(draft);
+  assignIds(draft);
   if (context.args.flags.has('--headings')) {
     listHeadings(context, draft);
     return 0;
