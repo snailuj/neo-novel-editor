@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { TICKED, backlog, doneNote, li, parent, tasksVault } from './tasks-support.ts';
 
 const TASKS = backlog({
-  New: [li('Oil the gate', 'done:2027-03-01 aaaa1', TICKED), li('Still open', 'aaaa2'), li('Ticked by hand', 'aaaa3', TICKED)],
+  New: [li('Oil the gate', 'done:2027-03-01 aaaa1', TICKED), li('Still open', 'aaaa2'), li('Ticked by hand', 'aaaa3', TICKED), li('Same day', 'done:2027-03-01 aaaa4', TICKED)],
   Creating: parent('Half made', 'cccc1', [li('Not yet', 'cccc2')], TICKED),
   Hands: [
     ...parent('Build the shed', 'done:2027-03-03 bbbb1', [li('Pour the slab', 'bbbb2', TICKED), '<li>Timber is at the yard</li>'], TICKED),
@@ -26,6 +26,7 @@ const FILED = doneNote({
     ...parent('Build the shed', 'done:2027-03-03 bbbb1', [li('Pour the slab', 'done:2027-03-05 bbbb2', TICKED), '<li>Timber is at the yard</li>'], TICKED),
     li('Older', 'done:2027-03-02 eeee2', TICKED),
     li('Oil the gate', 'done:2027-03-01 aaaa1', TICKED),
+    li('Same day', 'done:2027-03-01 aaaa4', TICKED),
   ],
 });
 
@@ -33,7 +34,7 @@ test('finished main tasks move to Done by their day, and a second run changes no
   const v = tasksVault(t, TASKS, DONE);
   const got = v.run('file');
   assert.equal(got.code, 0, got.out + got.err);
-  assert.equal(got.out, 'aaaa1 filed: Oil the gate\naaaa3 filed: Ticked by hand\nbbbb1 filed: Build the shed\n');
+  assert.equal(got.out, 'aaaa1 filed: Oil the gate\naaaa3 filed: Ticked by hand\naaaa4 filed: Same day\nbbbb1 filed: Build the shed\n');
   assert.equal(v.tasks(), LEFT);
   assert.equal(v.done(), FILED);
   v.at('2027-04-01T00:00:00Z');

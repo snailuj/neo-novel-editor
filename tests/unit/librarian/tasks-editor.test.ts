@@ -78,8 +78,8 @@ test('Enter between the words leaves the ID with the words that kept it, and the
 
 test('a second open task with an ID already used gets a fresh one', (t) => {
   const note = backlog({
-    New: [li('Feed the hens', 'due:2027-03-09 aaaa1'), li('Feed the ducks', 'due:2027-03-09 aaaa1'), li('Old jam', 'done:2027-03-01 cccc1', TICKED)],
-    Hands: [li('New jam', 'cccc1'), li('Older jam', 'done:2027-02-01 cccc1', TICKED)],
+    New: [li('Feed the hens', 'due:2027-03-09 aaaa1'), li('Feed the ducks', 'due:2027-03-09 aaaa1'), li('New jam', 'cccc1')],
+    Hands: [li('Old jam', 'done:2027-03-01 cccc1', TICKED), li('Older jam', 'done:2027-02-01 cccc1', TICKED)],
   });
   const got = read(t, note);
   assert.deepEqual(got.tasks.map((x: string[]) => x[0]), ['Feed the hens', 'Feed the ducks', 'New jam']);

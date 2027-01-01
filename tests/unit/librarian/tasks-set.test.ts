@@ -32,7 +32,8 @@ test('set --heading moves a task, with all under it, to the end of that heading'
   assert.equal(v.run('set', 'aaaa1', '--heading', 'Creating').code, 0);
   assert.equal(v.tasks(), backlog({ New: [li('Oil the gate', 'aaaa2')], Creating: [...slab, VET], Hands: [li('Build the shed', 'bbbb1')] }));
   const once = v.tasks();
-  assert.equal(v.run('set', 'aaaa1', '--heading', 'Creating').code, 0);
+  // the first of the two under it, which would show a move to the end
+  assert.equal(v.run('set', 'bbbb2', '--heading', 'Creating').code, 0);
   assert.equal(v.tasks(), once);
 });
 
@@ -81,10 +82,11 @@ test('a task named with one above it goes along with that one', (t) => {
 
 test('each note keeps its own line ends when lines cross to it', (t) => {
   const v = tasksVault(t, TASKS.replaceAll('\n', '\r\n'), DONE);
-  assert.equal(v.run('retire', 'aaaa2').code, 0);
+  assert.equal(v.run('retire', 'bbbb2').code, 0);
   const above = `${li('Learn the oboe', 'retired:2027-03-08 dddd1')}\n`;
-  assert.equal(v.done(), DONE.replace(above, `${above}${li('Oil the gate', 'retired:2027-03-05 aaaa2')}\n`));
-  assert.equal(v.tasks(), TASKS.replace(`${li('Oil the gate', 'aaaa2')}\n`, '').replaceAll('\n', '\r\n'));
+  const slab = parent('Pour the slab', 'added:2027-02-02 retired:2027-03-05 bbbb2', [li('Hire the mixer', 'bbbb3'), '<li>Ring Monday</li>']);
+  assert.equal(v.done(), DONE.replace(above, `${above}${slab.join('\n')}\n`));
+  assert.equal(v.tasks(), backlog({ New: [VET, li('Oil the gate', 'aaaa2')], Hands: [li('Build the shed', 'bbbb1')] }).replaceAll('\n', '\r\n'));
 });
 
 test('retire with no Retired heading writes nothing', (t) => {

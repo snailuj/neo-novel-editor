@@ -44,6 +44,8 @@ test('words that name two tasks, or none, change nothing', (t) => {
     const got = v.run('done', words);
     assert.deepEqual([got.code, got.out], [1, `No open task matches "${words}".\n`], words);
   }
+  // plain words are one name, though each of these names a task of its own
+  assert.deepEqual([v.run('done', 'fern', 'plumber').out], ['No open task matches "fern plumber".\n']);
   assert.equal(v.tasks(), TASKS);
 });
 
