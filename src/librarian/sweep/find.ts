@@ -6,8 +6,13 @@ import { type Markup, type Open, markup, nest, unitsOf } from '../html-note.ts';
 import { type TypedMark, typedMarks } from '../typed-marks.ts';
 import { type Item, parseNote, walk } from '../tasks/parse.ts';
 
-/** The bytes that go with a tag: the tag and one space beside it, and the tag alone. */
-export interface Cut { from: number; to: number; bare: readonly [from: number, to: number] }
+type Span = readonly [from: number, to: number];
+
+/**
+ * The bytes that go with a tag: the tag and the space before it, or else the one behind.
+ * `other` is the space behind when there are both, else `bare`, the tag alone.
+ */
+export interface Cut { from: number; to: number; other: Span; bare: Span }
 
 /** A task to be made, and those that hang under it. */
 export interface Node { words: string; subs: Node[] }
@@ -113,9 +118,10 @@ function cutAt({ text, from, to }: Line, i: number): Cut {
   const end = i + '#todo'.length;
   const bare = [from[i]!, to[end - 1]!] as const;
   const before = isSpace(text[i - 1]) && to[i - 1] === bare[0] && text.slice(0, i - 1).trim() !== '';
-  if (before) return { from: from[i - 1]!, to: bare[1], bare };
   const behind = isSpace(text[end]) && from[end] === bare[1] && text.slice(end + 1).trim() !== '';
-  return { from: bare[0], to: behind ? to[end]! : bare[1], bare };
+  const after: Span = [bare[0], behind ? to[end]! : bare[1]];
+  const [start, stop] = before ? [from[i - 1]!, bare[1]] : after;
+  return { from: start, to: stop, other: before && behind ? after : bare, bare };
 }
 
 // ---- the words ------------------------------------------------------------------------------
