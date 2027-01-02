@@ -469,6 +469,44 @@ test('where there can be no passkey the page says which it is, the address or th
   }
 });
 
+test('a computer\'s own key needs no passkey and no check, however long the page is open', async () => {
+  const { server, tab, clock, person } = browser();
+  const answer = server.fetch;
+  server.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === '/v1/sign-in') return Response.json({ added: true, signedIn: true, kind: 'app', name: 'Desk', idleLimitMs: 30 * MINUTE });
+    if (String(input) === '/v1/sign-in/used') return new Response(null, { status: 204 });
+    return answer(input, init);
+  }) as typeof fetch;
+  for (const missing of [null, 'address'] as const) {
+    const { gate } = tab({ passkeys: { missing: () => missing } as unknown as Passkeys });
+    await gate.look();
+    assert.equal(gate.now.at, 'open');
+    gate.used();
+    await clock.pass(60 * 24 * HOUR);
+    gate.woke();
+    await settled();
+    assert.equal(gate.now.at, 'open');
+  }
+  assert.equal(person.asked, 0);
+});
+
+test('a limit longer than a timer can count is kept, not taken for none', async () => {
+  const { server, tab, clock } = browser();
+  const answer = server.fetch;
+  const DAYS = 24 * HOUR;
+  server.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (
+    String(input) === '/v1/sign-in' ? Response.json({ added: true, signedIn: true, kind: 'passkey', idleMs: 40 * DAYS, leftMs: 50 * DAYS, idleLimitMs: 40 * DAYS }) : answer(input, init)
+  )) as typeof fetch;
+  const waits: number[] = [];
+  const { gate } = tab({ later: (act, ms) => { waits.push(ms); return clock.later(act, ms); } });
+  await gate.look();
+  await clock.pass(39 * DAYS);
+  assert.equal(gate.now.at, 'open');
+  await clock.pass(2 * DAYS);
+  assert.equal(gate.now.at, 'covered');
+  assert.ok(Math.max(...waits) < 2 ** 31, 'a browser runs a longer one at once');
+});
+
 test('a device taken off the list is asked for a code, on its next request or its next check', async () => {
   const asks: ((gate: Gate, b: ReturnType<typeof browser>) => Promise<unknown>)[] = [
     (gate) => Promise.race([gate.fetch('/v1/changes'), settled()]),

@@ -71,6 +71,10 @@ const ANSWER_MS = 8_000;
 /** Letters on their way as the cover comes up would be lost, so it waits for this long with no key, and not for ever. */
 const WORD_ENDS = 1_000;
 const LONGEST_WAIT = 10_000;
+/** A browser runs a timer longer than this at once. */
+const LONGEST_TIMER = 2 ** 31 - 1;
+/** What a computer's own key has left, which the server gives no number for. */
+const NO_END = 2 ** 52;
 /** Each opening sends a request again. A server that lets the page in and turns this one away every time gets to say so. */
 const SENDS = 3;
 
@@ -131,7 +135,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   function watch() {
     unset();
     const one = ends();
-    if (one) unset = later(() => { if (now.at === 'open') due() ? cover() : watch(); }, Math.max(0, Math.min(one.idle, one.ends) - clock()));
+    if (one) unset = later(() => { if (now.at === 'open') due() ? cover() : watch(); }, Math.min(LONGEST_TIMER, Math.max(0, Math.min(one.idle, one.ends) - clock())));
   }
 
   /** `then`: once it is up. */
@@ -199,20 +203,20 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   function take(body: Standing) {
     if (body.signedIn) {
       const at = clock();
-      open({ idle: at + (body.idleMs ?? 0), ends: at + (body.leftMs ?? 0), limit: body.idleLimitMs });
+      open({ idle: at + (body.idleMs ?? NO_END), ends: at + (body.leftMs ?? NO_END), limit: body.idleLimitMs });
       return;
     }
     if (read(SESSION_KEY)) write(SESSION_KEY, null);
     if (now.at === 'open') return turnedAway();
-    if (body.added) set('covered', still('covered'));
+    const missing = passkeys.missing();
+    if (missing) set('no-passkeys', missing);
+    else if (body.added) set('covered', still('covered'));
     else notAdded();
   }
 
   const busy = () => now.at === 'adding' || now.at === 'checking';
   /** Asks the server how this browser stands. A page that is open stays so while nobody answers. */
   async function look(): Promise<void> {
-    const missing = passkeys.missing();
-    if (missing) return set('no-passkeys', missing);
     const sent = turn;
     const answer = await ask('');
     if (sent !== turn || busy()) return;
@@ -227,6 +231,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
 
   /** One ceremony: the options, the phone, the answer. `at` is where a problem leaves it. */
   async function ceremony(at: 'not-added' | 'covered', route: 'add' | 'check', body: object, press: (options: unknown) => Promise<unknown>) {
+    const missing = passkeys.missing();
+    if (missing) return set('no-passkeys', missing);
     const given = await ask(`/${route}/options`, body);
     if (given?.status !== 200) return refused(at, given);
     let response: unknown;
@@ -315,7 +321,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       if (closing || now.at !== 'open') return;
       if (at - told < USED_EVERY) return;
       told = at;
-      mine = { ...ends()!, idle: at + mine.limit };
+      const one = ends()!;
+      mine = { ...one, idle: Math.max(one.idle, at + one.limit) };
       if (!now.alone) write(SESSION_KEY, mine);
       watch();
       void tell();
