@@ -3,7 +3,7 @@
 // heights, a row is as tall as what presses it needs, and what reads as a line or an edge is one.
 import { expect, test } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
-import { endFaults, everyEnd, searchFor } from '../support/panel-ends.mjs';
+import { endFaults, everyEnd, ringFaults, searchFor } from '../support/panel-ends.mjs';
 import { note, vault } from './support.mjs';
 
 /** A press held for longer than anything that waits for it to end. */
@@ -42,6 +42,9 @@ ${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(para).join('\n')}`), [['setting', 'ha
 };
 for (let i = 1; i <= 30; i++) VAULT[`lore/Islander ${String(i).padStart(2, '0')}.html`] = meta(note(`Islander ${i}`, `<p>Lights a lamp at <a href="Lamp%20Harbour.html">Lamp Harbour</a>.</p>`), [['tags', 'islanders']]);
 
+// with a change typed in each, for Ripple's list of them
+for (const name of ['Ferry', 'Gale', 'Tern']) VAULT[`projects/${name}.html`] = note(name, `<p>The ${name.toLowerCase()} is {author="Crispus" date="2026-12-01"++very ++}slow.</p>`);
+
 let v;
 // with the scrollbars that a headless browser hides unless it is told not to: they take room
 test.beforeAll(async () => { v = await vault(VAULT, undefined, { ignoreDefaultArgs: ['--hide-scrollbars'] }); });
@@ -51,9 +54,9 @@ const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="
 const scroller = (page) => page.locator('#notes-page .hoard-col-scroll');
 const words = (page, text) => page.locator('.hoard-note-editor .cm-line', { hasText: text });
 /** Opens the note, folders and properties showing, on a desktop (a mouse) or a phone (a finger). */
-async function open(device) {
+async function open(device, options) {
   const phone = device !== 'Desktop Chrome';
-  const { page, context } = await v.phone({ device });
+  const { page, context } = await v.phone({ device, ...options });
   const press = (at) => (phone ? at.tap() : at.click());
   await expect(row(page, 'lore')).toBeVisible();
   await press(row(page, 'lore'));
@@ -77,6 +80,8 @@ async function beginName(page) {
   await search(page, 'field').fill('sett');
   await expect(search(page, 'hint')).toHaveText('setting:');
 }
+/** How many elements each screen has to look at at the least, so that no check passes on an empty one. A phone shows a section alone, and Search with nothing asked has 20 there. */
+const LEAST = { note: 25, tags: 25, search: 15, 'search, names offered': 50, 'search, a name begun': 20, 'search, results': 200 };
 /** The note, then what the left panel can show in the list's place, each told once it is there. */
 async function* screens(page, press) {
   yield 'note';
@@ -131,7 +136,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
     const { page, press, close } = await open(device);
     for await (const screen of screens(page, press)) {
       const { odd, looked } = await oddSpaces(page, SPACES);
-      expect(looked, screen).toBeGreaterThan(15);
+      expect(looked, screen).toBeGreaterThan(LEAST[screen]);
       expect.soft(odd, screen).toEqual([]);
     }
     const heights = await page.evaluate(() => ['.hoard-note-editor .cm-line.hne-p', '.hoard-note-editor .hne-h2', '.hoard-outline-row', '.hoard-backlink', '.hoard-search-label', '.hoard-search-hit', '.hoard-search .hoard-status'].map((at) => {
@@ -223,15 +228,25 @@ function expectEven({ lines, starts, rings }, { hints = false, heading = 12, whe
   }
 }
 
-test('in Search one space parts each line from the next, its words start level, and a ring round one thing keeps clear of the others', async () => {
+test('in Search one space parts each line from the next, its words start level, and a ring round one thing is whole and keeps clear of the others', async () => {
   for (const device of ['Desktop Chrome', 'Pixel 7']) {
     const { page, press, close } = await open(device);
     await toSection(page, press, 'search');
     expectEven(await searchLines(page, '#notes-section'), { where: device });
     await beginName(page);
     expectEven(await searchLines(page, '#notes-section'), { hints: true, where: `${device}, a name begun` });
+    await searchFor(page, 'lamp');
+    expect(await ringFaults(page, '#notes-section'), device).toEqual([]);
     await close();
   }
+});
+
+test('a ring is whole round each note in Ripple\'s list of those with suggestions, and round the button over them', async () => {
+  const { page, press, close } = await open('Desktop Chrome');
+  await toSection(page, press, 'ripple');
+  await expect(page.locator('#notes-section .hoard-typed-note')).toHaveCount(3);
+  expect(await ringFaults(page, '#notes-section', { from: 'hoard-typed-refresh', row: 'hoard-typed-note' })).toEqual([]);
+  await close();
 });
 
 test('Search beside a book is as even, in the narrower pane there', async () => {
@@ -255,6 +270,9 @@ test('Search beside a book is as even, in the narrower pane there', async () => 
     await field.fill('sett');
     await expect(page.locator('#side-pane .hoard-search-hint')).toBeVisible();
     expectEven(await searchLines(page, '#side-pane'), { heading: 8, hints: true, where: 'beside a book, a name begun' });
+    await field.fill('harbour');
+    await expect(page.locator('#side-pane .hoard-search-hit').nth(3)).toBeVisible();
+    expect(await ringFaults(page, '#side-pane')).toEqual([]);
   } finally {
     await withBook.close();
   }
@@ -284,18 +302,21 @@ test('a field has the letters of the words beside it for a mouse, and for a fing
   }
 });
 
-for (const [device, dir, size] of [['Desktop Chrome', 'ltr', 1], ['Desktop Chrome', 'rtl', 1], ['Desktop Chrome', 'ltr', 1.5], ['iPad Pro 11 landscape', 'ltr', 1], ['Pixel 7', 'ltr', 1], ['iPhone SE', 'ltr', 1]]) {
-  test(`${device}, ${dir}, Interface size ${size}: the switch ends where the fields under it do at every width of the panel, and results change the width of none`, async () => {
-    const { page, press, close } = await open(device);
-    const mouse = device === 'Desktop Chrome';
+// a tablet whose system has scrollbars that take room, where a phone's lie over the page
+const TABLET = 'Desktop Chrome, touched';
+for (const [name, dir, size] of [['Desktop Chrome', 'ltr', 1], ['Desktop Chrome', 'rtl', 1], ['Desktop Chrome', 'ltr', 1.5], [TABLET, 'ltr', 1], [TABLET, 'rtl', 1], [TABLET, 'ltr', 1.5], ['iPad Pro 11 landscape', 'ltr', 1], ['Pixel 7', 'ltr', 1], ['iPhone SE', 'ltr', 1]]) {
+  test(`${name}, ${dir}, Interface size ${size}: the switch ends where the fields under it do at every width of the panel, and results change the width of none`, async () => {
+    const wide = name === 'Desktop Chrome' || name === TABLET;
+    const { page, press, close } = await open(wide ? 'Desktop Chrome' : name, { hasTouch: name !== 'Desktop Chrome' });
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(name !== 'Desktop Chrome');
     await page.evaluate(([dir, size]) => { document.documentElement.dir = dir; document.documentElement.style.setProperty('--ui-zoom', size); }, [dir, size]);
-    if (mouse) await page.setViewportSize({ width: 1440, height: 900 });
+    if (wide) await page.setViewportSize({ width: 1440, height: 900 });
     if (await page.locator('#notes-all').isVisible()) await press(page.locator('#notes-all'));
     const got = await everyEnd(page, press);
     expect(endFaults(got)).toEqual([]);
     if (await page.locator('#notes-edge').isVisible()) expect(got.results.map((at) => at.width)).toEqual(expect.arrayContaining([300, 316, 380, 444, 480]));
-    // a mouse has a scrollbar to take hold of, which takes room
-    if (mouse) expect(got.results[0].bar).toBeGreaterThanOrEqual(10);
+    // the system's is not as large at a larger Interface size, as NEO's is
+    if (wide) expect(got.results[0].bar, 'a scrollbar that takes room').toBeGreaterThanOrEqual(name === TABLET ? 6 : 10);
     await close();
   });
 }
@@ -320,6 +341,7 @@ test('a double press on the switch goes where its first press does, and the rest
   const button = (place) => page.locator(`#places [data-place=${place}]`);
   await page.evaluate(() => { globalThis.second = 0; document.addEventListener('click', (e) => { if (e.detail > 1) globalThis.second++; }, true); });
   const second = () => page.evaluate(() => globalThis.second);
+  const focused = () => page.evaluate(() => document.activeElement.closest('#places button')?.dataset.place ?? null);
   let crossed = 0;
   // as wide as a desktop's window, and as a phone's, where the shelf's own buttons come near
   for (const width of [1280, 412]) {
@@ -332,6 +354,8 @@ test('a double press on the switch goes where its first press does, and the rest
         const spot = [x + wide * along, y + height / 2];
         await page.mouse.dblclick(...spot);
         expect(await button(place).getAttribute('aria-current'), at).toBe('page');
+        // the shelf's header hands the keyboard to nothing after a press of the pointer (app/startup.js)
+        expect(await focused(), at).toBe(place === 'notes' ? 'notes' : null);
         crossed += await page.evaluate(([[x, y], place]) => { const now = document.elementFromPoint(x, y).closest('button'); return Number(!!now && now.dataset.place !== place); }, [spot, place]);
         // the next press is one of its own
         await page.mouse.move(5, 400);
@@ -340,9 +364,28 @@ test('a double press on the switch goes where its first press does, and the rest
   }
   expect(crossed, 'times that another button came under the pointer').toBeGreaterThan(3);
   expect(await second()).toBe(0);
+  // the keyboard is on the place shown, so Enter stays there
+  await page.keyboard.press('Enter');
+  expect(await button('notes').getAttribute('aria-current')).toBe('page');
   // and a double press elsewhere is left whole
   await page.locator('#notes-list .hoard-tree-filter-input').dblclick();
   expect(await second()).toBe(1);
+  await close();
+});
+
+test('two presses on one spot that are not a double one both count, though another button is under the second', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const button = (place) => page.locator(`#places [data-place=${place}]`);
+  await button('books').click();
+  const { x, y, width, height } = await button('notes').boundingBox();
+  const spot = [x + width * 0.1, y + height / 2];
+  const under = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('#places button')?.dataset.place, spot);
+  expect(await under()).toBe('notes');
+  await page.mouse.click(...spot);
+  expect(await button('notes').getAttribute('aria-current')).toBe('page');
+  expect(await under()).toBe('books');
+  await page.mouse.click(...spot);
+  expect(await button('books').getAttribute('aria-current')).toBe('page');
   await close();
 });
 

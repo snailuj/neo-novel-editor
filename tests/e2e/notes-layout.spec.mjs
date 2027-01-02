@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { endFaults, everyEnd } from '../support/panel-ends.mjs';
+import { endFaults, everyEnd, ringFaults } from '../support/panel-ends.mjs';
 import { EDITOR, LINES, LONG, PAGE, VAULT, answers, editAt, launchVault, note, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
@@ -220,7 +220,7 @@ test('NEO, the filter, the button and the folders start on one line, the counts 
   });
 });
 
-test('the switch ends where the fields under it do at every width of the list, and results change the width of none', async () => {
+test('the switch ends where the fields under it do at every width of the list, results change the width of none, and a ring is whole round each', async () => {
   // a tag in each, for the list of them
   const notes = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`lore/Lamp ${i + 1}.html`, note(`Lamp ${i + 1}`, '<p>A lamp at the quay.</p>').replace('<body>', '<meta name="tags" content="lamps">\n<body>')]));
   await onVault(async ({ page }) => {
@@ -228,6 +228,7 @@ test('the switch ends where the fields under it do at every width of the list, a
     expect(endFaults(got)).toEqual([]);
     expect(got.results.map((at) => at.width)).toEqual(expect.arrayContaining([300, 316, 380, 444, 480]));
     expect(got.results[0].bar).toBe(11);
+    expect(await ringFaults(page, '#notes-section')).toEqual([]);
   }, { notes });
 });
 

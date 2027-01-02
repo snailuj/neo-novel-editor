@@ -68,7 +68,41 @@ async function panelEnds(page) {
   return all;
 }
 
-// Runs in the page, so it may use nothing from outside itself.
+/** Every ring that the keyboard draws in `pane` from one thing to the third `row` after it, in Search from its field to a result: how thick it is, and how much of it the edge of what holds it cuts off, as sentences where either is wrong. */
+export async function ringFaults(page, pane, { from = 'hoard-search-field', row = 'hoard-search-hit' } = {}) {
+  const faults = [];
+  await page.locator(`${pane} .${from}`).focus();
+  for (const key of ['Tab', 'Shift+Tab']) await page.keyboard.press(key); // there by the keyboard, which is what draws a ring
+  for (let rows = 0; rows < 3; await page.keyboard.press('Tab')) {
+    const { name, thick, cut } = await page.evaluate(ring);
+    if (!name) throw new Error(`the keyboard left the section after ${rows} of ${row}`);
+    if (thick < 2) faults.push(`${name} has a ring of ${thick}px`);
+    if (cut > 0) faults.push(`${name} has ${cut}px of its ring cut off`);
+    if (name === row) rows++;
+  }
+  return faults;
+}
+
+// These run in the page, so they may use nothing from outside themselves.
+async function ring() {
+  for (let frames = 0; frames < 2; frames++) await new Promise(requestAnimationFrame); // it is drawn whole by then
+  const el = document.activeElement;
+  const zoom = el.currentCSSZoom;
+  const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(el);
+  const thick = outlineStyle === 'none' ? 0 : parseFloat(outlineWidth);
+  const reach = (thick + parseFloat(outlineOffset)) * zoom;
+  const own = el.getBoundingClientRect();
+  let cut = 0;
+  for (let over = el.parentElement; over; over = over.parentElement) {
+    if (getComputedStyle(over).overflowX === 'visible') continue;
+    // what it shows: itself without its borders and its scrollbars
+    const at = over.getBoundingClientRect();
+    const [left, top] = [at.left + over.clientLeft * zoom, at.top + over.clientTop * zoom];
+    cut = Math.max(cut, left - own.left + reach, own.right + reach - left - over.clientWidth * zoom, top - own.top + reach, own.bottom + reach - top - over.clientHeight * zoom);
+  }
+  return { name: el.closest('.plugin-side') && el.className, thick, cut: Math.round(cut * 10) / 10 };
+}
+
 function ends() {
   const panel = document.getElementById('notes-left');
   const zoom = panel.currentCSSZoom;

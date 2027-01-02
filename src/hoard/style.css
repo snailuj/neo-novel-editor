@@ -878,6 +878,8 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 :is(.hoard-search-hit, .hoard-search-field, .hoard-search-scope, .hoard-search-property, .hoard-search-hint):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
+/* inside it, as a row reaches nearly to the edge of what scrolls it */
+.hoard-search-hit:focus-visible { outline-offset: -2px; }
 .hoard-search-where { display: block; font-size: 11px; color: var(--muted); }
 .hoard-search-words { display: block; overflow-wrap: anywhere; }
 .hoard-search-words mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; }
@@ -924,6 +926,8 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-ripple-card:hover .s-actions, .hoard-ripple-card:focus-within .s-actions { opacity: 1; }
 .hoard-ripple button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .hoard-ripple button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* inside these, as they reach nearly to the edge of what scrolls them */
+.hoard-ripple :is(.hoard-typed-note, .hoard-typed-refresh):focus-visible { outline-offset: -2px; }
 
 /* The window that turns a page into a book (book/window.ts), in NEO's .modal, .fr-choice,
    .btn-gold and .btn-quiet. NEO's rules for a dialog's labels and inputs are for a field under its

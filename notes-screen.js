@@ -169,10 +169,12 @@
     chosen = true;
   });
   // the other button, or one of the shelf's, can be under the pointer by the second press of a double one
-  window.addEventListener('click', (e) => {
-    if (e.detail < 2) chosen = false;
-    else if (chosen) e.stopImmediatePropagation();
-  }, true);
+  for (const part of ['mousedown', 'click']) {
+    window.addEventListener(part, (e) => {
+      if (e.detail < 2) chosen = false;
+      else if (chosen) { e.preventDefault(); e.stopImmediatePropagation(); } // and the keyboard stays where it is
+    }, true);
+  }
 
   // ---- the edge between the two sides ----
   const zoom = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;

@@ -55,8 +55,8 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     write: (name, text) => fs.writeFileSync(path.join(repo, name), text),
     remove: (name) => fs.rmSync(path.join(repo, name)),
     /** A phone with its own storage; what its page throws or logs as an error is in `errors`. */
-    async phone({ context, device = 'Pixel 7' } = {}) {
-      const own = context ?? await browser.newContext({ ...devices[device] });
+    async phone({ context, device = 'Pixel 7', ...options } = {}) {
+      const own = context ?? await browser.newContext({ ...devices[device], ...options });
       const page = await own.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e)));
