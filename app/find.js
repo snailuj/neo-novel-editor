@@ -309,42 +309,68 @@ const escAttr = (s) => escHtml(s).replace(/"/g, '&quot;');
 // and by dropping files from Finder straight onto a shelf.
 async function addImportedBooks(results, shelf) {
   shelf = shelf || shelvesFor(currentAuthor().id)[0] || library.shelves[0];
-  let ok = 0;
-  let scripts = 0;
-  for (const r of results) {
-    if (r.error) { toast(t('Couldn’t import {name}: {error}', { name: r.name, error: r.error }), 6000); continue; }
-    if (r.script) {
-      if (await importScript(r, shelf)) scripts++;
-      else toast(t('Couldn’t import {name}: {error}', { name: r.name, error: t('no script in it') }), 6000);
-      continue;
-    }
-    // title/byline harvested from the document beat the filename;
-    // passing the title in gives the book folder a readable name too
-    const meta = await window.neo.createBook({
-      author: r.author || displayAuthor(),
-      title: r.title || r.name
-    });
-    meta.title = r.title || r.name;
-    meta.tabNames = newTabNames();
-    let words = 0;
-    meta.chapterTitles = {};
-    for (const ch of r.chapters) {
-      const chId = 'ch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
-      await window.neo.writeChapter(meta.id, chId, importedChapterHTML(ch));
-      if (ch.title) meta.chapterTitles[chId] = ch.title;
-      if (ch.role) meta[ch.role] = chId;
-      meta.chapterOrder.push(chId);
-      for (const p of ch.paras) words += countWords(p.text || '');
-    }
-    meta.wordCount = words;
-    await writeBookMeta(meta.id, meta);
-    await placeTitle(shelf, meta.id);
-    ok++;
-  }
+  const done = { books: 0, scripts: 0, failed: [] };
+  for (const r of results) await addImported(r, shelf, done);
   await writeLibrary(library);
   if (!$('#bookshelf-view').hidden) renderShelves();
-  if (ok) toast(t('{n} books imported onto “{shelf}” — chapters and scene breaks detected', { n: ok, shelf: shelf.name }), 6000);
-  else if (scripts) toast(t('{n} scripts imported onto “{shelf}”', { n: scripts, shelf: shelf.name }), 6000);
+  sayImported(done, shelf);
+}
+
+// One file's book. A file that fails is named, and the others still come in.
+async function addImported(r, shelf, done) {
+  if (r.error) { done.failed.push(couldNot(r.name, r.error)); return; }
+  try {
+    // the shelves may have been read again since the files were chosen
+    const home = library.shelves.find((s) => s.id === shelf.id) || shelf;
+    if (r.script) {
+      if (await importScript(r, home)) done.scripts++;
+      else done.failed.push(couldNot(r.name, t('no script in it')));
+      return;
+    }
+    await placeTitle(home, await makeImportedBook(r));
+    done.books++;
+    // on the shelf as each one is made, so a page closed part way keeps them there
+    await writeLibrary(library);
+  } catch (err) {
+    window.neo.logError(`import ${r.name}: ${(err && err.message) || err}`);
+    done.failed.push(couldNot(r.name, t('it could not be saved. Your file is as it was.')));
+  }
+}
+
+// A book saved whole in one step (makeBook), so a failure part way leaves no half of one
+async function makeImportedBook(r) {
+  const chapters = {};
+  const meta = {
+    // title/byline harvested from the document beat the filename;
+    // passing the title in gives the book folder a readable name too
+    title: r.title || r.name || t('Untitled'),
+    author: r.author || displayAuthor(),
+    tabNames: newTabNames(),
+    chapterOrder: [],
+    chapterTitles: {},
+    chapterKinds: {},
+    wordCount: 0
+  };
+  for (const ch of r.chapters) {
+    const chId = 'ch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    chapters[chId] = importedChapterHTML(ch);
+    if (ch.title) meta.chapterTitles[chId] = ch.title;
+    if (ch.role) meta.chapterKinds[chId] = ch.role;
+    meta.chapterOrder.push(chId);
+    for (const p of ch.paras) meta.wordCount += countWords(p.text || '');
+    // a long book is set a chapter at a time, and the page answers in between
+    await new Promise((resolve) => { setTimeout(resolve); });
+  }
+  return (await window.neo.makeBook({ meta, chapters, stickies: [] })).id;
+}
+
+// One message for the lot: a second toast would take the first one's place
+function sayImported({ books, scripts, failed }, shelf) {
+  const said = [];
+  if (books) said.push(t('{n} books imported onto “{shelf}” — chapters and scene breaks detected', { n: books, shelf: shelf.name }));
+  else if (scripts) said.push(t('{n} scripts imported onto “{shelf}”', { n: scripts, shelf: shelf.name }));
+  said.push(...failed);
+  if (said.length) toast(said.join(' · '), failed.length ? 12000 : 6000);
 }
 
 // One imported chapter's paragraphs as a chapter body
@@ -356,17 +382,18 @@ function importedChapterHTML(ch) {
   }).join('') || '<p><br></p>';
 }
 
-// Files brought into the open book as chapters (#178), before the chapter
-// `beforeId` (at the end when there is none). The words are new files, so
-// nothing already in the book is rewritten. A structural undo takes the
-// chapters out again, and the words are still in the files they came from.
-async function importChaptersIntoBook(results, beforeId) {
-  if (!book || isScript()) return 0;
-  const bookId = book.id;
+function couldNot(name, error) {
+  return t('Couldn’t import {name}: {error}', { name, error });
+}
+
+// The chapters that the files give, and what is said of each file that gives none
+function chaptersFrom(results) {
   const adding = [];
+  const failed = [];
+  const refuse = (name, error) => { failed.push(couldNot(name, error)); toast(failed[failed.length - 1], 6000); };
   for (const r of results) {
-    if (r.error) { toast(t('Couldn’t import {name}: {error}', { name: r.name, error: r.error }), 6000); continue; }
-    if (r.script) { toast(t('Couldn’t import {name}: {error}', { name: r.name, error: t('a script can’t become chapters of a book') }), 6000); continue; }
+    if (r.error) { refuse(r.name, r.error); continue; }
+    if (r.script) { refuse(r.name, t('a script can’t become chapters of a book')); continue; }
     r.chapters.forEach((ch) => {
       // a file of one chapter is usually named for it: the title its first
       // line gave (the parser harvests it as the book's) names the chapter;
@@ -375,6 +402,17 @@ async function importChaptersIntoBook(results, beforeId) {
       adding.push({ title, html: importedChapterHTML(ch) });
     });
   }
+  return { adding, failed };
+}
+
+// Files brought into the open book as chapters (#178), before the chapter
+// `beforeId` (at the end when there is none). The words are new files, so
+// nothing already in the book is rewritten. A structural undo takes the
+// chapters out again, and the words are still in the files they came from.
+async function importChaptersIntoBook(results, beforeId) {
+  if (!book || isScript()) return 0;
+  const bookId = book.id;
+  const { adding, failed } = chaptersFrom(results);
   if (!adding.length || !book || book.id !== bookId) return 0;
   snapshotStructure('chapters imported');
   let at = beforeId ? book.chapterOrder.indexOf(beforeId) : -1;
@@ -403,7 +441,7 @@ async function importChaptersIntoBook(results, beforeId) {
   renderChapters();
   if (currentTab === 'outline') renderOutline();
   updateCounters();
-  toast(t('{n} chapters added to “{title}”', { n: ids.length, title: book.title || '' }), 6000);
+  toast([t('{n} chapters added to “{title}”', { n: ids.length, title: book.title || '' }), ...failed].join(' · '), failed.length ? 12000 : 6000);
   return ids.length;
 }
 
