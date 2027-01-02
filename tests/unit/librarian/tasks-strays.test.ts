@@ -53,12 +53,12 @@ test('a task brought back is the one the command then acts on', (t) => {
   assert.equal(tasksVault(t, TASKS, DONE).run('add', 'paint the fence').out, 'cccc1 already open, not added\n');
 });
 
-test('an unticked task under a filed one comes back alone', (t) => {
-  const done = doneNote({ Done: parent('Build the shed', 'done:2027-03-02 bbbb1', [li('Pour the slab', 'bbbb2'), '<li>Timber</li>'], TICKED) });
+test('an unticked task under a filed one comes back alone, and the emptied list goes', (t) => {
+  const done = doneNote({ Done: parent('Build the shed', 'done:2027-03-02 bbbb1', [li('Pour the slab', 'bbbb2')], TICKED) });
   const v = tasksVault(t, TASKS, done);
   assert.equal(v.run('file').code, 0);
   assert.equal(v.tasks(), backlog({ New: [li('Stay', 'aaaa2'), li('Pour the slab', 'bbbb2')] }));
-  assert.equal(v.done(), done.replace(`${li('Pour the slab', 'bbbb2')}\n`, ''));
+  assert.equal(v.done(), doneNote({ Done: [li('Build the shed', 'done:2027-03-02 bbbb1', TICKED)] }));
 });
 
 test('a backlog with no New heading leaves it where it is, and the command still runs', (t) => {
@@ -112,4 +112,11 @@ test('an undo cut short after its first write is listed as open, and finished by
   assert.equal(v.run('file').code, 0);
   assert.equal(v.tasks(), backlog({ New: [li('Stay', 'aaaa2'), li('Learn the oboe', 'dddd1')] }));
   assert.equal(v.done(), doneNote());
+});
+
+test('a line of the done note that cannot be read is left where it is, and the command still runs', (t) => {
+  const done = doneNote({ Done: [`${li('Half a line', 'cccc1')} and more`] });
+  const v = tasksVault(t, TASKS, done);
+  assert.equal(v.run('set', 'aaaa2', '--due', '2027-04-01').code, 0);
+  assert.equal(v.done(), done);
 });
