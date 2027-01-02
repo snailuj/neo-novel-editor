@@ -2418,6 +2418,17 @@ function heldSceneBack(card, before) {
   updateCounters();
 }
 
+// Older versions are listed on the desktop and in a computer's browser. A narrow window has no
+// room for them, and the phone apps' own list is still to come. The page in a browser is Pocket's,
+// so IS_POCKET alone can't tell it from a phone app: shell.ts names its platform 'web'.
+const wideEnoughForSnaps = window.matchMedia ? window.matchMedia('(min-width: 700px)') : null;
+const snapListFits = () => !IS_POCKET || (window.Capacitor.getPlatform?.() === 'web' && !!wideEnoughForSnaps?.matches);
+wideEnoughForSnaps?.addEventListener('change', () => {
+  if (currentTab !== 'darlings' || !book) return;
+  sidePaneForTab('darlings');
+  renderSnapList();
+});
+
 // the right-hand pane holds loose cards while the Outline is up (there are
 // no placeholders to show there)
 function sidePaneForTab(name) {
@@ -2430,9 +2441,10 @@ function sidePaneForTab(name) {
   if (outline) renderLooseCards();
   // on Darlings the pane holds the book's snapshots, and stays open
   const was = $('#editor-view').classList.contains('darlings-tab');
-  const dar = name === 'darlings' && !!book && snapsCan() && !IS_POCKET; // (Pocket's own list: later)
+  const dar = name === 'darlings' && !!book && snapsCan() && snapListFits();
   $('#editor-view').classList.toggle('darlings-tab', dar);
-  if (dar) { snapList(); $('#side-pane').classList.add('open'); }
+  // (the list is read afresh: another browser or device may have added to it since)
+  if (dar) { snapCache = null; snapList(); $('#side-pane').classList.add('open'); }
   else if (was && !pinnedOpen($('#side-pane'))) $('#side-pane').classList.remove('open');
 }
 

@@ -47,6 +47,8 @@
 
 /* desktop-only powers stay out of sight */
 #import-btn, #zoom-control, #dragstrip, #side-pin, #nav-pin { display: none !important; }
+/* but the list of older versions, which a wide browser has on Darlings, takes its room: the page moves aside */
+#editor-view.darlings-tab #paper-scroll { width: calc(100% - var(--dock-left) - var(--dock-right)); }
 :root { --kb: 0px; } /* the on-screen keyboard's height, from pocket-bridge.js */
 #nav-pane, #side-pane { bottom: calc(52px + var(--kb)); }
 
