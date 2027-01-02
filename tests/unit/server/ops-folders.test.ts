@@ -38,7 +38,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   // its real path, as main.ts gives it
   const repo = realpathSync(h.repo);
   const hoard = await openHoardTools({ repo, state: h.state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: { command: process.execPath } });
-  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
+  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections();

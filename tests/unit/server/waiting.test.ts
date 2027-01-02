@@ -51,7 +51,7 @@ async function tray(t: Cleanup, h: Hoard, store: string, extra: Partial<HttpOpti
   const { log, lines } = captureLog();
   const { tree } = await openTestTree(h, { log, lines });
   const waiting = await openWaiting({ store, state: h.state, log, now: extra.now });
-  const server = createServer(tree, { log, waiting, ...extra });
+  const server = createServer(tree, { log, waiting, signIn: 'open-for-tests', ...extra });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); };
   t.after(stop);
