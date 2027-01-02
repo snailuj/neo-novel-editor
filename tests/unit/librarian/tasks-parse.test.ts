@@ -49,6 +49,27 @@ test('an older ID of 6 characters is an ID with no date beside it, as the vault\
   }
 });
 
+test('a code with no date, #tag or from: is a tail only when its ID has a digit or is a listed old one', () => {
+  for (const [line, words, id, old] of [
+    ['Learn <code>git stash</code>', 'Learn git stash', null, []],
+    ['Learn <code>npm start</code>', 'Learn npm start', null, []],
+    ['Learn <code>stash</code>', 'Learn stash', null, []],
+    ['Read <code>config</code>', 'Read config', null, []],
+    ['Read <code>ab1def</code>', 'Read', 'ab1def', []],
+    ['Buy <code>family ab1de</code>', 'Buy', 'ab1de', []],
+    ['Buy <code>family abcde</code>', 'Buy family abcde', null, []],
+    ['Buy <code>due:2027-01-02 abcde</code>', 'Buy', 'abcde', []],
+    ['Buy <code>#yard abcde</code>', 'Buy', 'abcde', []],
+    ['Buy <code>from:duet abcde</code>', 'Buy', 'abcde', []],
+    ['Buy <code>abcde</code>', 'Buy', 'abcde', ['abcde']],
+    ['Buy <code>family abcde</code>', 'Buy', 'abcde', ['abcde']],
+    ['Learn <code>stash</code>', 'Learn stash', null, ['abcde']],
+  ] as const) {
+    const got = parseNote(note(...section('New', `<li>${box} ${line}</li>`)), new Set<string>(old)).items[0]!;
+    assert.deepEqual([got.words, got.tail?.id ?? null], [words, id], `${line} ${old.join()}`);
+  }
+});
+
 test('a task is read in the shapes a person\'s editing leaves', () => {
   for (const [line, ticked] of [
     ['<li><input checked type="checkbox"> Oil the gate <code>qq3zt</code></li>', true],

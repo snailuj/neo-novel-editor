@@ -18,9 +18,12 @@ export interface Write { note: Which; text: string }
 export class Draft {
   readonly notes: Notes;
   readonly writes: Write[] = [];
+  /** The older IDs the library lists. */
+  readonly older: ReadonlySet<string>;
 
-  constructor(notes: Notes) {
+  constructor(notes: Notes, older: Iterable<string> = []) {
     this.notes = { ...notes };
+    this.older = new Set(older);
   }
 
   /** Takes a note's new text, as a write of its own. */
@@ -31,7 +34,7 @@ export class Draft {
   }
 
   doc(note: Which) {
-    return parseNote(this.notes[note]);
+    return parseNote(this.notes[note], this.older);
   }
 }
 
@@ -148,15 +151,12 @@ function owners(tasks: readonly Item[]): Set<Item> {
   return new Set(held.values());
 }
 
-/** Whether a tail was made as one: a lone word with no digit may be the person's own, as code. */
-const madeAsTail = (tail: Tail): boolean => DIGIT.test(tail.id) || tailText(tail) !== tail.id;
-
 /** Gives every task without an ID one, and an open task holding another's ID a new one; returns how many. */
 export function assignIds(draft: Draft): number {
   const tasks = NOTES.map((note) => [note, itemsOf(draft, note).filter((i) => i.task)] as const);
   const own = owners(tasks.flatMap(([, items]) => items));
   const used = usedIds(draft);
-  const copied = (item: Item): boolean => !!item.tail && isOpenTask(item) && !own.has(item) && madeAsTail(item.tail);
+  const copied = (item: Item): boolean => !!item.tail && isOpenTask(item) && !own.has(item);
   const needs = (item: Item): boolean => !item.unclear && (!item.tail || copied(item));
   const given = tasks.map(([note, items]) => {
     const changes = items.filter(needs).map((item) => {

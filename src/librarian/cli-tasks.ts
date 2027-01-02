@@ -60,12 +60,12 @@ function load(root: string, given: string): [rel: string, text: string] {
 
 export interface Loaded { draft: Draft; rel: Record<Which, string> }
 
-function open({ args, root }: Context): Loaded {
+function open({ args, root, scheme }: Context): Loaded {
   const one = (which: Which) => load(root, args.values.get(DEFAULTS[which][0]) ?? DEFAULTS[which][1]);
   const [tasks, done] = [one('tasks'), one('done')];
   if (tasks[0] === done[0]) throw new Refusal(`${tasks[0]} cannot be both notes.`);
   const notes: Notes = { tasks: tasks[1], done: done[1] };
-  return { draft: new Draft(notes), rel: { tasks: tasks[0], done: done[0] } };
+  return { draft: new Draft(notes, scheme.oldTaskIds), rel: { tasks: tasks[0], done: done[0] } };
 }
 
 export function save({ root }: Context, { rel }: Loaded, writes: readonly Write[]): void {

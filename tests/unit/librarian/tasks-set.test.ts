@@ -97,3 +97,17 @@ test('retire with no Retired heading writes nothing', (t) => {
   assert.match(got.out, /no heading "Retired"/);
   assert.deepEqual([v.tasks(), v.done()], [TASKS, done]);
 });
+
+test('an old ID with no digit that the scheme lists stays the task\'s ID through every command', (t) => {
+  const v = tasksVault(t, backlog({ New: [li('Mend the net', 'abcde')] }));
+  v.write('scheme.json', '{"oldTaskIds": ["abcde"]}');
+  for (const argv of [
+    ['set', 'abcde', '--due', '2027-04-01'], ['set', 'abcde', '--due', 'none'], ['set', 'abcde', '--heading', 'Creating'],
+    ['retire', 'abcde'], ['undo', 'abcde'], ['set', 'abcde', '--heading', 'Hands'], ['done', 'abcde'], ['file'], ['undo', 'abcde'],
+  ]) {
+    const got = v.run(...argv, '--scheme', 'scheme.json');
+    assert.equal(got.code, 0, `${argv.join(' ')}: ${got.out}${got.err}`);
+    assert.equal(`${v.tasks()}${v.done()}`.match(/<code>/g)?.length, 1, argv.join(' '));
+  }
+  assert.ok(v.tasks().includes(li('Mend the net', 'abcde')), v.tasks());
+});

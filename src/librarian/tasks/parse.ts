@@ -73,6 +73,8 @@ export interface Doc {
 const ID = /^[a-z0-9]{5,6}$/;
 const OLD_ID = /^[A-Za-z0-9_-]+$/;
 const DATED = /^(added|planned|due|done|retired):(\d{4}-\d\d-\d\d)$/;
+const DIGIT = /\d/;
+const NONE: ReadonlySet<string> = new Set();
 
 /** One part of a tail, put where it belongs. */
 function readPart(tail: Tail, part: string): void {
@@ -84,14 +86,26 @@ function readPart(tail: Tail, part: string): void {
   else tail.roles.push(part);
 }
 
+/** A part that says by itself it is in a tail: a date, a tag or a source. */
+const isMark = (part: string): boolean => DATED.test(part) || part.startsWith('#') || part.startsWith('from:');
+
 /**
- * A tail's text in its parts, or null when it does not end in an ID: 5 characters of a-z
- * and 0-9, 6 for an older one the vault's gate knows too, or one of another shape behind a date.
+ * Whether the last word of a code makes it a tail, and not words the writer typed as code.
+ * An ID is 5 characters of a-z and 0-9, or 6 in an older one; with no mark before it, it
+ * holds a digit, as every ID made here does, or the library lists it. An older ID of
+ * another shape stands behind a date, or is listed.
  */
-export function parseTail(text: string): Tail | null {
+function endsTail(parts: readonly string[], id: string, older: ReadonlySet<string>): boolean {
+  if (older.has(id)) return true;
+  if (ID.test(id)) return DIGIT.test(id) || parts.some(isMark);
+  return OLD_ID.test(id) && parts.some((p) => DATED.test(p));
+}
+
+/** A tail's text in its parts, or null when it is no tail. `older` are the IDs the library lists from before. */
+export function parseTail(text: string, older = NONE): Tail | null {
   const parts = text.trim().split(/\s+/);
   const id = parts.pop()!;
-  if (!ID.test(id) && !(OLD_ID.test(id) && parts.some((p) => DATED.test(p)))) return null;
+  if (!endsTail(parts, id, older)) return null;
   const tail: Tail = { id, roles: [], tags: [], dates: {}, from: null, other: [] };
   for (const part of parts) readPart(tail, part);
   return tail;
@@ -220,14 +234,17 @@ function balanced(tags: readonly Markup[]): boolean {
 
 const isBox = (m: Markup): boolean => m.tag === 'input' && attr(m.attrs, 'type')?.toLowerCase() === 'checkbox';
 
+/** What reading an item takes: the file, its tags, and the older IDs the library lists. */
+interface Read { html: string; tags: readonly Markup[]; older: ReadonlySet<string> }
+
 /** The tail of an item: its last <code>, with nothing but end tags behind it. */
-function tailOf(html: string, own: readonly Markup[], ownEnd: number): { element: Span; code: Span; tail: Tail } | null {
+function tailOf({ html, older }: Read, own: readonly Markup[], ownEnd: number): { element: Span; code: Span; tail: Tail } | null {
   const open = own.findLast((m) => m.tag === 'code' && !m.closes);
   const shut = open && own.find((m) => m.tag === 'code' && m.closes && m.at >= open.end);
   if (!open || !shut) return null;
   const behind = html.slice(shut.end, ownEnd).replace(/<\/[a-z][^>]*>|<br\b[^>]*>/gi, '');
   if (textOf(behind.replace(COMMENT, '')).trim() !== '') return null;
-  const tail = parseTail(textOf(html.slice(open.end, shut.at)));
+  const tail = parseTail(textOf(html.slice(open.end, shut.at)), older);
   return tail && { element: { at: open.at, end: shut.end }, code: { at: open.end, end: shut.at }, tail };
 }
 
@@ -247,17 +264,18 @@ function clear(html: string, el: El, ownEnd: number, own: readonly Markup[], box
     && balanced(own);
 }
 
-function itemOf(html: string, tags: readonly Markup[], el: El, heading: string, above: boolean): Item {
+function itemOf(read: Read, el: El, heading: string, above: boolean): Item {
+  const { html, tags } = read;
   const ownEnd = el.children[0]?.at ?? el.closeAt;
   const own = tagsIn(tags, { at: el.openEnd, end: ownEnd });
   const boxes = own.filter(isBox);
-  const found = tailOf(html, own, ownEnd);
+  const found = tailOf(read, own, ownEnd);
   const words = wordsIn(found
     ? html.slice(el.openEnd, found.element.at) + html.slice(found.element.end, ownEnd)
     : html.slice(el.openEnd, ownEnd));
   const unclear = above || !clear(html, el, ownEnd, own, boxes);
   const box = boxes[0] ? { at: boxes[0].at, end: boxes[0].end, attrs: boxes[0].attrs } : null;
-  const lists = el.children.filter((c) => LISTS.has(c.tag)).map((c) => listOf(html, tags, c, heading, above || !el.closed));
+  const lists = el.children.filter((c) => LISTS.has(c.tag)).map((c) => listOf(read, c, heading, above || !el.closed));
   return {
     at: el.at, end: el.end, openEnd: el.openEnd, ownEnd, closeAt: el.closeAt, box,
     ticked: !!box && attrSpans(box.attrs).some((a) => a.name === 'checked'),
@@ -266,11 +284,11 @@ function itemOf(html: string, tags: readonly Markup[], el: El, heading: string, 
   };
 }
 
-function listOf(html: string, tags: readonly Markup[], el: El, heading: string, above: boolean): List {
+function listOf(read: Read, el: El, heading: string, above: boolean): List {
   const closed = el.closed && !above;
   return {
     at: el.at, end: el.end, openEnd: el.openEnd, closeAt: el.closeAt, closed,
-    items: el.children.filter((c) => c.tag === 'li').map((c) => itemOf(html, tags, c, heading, !closed)),
+    items: el.children.filter((c) => c.tag === 'li').map((c) => itemOf(read, c, heading, !closed)),
   };
 }
 
@@ -318,22 +336,24 @@ function unreadLines(html: string, sections: readonly Section[]): number {
   return count;
 }
 
-function sectionsOf(html: string, { headings, roots, tags }: Tree): Section[] {
+function sectionsOf(read: Read, { headings, roots }: Tree): Section[] {
+  const { html, tags } = read;
   return headings.map((h, i) => {
     const text = wordsIn(html.slice(h.openEnd, h.closeAt === -1 ? h.openEnd : h.closeAt));
     const next = headings[i + 1]?.at ?? html.length;
     return {
       heading: text, at: h.at, end: h.end, intro: introOf(tags, h),
-      lists: roots.filter((el) => LISTS.has(el.tag) && el.at >= h.end && el.at < next).map((el) => listOf(html, tags, el, text, false)),
+      lists: roots.filter((el) => LISTS.has(el.tag) && el.at >= h.end && el.at < next).map((el) => listOf(read, el, text, false)),
     };
   });
 }
 
-export function parseNote(html: string): Doc {
-  const read = tree(html);
-  const sections = sectionsOf(html, read);
-  const before = read.headings[0]?.at ?? html.length;
-  const early = read.roots.filter((el) => LISTS.has(el.tag) && el.at < before).flatMap((el) => listOf(html, read.tags, el, '', false).items);
+export function parseNote(html: string, older = NONE): Doc {
+  const built = tree(html);
+  const read: Read = { html, tags: built.tags, older };
+  const sections = sectionsOf(read, built);
+  const before = built.headings[0]?.at ?? html.length;
+  const early = built.roots.filter((el) => LISTS.has(el.tag) && el.at < before).flatMap((el) => listOf(read, el, '', false).items);
   const items = [...early, ...sections.flatMap((s) => s.lists.flatMap((l) => l.items))];
   return { sections, items, unread: unreadLines(html, sections) };
 }

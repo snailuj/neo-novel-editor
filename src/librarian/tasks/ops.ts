@@ -207,18 +207,20 @@ export function returnStrays(draft: Draft): boolean {
 // ---- set and retire -------------------------------------------------------------------------
 
 /** The task of that ID in a note's text, with the items it hangs under; a note that ends in the ID is not it. */
-function itemIn(text: string, id: string): [item: Item, above: readonly Item[]] {
-  for (const found of walk(parseNote(text).items)) if (found[0].task && found[0].tail?.id === id) return found;
+function itemIn(text: string, id: string, older: ReadonlySet<string>): [item: Item, above: readonly Item[]] {
+  for (const found of walk(parseNote(text, older).items)) if (found[0].task && found[0].tail?.id === id) return found;
   throw new Error(`the task ${id} is no longer where it was`);
 }
 
 /** The text without the items of those IDs, and the lines each one had, once changed. */
-function takeOut(text: string, ids: readonly string[], change?: (item: Item & { tail: Tail }) => [Item, Change]): { rest: string; blocks: string[] } {
+function takeOut(
+  text: string, ids: readonly string[], older: ReadonlySet<string>, change?: (item: Item & { tail: Tail }) => [Item, Change],
+): { rest: string; blocks: string[] } {
   const blocks: string[] = [];
   let rest = text;
   for (const id of ids) {
-    if (change) rest = rewrite(rest, [change(itemIn(rest, id)[0] as Item & { tail: Tail })]);
-    const [item, above] = itemIn(rest, id);
+    if (change) rest = rewrite(rest, [change(itemIn(rest, id, older)[0] as Item & { tail: Tail })]);
+    const [item, above] = itemIn(rest, id, older);
     blocks.push(linesOf(rest, item));
     rest = removeItem(rest, item, above.at(-1));
   }
@@ -252,10 +254,10 @@ function settled(item: Item & { tail: Tail }, { due, planned, roles }: Settings)
 }
 
 /** A backlog's text with the task of that ID, and all under it, at the end of a heading. */
-function moved(text: string, id: string, heading: string): string {
-  const [item, above] = itemIn(text, id);
+function moved(text: string, id: string, heading: string, older: ReadonlySet<string>): string {
+  const [item, above] = itemIn(text, id, older);
   if (!above.length && foldWords(item.heading) === foldWords(heading)) return text;
-  const { rest, blocks } = takeOut(text, [id]);
+  const { rest, blocks } = takeOut(text, [id], older);
   const section = parseNote(rest).sections.find((s) => foldWords(s.heading) === foldWords(heading))!;
   return insertItem(rest, section, blocks[0]!);
 }
@@ -270,7 +272,7 @@ export function set(draft: Draft, ids: readonly string[], settings: Settings): R
     throw new Refusal(`${id} is filed; \`tasks undo ${id}\` brings it back first.`);
   }
   let text = rewrite(draft.notes.tasks, targets.map((e) => settled(e.item, settings)));
-  if (heading !== undefined) text = idsOf(outermost(targets)).reduce((out, id) => moved(out, id, heading), text);
+  if (heading !== undefined) text = idsOf(outermost(targets)).reduce((out, id) => moved(out, id, heading, draft.older), text);
   draft.put('tasks', text);
   return targets.map((e) => resultOf(e, 'set'));
 }
@@ -300,7 +302,7 @@ export function retire(draft: Draft, ids: readonly string[], on: string): Result
   const results = targets.map((e) => resultOf(e, closedFor(e) ?? 'retired'));
   if (!moving.length) return results;
   sectionNamed(draft, 'done', 'Retired');
-  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(moving),
+  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(moving), draft.older,
     (item) => [item, { tail: { ...item.tail, dates: { ...item.tail.dates, retired: on } } }]);
   draft.put('done', byDate(draft, 'Retired', 'retired', blocks.map((block) => ({ block, date: on }))));
   draft.put('tasks', rest);
@@ -327,7 +329,7 @@ export function file(draft: Draft, today: string): Result[] {
   const filed = finished(draft).map(writable);
   if (!filed.length) return [];
   sectionNamed(draft, 'done', 'Done');
-  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(filed));
+  const { rest, blocks } = takeOut(draft.notes.tasks, idsOf(filed), draft.older);
   draft.put('done', byDate(draft, 'Done', 'done', blocks.map((block, i) => ({ block, date: filed[i]!.item.tail!.dates.done! }))));
   draft.put('tasks', rest);
   return filed.map((e) => resultOf(e, 'filed'));
