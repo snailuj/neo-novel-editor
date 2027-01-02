@@ -160,7 +160,7 @@ test('findings of the gate are logged and the writer\'s commit goes ahead', asyn
 test('the X-Neo-Device header of a request is the device its commit names, and GET /v1/state reports the last commit', async (t) => {
   const h = tempHoard(t);
   const lib = await openWithHistory(t, h);
-  const server = createServer(lib.tree, { log: () => {} });
+  const server = createServer(lib.tree, { log: () => {}, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
   const client = clientFor(server, 'laptop-1');

@@ -15,7 +15,7 @@
 //   up while it is open closes it, with nothing done, and has the keyboard.
 import { t, why } from '../hoard/say.ts';
 import { withKeys } from './commands.ts';
-import { focused, hereNow } from './here.ts';
+import { closeMenus, focused, hereNow } from './here.ts';
 import { plain } from './keys.ts';
 import type { Kept } from './kept-words.ts';
 import { make } from './make.ts';
@@ -24,7 +24,6 @@ import { typeIn } from './type-in.ts';
 
 const app = window as unknown as {
   neo?: { logError?(text: string): void };
-  popMenu?: { close?: (() => void) | null };
   toast?(text: string, ms: number): void;
 };
 const SAY_AFTER = 400;
@@ -310,12 +309,6 @@ export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 22
 export const asked = (but: Element | null = null) => [...document.querySelectorAll('.modal-backdrop, [aria-modal="true"], dialog:modal')].find((el) => !but?.contains(el) && el.checkVisibility());
 /** What NEO gives the keyboard to in a dialog (app/startup.js, dialogify). */
 const FIRST_STOP = 'input:not([type=hidden]), select, textarea, .m-ok, button, [tabindex="0"]';
-
-/** The menus at the caret go, as for a press elsewhere. */
-export function closeMenus() {
-  app.popMenu?.close?.();
-  document.querySelector('.spell-menu')?.remove();
-}
 
 /** A dialog that a key brings up, and sends away. */
 export interface Opener { id: string; words(): string; show(): void }

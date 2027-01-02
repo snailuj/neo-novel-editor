@@ -38,6 +38,8 @@ export interface Desk {
   /** Whether something waiting is held by this page alone, because the phone would not store it. */
   loose(): boolean;
   refused(): { title: string; code: string }[];
+  /** Whether a new note waits for the check: it is longer than the server takes before one, or one more than it takes in an hour. */
+  needsCheck(): boolean;
   /** Whether the server answered when it was last asked; null before that. */
   reached(): boolean | null;
   rows(): Row[];
@@ -52,7 +54,8 @@ export interface Desk {
   close(): void;
 }
 
-export interface DeskOptions { remote: Remote; store: Store; log(message: string): void; now(): Date; notice?(notice: Notice): void; changed?(): void }
+/** `unlocked`: false while a check is due. The server then takes new notes, up to a length and so many an hour, tells nothing of what it has, and refuses the rest, which waits. */
+export interface DeskOptions { remote: Remote; store: Store; log(message: string): void; now(): Date; notice?(notice: Notice): void; changed?(): void; unlocked?(): boolean }
 
 const AGAIN_MS = 15_000;
 const WAIT = 'wait.';
@@ -76,13 +79,15 @@ function previewOf({ page, title, words }: View): string {
   return (open.length > 0 ? open : page.items).map((i) => i.text).join(', ').slice(0, 200);
 }
 
-export function createDesk({ remote, store, log, now, notice = () => {}, changed = () => {} }: DeskOptions): Desk {
+export function createDesk({ remote, store, log, now, notice = () => {}, changed = () => {}, unlocked = () => true }: DeskOptions): Desk {
   const inbox = createInbox({ remote, store, log });
   /** Entries the phone would not store, held while the page is open. */
   const held = new Map<string, Entry>();
   /** The last capture sent from the box with no answer: the same words sent again are the same note. */
   let unanswered: NewEntry | null = null;
   let refusals = new Map<string, { title: string; code: string }>();
+  /** The new notes the server would not take with the check still due. */
+  const forCheck = new Set<string>();
   let answered: boolean | null = null;
   let sending: Promise<void> | null = null;
   let refreshing: Promise<boolean> | null = null;
@@ -149,7 +154,9 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       const result = await remote.put(path, bytes, null, `${entry.id}-${n}`);
       if (result.ok) return land(waiting, path, { version, html: entry.html, exact: true }, result.version ?? version);
       if (!NAME_TAKEN.has(result.code)) return refuse([waiting], result);
+      if (result.version === version) return land(waiting, path, { version, html: entry.html, exact: true }, version);
       if (!repeat) continue;
+      if (!unlocked()) return; // this note changed since, or another's: only its words tell
       const found = await fetchPage(path);
       if (found?.html.includes(marker(entry.id))) return land(waiting, path, found, found.version);
     }
@@ -165,7 +172,9 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
   }
 
   function refuse(group: readonly Held[], { status, code }: Refused): void {
-    for (const { key, entry } of group) refusals.set(key, { title: entry.title, code });
+    for (const { key, entry } of group) {
+      if (status === 413 && !unlocked()) forCheck.add(key); else refusals.set(key, { title: entry.title, code });
+    }
     log(`refused ${group[0].entry.title}: ${status} ${code}`);
   }
 
@@ -235,7 +244,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
     const tried = new Set<string>();
     const about = ({ entry }: Held) => (entry.op === 'new' ? entry.id : entry.target);
     for (;;) {
-      const next = entries().find((e) => !tried.has(about(e)));
+      const next = entries().find((e) => !tried.has(about(e)) && (isNew(e) || unlocked()));
       if (!next || closed) return;
       tried.add(about(next));
       try {
@@ -244,6 +253,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
         answered = true;
       } catch (err) {
         answered = await answersOthers(remote, err);
+        if (!unlocked() && (err as SyncOffline).status === 429) forCheck.add(next.key); else forCheck.clear();
         log(`no answer: ${(err as Error).message}`);
         if (!answered) return;
       }
@@ -273,7 +283,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
   }
 
   async function sync(): Promise<void> {
-    const [, seen] = await Promise.all([send(), refresh()]);
+    const [, seen] = await Promise.all([send(), unlocked() && refresh()]);
     // the server is there after all, so what went unanswered need not wait for the next round
     if (seen && entries().some(({ key }) => !refusals.has(key))) await send();
   }
@@ -345,6 +355,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
     waiting: () => entries().length,
     loose: () => held.size > 0,
     refused: () => entries().flatMap(({ key }) => refusals.get(key) ?? []),
+    needsCheck: () => !unlocked() && entries().some(({ key }) => forCheck.has(key)),
     reached: () => answered,
     rows() {
       const waiting = entries().filter(isNew).map((e) => e.entry);

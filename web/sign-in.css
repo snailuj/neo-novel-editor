@@ -1,0 +1,82 @@
+/* The cover while a check is due, and the panel that stands for it over Quick note's lists (src/web/sign-in-cover.ts,
+   sign-in-card.ts). The colours are the two small pages' own (capture.css); web.css says which the app's page has. */
+
+#sign-in {
+  --si-ink: var(--ink);
+  --si-muted: var(--muted);
+  --si-edge: var(--edge);
+  --si-field: var(--sheet);
+  --si-wrong: var(--wrong);
+  --si-gold: #c9a86a;
+  --si-on-gold: #191919;
+  color: var(--si-ink);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+/* Nothing-Under-It: for what is drawn while the cover is up too. A drawer that slides its visibility would be seen on its way. */
+html.signed-out body :not(#sign-in, #sign-in *) { visibility: hidden !important; transition: none !important; }
+@media print {
+  html.signed-out body > :not(#sign-in) { display: none !important; }
+}
+
+#sign-in :is(h1, h2, p, form) { margin: 0; padding: 0; border: 0; }
+#sign-in [hidden] { display: none; }
+.sign-in-page.sign-in-hushed form, .sign-in-notes.sign-in-hushed { visibility: hidden; }
+:is(#sign-in, #sign-in-name):focus { outline: none; } /* takes the focus for a screen reader, and is not a control */
+#sign-in :is(h1, h2) { font: inherit; font-size: 1.25em; font-weight: 500; line-height: 1.4; }
+#sign-in p { line-height: 1.5; }
+#sign-in-about { display: grid; gap: 0.5em; margin-block-start: 0.5em; }
+#sign-in-wrong { margin-block-start: 1em !important; padding-inline-start: 0.75em !important; border-inline-start: 3px solid var(--si-wrong) !important; color: var(--si-wrong); }
+#sign-in .sign-in-foot { margin-block-start: 1em; font-size: 0.875em; color: var(--si-muted); }
+
+#sign-in button {
+  display: block; inline-size: 100%; min-block-size: 52px; margin-block-start: 1.5em; padding: 0.5em 1.5em;
+  border: 1px solid var(--accent); border-radius: 8px; background: var(--si-gold); color: var(--si-on-gold); font: inherit; font-weight: 600; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#sign-in button:not([aria-disabled]):active { background: var(--accent); }
+#sign-in button[aria-disabled] { background: none; border-color: var(--si-edge); color: var(--si-ink); cursor: progress; }
+#sign-in :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sign-in-fields { display: grid; margin-block-start: 1em; }
+.sign-in-fields code { padding: 0.75em; border-radius: 6px; background: var(--si-field); color: var(--si-ink); font: 0.9375em/1.4 ui-monospace, Menlo, Consolas, monospace; user-select: all; }
+.sign-in-fields label { margin-block: 1em 0.25em; font-weight: 600; }
+.sign-in-fields input {
+  min-inline-size: 0; min-block-size: 48px; margin: 0; padding-inline: 0.75em; border: 1px solid var(--si-edge); border-radius: 6px;
+  background: var(--si-field); color: inherit; font: inherit;
+}
+.sign-in-fields input::placeholder { color: var(--si-muted); opacity: 1; }
+.sign-in-fields input[aria-invalid] { border: 2px solid var(--si-wrong); }
+#sign-in-code { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+
+/* ---- over a whole page: the words in the middle and the button by the thumb */
+.sign-in-page { position: fixed; inset: 0; inset-block-end: var(--kb, 0px); z-index: 2147483647; overflow-y: auto; background: var(--bg); }
+.sign-in-page form {
+  box-sizing: border-box; display: flex; flex-direction: column; min-block-size: 100%; max-inline-size: 26rem; margin-inline: auto !important;
+  padding-block: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-bottom)) !important; padding-inline: 1.5rem !important;
+}
+/* the name as the shelf has it */
+#sign-in .sign-in-mark { font-size: 1.125em; font-weight: 300; letter-spacing: 0.2em; color: var(--accent); }
+.sign-in-page .sign-in-text { margin-block: auto; padding-block-start: 1.5rem; }
+/* a window on a computer has no thumb */
+@media (min-width: 600px) and (min-height: 600px) {
+  .sign-in-page { display: grid; align-items: center; }
+  .sign-in-page form { min-block-size: 0; inline-size: 100%; }
+}
+
+/* ---- in Quick note, where the button that matters most is Save */
+.sign-in-notes button { background: var(--si-field) !important; border-color: var(--si-edge) !important; color: var(--accent) !important; }
+#sign-in.sign-in-notes { font-size: 1rem; }
+/* Whole-Button: unsent notes push the panel down, so its button holds to the bottom of what scrolls (#scroll), clear of the
+   dock, until its own place comes by. The boxes round it are not drawn, or it would hold only while they were in view. */
+.sign-in-notes, .sign-in-notes form { display: contents; }
+#sign-in.sign-in-notes form > * { max-inline-size: 38rem; margin-inline: auto; }
+.sign-in-notes .sign-in-text { margin-block-start: 1.5rem; padding-block-start: 0.75rem; border-block-start: 1px solid var(--rule); }
+.sign-in-notes form::after { content: ""; display: block; block-size: 1.5rem; }
+/* the room it takes is kept from what is scrolled into view: the line being typed, the row Tab comes to */
+#scroll:has(> .sign-in-notes) { container-type: size; scroll-padding-block-end: min(5.75rem, 50%); }
+/* not where a keyboard or large text leaves room for a few lines only: there the button goes by with the rest */
+@container (min-height: 11rem) {
+  .sign-in-notes button { position: sticky; inset-block-end: 0.75rem; box-shadow: 0 0 0 0.75rem var(--bg), 0 0.125rem 0 0.75rem var(--bg); } /* the second for its round corners */
+}

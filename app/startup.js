@@ -304,15 +304,19 @@ loadLibrary().then(() => {
 const SERVER_ERRORS = {
   bad_address: 'That is not a web address. Enter one that starts with http:// or https://, then choose Connect.',
   unreachable: 'No server answered at that address. Check that the server is running and that this computer can reach it, then choose Connect again.',
-  not_hoard: 'Something answered at that address, but it is not a hoard server. Check the address and its port, then choose Connect again.'
+  not_hoard: 'Something answered at that address, but it is not a hoard server. Check the address and its port, then choose Connect again.',
+  not_added: 'Type the code from the server first, then choose Connect.',
+  bad_code: 'That code did not work. Check it, or run the command again for a new one, then choose Connect.'
 };
 async function askForServer() {
   if (IS_POCKET || !window.neo.syncStatus) return;
   const status = await window.neo.syncStatus();
-  if (status.server) return;
-  showServerSetup();
+  if (!status.server) { showServerSetup(); return; }
+  const out = await window.neo.syncCheck();
+  if (out && out.reason === 'not_added') showServerSetup(out.server);
 }
-function showServerSetup() {
+// `locked`: the address of a server that asks for a code before it lets this computer in
+function showServerSetup(locked) {
   const opener = document.activeElement;
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop server-setup';
@@ -324,6 +328,12 @@ function showServerSetup() {
         <label for="ss-url"></label>
         <input id="ss-url" type="url" autocomplete="url" spellcheck="false" aria-describedby="ss-hint">
         <p class="ss-hint" id="ss-hint"></p>
+        <div class="ss-code" hidden>
+          <p id="ss-code-about"></p>
+          <p><code>npm run devices -- add --app</code></p>
+          <label for="ss-code"></label>
+          <input id="ss-code" type="text" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX" aria-describedby="ss-code-about">
+        </div>
         <p class="ss-error" id="ss-error" role="alert" hidden></p>
         <p class="ss-status" id="ss-status" role="status"></p>
         <div class="ss-buttons">
@@ -335,7 +345,9 @@ function showServerSetup() {
   // text goes in as text, never as markup
   bd.querySelector('#ss-title').textContent = t('Connect to your library server');
   bd.querySelector('#ss-about').textContent = t('NEO keeps your library on a hoard server and a full copy on this computer. You can write while it is not connected: your edits wait here and go up once it is.');
-  bd.querySelector('label').textContent = t('Server address');
+  bd.querySelector('label[for=ss-url]').textContent = t('Server address');
+  bd.querySelector('#ss-code-about').textContent = t('This server lets in only computers it knows. On the computer it runs on, open a terminal in the Neohoard folder and run this command. It shows a code that works for 10 minutes.');
+  bd.querySelector('label[for=ss-code]').textContent = t('Code');
   bd.querySelector('#ss-hint').textContent = t('For example http://argos:8417');
   bd.querySelector('.ss-later').textContent = t('Not now');
   bd.querySelector('.ss-connect').textContent = t('Connect');
@@ -344,48 +356,60 @@ function showServerSetup() {
   const error = bd.querySelector('#ss-error');
   const status = bd.querySelector('#ss-status');
   const connect = bd.querySelector('.ss-connect');
+  const code = bd.querySelector('#ss-code');
+  const codePart = bd.querySelector('.ss-code');
+  const askCode = () => { codePart.hidden = false; code.focus(); };
   let busy = false;
   const close = () => {
     bd.remove();
     if (opener && opener.focus) opener.focus();
   };
+  const clearErrors = () => {
+    error.hidden = true;
+    for (const [field, about] of [[input, 'ss-hint'], [code, 'ss-code-about']]) {
+      field.removeAttribute('aria-invalid');
+      field.setAttribute('aria-describedby', about);
+    }
+  };
   const showError = (reason) => {
+    // the first time a code is asked for, nothing has gone wrong
+    if (reason === 'not_added' && codePart.hidden) { askCode(); return; }
+    const field = reason === 'not_added' || reason === 'bad_code' ? code : input;
     error.textContent = t(SERVER_ERRORS[reason] || SERVER_ERRORS.unreachable);
     error.hidden = false;
-    input.setAttribute('aria-invalid', 'true');
-    input.setAttribute('aria-describedby', 'ss-error ss-hint');
-    input.focus();
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', `ss-error ${field.getAttribute('aria-describedby')}`);
+    field.focus();
   };
   bd.querySelector('form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (busy) return;
     busy = true;
     connect.disabled = true;
-    error.hidden = true;
-    input.removeAttribute('aria-invalid');
-    input.setAttribute('aria-describedby', 'ss-hint');
+    clearErrors();
     status.textContent = t('Checking the server…');
     let out;
-    try { out = await window.neo.syncConnect(input.value.trim()); } catch { out = { ok: false, reason: 'unreachable' }; }
+    try { out = await window.neo.syncConnect(input.value.trim(), code.value.trim()); } catch { out = { ok: false, reason: 'unreachable' }; }
     busy = false;
     connect.disabled = false;
     status.textContent = '';
     if (!out.ok) { showError(out.reason); return; }
     close();
-    toast(t('Connected to {server}. Your library is syncing.', { server: out.server }));
+    if (out.kept === false) toast(t('Connected to {server}. This computer has no safe place to keep its key, so NEO asks for a new code the next time it starts.', { server: out.server }), 12000);
+    else toast(t('Connected to {server}. Your library is syncing.', { server: out.server }));
   });
   bd.querySelector('.ss-later').onclick = close;
   bd.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
     if (e.key !== 'Tab') return;
     // the keys stay in the dialog while it is open
-    const stops = [input, bd.querySelector('.ss-later'), connect].filter((el) => !el.disabled);
+    const stops = [input, ...(codePart.hidden ? [] : [code]), bd.querySelector('.ss-later'), connect].filter((el) => !el.disabled);
     const i = stops.indexOf(document.activeElement);
     const next = e.shiftKey ? (i <= 0 ? stops.length - 1 : i - 1) : (i === stops.length - 1 ? 0 : i + 1);
     e.preventDefault();
     stops[next].focus();
   });
-  input.focus();
+  if (locked) { input.value = locked; askCode(); } else input.focus();
 }
 
 // The look the features and settings govern: at launch, and again whenever

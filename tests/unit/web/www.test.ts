@@ -96,7 +96,7 @@ test('the worker is renamed by a change to any file it holds, and by no other', 
     fs.writeFileSync(path.join(out, file), was);
     return got !== first;
   };
-  const held = ['capture.html', 'capture.css', 'capture.js', 'capture.webmanifest', 'fonts/gelasio-latin-400-normal.ttf', 'icons/capture-180.png', 'icons/capture-192.png', 'icons/capture-512.png'];
+  const held = ['capture.html', 'capture.css', 'capture.js', 'capture.webmanifest', 'fonts/gelasio-latin-400-normal.ttf', 'icons/capture-180.png', 'icons/capture-192.png', 'icons/capture-512.png', 'sign-in.css'];
   assert.deepEqual(held.map((file) => [file, changed(file)]), held.map((file) => [file, true]));
   for (const file of ['index.html', 'web-bridge.js', 'app.webmanifest', 'icons/app-192.png']) assert.equal(changed(file), false, file);
   assert.equal(worker(), first);

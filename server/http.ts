@@ -10,12 +10,15 @@ import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
+import { TurnedAway, type SignIn } from './sign-in.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
 import type { TrayLibrary, Waiting } from './waiting.ts';
 import type { Web } from './web.ts';
 
 export interface HttpOptions {
+  /** Who may ask under `/v1`. The server as started always has it; only a test of another part goes without. */
+  signIn: SignIn | 'open-for-tests';
   log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
   /** The waiting tray; absent without a scribe store. */
   waiting?: Waiting;
@@ -26,31 +29,42 @@ export interface HttpOptions {
 }
 
 /** A `stream` is sent as it is read, so its headers must say its type and length. */
-export interface Reply { status: number; json?: unknown; bytes?: Buffer; stream?: Readable; headers?: Record<string, string> }
+export interface Reply { status: number; json?: unknown; bytes?: Buffer; stream?: Readable; headers?: Record<string, string | string[]> }
 
 /** An error report from the page is a message and a few lines of stack, no more. */
 const PAGE_LOG_LIMIT = 8 * 1024;
+/** A sign-in sends a code or a passkey's answer; its body is read before anyone is signed in. */
+const SIGN_IN_LIMIT = 64 * 1024;
 
 const tooLarge = (limit: number) => new ApiError('too_large', 413, `the body is over the ${limit} byte limit`);
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
 
-/** Reads the whole body, or stops reading and refuses once it passes `limit`. */
+/** A body over its limit is still taken in, up to this much, and thrown away. */
+const MOST_DISCARDED = 64 * 1024 * 1024;
+
+/**
+ * Reads the whole body, or refuses one over `limit`. The refusal waits for the end of the body: where
+ * the answer closes the connection while the other side still sends, Windows resets it and the answer
+ * is lost, so a page could not say that a note is too long. Past MOST_DISCARDED it waits no longer.
+ */
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     const refuse = () => {
       req.removeListener('data', onData);
-      req.resume(); // discard what is still coming instead of buffering it
+      req.resume();
       reject(tooLarge(limit));
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > limit) refuse(); else chunks.push(chunk);
+      if (size > MOST_DISCARDED) refuse();
+      else if (size > limit) chunks = [];
+      else chunks.push(chunk);
     };
-    if (Number(req.headers['content-length']) > limit) { refuse(); return; }
+    if (Number(req.headers['content-length']) > MOST_DISCARDED) { refuse(); return; }
     req.on('data', onData);
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => { if (size > limit) reject(tooLarge(limit)); else resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
   });
 }
@@ -233,21 +247,40 @@ async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<
   return { status: 200, json: {} };
 }
 
+/** What is refused is logged by the route alone: the rest of its path may be the name of a note. */
+const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|log)(?![^/]))/;
+const routeName = (pathname: string) => ROUTE_NAME.exec(pathname)?.[0] ?? '/v1';
+/** Outside `/v1`, a path that names no file of the page may be a note's under a mistyped address. */
+const pageName = (web: Web | undefined, pathname: string) => (web?.has(pathname) ? pathname : '(not a page)');
+/** What the log says of a path it is not to take whole. */
+const safeName = (web: Web | undefined, pathname: string) => (isApi(pathname) ? routeName(pathname) : pageName(web, pathname));
+/** The codes of the guard's refusals and of sign-in's. */
+const TURNED_AWAY = new Set(['foreign_host', 'foreign_origin', 'sign_in', 'not_added', 'bad_code', 'check_failed', 'needs_address']);
+
+/** A request under `/v1` that sign-in lets by. */
+function serveApi(tree: Tree, options: HttpOptions, pathname: string, req: IncomingMessage, limit: number): Promise<Reply> {
+  if (pathname === '/v1/log') return pageLog(options.log, req, req.method ?? 'GET');
+  if (isWaiting(pathname)) return waitingRoute(tree, options, pathname.slice('/v1/waiting'.length), req, limit);
+  return route(tree, options, req, limit);
+}
+
 /** The API under `/v1` is matched first; every other path is the page's, when there is one. */
 function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
-  const { log, web, guard } = options;
+  const { log, web, guard, signIn } = options;
   const pathname = (req.url ?? '/').split('?')[0];
   const method = req.method ?? 'GET';
   const toPage = !isApi(pathname);
   const refused = refusal(method, req.headers, { ...guard, toPage });
   if (refused) {
-    log('warn', 'request.refused', { code: refused.code, method, path: pathname, host: req.headers.host ?? null, origin: req.headers.origin ?? null });
+    log('warn', 'request.refused', { code: refused.code, method, path: safeName(web, pathname), host: req.headers.host ?? null, origin: req.headers.origin ?? null });
     return Promise.reject(refused);
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
-  if (pathname === '/v1/log') return pageLog(log, req, method);
-  if (isWaiting(pathname)) return waitingRoute(tree, options, pathname.slice('/v1/waiting'.length), req, limit);
-  return route(tree, options, req, limit);
+  const serve = (mostBytes = limit) => serveApi(tree, options, pathname, req, Math.min(limit, mostBytes));
+  // the page's files hold no notes
+  if (toPage || signIn === 'open-for-tests') return serve();
+  // ahead of any reading of the body, so that nothing is taken from whoever may not send it
+  return signIn.handle({ method, pathname, headers: req.headers, json: () => readJson(req, Math.min(limit, SIGN_IN_LIMIT)) }, serve);
 }
 
 function sendStream(res: ServerResponse, log: Log, { status, headers }: Reply, stream: Readable): void {
@@ -260,8 +293,8 @@ function sendStream(res: ServerResponse, log: Log, { status, headers }: Reply, s
 
 function send(res: ServerResponse, log: Log, reply: Reply): void {
   if (reply.stream) { sendStream(res, log, reply, reply.stream); return; }
-  // a 304 has no body, so no length or type of one either
-  if (reply.status === 304) { res.writeHead(304, reply.headers).end(); return; }
+  // a 304 and a 204 have no body, so no length or type of one either
+  if (reply.status === 304 || reply.status === 204) { res.writeHead(reply.status, reply.headers).end(); return; }
   const body = reply.bytes ?? Buffer.from(JSON.stringify(reply.json));
   res.writeHead(reply.status, {
     'Content-Type': reply.bytes ? 'application/octet-stream' : 'application/json; charset=utf-8',
@@ -277,19 +310,23 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown) => {
-      if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
+    let turnedAway: string | undefined;
+    dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown): Reply => {
+      if (e instanceof ApiError) {
+        if (e instanceof TurnedAway || TURNED_AWAY.has(e.code)) turnedAway = e.code;
+        return { status: e.status, json: { code: e.code, message: e.message, ...e.extra }, headers: e instanceof TurnedAway ? e.headers : {} };
+      }
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
     }).then((reply) => {
-      send(res, log, reply);
       const pathname = (req.url ?? '').split('?')[0];
+      // nothing of the library, a refusal included, is kept by a browser or anything between
+      send(res, log, isApi(pathname) ? { ...reply, headers: { ...reply.headers, 'Cache-Control': 'no-store' } } : reply);
       // a page load is dozens of files, and the logger writes every level it is given
       if (reply.status < 400 && !isApi(pathname)) return;
-      log('info', 'request', {
-        method: req.method, path: pathname, device: deviceOf(req) ?? null,
-        seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start),
-      });
+      const path = isApi(pathname) ? pathname : pageName(options.web, pathname);
+      const who = turnedAway === undefined ? { path, device: deviceOf(req) ?? null } : { path: safeName(options.web, pathname), device: null, code: turnedAway };
+      log('info', 'request', { method: req.method, ...who, seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start) });
     }).catch((e: unknown) => {
       // The client went away mid-response; there is nobody left to tell.
       log('error', 'request.respond_failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });

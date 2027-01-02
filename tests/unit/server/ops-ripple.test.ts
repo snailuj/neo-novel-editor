@@ -47,7 +47,7 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...extra });
-  const server = createServer(library.tree, { log, ops, gate: library.history.gate });
+  const server = createServer(library.tree, { log, ops, gate: library.history.gate, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await library.close(); });
   const client = clientFor(server, 'tablet');

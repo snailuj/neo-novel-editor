@@ -26,12 +26,20 @@
 // WHAT WAITS     nothing            just made          no answer in 2 s              refused                 not stored
 //   says         Saved, or nothing  Saving on button   Kept on this phone, how many  which one, and why      keep this page open
 //   tried again  --                 --                 on load, online, on showing, every 15 s, and with each new change
+//
+// A CHECK DUE    the box            notes made here    all other notes               an open page                after the check
+//   (sign-in)    as ever, a note    shown while they   a panel with Unlock in their  the same panel, unless it   as it was: page, scroll, the
+//                is sent at once    are not sent       place, and ticks wait         is one not sent yet         item typed, and what was said
+import { hereNow, type Here } from '../palette/here.ts';
 import { createRemote } from '../store/sync/remote.ts';
 import { createDesk, type Notice, type Row, type Tapped, type View } from './capture-desk.ts';
 import { createDrafts, type Draft } from './capture-drafts.ts';
 import { compose, item, linesOf, read } from './capture-page.ts';
 import type { Line } from './capture-read.ts';
 import { createStore, newId } from './capture-store.ts';
+import { startSignIn } from './sign-in.ts';
+import type { Card } from './sign-in-card.ts';
+import type { Now } from './sign-in-gate.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const box = $<HTMLTextAreaElement>('text');
@@ -69,8 +77,36 @@ function deviceName(): string {
   return name;
 }
 
+/** The page as it was when a check fell due, for after it. */
+let before: { here: Here; top: number; problem: string; done: string } | null = null;
+
+/** The page can be drawn: the sign-in starts before it can. */
+let begun = false;
+
+/** The panel that stands where the notes were. The box above it stays in use, so the keyboard is not taken from it. */
+function panel(card: Card) {
+  return {
+    leave() {
+      before = { here: hereNow(), top: $('scroll').scrollTop, problem, done };
+      problem = done = '';
+    },
+    draw(now: Now) {
+      const pressed = card.at === 'checking' || card.at === 'adding';
+      card.draw(now);
+      if (now.at === 'open') card.box.remove();
+      else if (!card.box.isConnected) $('scroll').append(card.box);
+      if (begun) render();
+      // the button is always in view, and what became of pressing it may not be
+      if (pressed && now.problem && card.box.isConnected) $('sign-in-wrong').scrollIntoView({ block: 'nearest' });
+    },
+  };
+}
+const signIn = startSignIn({ t: (text) => text, kind: 'notes', holds: () => false, shown: panel });
+const locked = () => signIn.now.at !== 'open';
+
 const desk = createDesk({
-  remote: createRemote({ url: location.origin, device: deviceName(), timeoutMs: PATIENCE_MS * 10, fetch: (...args) => fetch(...args) }),
+  remote: createRemote({ url: location.origin, device: deviceName(), timeoutMs: PATIENCE_MS * 10, fetch: signIn.fetch }),
+  unlocked: () => !locked(),
   store, log, now: () => new Date(), notice: (what) => { problem = noticed(what); render(); }, changed: () => { render(); },
 });
 
@@ -121,14 +157,23 @@ function wrongText(): string {
   if (problem) return problem;
   if (desk.loose()) return 'This phone will not store that change. Keep this page open until it is saved.';
   const [refused] = desk.refused();
+  if (refused && locked()) return 'The server would not take one of your changes. Unlock your notes to see which.';
   if (refused) return `The server would not take ${quote(refused.title)} (${refused.code}). It is still on this phone: open it below to copy the words.`;
   return !drafts.loose() ? '' : 'This phone will not keep a draft: its storage is full or blocked. Save before you leave this page.';
+}
+
+/** What the words that wait are waiting for. */
+function untilWhen(): string {
+  const { at, alone, problem: why } = signIn.now;
+  if (at === 'not-added' || at === 'adding') return 'once you add this device';
+  const needsCheck = unsent().length === 0 ? why !== 'no-answer' : desk.needsCheck();
+  return locked() && !alone && needsCheck ? 'once you unlock your notes' : 'when the server answers';
 }
 
 function saidText(): string {
   const waiting = desk.waiting();
   if (waiting === 0 || hushed || saving) return done;
-  return `Kept on this phone. ${waiting === 1 ? 'It' : 'They'} will be sent when the server answers. ${waiting} waiting.`;
+  return `Kept on this phone. ${waiting === 1 ? 'It' : 'They'} will be sent ${untilWhen()}. ${waiting} waiting.`;
 }
 
 /** "Saved" never stands beside word that something was not. */
@@ -137,7 +182,7 @@ function said(text: string): void {
 }
 
 function recentText(rows: number): string {
-  if (rows > 0) return '';
+  if (rows > 0 || locked()) return '';
   if (desk.reached() === null) return 'Looking for your recent notes\u2026';
   if (desk.reached()) return 'Nothing here yet. The notes and lists you save show up here.';
   return 'The server did not answer, so your recent notes cannot be shown yet. This page keeps trying.';
@@ -252,11 +297,28 @@ function readingText(view: View | null): string {
   return desk.reached() === false ? 'This page is not kept on this phone. It opens when the server answers.' : 'Opening\u2026';
 }
 
+/** In place of the name of a page behind the panel. Not nothing, for Back from there to the box to be heard of. */
+const LOCKED = 'locked';
+/** What the address said, and its state, kept where a reload and Back find them and nobody reads them. */
+interface Behind { behind: string; state: unknown }
+function behind(): Behind | null {
+  const was = history.state as Behind | null;
+  return location.hash === `#${LOCKED}` && typeof was?.behind === 'string' ? was : null;
+}
+
 /** The page the address asks for, or null for the box. */
 function openKey(): string | null {
   const hash = location.hash.slice(1);
+  if (hash === LOCKED) return behind()?.behind ?? null;
   if (hash === '') return null;
   try { return decodeURIComponent(hash); } catch (err) { log(`bad address: ${String(err)}`); return null; }
+}
+
+/** Keeps the name of a page that is behind the panel out of the address, and puts it back after. */
+function address(key: string | null, shut: boolean): void {
+  const was = behind();
+  if (shut && !was) history.replaceState({ behind: key, state: history.state }, '', `#${LOCKED}`);
+  if (!shut && was) history.replaceState(was.state, '', `#${encodeURIComponent(was.behind)}`);
 }
 
 /** The title of the open page, kept for when the page itself is gone. */
@@ -277,8 +339,15 @@ function drawReading(key: string): void {
   write($('reading-about'), readingText(view));
 }
 
+/** Notes made here that the server does not have: no check stands before those. */
+const unsent = () => desk.rows().filter((row) => desk.waits(row.key));
+/** Whether the page at `key` is behind the panel. */
+const isShut = (key: string | null) => key !== null && locked() && !desk.waits(key);
+
 function drawWriting(): void {
-  const rows = desk.rows();
+  const rows = locked() ? unsent() : desk.rows();
+  write($('recent-name'), locked() ? 'Not sent yet' : 'Recent');
+  $('recent-name').hidden = locked() && rows.length === 0;
   if (!fingerDown) draw($('recent'), rows, (row) => row.id, rowElement, fillRow);
   write($('recent-about'), recentText(rows.length));
   $('dock-adding').hidden = true;
@@ -309,18 +378,20 @@ function lifted(): void {
 
 function render(): void {
   const key = openKey();
+  const shut = isShut(key);
+  address(key, shut);
   $('writing').hidden = key !== null;
   $('name').hidden = key !== null;
   $('dock-writing').hidden = key !== null;
-  $('reading').hidden = key === null;
+  $('reading').hidden = key === null || shut;
   $('back').hidden = key === null;
-  if (key === null) drawWriting(); else if (!fingerDown) drawReading(key);
-  drawOthers(key ?? '');
+  if (key === null) drawWriting(); else if (shut) $('dock-adding').hidden = true; else if (!fingerDown) drawReading(key);
+  if (shut) $('more').hidden = true; else drawOthers(key ?? '');
   if (saidWaiting && desk.waiting() === 0) { said('Saved. Nothing is waiting.'); saidWaiting = false; }
   write($('wrong'), wrongText());
   write($('said'), saidText());
   if (desk.waiting() > 0 && !hushed && !saving) saidWaiting = true;
-  document.title = key === null ? 'Quick note in Neohoard' : `${$('title').textContent} in Neohoard`;
+  document.title = key === null || shut ? 'Quick note in Neohoard' : `${$('title').textContent} in Neohoard`;
 }
 
 // ---- the box
@@ -481,12 +552,17 @@ function moved(): void {
     return;
   }
   $('scroll').scrollTop = 0;
-  $('title').focus({ preventScroll: true });
-  if (!desk.open(key)) desk.fetch(key).then((found) => { missing = !found; render(); }, (err: unknown) => { log(`not opened: ${String(err)}`); notGiven = true; render(); });
+  $(isShut(key) ? 'sign-in-name' : 'title').focus({ preventScroll: true });
+  askFor(key);
+}
+
+/** The page opened, where the phone has none of it. */
+function askFor(key: string): void {
+  if (!locked() && !desk.open(key)) desk.fetch(key).then((found) => { missing = !found; render(); }, (err: unknown) => { log(`not opened: ${String(err)}`); notGiven = true; render(); });
 }
 
 function goBack(): void {
-  if (history.state === 'opened here') { history.back(); return; }
+  if ((behind()?.state ?? history.state) === 'opened here') { history.back(); return; }
   history.replaceState(null, '', location.pathname);
   moved();
 }
@@ -549,6 +625,25 @@ function shownAgain(): void {
 
 const sync = () => { desk.sync().catch(report); };
 
+/** After a check: everything as it was, but for what was typed in the box since. */
+function unlocked(): void {
+  const was = before;
+  before = null;
+  fingerDown = false; // the one on Unlock, which is no longer there to lift off
+  render();
+  const key = openKey();
+  if (key !== null) askFor(key);
+  sync();
+  if (!was && key !== null) $('title').focus({ preventScroll: true });
+  if (!was) return;
+  problem ||= was.problem;
+  done ||= was.done;
+  render();
+  if (document.activeElement === box) return;
+  $('scroll').scrollTop = was.top;
+  was.here.back();
+}
+
 function listen(): void {
   box.addEventListener('input', typed);
   asList.addEventListener('change', typed);
@@ -586,6 +681,8 @@ function holdForOffline(): void {
 /** A row was tapped, so Back has somewhere on this page to go back to. */
 let opening = false;
 
+begun = true;
+signIn.onOpen(unlocked);
 listen();
 restoreDraft();
 liftDock();
