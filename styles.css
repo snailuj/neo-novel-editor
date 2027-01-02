@@ -115,21 +115,21 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
 #notes-status .plugin-status { padding-block: 8px; }
 /* what is over the foot: the notes or a section. The words start under NEO's name, and the last button
    stops short of the 11px the edge lies over. The buttons share the room their words leave, down to
-   44px each; the first word is at its button's start, so how wide it is moves nothing. Two rows where the letters are too large for one. */
+   44px each. The first word is at its button's start, 4px in at the least, so how wide it is moves nothing. Two rows where the letters are too large for one. */
 #notes-tabs {
   display: flex; flex: none; flex-wrap: wrap; border-block-start: 1px solid var(--notes-line);
   --tab-pad: clamp(2px, (var(--notes-list, 344px) - var(--notes-indent) - 174px) / 7, 14px);
-  padding-inline: calc(var(--notes-indent) - var(--tab-pad)) 11px;
+  padding-inline: calc(var(--notes-indent) - max(var(--tab-pad), 4px)) 11px;
 }
-#notes-tabs :where(button:first-child) { text-align: start; }
+#notes-tabs :where(button:first-child) { --tab-start: max(var(--tab-pad), 4px); text-align: start; }
 #notes-tabs button {
-  position: relative; min-block-size: 44px; min-inline-size: 44px; padding: 0 var(--tab-pad); background: none; border: 0;
+  position: relative; min-block-size: 44px; min-inline-size: 44px; padding-block: 0; padding-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); background: none; border: 0;
   color: var(--places-ink); font: inherit; font-size: 13px;
 }
 #notes-tabs button:hover { color: var(--places-ink-hi); }
 #notes-tabs button[aria-current] { color: var(--places-ink-hi); font-weight: 600; cursor: default; }
 #notes-tabs button[aria-current]::before {
-  content: ''; position: absolute; inset-block-start: -1px; inset-inline: var(--tab-pad); block-size: 2px; background: var(--accent);
+  content: ''; position: absolute; inset-block-start: -1px; inset-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); block-size: 2px; background: var(--accent);
 }
 #notes-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #notes-page { min-width: 0; min-height: 0; overflow: hidden; color: var(--ink); }
