@@ -25,7 +25,7 @@ import type { Anchor } from '../marks/anchor.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
-import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
+import { checkPath, checkTitle, idOf, isUnread, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
 import { editsFor, point, relink, retargeting, rewording, sparing, strays, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
@@ -740,7 +740,7 @@ export class PageStore {
   point(name: string, id: string, uses: ReadonlyMap<string, readonly string[]>, undo: string = randomUUID()): Promise<{ notes: number; undo: string | null; recorded: boolean }> {
     return this.#serial(() => this.op('point', async () => {
       const index = await this.#checked();
-      if (index.resolve(titleOf(id))?.id !== id) throw new PageRefused('missing', `there is no note at ${id} that a link by its title reaches`);
+      if (isUnread(id) || index.resolve(titleOf(id))?.id !== id) throw new PageRefused('missing', `there is no note at ${id} that a link by its title reaches`);
       // a note of the name that came since is where its links lead now
       const { done, recorded } = index.resolve(name) ? { done: [], recorded: true } : await this.#rewrite([...uses.keys()], (rel, html) => {
         const out = point(rel, html, { name, to: id, paths: uses.get(rel)! }, this.#anchorsOn(rel));

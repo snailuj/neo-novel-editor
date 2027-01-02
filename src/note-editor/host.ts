@@ -10,6 +10,8 @@ export interface NoteRef {
   detail?: string;
   /** There is little in it yet. */
   started?: boolean;
+  /** A page that a link can lead to and no list offers (a template). */
+  unlisted?: boolean;
 }
 
 /** A note found by a name it goes by. */

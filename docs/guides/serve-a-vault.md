@@ -5,7 +5,7 @@ The server can serve named folders and files at the top of a git clone, in place
 ```
 node server/main.ts --repo ~/vault --state ~/.local/state/neo-server \
   --librarian "Name <email>" \
-  --folders inbox,lore,projects,sources,writing,INDEX.html
+  --folders inbox,lore,projects,sources,writing,templates,INDEX.html
 ```
 
 `NEO_SERVER_FOLDERS` does the same as the flag. `--repo` must be the top of the clone. A sparse checkout is not supported with `--folders`: the clone must have all its files on disk.

@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["tree", "path", "html"],
   "properties": {
-    "tree": { "enum": ["wiki", "lore", "projects", "sources", "writing", "inbox"] },
+    "tree": { "enum": ["wiki", "lore", "projects", "sources", "writing", "inbox", "templates"] },
     "path": { "type": "string", "minLength": 1 },
     "html": { "type": "string" }
   }

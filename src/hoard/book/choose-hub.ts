@@ -2,6 +2,7 @@
 // like "Go to a note or book" (src/palette/choose.ts), or a new one with the book's name. What the row over the
 // pages makes of the answer is hub-row.ts's.
 import type { NameRow, Names } from '../names/types.ts';
+import { isUnread } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { leftAlone, stayed } from '../stayed.ts';
 import type { StartAsk } from '../wiki/note-start.ts';
@@ -22,11 +23,11 @@ export interface ChoosePane {
   isBegun(id: string): boolean;
 }
 
-/** The notes there are now, with their other names. The names are told from memory, which a file gone or come just now is not in yet. */
+/** The notes there are now, templates left out, with their other names. The names are told from memory, which a file gone or come just now is not in yet. */
 async function notesNow(neo: NeoApiV9): Promise<NameRow[]> {
   const [listed, { rows }] = await Promise.all([neo.invoke('pages.list') as Promise<Listed[]>, neo.invoke('pages.names', {}) as Promise<Names>]);
   const known = new Map(rows.map((row) => [row.id, row]));
-  return listed.map(({ id, title }) => known.get(id) ?? { id, title, folder: id.split('/').slice(0, -1).join('/'), aliases: [], words: null, mtime: 0 });
+  return listed.filter(({ id }) => !isUnread(id)).map(({ id, title }) => known.get(id) ?? { id, title, folder: id.split('/').slice(0, -1).join('/'), aliases: [], words: null, mtime: 0 });
 }
 
 const WHY = { page: (folder: string) => t('Named in this book’s page, in {folder}', { folder }), title: (folder: string) => t('Has this book’s name, in {folder}', { folder }) };
@@ -88,6 +89,11 @@ export const chooseHub = (neo: NeoApiV9, pane: ChoosePane) => async (read: () =>
     first: guess && guess.id !== book.hub ? { id: guess.id, place: WHY[guess.by] } : null,
     hub: book.hub ?? null,
     make: { words: name ? t('Make a new hub named “{name}”', { name }) : t('Make a new hub'), place: t('In Projects') },
+    misses: 'make',
+    words: {
+      none: t('There are no notes in Projects yet. Make a new hub.'), unmatched: t('No note here has those letters. Try fewer, or make a new hub.'),
+      enter: t('Choose'), make: t('Make a new hub'),
+    },
   });
   if (!chosen || neo.book()?.id !== book.id) return null;
   if (chosen.id) return showPicked(neo, pane, chosen.id);

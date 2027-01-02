@@ -1,6 +1,7 @@
 // Rules for the librarian's watcher in the window, over a stub of the host's API:
 // - Stop Flagging This Page and Flag This Page Again act on the page the librarian's
 //   comment links to, and send its page id, whichever tree it is in;
+// - a page saved in the page column is handed over to be read, but for a template;
 // - a title in both trees is the wiki page's id, as a link resolves it;
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -71,4 +72,14 @@ test('a comment that links no page says so and changes nothing', async () => {
   await commands.get('stop-flagging')!();
   assert.equal(sent.some((s) => s.channel === 'companion.quiet'), false);
   assert.match(said.at(-1) ?? '', /Put the caret in one of the librarian's comments/);
+});
+
+test('a note saved in the page column is read, and a template is not', async () => {
+  const { sent, watcher } = setup([], 'Kraken');
+  const saved = (page: string) => ({ page, before: '<p>a</p>', after: '<p>b</p>' });
+  watcher.pageSaved(saved('templates/Trips/Ferry.html'));
+  watcher.pageSaved(saved('lore/Kraken.html'));
+  await watcher.settled();
+  assert.deepEqual(sent, [{ channel: 'companion.read', payload: saved('lore/Kraken.html') }]);
+  assert.deepEqual(watcher.pagesHanded(), [{ page: 'lore/Kraken.html', read: 'taken' }]);
 });

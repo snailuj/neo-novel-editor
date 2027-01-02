@@ -4,14 +4,14 @@
 // - a row reads as it does in "Go to a note or book" (go-list.ts), the open book's hub in both.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { choicesFor, type NoteChoice } from '../../src/palette/choose-list.ts';
+import { choicesFor, type Choices } from '../../src/palette/choose-list.ts';
 import { all, listed, type Item } from '../../src/palette/go-list.ts';
 
 const row = (title: string, folder = 'projects', aliases: string[] = []) => ({ id: `${folder}/${title}.html`, title, folder, aliases, words: 100, mtime: 0 });
 const rows = [row('Salt road'), row('Low Water'), row('Harbour guide', 'projects/Town'), row('Ferry timetable', 'projects', ['Boat times'])];
 const make = { words: 'Make a new hub named “Low Water”', place: 'In Projects' };
 const says = ({ name, under, place }: Item) => [name, under, place].filter(Boolean).join(' | ');
-const list = (typed: string, more: Partial<NoteChoice> = {}) => choicesFor({ rows, first: null, hub: null, make, ...more }, typed).map(says);
+const list = (typed: string, more: Partial<Choices> = {}) => choicesFor({ rows, first: null, hub: null, make, ...more }, typed).map(says);
 const MAKE = 'Make a new hub named “Low Water” | In Projects';
 const likely = (id: string) => ({ first: { id, place: (folder: string) => `Has the book’s name, in ${folder}` } });
 

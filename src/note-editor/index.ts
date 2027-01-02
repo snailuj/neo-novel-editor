@@ -14,8 +14,10 @@ import { settledDoc } from './draft-edits.ts';
 import { draftField, heldPaired, readDraft } from './draft.ts';
 import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
+import { HeldPlace, heldPlaces } from './held-place.ts';
 import { unheld } from './held-undo.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
+import { templateSpec, type Refused, type Template } from './insert-template.ts';
 import { heldUncrossed } from './keep-place.ts';
 import { leaveDraft, leaving } from './leaving.ts';
 import { linkState } from './links.ts';
@@ -27,7 +29,7 @@ import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 import { snap } from './units.ts';
 
-export type { NoteHit, NoteHost, NoteRef };
+export type { HeldPlace, NoteHit, NoteHost, NoteRef };
 export type Mode = "live" | "source";
 export type CommandName =
   | "bold" | "italic" | "strike" | "code" | "link" | "paragraph" | "heading1" | "heading2" | "heading3"
@@ -76,6 +78,13 @@ export interface HtmlEditor {
   /** Commands that apply at the cursor now, for toolbar state. */
   active(): Set<CommandName>;
   focus(): void;
+  /** The caret's place, or what is chosen, for what is to go there later: it goes along with the edits made until it is released. */
+  holdPlace(): HeldPlace;
+  /**
+   * Puts a template's properties in the head and its body at a place held for it, or else at the
+   * caret, as one step. Where none goes in, the note is as it was, and this gives why.
+   */
+  insertTemplate(template: Template, held?: HeldPlace): Refused | null;
   /** Puts the cursor at an offset in the file, or in the first text after it when that is a tag, and brings it to the top. */
   goTo(offset: number): void;
   destroy(): void;
@@ -142,6 +151,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         shownIn.of(shown),
         theme,
         linkState,
+        heldPlaces,
         // in HTML view too, where an undo reaches the same edits
         cellGuard,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
@@ -227,6 +237,18 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       return at ? activeCommands(at) : new Set();
     },
     focus: () => editorAtCaret(view).focus(),
+    holdPlace: () => new HeldPlace(view),
+    insertTemplate(template, place) {
+      if (mode !== "live") return "html";
+      if (readOnly) return "reading";
+      if (editorAtCaret(view).compositionStarted) return "composing";
+      if ((readDraft(view.state)?.part ?? "outside") !== "outside") return "linking";
+      leaveDraft(view);
+      const spec = templateSpec(view.state, template, place);
+      if (typeof spec === "string") return spec;
+      view.dispatch(spec);
+      return null;
+    },
     goTo(offset) {
       const runs = view.state.field(modelField, false)?.runs ?? [];
       const run = runs.find((r) => r.to >= offset) ?? runs.at(-1);
