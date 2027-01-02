@@ -227,7 +227,7 @@ const footOfThePage = (size) => [
 
 test.describe('the served page, a page beside a book', () => {
   let v;
-  test.beforeAll(async () => { v = await vault(BESIDE, undefined, SCROLLBARS); });
+  test.beforeAll(async () => { v = await vault(BESIDE, undefined, { launch: SCROLLBARS }); });
   test.afterAll(async () => { await v?.close(); });
 
   /** The book open at 1440x900 with a note beside it. */
