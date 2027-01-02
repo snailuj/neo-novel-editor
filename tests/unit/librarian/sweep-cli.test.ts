@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTaskDeps } from '../../../src/librarian/cli-tasks.ts';
 import { writeAtomic } from '../../../src/librarian/vault-fs.ts';
-import { BACKLOG, BOX, TICKED, backlog, li, parent } from './tasks-support.ts';
+import { BACKLOG, BOX, TICKED, backlog, doneNote, li, parent } from './tasks-support.ts';
 import { OPEN, page, settled, sweepVault, taskLines } from './sweep-support.ts';
 
 const SHED = 'inbox/Shed Jobs.html';
@@ -151,6 +151,15 @@ test('the sweep looks where notes are, and passes by what is not one', (t) => {
   const got = v.sweep();
   const found = got.out.split('\n').filter(Boolean).map((l) => l.replace(/^\S+ (.*) \[.*$/, '$1')).sort();
   assert.deepEqual(found, ['inbox', 'index', 'lore', 'markdown', 'projects', 'sources', 'writing']);
+});
+
+test('the task notes are never swept, also when the command keeps its tasks elsewhere', (t) => {
+  const asks = (id: string, word: string) => li(`buy ${word} #todo`, id);
+  const v = sweepVault(t, {
+    'projects/Other Open.html': backlog(), 'projects/Other Done.html': doneNote(), 'projects/c.html': page('<p>#todo string</p>'),
+  }, backlog({ New: [asks('k4k4k', 'twine')] }), doneNote({ Done: [asks('m5m5m', 'wax')] }));
+  const got = v.sweep('--tasks', 'projects/Other Open.html', '--tasks-done', 'projects/Other Done.html', '--dry-run');
+  assert.deepEqual([got.code, got.out], [0, '----- string [projects/c.html]\n']);
 });
 
 test('--only takes a note or a folder, and one that is not there is refused', (t) => {

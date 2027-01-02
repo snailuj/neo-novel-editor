@@ -1,8 +1,10 @@
 // The files a sweep reads: every note the librarian serves, and the chapters and notes of
-// every book, wherever the book's folder is. Copies, blanks and anything named with a _ or
-// a dot in front are left out. Each file is named for the tasks it gives (`from:`). Pure.
+// every book, wherever the book's folder is. Copies, blanks, the task notes and anything named
+// with a _ or a dot in front are left out. Each file is named for the tasks it gives (`from:`). Pure.
+import { UNREAD_TREES } from '../../hoard/pages/identity.ts';
 import type { Layout } from '../scheme.ts';
 import { startsWithAny } from '../scheme.ts';
+import { isTaskNote } from '../tasks/notes.ts';
 import { includeNote, isIndexPage } from '../vault.ts';
 
 export interface Source {
@@ -14,7 +16,7 @@ export interface Source {
 }
 
 /** Folders of copies and of blanks (the store's LEFT_AS_THEY_ARE and UNREAD_TREES, and Unsaved). */
-const LEFT = new Set(['Conflicts', 'Unsaved', 'templates', 'Backups', 'Exports', 'node_modules']);
+const LEFT = new Set<string>(['Conflicts', 'Unsaved', 'Backups', 'Exports', 'node_modules', ...UNREAD_TREES]);
 
 const passedBy = (rel: string): boolean => rel.split('/').some((step, i, all) => /^[._]/.test(step) || (i < all.length - 1 && LEFT.has(step)));
 
@@ -39,7 +41,7 @@ function sourceIn(rel: string, books: readonly string[], layout: Layout): Source
 }
 
 export function sourcesOf(files: readonly string[], layout: Layout): Source[] {
-  const kept = files.filter((rel) => !passedBy(rel));
+  const kept = files.filter((rel) => !passedBy(rel) && !isTaskNote(rel));
   const books = booksIn(kept);
   return kept.toSorted().flatMap((rel) => sourceIn(rel, books, layout) ?? []);
 }
