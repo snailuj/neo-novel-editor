@@ -155,10 +155,7 @@ function writingUnder(view: EditorView, box: Element, x: number, y: number): Nod
   const walk = doc.createTreeWalker(view.contentDOM, 4 /* NodeFilter.SHOW_TEXT */);
   const range = doc.createRange();
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    const words = node.textContent!;
-    // a space by a box is no writing; of nothing but spaces this makes an empty range
-    range.setStart(node, words.length - words.trimStart().length);
-    range.setEnd(node, words.trimEnd().length);
+    range.selectNodeContents(node);
     if (within(range.getClientRects(), x, y)) return node;
   }
   return null;

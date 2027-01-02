@@ -225,7 +225,8 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
       draw();
       return;
     }
-    const moved = typing() ? movedUnderKeys() : movedSince();
+    // the keyboard on a box of a note that is read is at no line being typed
+    const moved = at.read() && !inBlock() ? movedSince() : movedUnderKeys();
     draw();
     // again, as room put between two margins parts them
     for (let n = 0; n < 2 && Math.abs(moved()) >= 0.5; n++) bringBack(moved() / zoom());
@@ -321,7 +322,6 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     draw,
     /** Another note: what the last one left above its text goes. */
     clear() {
-      pressed = null;
       room.style.blockSize = '';
       inner().style.minBlockSize = '';
     },

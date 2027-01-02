@@ -374,6 +374,12 @@ for (const view of ['reading', 'editing']) {
     await expect.poll(ticked).toBe('x-x--');
     await page.touchscreen.tap(...await middle(4));
     await expect.poll(ticked).toBe('x-x-x');
+    // a key's tick is for the box it is on, wherever a finger last came down on it
+    const word = await letters(page, 'Strategy');
+    await boxes.nth(3).dispatchEvent('pointerdown', { clientX: word.left + 5, clientY: word.top + word.height / 2 });
+    await boxes.nth(3).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(ticked).toBe('x-xxx');
     expect(errors).toEqual([]);
   });
 }
@@ -422,3 +428,65 @@ for (const [where_, change] of Object.entries(CHANGES)) {
     expect(errors).toEqual([]);
   });
 }
+
+test('a change merged in at the top of a short note moves no task under the finger', async () => {
+  const short = '<p>Jobs today.</p>\n<ul>\n<li><input type="checkbox"> Sweep the stair</li>\n<li><input type="checkbox"> Order whale oil</li>\n</ul>';
+  v.write(JOBS, note('Lamp jobs', short, 'project'));
+  const { page, errors } = await v.phone();
+  await expect(row(page, 'projects')).toBeVisible();
+  if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+  await row(page, JOBS).tap();
+  const at = (name) => box(page, name).evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left + width / 2, top + height / 2]; });
+  const [sweep, order] = [await at('Sweep the stair'), await at('Order whale oil')];
+  const elsewhere = v.read(JOBS).replace('<p>Jobs today.</p>', '<p>Jobs today.</p>\n<p>Wind the clock.</p>\n<p>Check the weather.</p>');
+  v.write(JOBS, elsewhere);
+  await page.touchscreen.tap(...sweep);
+  await expect(text(page).getByText('Wind the clock.')).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await at('Order whale oil'))[1] - order[1])).toBeLessThan(1);
+  await page.touchscreen.tap(...order);
+  await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair', 'Order whale oil'));
+  expect(errors).toEqual([]);
+});
+
+test('a change merged into a note read part way down, with nothing pressed, moves no line in sight', async () => {
+  const { page, errors } = await opened();
+  const top = await where(page);
+  const elsewhere = v.read(JOBS).replace('<p>Log of the lamps, day 2.</p>\n<p>Log of the lamps, day 3.</p>\n', '');
+  v.write(JOBS, elsewhere);
+  await box(page, 'Order whale oil').focus();
+  await page.keyboard.press('Space');
+  await expect(text(page).getByText('Log of the lamps, day 3.', { exact: true })).toHaveCount(0);
+  await expect.poll(async () => Math.abs(await where(page) - top)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});
+
+test('the room round a box lies over no words of a nested list', async () => {
+  v.write(JOBS, note('Lamp jobs', NEST, 'project'));
+  const { page } = await v.phone();
+  await expect(row(page, 'projects')).toBeVisible();
+  if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+  await row(page, JOBS).tap();
+  await expect(text(page)).toContainText('Log of the lamps');
+  await page.getByText('plain bullet after nested').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const covered = await page.locator('.hoard-note-editor .cm-content').first().evaluate((content) => {
+    const walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    const over = new Set();
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const range = document.createRange();
+      range.setStart(node, node.textContent.length - node.textContent.trimStart().length);
+      range.setEnd(node, node.textContent.trimEnd().length);
+      for (const { left, right, top, height } of range.getClientRects()) {
+        for (let x = left + 1; x < right; x += 3) {
+          for (const down of [0.1, 0.5, 0.9]) {
+            const y = top + height * down;
+            const hit = document.elementFromPoint(x, y);
+            const own = hit?.matches('input.hne-task') && hit.getBoundingClientRect();
+            if (own && !(x >= own.left - 1 && x <= own.right + 1 && y >= own.top - 1 && y <= own.bottom + 1)) over.add(node.textContent.trim());
+          }
+        }
+      }
+    }
+    return [...over];
+  });
+  expect(covered).toEqual([]);
+});
