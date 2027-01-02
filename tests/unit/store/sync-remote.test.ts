@@ -116,3 +116,49 @@ test('a long op answers with its job, and a look at it says running, done, faile
   await assert.rejects(look(403, { code: 'forbidden', message: 'sign in' }), SyncOffline);
   assert.equal(routes[1], 'http://127.0.0.1:9/v1/ops/jobs/j%201');
 });
+
+// Rule: a request turned away for want of a sign-in says nothing of the file or the op it was about, by any route: it is
+// thrown as SyncOffline, so what it carried waits and is never taken for refused. Another's 401 is judged as it was.
+const ROUTES: Record<string, (remote: ReturnType<typeof createRemote>) => Promise<unknown>> = {
+  state: (r) => r.state(), changes: (r) => r.changes(0), get: (r) => r.get('a.html'), put: (r) => r.put('a.html', Buffer.from('a'), null),
+  remove: (r) => r.remove('a.html', 'v1'), op: (r) => r.op('marks.add', {}), job: (r) => r.job('1'),
+};
+for (const code of ['sign_in', 'not_added']) {
+  test(`a server that answers ${code} is one to wait for, by every route`, async () => {
+    const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => Response.json({ code, message: 'no' }, { status: 401 }) });
+    for (const [name, ask] of Object.entries(ROUTES)) {
+      await assert.rejects(ask(remote), (err: SyncOffline) => {
+        assert.deepEqual([name, err.name, err.whole, err.refused, err.status, err.code], [name, 'SyncOffline', true, true, 401, code]);
+        return true;
+      });
+    }
+  });
+}
+
+test('a 401 that is not about a sign-in is no word of ours', async () => {
+  const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => new Response('<html>who are you</html>', { status: 401 }) });
+  assert.deepEqual(await remote.put('a.html', Buffer.from('a'), null), { ok: false, status: 401, code: 'unknown' });
+  await assert.rejects(remote.get('a.html'), (err: SyncOffline) => err.whole === false && err.code === undefined);
+});
+
+// Rule: a token goes with every request to the address it was given for, and nowhere that address may send the request on to.
+test('a token goes to its own server with every request, and is not taken on to another', async (t) => {
+  const seen: [string, string | undefined][] = [];
+  const serve = async (answer: (res: import('node:http').ServerResponse) => void) => {
+    const server = (await import('node:http')).createServer((req, res) => { seen.push([req.method!, req.headers.authorization]); answer(res); });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    t.after(() => { server.close(); });
+    return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  };
+  const own = createRemote({ url: await serve((res) => { res.end('{}'); }), device: 'd', token: 'tok-1' });
+  for (const ask of Object.values(ROUTES)) await ask(own).catch(() => {});
+  assert.deepEqual(seen.map(([, token]) => token), seen.map(() => 'Bearer tok-1'));
+  assert.ok(seen.length >= Object.keys(ROUTES).length);
+  seen.length = 0;
+  const elsewhere = await serve((res) => { res.end('{}'); });
+  await createRemote({ url: await serve((res) => { res.writeHead(307, { Location: `${elsewhere}/v1/state` }); res.end(); }), device: 'd', token: 'tok-1' }).state().catch(() => {});
+  assert.deepEqual(seen.map(([, token]) => token), ['Bearer tok-1', undefined].slice(0, seen.length));
+  seen.length = 0;
+  await createRemote({ url: elsewhere, device: 'd' }).state().catch(() => {});
+  assert.deepEqual(seen, [['GET', undefined]]);
+});

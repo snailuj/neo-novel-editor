@@ -70,6 +70,8 @@ export class SyncOffline extends Error {
 export interface RemoteOptions {
   url: string;
   device: string;
+  /** This device's sign-in at `url` (app-token.ts). A browser has a cookie in its place. */
+  token?: string | null;
   timeoutMs?: number;
   fetch?: typeof fetch;
 }
@@ -81,9 +83,24 @@ const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTU
 
 const NOT_A_STATE = "not a library server's state";
 
+/** What the server answers, before it has looked at the request, to a device that is to be checked again or was never added. */
+const SIGNED_OUT = ['sign_in', 'not_added'] as const;
+/** Which of the two an answer is, or null for any other. Its body is still there to be read. */
+export async function signedOut(res: Response): Promise<(typeof SIGNED_OUT)[number] | null> {
+  if (res.status !== 401) return null;
+  const body = await res.clone().json().catch(() => null) as { code?: unknown } | null; // another's 401 page
+  return SIGNED_OUT.find((code) => code === body?.code) ?? null;
+}
+/** Nothing was done and nothing judged, so what the request carried waits for the sign-in as it does for a connection. */
+export async function unlessSignedOut(res: Response, what: string): Promise<Response> {
+  const code = await signedOut(res);
+  if (code) throw new SyncOffline(`${what}: 401 ${code}`, { whole: true, refused: true, status: 401, code });
+  return res;
+}
+
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
-export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote & {
+export function createRemote({ url, device, token, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote & {
   /** Throws SyncOffline where the library server gave no answer of its own; a job it does not know is a failed one. */
   job(id: string): Promise<JobAnswer>;
 } {
@@ -94,13 +111,14 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     try {
       res = await fetchFn(base + route, {
         method,
-        headers: { 'X-Neo-Device': device, ...init.headers },
+        headers: { 'X-Neo-Device': device, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
         body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
+    await unlessSignedOut(res, `${method} ${route}`);
     if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true, status: 429 });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
