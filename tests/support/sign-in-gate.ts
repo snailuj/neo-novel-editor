@@ -92,6 +92,10 @@ function fakeServer(clock: ReturnType<typeof time>) {
         server.session!.used = clock.now();
         return new Response(null, { status: 204 });
       },
+      'POST /v1/sign-in/out': () => {
+        server.session = null;
+        return new Response(null, { status: 204 });
+      },
     };
     if (routes[route]) return routes[route]();
     return server.alive() ? Response.json({ did: route }) : no(401, server.added ? 'sign_in' : 'not_added');
@@ -99,11 +103,14 @@ function fakeServer(clock: ReturnType<typeof time>) {
   return server;
 }
 
+/** `asleep`: put away by the phone, so it hears nothing of the others. */
+export interface Tab { gate: Gate; log: string[]; asleep: boolean }
+
 /** A browser: what its tabs share. */
 export function browser(clock = time()) {
   const server = fakeServer(clock);
   const held = new Map<string, string>();
-  const tabs: { gate: Gate; log: string[] }[] = [];
+  const tabs: Tab[] = [];
   const person = { finger: 'yes' as 'yes' | 'stop' | 'unproven', asked: 0, alone: 0 };
   const press = async () => {
     person.asked++;
@@ -119,16 +126,20 @@ export function browser(clock = time()) {
   };
   function tab(more: Partial<GateOptions> = {}) {
     const log: string[] = [];
-    const me: { gate: Gate; log: string[] } = { log, gate: null as unknown as Gate };
+    const me: Tab = { log, gate: null as unknown as Gate, asleep: false };
+    const tell = (key: string) => { for (const other of tabs) if (other !== me && !other.asleep) setImmediate(() => { other.gate.heard(key); }); };
     const storage = {
       getItem: (key: string) => held.get(key) ?? null,
       setItem(key: string, value: string) {
         held.set(key, value);
-        for (const other of tabs) if (other !== me) setImmediate(() => { other.gate.heard(key); });
+        tell(key);
+      },
+      removeItem(key: string) {
+        if (held.delete(key)) tell(key);
       },
     };
     me.gate = createGate({
-      fetch: server.fetch, passkeys, storage, alone: false, holds: () => true, clock: clock.now, later: clock.later,
+      fetch: (input, init) => server.fetch(input, init), passkeys, storage, alone: false, holds: () => true, clock: clock.now, later: clock.later,
       leaving: () => { log.push('leaving'); }, changed: ({ at, problem }) => { log.push(problem ? `${at} ${problem}` : at); }, opened: () => { log.push('opened'); }, ...more,
     });
     tabs.push(me);

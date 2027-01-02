@@ -1,4 +1,5 @@
 import { signedOut } from '../store/sync/remote.ts';
+import { createLock, LOCK_KEY } from './sign-in-lock.ts';
 
 // Whether a page may show the library, and what a check, a clock, another tab or a refused request does to that.
 // It knows no DOM: sign-in-cover.ts puts the cover up, sign-in-passkeys.ts asks the phone.
@@ -17,6 +18,7 @@ import { signedOut } from '../store/sync/remote.ts';
 //   A press in a state the table gives no press for does nothing. `problem` goes with the next press.
 //   However long the writer types on, the cover waits: the server gives nothing for the ended session, and what it turns
 //   away is kept as unsent. A page put out of sight is covered at once.
+//   A browser the writer locked is opened by a passed check and by nothing else in this table: sign-in-lock.ts.
 
 export type At = 'looking' | 'not-added' | 'adding' | 'covered' | 'checking' | 'open' | 'no-passkeys';
 export type Problem = 'stopped' | 'refused' | 'bad-code' | 'no-answer' | 'fault' | 'back' | 'no-lock' | 'known' | 'address' | 'browser';
@@ -41,7 +43,7 @@ export interface Passkeys {
 export interface GateOptions {
   fetch: typeof fetch;
   passkeys: Passkeys;
-  storage: Pick<Storage, 'getItem' | 'setItem'>;
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   /** The page shows only what this browser keeps, so with no connection the phone's word is enough. */
   alone: boolean;
   /** A request turned away waits for the check and goes again. Without this its caller gets the answer and keeps the words. */
@@ -51,6 +53,8 @@ export interface GateOptions {
   later?(act: () => void, ms: number): () => void;
   /** The page is about to be covered: what was typed is stored now. */
   leaving(): void;
+  /** Covered by a press of Lock: settled once what was typed and what waited has gone. */
+  sending?(): Promise<unknown>;
   changed(now: Now, was: Now): void;
   /** After a check, before what waited goes. */
   opened(): void;
@@ -59,7 +63,7 @@ export type Gate = ReturnType<typeof createGate>;
 
 /** When the session ends by itself: unused, and whatever is done. */
 interface Ends { idle: number; ends: number; limit: number }
-interface Standing { added: boolean; signedIn: boolean; idleMs?: number; leftMs?: number; idleLimitMs: number }
+interface Standing { added: boolean; signedIn: boolean; kind?: 'passkey' | 'app' | null; idleMs?: number; leftMs?: number; idleLimitMs: number }
 interface Answer { status: number; body: Record<string, unknown> }
 
 /** Written by every tab of this browser: the session they share, or `null` when one of them found it over. */
@@ -98,7 +102,7 @@ function again(init: RequestInit | undefined): RequestInit | undefined {
   return { ...init, signal: AbortSignal.timeout(20_000) };
 }
 
-export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlone, holds, clock = Date.now, later = wait, leaving, changed, opened }: GateOptions) {
+export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlone, holds, clock = Date.now, later = wait, leaving, sending = async () => {}, changed, opened }: GateOptions) {
   let now: Now = { at: 'looking', problem: null, alone: false };
   let mine: Ends | null = null;
   /** One more at every opening and every covering: an answer sent for before the last of them says nothing of now. */
@@ -110,6 +114,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   let waiting: (() => void)[] = [];
   let unset = () => {};
   let unlook = () => {};
+  let kind: 'passkey' | 'app' | null = null;
+  const lock = createLock({ storage, clock, later, out: () => ask('/out', {}) });
 
   const read = <T>(key: string): T | null => {
     try { return JSON.parse(storage.getItem(key) ?? 'null') as T | null; } catch { return null; }
@@ -159,6 +165,13 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     else unset = later(whenTyped, TYPING_ENDS - quiet);
   }
 
+  /** With no wait for the typing to end. */
+  function coverNow() {
+    typedAt = -Infinity;
+    cover();
+    closing?.();
+  }
+
   /** Of a page that was to be covered and is still open: the cover is called off. */
   function open(until: Ends, alone = false) {
     mine = until;
@@ -173,7 +186,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     waiting = [];
     for (const go of due) go();
   }
-  const opening = () => (now.at === 'open' && !closing ? Promise.resolve() : new Promise<void>((resolve) => { waiting.push(resolve); }));
+  /** `first`: not sent yet, so it may be one that the writer's words need before the lock. */
+  const opening = (first: boolean) => ((now.at === 'open' && !closing) || (first && lock.isSending) ? Promise.resolve() : new Promise<void>((resolve) => { waiting.push(resolve); }));
 
   /** null: no answer, or one that is not the library server's. */
   async function ask(route: string, body?: unknown): Promise<Answer | null> {
@@ -201,14 +215,26 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     set('not-added', still('not-added'));
   }
 
+  function lookLater() {
+    unlook();
+    unlook = later(() => { if (now.at === 'covered') look(); }, LOOK_AGAIN);
+  }
+  async function end(sent?: Promise<unknown>) {
+    if (!(await lock.end(sent))) lookLater();
+  }
+
   function take(body: Standing) {
-    if (body.signedIn) {
+    kind = body.kind ?? null;
+    // the computer's own key has no check to pass
+    const isLocked = kind !== 'app' && lock.mark() !== null;
+    if (isLocked && body.signedIn) end();
+    else if (body.signedIn) {
       const at = clock();
       open({ idle: at + (body.idleMs ?? NO_END), ends: at + (body.leftMs ?? NO_END), limit: body.idleLimitMs });
       return;
     }
     if (read(SESSION_KEY)) write(SESSION_KEY, null);
-    if (now.at === 'open') return turnedAway();
+    if (now.at === 'open') return isLocked && lock.isNews() ? coverNow() : turnedAway();
     const missing = passkeys.missing();
     if (missing) set('no-passkeys', missing);
     else if (body.added) set('covered', still('covered'));
@@ -226,7 +252,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     if (now.at === 'looking' || now.at === 'covered') {
       const [problem, alone] = unanswered();
       set('covered', now.problem ?? problem, alone);
-      unlook = later(() => { if (now.at === 'covered') look(); }, LOOK_AGAIN);
+      lookLater();
     }
   }
 
@@ -234,6 +260,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   async function ceremony(at: 'not-added' | 'covered', route: 'add' | 'check', body: object, press: (options: unknown) => Promise<unknown>) {
     const missing = passkeys.missing();
     if (missing) return set('no-passkeys', missing);
+    const since = lock.mark();
+    await lock.asked();
     const given = await ask(`/${route}/options`, body);
     if (given?.status !== 200) return refused(at, given);
     let response: unknown;
@@ -242,8 +270,9 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       return set(at, why(err));
     }
     const answer = await ask(`/${route}`, { ceremony: given.body.ceremony, response });
-    if (answer?.status === 200 && isStanding(answer.body) && answer.body.signedIn) return take(answer.body);
-    return refused(at, answer);
+    if (answer?.status !== 200 || !isStanding(answer.body) || !answer.body.signedIn) return refused(at, answer);
+    lock.passed(since);
+    take(answer.body);
   }
   async function refused(at: 'not-added' | 'covered', answer: Answer | null): Promise<void> {
     if (!answer) {
@@ -268,6 +297,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     }
     const at = clock();
     const limit = mine?.limit ?? 30 * 60_000;
+    lock.openedUnder();
     open({ idle: at + limit, ends: at + 12 * 60 * 60_000, limit }, true);
   }
 
@@ -284,7 +314,21 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
 
   return {
     get now() { return now; },
+    /** What this browser is to the server, once it has said. */
+    get kind() { return kind; },
     look,
+
+    /** A press of Lock (sign-in-lock.ts). */
+    lock(): void {
+      if (now.at !== 'open' || kind !== 'passkey') return;
+      if (!lock.set()) { // a full browser has the room of the session's own entry
+        write(SESSION_KEY, null);
+        lock.set();
+      }
+      coverNow();
+      write(SESSION_KEY, null);
+      end(sending());
+    },
 
     /** A press of the button under the code. */
     async add(code: string, name: string): Promise<void> {
@@ -305,7 +349,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       if (problem === 'no-answer') {
         const answer = await ask('');
         if (!answer) return refused('covered', null);
-        if (isStanding(answer.body) && answer.body.signedIn) return take(answer.body);
+        if (isStanding(answer.body) && answer.body.signedIn && lock.mark() === null) return take(answer.body);
       }
       await ceremony('covered', 'check', {}, (options) => {
         const [key] = (options as { allowCredentials?: Key[] }).allowCredentials ?? [];
@@ -333,7 +377,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     /** The page is looked at again, or the phone has a connection again. A timer does not run while a phone sleeps. */
     woke(): void {
       if (now.at === 'open') {
-        if (due()) cover();
+        if (lock.isNews()) coverNow(); // a page asleep hears nothing of the others
+        else if (due()) cover();
         else if (now.alone) look();
       } else if (!busy() && now.at !== 'no-passkeys') look();
     },
@@ -346,6 +391,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
 
     /** Another tab wrote `key`. */
     heard(key: string | null): void {
+      if (key === LOCK_KEY && now.at === 'open' && lock.isNews()) return coverNow();
       if (key !== SESSION_KEY || now.alone) return;
       const shared = read<Ends>(SESSION_KEY);
       if (now.at === 'open') {
@@ -360,7 +406,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       const path = new URL(input instanceof Request ? input.url : input, 'http://localhost').pathname;
       const held = holds(init?.method ?? 'GET', path);
       for (let sends = 1; ; sends++) {
-        if (held) await opening();
+        if (held) await opening(sends === 1);
         const sent = turn;
         const res = await fetchFn(input, sends > 1 || held ? again(init) : init);
         if (!(await signedOut(res))) return res;

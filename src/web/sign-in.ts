@@ -18,12 +18,18 @@ export interface SignInOptions {
 }
 export interface SignIn {
   readonly now: Now;
+  /** What this browser is to the server: null till it has said. Only a passkey's has a lock of its own and a list of devices. */
+  readonly kind: 'passkey' | 'app' | null;
   /** For everything the page asks of the library. */
   readonly fetch: typeof fetch;
   /** Before the page is covered, to store what was typed. */
   onLeave(act: () => void): void;
   /** After a check, with the page in sight again. */
   onOpen(act: () => void): void;
+  /** Locks the whole browser until a check is passed (sign-in-lock.ts). */
+  lock(): void;
+  /** Under the cover of a lock, for the few seconds the session has left: settled once what was typed has gone. */
+  onLock(act: () => Promise<unknown>): void;
   /** Something showed that the session may be over: a picture or a recording that did not come. */
   look(): Promise<void>;
 }
@@ -36,10 +42,10 @@ const tellAll = (acts: readonly (() => void)[]) => {
 };
 
 /** A browser may let a page keep nothing; then each tab has its own session's end to go by. */
-function shared(): Pick<Storage, 'getItem' | 'setItem'> {
+function shared(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   try { return window.localStorage; } catch (err) {
     console.info('sign-in: no storage', err);
-    return { getItem: () => null, setItem: () => {} };
+    return { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   }
 }
 
@@ -63,12 +69,14 @@ function hearEditContexts(typed: (event: Event) => void): void {
 export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   const leaves: (() => void)[] = [];
   const opens: (() => void)[] = [];
+  const sends: (() => Promise<unknown>)[] = [];
   const card = createCard({ t, kind, add: (code, name) => { gate.add(code, name); }, check: () => { gate.check(); } });
   const cover = typeof shown === 'string' ? createCover(card, shown) : shown(card);
   const gate = createGate({
     fetch: (input, init) => fetch(input, init),
     passkeys: createPasskeys(), storage: shared(), alone: kind === 'notes', holds,
     leaving() { tellAll([cover.leave, ...leaves]); },
+    sending: () => Promise.all(sends.map((act) => act())),
     changed: (now) => { cover.draw(now); },
     opened() { tellAll(opens); },
   });
@@ -86,7 +94,9 @@ export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   gate.look();
   return {
     get now() { return gate.now; },
-    fetch: gate.fetch, look: gate.look,
+    get kind() { return gate.kind; },
+    fetch: gate.fetch, look: gate.look, lock: gate.lock,
+    onLock(act) { sends.push(act); },
     onLeave(act) { leaves.push(act); },
     onOpen(act) { opens.push(act); },
   };
