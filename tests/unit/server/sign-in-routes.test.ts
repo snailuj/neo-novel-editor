@@ -246,15 +246,33 @@ test('a ceremony is answered once, for its own purpose and its own device, withi
   assert.deepEqual([late.status, late.json.code], [403, 'check_failed']);
 });
 
-test('the number of ceremonies held is capped, the oldest going first', async (t) => {
+test('a device holds two checks under way, and no other device\'s asking or adding pushes one out', async (t) => {
   const s = await served(t);
-  const { b, key } = await s.phone();
-  const first = (await b.post('/v1/sign-in/check/options')).json;
-  let last = first;
-  for (let i = 0; i < 64; i += 1) last = (await b.post('/v1/sign-in/check/options')).json;
-  const answer = (c: { ceremony: string; options: any }) => b.post('/v1/sign-in/check', { ceremony: c.ceremony, response: key.assert(c.options, ORIGIN) }).then((r) => r.status);
-  assert.equal(await answer(first), 403);
-  assert.equal(await answer(last), 200);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  const options = async (b: Browser) => (await b.post('/v1/sign-in/check/options')).json;
+  const answer = (who: typeof one, c: { ceremony: string; options: any }) => who.b.post('/v1/sign-in/check', { ceremony: c.ceremony, response: who.key.assert(c.options, ORIGIN) }).then((r) => r.status);
+
+  const own = [await options(one.b), await options(one.b), await options(one.b)];
+  assert.deepEqual([await answer(one, own[0]), await answer(one, own[1]), await answer(one, own[2])], [403, 200, 200], 'its own oldest goes');
+
+  const held = await options(one.b);
+  for (let i = 0; i < 70; i += 1) await options(two.b);
+  const code = await s.code();
+  for (let i = 0; i < 70; i += 1) await addOptions(browser(s.client), code);
+  assert.equal(await answer(one, held), 200);
+});
+
+test('the adds under way are capped at 64, the oldest going first, and no check pushes one out', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const code = await s.code();
+  const add = (c: { ceremony: string; options: any }) => browser(s.client).post('/v1/sign-in/add', { ceremony: c.ceremony, response: authenticator().register(c.options, ORIGIN) }).then((r) => r.status);
+  const asked = [];
+  for (let i = 0; i < 65; i += 1) asked.push((await addOptions(browser(s.client), code)).json);
+  for (let i = 0; i < 5; i += 1) await one.b.post('/v1/sign-in/check/options');
+  assert.equal(await add(asked[0]), 403);
+  assert.equal(await add(asked[1]), 200);
 });
 
 test('an address has no passkeys; localhost has, over http with its port', async (t) => {
