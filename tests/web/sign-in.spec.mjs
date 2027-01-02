@@ -10,78 +10,15 @@ import { codeFor } from '../support/sign-in-browser.ts';
 import { small } from '../support/looks.mjs';
 import { pressOnCard } from '../support/save-card.mjs';
 import { fingerprints, note, vault } from './support.mjs';
+import { BELL, chapter, chaptersOf, cover, edit, editor, FILES, HARBOUR, hears, newChapter, openNote, others, row, runOut, standing, times, unlock, unlockButton } from './writing.mjs';
 
-const HARBOUR = 'lore/Lamp Harbour.html';
-const BELL = 'lore/Bell.html';
-const LINES = Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1} about the shingle.</p>`).join('\n');
-const TEXT = note('Lamp Harbour', `<p>A harbour of nine lamps.</p>\n${LINES}\n<p>The last line.</p>`);
 let v;
-test.beforeEach(async () => { v = await vault({ [HARBOUR]: TEXT, [BELL]: note('Bell', '<p>It rings twice.</p>') }); });
+test.beforeEach(async () => { v = await vault(FILES); });
 test.afterEach(async () => { await v?.close(); });
 
-const cover = (page) => page.locator('#sign-in');
-const unlockButton = (page) => cover(page).getByRole('button', { name: 'Unlock' });
-const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
-const editor = (page) => page.locator('#notes-page .hoard-note-editor');
-const chapter = (page) => page.locator('.chapter-body').first();
-const props = (page) => page.getByRole('region', { name: 'Properties' });
-
-async function unlock(page) {
-  await unlockButton(page).tap();
-  await expect(cover(page)).toHaveCount(0);
-}
-/** The server lets go of the session, as it does once nobody has used it for a while. The page is not told. */
-async function runOut(page) {
-  expect(await page.evaluate(() => fetch('/v1/sign-in/out', { method: 'POST' }).then((res) => res.status))).toBe(204);
-}
-/** And the page hears of it, with whatever is being typed typed on. */
-const hears = (page) => page.evaluate(() => { window.neoSignIn.look(); });
-
-async function openNote(page, key = HARBOUR) {
-  await expect(row(page, 'lore')).toBeVisible();
-  if (!await row(page, key).isVisible()) await row(page, 'lore').tap();
-  await row(page, key).tap();
-  await expect(editor(page)).toBeVisible();
-}
-async function edit(page, line) {
-  await openNote(page);
-  await page.locator('#notes-page').getByRole('button', { name: 'Edit', exact: true }).tap();
-  await editor(page).getByText(line, { exact: true }).tap();
-  await page.keyboard.press('End');
-}
-async function newChapter(page) {
-  await expect(row(page, 'lore')).toBeVisible(); // with no book yet the page opens at the notes
-  await page.locator('#places button[data-place="books"]').tap();
-  await expect(page.locator('.new-book, #fr-name').first()).toBeVisible();
-  if (await page.locator('#firstrun').isVisible()) {
-    await page.locator('#fr-name').fill('Wren Ashby');
-    await page.locator('.fr-choice[data-style=pantser]').tap();
-    await page.locator('#fr-done').tap();
-    await expect(page.locator('#firstrun')).toBeHidden();
-  }
-  await page.locator('.new-book').first().tap();
-  await expect(page.locator('#tp-title')).toBeFocused();
-  await page.keyboard.type('Crossing');
-  await page.keyboard.press('Enter');
-  await chapter(page).tap();
-}
 /** The words of every chapter the server has. */
-const chapters = () => v.git('ls-files', '--others', '--cached', '--', '*/chapters/*.html').split('\n').filter(Boolean).map((name) => v.read(name)).join('\n');
-/** The app tells its log of a save it did not get through, as it does of one with no connection. */
-const others = (errors) => errors.filter((e) => !/^save:? (refused|kept the unconfirmed words)/.test(e));
-const times = (text = '', words) => text.split(words).length - 1;
-
-/** Where the writer is: the caret and what is chosen, and how far every part of the page is scrolled. */
-const standing = (page) => page.evaluate(() => {
-  const at = document.activeElement;
-  const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
-  const part = (el) => `${el.tagName}#${el.id}.${el.classList[0] ?? ''}`; // the rest of the classes come and go
-  return {
-    focus: part(at), caret: 'selectionStart' in at ? [at.selectionStart, at.selectionEnd] : null,
-    chosen: [anchorNode?.textContent, anchorOffset, focusNode?.textContent, focusOffset],
-    scrolled: [window.scrollY, ...[...document.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft).map((el) => `${part(el)} ${Math.round(el.scrollTop)} ${Math.round(el.scrollLeft)}`)],
-  };
-});
+const chapters = () => chaptersOf(v);
+const props = (page) => page.getByRole('region', { name: 'Properties' });
 
 /** Each place something is written: how to be writing there, what it holds, and what is saved of it once it is done. */
 const PLACES = {
@@ -617,7 +554,7 @@ test('a chapter being read aloud, or about to be, is not heard once the page is 
 });
 
 test('the outline over a note is open after the check, with the keyboard where it was in it, and a menu is closed', async () => {
-  v.write(HARBOUR, TEXT.replace('<p>Line 1 about', '<h2>Shingle</h2>\n<p>Line 1 about'));
+  v.write(HARBOUR, FILES[HARBOUR].replace('<p>Line 1 about', '<h2>Shingle</h2>\n<p>Line 1 about'));
   const { page, errors } = await v.added();
   await unlock(page);
   await edit(page, 'Line 20 about the shingle.');
