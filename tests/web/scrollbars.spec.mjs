@@ -3,7 +3,7 @@
 // of their own, for it must report what lies over a scrollbar and pass what does not.
 import { expect, test } from '@playwright/test';
 import { chromium } from 'playwright';
-import { NOTES_SCREENS, mouseOnEdge, rightly, scrollbarFaults, showNotesScreen } from '../support/scrollbars.mjs';
+import { NOTES_SCREENS, mouseOnEdge, rightly, scrollbarFaults, showNotesScreen, toStart } from '../support/scrollbars.mjs';
 import { note, vault } from './support.mjs';
 
 // a headless browser hides its scrollbars unless it is told not to
@@ -141,6 +141,84 @@ test.describe('the served page', () => {
       over.style.cssText = `position: fixed; z-index: 99; top: 400px; left: ${right - 2}px; width: 30px; height: 20px`;
     });
     expect(await scrollbarFaults(page)).toContain('div.hoard-tree-body: the right scrollbar is covered by #laid-over');
+    await context.close();
+  });
+});
+
+// ---- the served page: a page beside a book ----
+
+const BESIDE = {
+  'library.json': JSON.stringify({ firstRunDone: true, authorName: 'Wren Ashby', penNames: [], pageTheme: 'night', outlineView: 'list', hintShown: true, shelves: [{ id: 'shelf-1', name: 'Shelf', bookIds: ['book-tide-1'] }] }),
+  'book-tide-1/book.json': JSON.stringify({ id: 'book-tide-1', title: 'The Tide', chapterOrder: ['c1'], chapterTitles: { c1: 'Landing' }, wordCount: 300, created: 1, modified: 1 }),
+  'book-tide-1/chapters/c1.html': `<p>Meet at the [[Quay]] before the tide turns.</p>${'<p>The tide turns at the wall.</p>'.repeat(40)}`,
+  'lore/Quay.html': note('Quay', '<p>The quay is stone.</p>'.repeat(60)),
+};
+
+// Faults of the served page that are not this test's: the bar at the foot is Pocket's, taller than
+// the room the page column leaves it, and at a larger interface size taller than the book's too.
+const FOOT = /^div\.hoard-col-scroll: .* covered by #(bottombar|pocket-more)$/;
+const FOOT_ENLARGED = / covered by (#bottombar|#pocket-more|#tabs|div\.tab)$/;
+
+test.describe('the served page, a page beside a book', () => {
+  let v;
+  test.beforeAll(async () => { v = await vault(BESIDE, undefined, SCROLLBARS); });
+  test.afterAll(async () => { await v?.close(); });
+
+  test('the page column and the edge that sizes it leave the book its scrollbar', async () => {
+    const { page, errors, context } = await v.phone({ device: 'Desktop Chrome' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#places [data-place=books]').click();
+    await page.locator('.book').click();
+    const first = page.locator('#chapters .chapter-body p').first();
+    await expect(first).toContainText('Quay');
+    // the caret in the link, and the link followed
+    await first.evaluate((p) => {
+      const words = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      for (let text = words.nextNode(); text; text = words.nextNode()) {
+        const at = text.textContent.indexOf('Quay');
+        if (at >= 0) return getSelection().collapse(text, at + 2);
+      }
+      throw new Error('no link to follow');
+    });
+    await page.evaluate(() => NeoPlugins.runCommand('hoard', 'follow-link'));
+    await expect(page.locator('#split-column .hoard-col-inner')).toContainText('The quay is stone.');
+
+    // the widest, two narrower ones which still hold both side by side, and other interface sizes
+    for (const [width, height, size] of [[1440, 900, 1], [1100, 800, 1], [960, 700, 1], [1440, 900, 0.8], [1440, 900, 1.5]]) {
+      const at = `${width}x${height} at ${size}`;
+      await page.setViewportSize({ width, height });
+      await page.evaluate(async (size) => {
+        document.documentElement.style.setProperty('--ui-zoom', size);
+        dispatchEvent(new Event('resize'));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }, size);
+      await expect(page.locator('#editor-view'), at).toHaveClass(/split-open/);
+      await expect(page.locator('#editor-view'), at).not.toHaveClass(/split-overlay/);
+      const faults = await scrollbarFaults(page, ['#paper-scroll']);
+      expect(faults.filter((fault) => !(size > 1 ? FOOT_ENLARGED : FOOT).test(fault)), at).toEqual([]);
+    }
+
+    // with a real mouse, the thumb by its first pixel across and then its last
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.setProperty('--ui-zoom', 1); dispatchEvent(new Event('resize')); });
+    const book = page.locator('#paper-scroll');
+    const column = page.locator('#split-column');
+    const { width } = await column.boundingBox();
+    const bar = await book.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { first: Math.ceil(r.right - (el.offsetWidth - el.clientWidth)), last: Math.floor(r.right) - 1, top: r.top };
+    });
+    for (const x of [bar.first, bar.last]) {
+      await toStart(page, '#paper-scroll');
+      await page.mouse.move(x, bar.top + 40);
+      await page.mouse.down();
+      await page.mouse.move(x, bar.top + 240, { steps: 6 });
+      await page.mouse.up();
+      await expect.poll(() => book.evaluate((el) => el.scrollTop), `thumb at ${x}`).toBeGreaterThan(0);
+      expect((await column.boundingBox()).width).toBe(width);
+    }
+    expect(errors).toEqual([]);
     await context.close();
   });
 });

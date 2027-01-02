@@ -115,7 +115,7 @@ export async function showNotesScreen(page, screen) {
 }
 
 // A drag of a thumb can still move its scroller after the mouse is up, so the start is waited for.
-const toStart = (page, scroller) => page.locator(scroller).evaluate(async (el) => {
+export const toStart = (page, scroller) => page.locator(scroller).evaluate(async (el) => {
   for (let still = 0; still < 5; still += 1) {
     if (el.scrollTop) [el.scrollTop, still] = [0, 0];
     await new Promise(requestAnimationFrame);

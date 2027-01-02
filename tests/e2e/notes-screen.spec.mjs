@@ -44,8 +44,10 @@ test('the switch goes between the books and the notes, stays at its height and k
     await placeButton(page, 'books').click();
     expect(await showing(page)).toBe('books');
     const now = await placeButton(page, 'books').boundingBox();
-    // the list starts 24px in and the shelf 60, and the switch stands by NEO's name on both
-    for (const [side, by] of [['x', 36], ['y', 0], ['width', 0], ['height', 0]]) expect(Math.abs(now[side] - was[side] - by), side).toBeLessThanOrEqual(1);
+    // along the line it moves: to NEO's name here, and on Notes to where the fields under it end (notes-layout)
+    for (const side of ['y', 'width', 'height']) expect(Math.abs(now[side] - was[side]), side).toBeLessThanOrEqual(1);
+    const name = await page.locator('#shelf-header h1').boundingBox();
+    expect(Math.round(now.x - name.x - name.width), 'from NEO\'s name to the switch\'s first button').toBe(18);
     await expect(placeButton(page, 'books')).toBeFocused();
     await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
     await expect(placeButton(page, 'notes')).not.toHaveAttribute('aria-current', 'page');
