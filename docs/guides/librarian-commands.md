@@ -56,6 +56,8 @@ A task typed with no ID gets one from the first command that changes anything; a
 
 A `<code>` word of five letters or digits at the end of a line reads as a tail. Write such a word elsewhere in the line.
 
+The words of the tasks and their notes are the writer's, so `lint` does not judge their prose, and Ripple leaves both notes alone. Headings and opening prose in the two notes are checked as on any page.
+
 ## Checks
 
 `lint`, `dangling`, `quotes`, `verify`, `duplicates` and `check` only report.
