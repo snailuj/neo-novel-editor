@@ -24,6 +24,27 @@ function cutShort(v: ReturnType<typeof tasksVault>, nth: number, ...argv: string
   assert.equal(got.code, 3, got.out + got.err);
 }
 
+test('a note that ends in a task\'s ID is not moved, dated or changed in the task\'s place', (t) => {
+  const note = '<li>Ask about this <code>k4k4k</code></li>';
+  for (const [argv, task] of [
+    [['retire', 'k4k4k'], li('Dig the drain', 'retired:2027-03-05 k4k4k')],
+    [['set', 'k4k4k', '--heading', 'Creating'], li('Dig the drain', 'k4k4k')],
+  ] as const) {
+    const v = tasksVault(t, backlog({ New: [note], Hands: [li('Dig the drain', 'k4k4k')] }));
+    assert.equal(v.run(...argv).code, 0);
+    assert.ok((v.tasks() + v.done()).includes(task), `${argv.join(' ')}\n${v.tasks()}\n${v.done()}`);
+    assert.ok(v.tasks().includes(`<h2>New</h2>\n<p>What New is for.</p>\n<ul>\n${note}\n</ul>`), v.tasks());
+    assert.ok(!v.done().includes(note));
+  }
+});
+
+test('a note that ends in a task\'s ID does not hide the task from finishing its move', (t) => {
+  const v = tasksVault(t, backlog({ New: [li('Dig the drain', 'k4k4k'), '<li>Ask about this <code>k4k4k</code></li>'] }),
+    doneNote({ Retired: [li('Dig the drain', 'retired:2027-03-05 k4k4k')] }));
+  assert.equal(v.run('list').code, 0);
+  assert.deepEqual([v.tasks().includes('Dig the drain'), v.tasks().includes('Ask about this'), v.done().includes('Dig the drain')], [false, true, true]);
+});
+
 const count = (v: ReturnType<typeof tasksVault>, words: string) => [v.tasks().split(words).length - 1, v.done().split(words).length - 1];
 
 /** What the command leaves when nothing fails. */

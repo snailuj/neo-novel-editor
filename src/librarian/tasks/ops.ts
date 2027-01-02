@@ -206,9 +206,9 @@ export function returnStrays(draft: Draft): boolean {
 
 // ---- set and retire -------------------------------------------------------------------------
 
-/** The item of that ID in a note's text, with the items it hangs under. */
+/** The task of that ID in a note's text, with the items it hangs under; a note that ends in the ID is not it. */
 function itemIn(text: string, id: string): [item: Item, above: readonly Item[]] {
-  for (const found of walk(parseNote(text).items)) if (found[0].tail?.id === id) return found;
+  for (const found of walk(parseNote(text).items)) if (found[0].task && found[0].tail?.id === id) return found;
   throw new Error(`the task ${id} is no longer where it was`);
 }
 

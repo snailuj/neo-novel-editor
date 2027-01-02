@@ -84,11 +84,12 @@ function leftOver(inTasks: Item, inDone: Item): Which | null {
 
 /** One copy of a task a move left in both notes, taken away; false when there is none. */
 function finishOne(draft: Draft): boolean {
-  const here = new Map([...walk(draft.doc('tasks').items)].map(([item, above]) => [item.tail?.id, [item, above] as const]));
+  const tasks = [...walk(draft.doc('tasks').items)].filter(([item]) => item.task);
+  const here = new Map(tasks.map(([item, above]) => [item.tail?.id, [item, above] as const]));
   for (const [inDone, above] of walk(draft.doc('done').items)) {
     const twin = inDone.tail && here.get(inDone.tail.id);
     // only a task moves: two notes alike under their tasks are nobody's copies
-    if (!twin || !twin[0].task || !inDone.task || twin[0].unclear || inDone.unclear) continue;
+    if (!twin || !inDone.task || twin[0].unclear || inDone.unclear) continue;
     // a line under a retired task is part of that task, whatever is copied from it
     if (above.some((a) => a.tail?.dates.retired)) continue;
     const from = leftOver(twin[0], inDone);

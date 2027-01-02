@@ -161,6 +161,13 @@ test('a note is named in from: with plain letters, which the vault\'s gate can r
   assert.deepEqual(v.tasks().match(/from:\S+/g)?.sort(), ['from:cafe-under-2', 'from:note', 'from:r']);
 });
 
+test('a note line that quotes a tail still owed its card is left as it is', (t) => {
+  const quoted = '<li>Seen <code>card:owed from:shed-jobs a1b2c</code></li>';
+  const v = sweepVault(t, { [SHED]: note }, backlog({ Hands: [quoted] }));
+  assert.equal(v.sweep().code, 0);
+  assert.ok(v.tasks().includes(quoted), v.tasks());
+});
+
 test('the task notes are never swept, also when the command keeps its tasks elsewhere', (t) => {
   const asks = (id: string, word: string) => li(`buy ${word} #todo`, id);
   const v = sweepVault(t, {

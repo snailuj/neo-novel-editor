@@ -199,7 +199,7 @@ function addTasks(draft: Draft, swept: readonly Swept[], date: string, id: (word
 /** Whether a task of one of those files still says its card is owed. */
 const owes = (draft: Draft, froms: ReadonlySet<string>) => NOTES.map((note) => {
   const marked = [...items(draft.doc(note).items)].map(([item]) => item)
-    .filter((item) => !item.unclear && !!item.tail?.other.includes(OWED) && froms.has(item.tail.from ?? ''));
+    .filter((item) => item.task && !item.unclear && !!item.tail?.other.includes(OWED) && froms.has(item.tail.from ?? ''));
   return [note, marked] as const;
 });
 

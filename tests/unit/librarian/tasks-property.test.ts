@@ -81,10 +81,17 @@ function notes(d: Dice): [string, string] {
   const ids: string[] = [];
   const eol = d.chance(0.25) ? '\r\n' : '\n';
   const page = (lines: string[]) => ['<!doctype html>', '<body>', ...lines, '</body>', ''].join(eol);
-  return [
-    page(['New', 'Creating', 'Hands'].flatMap((h) => section(d, ids, h, 'open'))),
-    page([...section(d, ids, 'Done', 'done'), ...section(d, ids, 'Retired', 'retired')]),
+  const built = [
+    ['New', 'Creating', 'Hands'].flatMap((h) => section(d, ids, h, 'open')),
+    [...section(d, ids, 'Done', 'done'), ...section(d, ids, 'Retired', 'retired')],
   ];
+  // notes that end in a task's ID, as one that points at a task would, at the head of any list
+  for (let n = d.int(5); n > 0 && ids.length; n--) {
+    const lines = d.pick(built);
+    const lists = lines.flatMap((line, i) => (line === '<ul>' ? [i + 1] : []));
+    lines.splice(d.pick(lists), 0, `<li>see <code>${d.pick(ids)}</code></li>`);
+  }
+  return [page(built[0]!), page(built[1]!)];
 }
 
 // ---- what the notes hold, read back ---------------------------------------------------------
@@ -104,6 +111,14 @@ function tasksIn(...texts: string[]) {
     }
   }
   return held;
+}
+
+/** Each note line with where it is: under its parent's words, or under a heading of one note. */
+function noteLines(...texts: string[]): string[] {
+  return texts.flatMap((text, note) => [...walk(parseNote(text).items)].filter(([item]) => !item.box).map(([item, above]) => {
+    const line = text.slice(text.lastIndexOf('\n', item.at) + 1, text.indexOf('\n', item.at)).trim();
+    return `${above.at(-1)?.words ?? `${note} ${item.heading}`} | ${line}`;
+  }));
 }
 
 // ---- random commands ------------------------------------------------------------------------
@@ -161,6 +176,7 @@ function checkTasks(before: ReturnType<typeof tasksIn>, after: ReturnType<typeof
 /** One random command and what must hold after it; `reference` are the words that must survive. */
 function step(d: Dice, v: Vault, reference: Map<string, number>, label: string) {
   const before = tasksIn(v.tasks(), v.done());
+  const notesWere = new Set(noteLines(v.tasks(), v.done()));
   const { argv, named } = command(d, before);
   const failAt = d.chance(0.25) ? 1 + d.int(5) : 0;
   const open = leftOpen(v.done());
@@ -170,6 +186,8 @@ function step(d: Dice, v: Vault, reference: Map<string, number>, label: string) 
   const words = wordLines(v.tasks(), v.done());
   assert.deepEqual(lost(reference, words), [], where);
   checkTasks(before, tasksIn(v.tasks(), v.done()), named, where);
+  // a note goes only with the task it hangs under, and no command writes to it
+  assert.deepEqual(noteLines(v.tasks(), v.done()).filter((line) => !notesWere.has(line)), [], where);
   const cut = got.code === 3;
   const returned = open && !leftOpen(v.done());
   return { cut, returned, ran: got.code === 0 ? argv[0]! : '', reference: cut ? reference : words };
