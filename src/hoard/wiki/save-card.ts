@@ -203,13 +203,13 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
     return line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
   }
-  /** How far the note that is read has moved since this was asked: its line last pressed, or else its first in sight that is still drawn as it was. */
+  /** How far the note that is read has moved since this was asked: its line last pressed, or else its first in sight that is still drawn. */
   function movedSince(): () => number {
     const held = [...(pressed ? [pressed] : []), ...box.querySelectorAll('.cm-line')].filter(inSight)
-      .map((line) => ({ line, words: line.textContent, top: line.getBoundingClientRect().top }));
+      .map((line) => ({ line, top: line.getBoundingClientRect().top }));
     const from = boxTop();
     return () => {
-      const one = held.find(({ line, words }) => line.isConnected && line.textContent === words);
+      const one = held.find(({ line }) => line.isConnected);
       return one ? one.line.getBoundingClientRect().top - one.top : boxTop() - from;
     };
   }
