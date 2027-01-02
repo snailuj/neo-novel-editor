@@ -28,6 +28,9 @@ export function openCodes(files: Files, now: () => number = Date.now): Codes {
     return code !== null && now() < code.expiresAt ? code : null;
   }
 
+  /** The hashes used up. Only the server spends, so its own word is enough; the disk's is not, for Windows can tell two deletes at once that both took the file away. */
+  const spent = new Set<string>();
+
   return {
     async make(kind) {
       const letters = Array.from({ length: LENGTH }, () => LETTERS[randomInt(LETTERS.length)]).join('');
@@ -40,7 +43,14 @@ export function openCodes(files: Files, now: () => number = Date.now): Codes {
     },
     async spend(hash) {
       const code = await live();
-      return code !== null && sameHash(code.hash, hash) && files.dropCode();
+      if (code === null || !sameHash(code.hash, hash) || spent.has(hash)) return false;
+      spent.add(hash); // with no wait since the look above, so of two at once the second finds it
+      try {
+        return await files.dropCode();
+      } catch (e) {
+        spent.delete(hash); // nobody was added
+        throw e;
+      }
     },
   };
 }
