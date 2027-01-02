@@ -94,7 +94,41 @@ test('what is behind a modal dialog, or cut off by an outer box, is not counted'
   });
 });
 
+test('a box flush against a scrollbar, at a part of a pixel, is not said to cover it', async () => {
+  await onBoxes(async (page) => {
+    // the bar runs from 112.2 to 124.2 across and down to 519.6, and each box beside it only touches it
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', `
+      <div class="box" id="part" style="left: 24.2px; top: 420px; height: 99.6px; border: 0"><div></div></div>
+      <div class="over" id="beside" style="left: 90px; top: 440px; width: 22.2px; height: 9px"></div>
+      <div class="over" id="under" style="left: 30px; top: 519.6px; width: 100px; height: 9px"></div>`));
+    expect(await scrollbarFaults(page, ['#part'])).toEqual([]);
+  });
+});
+
+test('what a case excuses at the foot of a scrollbar is that thing, over that scroller, and no higher than said', async () => {
+  await onBoxes(async (page) => {
+    await page.evaluate(() => {
+      // something with a part of its own, over the last 20px of the bar
+      const { right, bottom } = document.getElementById('right').getBoundingClientRect();
+      document.body.insertAdjacentHTML('beforeend', `<div class="over" id="foot" style="left: ${right - 20}px; top: ${bottom - 23}px; width: 30px; height: 20px"><div id="foot-tab" style="height: 100%"></div></div>`);
+    });
+    const excusing = (scroller, by, last) => scrollbarFaults(page, ['#right'], [{ scroller, by, last }]);
+    const covered = ['#right: the right scrollbar is covered by #foot-tab'];
+    expect(await excusing('#right', '#foot', 20)).toEqual([]);
+    expect(await excusing('#right', '#foot', 12)).toEqual(covered);
+    expect(await excusing('#right', '#elsewhere', 20)).toEqual(covered);
+    expect(await excusing('#left', '#foot', 20)).toEqual(covered);
+  });
+});
+
 // ---- the served page ----
+
+/** Options > Interface size, as it reaches the page, once the layout has taken it. */
+const setSize = (page, size) => page.evaluate(async (size) => {
+  document.documentElement.style.setProperty('--ui-zoom', size);
+  dispatchEvent(new Event('resize'));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}, size);
 
 const NOTES = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`lore/Buoy ${i + 1}.html`,
   note(`Buoy ${i + 1}`, `<p>Buoy ${i + 1} marks the shoal, {author="Crispus" date="2026-12-01"++it is said++}.</p>`)]));
@@ -132,6 +166,17 @@ test.describe('the served page', () => {
     });
   }
 
+  // sizes at which the list and its scrollbar fall at parts of pixels
+  test('at other interface sizes too nothing lies over the list\'s scrollbar', async () => {
+    const { page, context } = await desk();
+    for (const [size, height] of [[0.8, 780], [1.1, 789], [1.1, 800]]) {
+      await page.setViewportSize({ width: 1440, height });
+      await setSize(page, size);
+      expect(await scrollbarFaults(page, [NOTES_SCREENS[0].scroller]), `${size} at ${height}`).toEqual([]);
+    }
+    await context.close();
+  });
+
   test('a strip of something laid over a scrollbar is reported, with what it is', async () => {
     const { page, context } = await desk();
     await page.evaluate(() => {
@@ -148,16 +193,20 @@ test.describe('the served page', () => {
 // ---- the served page: a page beside a book ----
 
 const BESIDE = {
-  'library.json': JSON.stringify({ firstRunDone: true, authorName: 'Wren Ashby', penNames: [], pageTheme: 'night', outlineView: 'list', hintShown: true, shelves: [{ id: 'shelf-1', name: 'Shelf', bookIds: ['book-tide-1'] }] }),
+  // the two toasts that come up once have been seen, so that none lies over a scrollbar as it is looked at
+  'library.json': JSON.stringify({ firstRunDone: true, authorName: 'Wren Ashby', penNames: [], pageTheme: 'night', outlineView: 'list', hintShown: true, coverArtNudged: true, shelves: [{ id: 'shelf-1', name: 'Shelf', bookIds: ['book-tide-1'] }] }),
   'book-tide-1/book.json': JSON.stringify({ id: 'book-tide-1', title: 'The Tide', chapterOrder: ['c1'], chapterTitles: { c1: 'Landing' }, wordCount: 300, created: 1, modified: 1 }),
   'book-tide-1/chapters/c1.html': `<p>Meet at the [[Quay]] before the tide turns.</p>${'<p>The tide turns at the wall.</p>'.repeat(40)}`,
   'lore/Quay.html': note('Quay', '<p>The quay is stone.</p>'.repeat(60)),
 };
 
-// Faults of the served page that are not this test's: the bar at the foot is Pocket's, taller than
-// the room the page column leaves it, and at a larger interface size taller than the book's too.
-const FOOT = /^div\.hoard-col-scroll: .* covered by #(bottombar|pocket-more)$/;
-const FOOT_ENLARGED = / covered by (#bottombar|#pocket-more|#tabs|div\.tab)$/;
+// What Pocket's bar at the foot takes of a scrollbar's end, a fault of the served page that is not
+// this test's. The bar is 52px at the interface size; the page column stops 40px at that size short
+// of the window's foot, and the book 52px at any size.
+const footOfThePage = (size) => [
+  { scroller: '.hoard-col-scroll', by: '#bottombar', last: 12 * size },
+  ...(size > 1 ? [{ scroller: '#paper-scroll', by: '#bottombar', last: 52 * size - 52 }] : []),
+];
 
 test.describe('the served page, a page beside a book', () => {
   let v;
@@ -188,20 +237,15 @@ test.describe('the served page, a page beside a book', () => {
     for (const [width, height, size] of [[1440, 900, 1], [1100, 800, 1], [960, 700, 1], [1440, 900, 0.8], [1440, 900, 1.5]]) {
       const at = `${width}x${height} at ${size}`;
       await page.setViewportSize({ width, height });
-      await page.evaluate(async (size) => {
-        document.documentElement.style.setProperty('--ui-zoom', size);
-        dispatchEvent(new Event('resize'));
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      }, size);
+      await setSize(page, size);
       await expect(page.locator('#editor-view'), at).toHaveClass(/split-open/);
       await expect(page.locator('#editor-view'), at).not.toHaveClass(/split-overlay/);
-      const faults = await scrollbarFaults(page, ['#paper-scroll']);
-      expect(faults.filter((fault) => !(size > 1 ? FOOT_ENLARGED : FOOT).test(fault)), at).toEqual([]);
+      expect(await scrollbarFaults(page, ['#paper-scroll'], footOfThePage(size)), at).toEqual([]);
     }
 
     // with a real mouse, the thumb by its first pixel across and then its last
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => { document.documentElement.style.setProperty('--ui-zoom', 1); dispatchEvent(new Event('resize')); });
+    await setSize(page, 1);
     const book = page.locator('#paper-scroll');
     const column = page.locator('#split-column');
     const { width } = await column.boundingBox();
