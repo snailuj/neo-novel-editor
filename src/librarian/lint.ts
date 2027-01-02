@@ -15,6 +15,7 @@ import { PageIndex } from './page-index.ts';
 import { byCodePoint, casefold, isPySpace, pyLstrip, pySplit, pyStr, pyStrip, splitlines } from './py.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Layout, type Scheme, startsWithAny } from './scheme.ts';
 import { humanSpanLines } from './spans.ts';
+import { isTaskNote } from './tasks/notes.ts';
 import { type Note, isIndexPage, zoneOf } from './vault.ts';
 
 export { humanSpanLines };
@@ -318,6 +319,19 @@ export function emDashLines(body: string): number[] {
   return hits;
 }
 
+/**
+ * A page's body as the rules of prose style read it: in a task note, without the tasks and
+ * notes under its headings, which are the writer's own words. Each line stays in its place.
+ */
+function proseOf(relpath: string, body: string): string {
+  if (!isTaskNote(relpath)) return body;
+  let under = false;
+  return splitlines(body).map((line) => {
+    under ||= line.startsWith('## ');
+    return under && LIST_ITEM.test(line) ? '' : line;
+  }).join('\n');
+}
+
 /** Body line to `path:FILE line`, in one place, so every `:N:` a reader sees is a file line. */
 function reporter(relpath: string, text: string): (lineno: number) => string {
   const offset = bodyOffset(text);
@@ -430,13 +444,14 @@ export function checkNote(relpath: string, text: string, options: CheckOptions =
       findings.push(`${relpath}: AT3 body must open with a '${LIBRARIAN_CALLOUT}' callout, `
         + `or the older collapsed '${LEGACY_LIBRARIAN_CALLOUT}' one`);
     }
+    const prose = proseOf(relpath, body);
     // A pending mark splits a line into both kinds: the librarian's proposal and comment
     // stay, the author's bytes are blanked, lengths kept. Ownership follows the mark's
     // form, never its author attribute.
-    for (const lineno of emDashLines(librarianMask(body))) {
+    for (const lineno of emDashLines(librarianMask(prose))) {
       if (!human.has(lineno)) findings.push(`${at(lineno)}: BD2 em dash in librarian prose (use '--')`);
     }
-    findings.push(...checkWrapping(body, at, human));
+    findings.push(...checkWrapping(prose, at, human));
     // Citations are judged as the page will read once its marks are accepted: one inside
     // a comment is an annotation about a citation, not one.
     if (index) findings.push(...checkCitations(relpath, mask(body, 'accept'), index, at, scheme, layout));

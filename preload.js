@@ -1,24 +1,45 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+let heard = null; // onMenu's listener
+
 contextBridge.exposeInMainWorld('neo', {
   platform: process.platform,
   // macOS: the system dictionary panel for the selected word (#179)
   lookUpText: () => ipcRenderer.invoke('app:lookUp'),
 
   readLibrary: () => ipcRenderer.invoke('library:read'),
+  // the hoard server the library syncs with: what sync is doing and what needs a look (src/store/sync/view.ts), and setting its address
+  syncStatus: () => ipcRenderer.invoke('sync:status'),
+  // calls fn with that state after each change; returns the unsubscribe
+  onSyncChanged: (fn) => {
+    const heard = (_e, state) => fn(state);
+    ipcRenderer.on('sync:changed', heard);
+    return () => ipcRenderer.removeListener('sync:changed', heard);
+  },
+  syncSeen: (ids) => ipcRenderer.invoke('sync:seen', ids),
+  syncUnseen: (id) => ipcRenderer.invoke('sync:unseen', id),
+  syncTryNow: () => ipcRenderer.invoke('sync:try-now'),
+  syncKeptCopy: (id) => ipcRenderer.invoke('sync:kept-copy', id),
+  syncStaying: (id) => ipcRenderer.invoke('sync:staying', id),
+  syncUpload: (id) => ipcRenderer.invoke('sync:upload', id),
+  syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),
   duplicateBook: (bookId, title) => ipcRenderer.invoke('book:duplicate', bookId, title),
+  makeBook: (draft) => ipcRenderer.invoke('book:make', draft),
   listBooks: () => ipcRenderer.invoke('library:listBooks'),
   readBookMeta: (bookId) => ipcRenderer.invoke('book:readMeta', bookId),
-  writeBookMeta: (bookId, meta, known) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known),
+  writeBookMeta: (bookId, meta, known, taken) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known, taken),
   deleteBook: (bookId, title) => ipcRenderer.invoke('book:delete', bookId, title),
 
   readChapter: (bookId, chId) => ipcRenderer.invoke('chapter:read', bookId, chId),
   chapterStamps: (bookId) => ipcRenderer.invoke('chapter:stamps', bookId),
   writeChapter: (bookId, chId, html, expected) => ipcRenderer.invoke('chapter:write', bookId, chId, html, expected),
-  deleteChapter: (bookId, chId) => ipcRenderer.invoke('chapter:delete', bookId, chId),
+  deleteChapter: (bookId, chId, seen) => ipcRenderer.invoke('chapter:delete', bookId, chId, seen),
+  keepUnsaved: (bookId, chId, html) => ipcRenderer.sendSync('chapter:keepUnsaved', { bookId, chId, html }),
+  keepUnsavedList: (bookId, name, data) => ipcRenderer.sendSync('list:keepUnsaved', { bookId, name, data }),
+  dropUnsaved: (file) => ipcRenderer.invoke('unsaved:drop', file),
 
   readAux: (bookId, name) => ipcRenderer.invoke('aux:read', bookId, name),
   writeAux: (bookId, name, html, expected) => ipcRenderer.invoke('aux:write', bookId, name, html, expected),
@@ -94,5 +115,10 @@ contextBridge.exposeInMainWorld('neo', {
   setUiLanguage: (code) => ipcRenderer.send('i18n:set', code),
   setPressHold: (on) => ipcRenderer.send('pressHold:set', on),
   viewState: (st) => ipcRenderer.send('view:state', st),
-  onMenu: (cb) => ipcRenderer.on('menu', (_e, msg) => cb(msg))
+  // the menu's items as commands, for the command palette (menu-commands.js). Running one hands onMenu
+  // what a click on it would have, and answers once that is done, or fails as it did
+  menuCommands: () => ipcRenderer.sendSync('menu:commands'),
+  menuKeys: (keys) => ipcRenderer.send('menu:keys', keys),
+  runMenuCommand: async (id) => { for (const msg of await ipcRenderer.invoke('menu:run', id)) await heard(msg); },
+  onMenu: (cb) => { heard = cb; ipcRenderer.on('menu', (_e, msg) => cb(msg)); }
 });

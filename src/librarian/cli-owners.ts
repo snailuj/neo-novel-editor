@@ -60,7 +60,7 @@ export function blameOwnership(root: string, librarian: string | undefined): ((r
     const offset = bodyOffset(text);
     const marked = [...humanSpanLines(split(text).body)].map((n) => n + offset);
     if (!tracked.has(relpath)) return new Set(marked);
-    log.info(`lint: blame ${relpath}`);
+    log.info(`git blame ${relpath}`);
     // no textconv: the lint reads the file, so blame counts the file's own lines
     const blamed = parseLinePorcelain(git(root, 'blame', '--line-porcelain', '--no-textconv', '--', relpath), librarian);
     const owned = afterConversion(blamed, converted(new Map(blamed.map(({ commit }) => [commit, made(commit)]))));

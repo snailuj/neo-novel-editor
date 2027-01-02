@@ -16,9 +16,10 @@
       "title": "RipplePreflight",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "brief_sha256", "echo"],
+      "required": ["kind", "model", "brief_sha256", "echo"],
       "properties": {
         "kind": { "const": "preflight" },
+        "model": { "description": "The ID of the model that judged, which a page it writes is credited to.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S+$" },
         "brief_sha256": { "description": "The sha256 of the brief as read.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "echo": { "description": "At least 40 characters copied from the brief, which the packet does not hold.", "type": "string", "minLength": 40, "maxLength": 2000 }
       }

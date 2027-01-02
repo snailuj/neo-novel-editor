@@ -48,7 +48,7 @@ test('a page never flags itself by its own name', async (t) => {
 
 test('the caret and the quiet pages are kept as they are for a chapter', async (t) => {
   const { companion, marks } = setup(t);
-  companion.quiet('wiki/Harbour.html', true);
+  await companion.quiet('wiki/Harbour.html', true);
   const after = html('The Kraken and the Harbour.');
   // the caret sits just after "Kraken", so the word may not be finished
   assert.deepEqual(await companion.read({ page: 'sources/Notes.html', before: '', after, caret: { pIdx: 0, off: 10 } }), { added: 0 });

@@ -8,6 +8,19 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- the sync mark's icons, drawn once: 16 px boxes, 1.5 px strokes in the text's colour -->
+  <svg class="sync-icons" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="sm-i-local" viewBox="0 0 16 16"><rect x="3" y="3.5" width="10" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.5 13h13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="sm-i-checking" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></symbol>
+      <symbol id="sm-i-insync" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="sm-i-waiting" viewBox="0 0 16 16"><path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7M3.5 14h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="sm-i-offline" viewBox="0 0 16 16"><path d="M4.6 12.5h6.9a2.9 2.9 0 0 0 .5-5.8A4 4 0 0 0 4.4 6.4a3.1 3.1 0 0 0 .2 6.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="sm-i-catchup" viewBox="0 0 16 16"><path d="M12.8 6A5 5 0 0 0 3.6 5.2M3.2 10a5 5 0 0 0 9.2.8M13 2.8V6h-3.2M3 13.2V10h3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="sm-i-stuck" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v2.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="9" r="0.9" fill="currentColor"/><path d="M1.5 13h13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    </defs>
+  </svg>
+
   <!-- Draggable strip so the frameless window can be moved -->
   <div id="dragstrip"></div>
 
@@ -15,13 +28,42 @@
   <div id="bookshelf-view">
     <header id="shelf-header">
       <h1>NEO</h1>
+      <!-- Books or notes (notes-screen.js): it moves to #notes-top while the notes show -->
+      <nav id="places" data-i18n-label="Books or notes" hidden>
+        <button type="button" data-place="books" data-i18n>Books</button>
+        <button type="button" data-place="notes" data-i18n>Notes</button>
+      </nav>
       <div class="shelf-header-right">
         <span id="author-chip" data-i18n-title title="Click to change your author name" role="button" tabindex="0"></span>
         <button id="import-btn" data-i18n-title title="Import .docx, .txt, or .md manuscripts"><span aria-hidden="true">&#8681;</span> <span data-i18n>Import</span></button>
         <button id="add-shelf-btn" data-i18n-title title="Add a shelf" data-i18n-label="Add a shelf"><span aria-hidden="true">+</span> <span data-i18n>Shelf</span></button>
+        <button type="button" class="sync-mark" id="sync-mark-shelf" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="sync-pop" data-i18n-title title="Sync details"><svg class="sm-icon" aria-hidden="true" focusable="false"><use href="#sm-i-offline"/></svg><span class="sm-word"></span><b class="sm-badge" aria-hidden="true" hidden></b></button>
       </div>
     </header>
     <div id="shelves" role="main"></div>
+  </div>
+
+  <!-- ======================= NOTES ======================= -->
+  <!-- The notes with no book open (notes-screen.js): a plugin fills #notes-list and #notes-page, and
+       one with sections shows the bar that puts them over the list (src/hoard/notes-sections.ts) -->
+  <div id="notes-view" hidden>
+    <section id="notes-left" data-i18n-label="Your notes">
+      <header id="notes-top"><h1>NEO</h1></header>
+      <div id="notes-list" tabindex="-1"></div>
+      <div id="notes-section" tabindex="-1" hidden></div>
+      <div id="notes-foot">
+        <div id="notes-status" role="status"></div>
+        <button type="button" class="sync-mark" id="sync-mark-notes" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="sync-pop" data-i18n-title title="Sync details"><svg class="sm-icon" aria-hidden="true" focusable="false"><use href="#sm-i-offline"/></svg><span class="sm-word"></span><b class="sm-badge" aria-hidden="true" hidden></b></button>
+      </div>
+      <nav id="notes-tabs" data-i18n-label="Notes, tags, search and the librarian" hidden>
+        <button type="button" data-section="" aria-current="page" data-i18n>Notes</button>
+        <button type="button" data-section="tags" data-i18n>Tags</button>
+        <button type="button" data-section="search" data-i18n>Search</button>
+        <button type="button" data-section="ripple" data-i18n>Ripple</button>
+      </nav>
+      <div id="notes-edge" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="Resize the list" data-i18n-title title="Drag to resize. Double-click for the usual width."><span class="split-grip" aria-hidden="true"></span></div>
+    </section>
+    <main id="notes-page" tabindex="-1" data-i18n-label="Note"></main>
   </div>
 
   <!-- ======================= FIRST RUN ======================= -->
@@ -76,11 +118,16 @@
     <div id="nav-hotzone"></div>
     <nav id="nav-pane" data-i18n-label="Chapters">
       <div id="nav-head">
-        <span data-i18n>Chapters</span>
+        <!-- the view's own list first (Chapters, Elements in a script, Notes), then a plugin's tabs (plugins.js, addPane with nav) -->
+        <div id="nav-tabs" role="tablist" aria-orientation="horizontal" data-i18n-label="Left pane tabs">
+          <button type="button" id="nav-tab-own" class="nav-tab" role="tab" aria-selected="true" aria-controls="nav-own" tabindex="0"><span data-i18n>Chapters</span></button>
+        </div>
         <button id="nav-pin" data-i18n-title title="Keep this pane open" data-i18n-label="Keep this pane open" aria-pressed="false">&#9737;</button>
       </div>
-      <div id="nav-list"></div>
-      <button id="nav-add" data-i18n-title title="Add a chapter at the end" data-i18n-label="Add a chapter at the end"><span aria-hidden="true">+</span> <span data-i18n>Chapter</span></button>
+      <div id="nav-own" role="tabpanel" aria-labelledby="nav-tab-own">
+        <div id="nav-list"></div>
+        <button id="nav-add" data-i18n-title title="Add a chapter at the end" data-i18n-label="Add a chapter at the end"><span aria-hidden="true">+</span> <span data-i18n>Chapter</span></button>
+      </div>
     </nav>
 
     <!-- Right hover zone: notes & comments -->
@@ -112,12 +159,19 @@
       </div>
     </main>
 
+    <!-- The page column: a plugin's region beside the manuscript (split-column.js). The
+         divider is its left edge; #split-body is what the plugin fills. -->
+    <aside id="split-column" data-i18n-label="Page column">
+      <div id="split-divider" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="Resize page column"><span class="split-grip" aria-hidden="true"></span></div>
+      <div id="split-body" tabindex="-1"></div>
+    </aside>
+
     <!-- Bottom bar: tabs + counters -->
     <footer id="bottombar">
       <button id="back-to-shelf" data-i18n-title title="Back to your bookshelf" data-i18n-label="Back to your bookshelf"><span aria-hidden="true">&#8676;</span> <span data-i18n>Shelf</span></button>
       <div id="tabs" role="tablist">
         <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-tab="manuscript" data-i18n>Manuscript</div>
-        <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="notes" data-i18n>Notes</div>
+        <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="notes" data-i18n>Book notes</div>
         <div class="tab" role="tab" tabindex="0" aria-selected="false" data-tab="outline" data-i18n>Outline</div>
         <div class="tab darlings" role="tab" tabindex="0" aria-selected="false" data-tab="darlings" data-i18n data-i18n-title title="Drag any selection here. It's saved, not gone.">Darlings</div>
       </div>
@@ -126,6 +180,8 @@
         <span id="pos-counter"></span>
         <span id="word-counter" role="button" tabindex="0" data-i18n-title title="Click to cycle book / chapter word count"></span>
         <span id="zoom-control" data-i18n-title title="Scroll to zoom, or pinch / Ctrl+Scroll anywhere on the page"><button id="zoom-out" data-i18n-title title="Zoom out" data-i18n-label="Zoom out">&#8722;</button><span id="zoom-level" role="button" tabindex="0" data-i18n-title title="Click to reset to 100%">100%</span><button id="zoom-in" data-i18n-title title="Zoom in" data-i18n-label="Zoom in">+</button></span>
+        <!-- sync: one quiet mark, last in the bar; its popover mounts at the body's level (app/sync-mark.js) -->
+        <button type="button" class="sync-mark" id="sync-mark" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="sync-pop" data-i18n-title title="Sync details"><svg class="sm-icon" aria-hidden="true" focusable="false"><use href="#sm-i-offline"/></svg><span class="sm-word"></span><b class="sm-badge" aria-hidden="true" hidden></b></button>
       </div>
     </footer>
 
@@ -145,11 +201,18 @@
 
   <!-- Toast — lives at body level so it shows over both views -->
   <div id="hint" role="status" aria-live="polite" hidden></div>
+  <!-- sync: new rows under Needs a look are announced here, politely, once; the face's changes never are.
+       At the body's level, so it speaks on the shelf as in the editor -->
+  <span class="sync-vh" role="status" id="sync-live"></span>
 
   <script src="i18n.js"></script>
+  <!-- first of those that listen for keys: while it is open they are its own -->
+  <script src="plugins/hoard/palette.js"></script>
   <script src="covers.js"></script>
   <script src="manuscript.js"></script>
   <script src="plugins.js"></script>
+  <script src="split-column.js"></script>
+  <script src="notes-screen.js"></script>
   <script src="app/core.js"></script>
   <script src="app/shelf.js"></script>
   <script src="app/editor.js"></script>
@@ -171,6 +234,8 @@
   <script src="app/options.js"></script>
   <script src="app/export.js"></script>
   <script src="app/print.js"></script>
+  <script src="app/sync-face.js"></script>
+  <script src="app/sync-mark.js"></script>
   <script src="app/startup.js"></script>
 </body>
 </html>

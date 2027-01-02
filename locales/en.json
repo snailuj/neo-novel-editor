@@ -2,13 +2,25 @@
   "_meta": {
     "name": "English"
   },
+  "{n} backlinks": {
+    "one": "{n} backlink",
+    "other": "{n} backlinks"
+  },
   "{n} books imported onto “{shelf}” — chapters and scene breaks detected": {
     "one": "{n} book imported onto “{shelf}” — chapters and scene breaks detected",
     "other": "{n} books imported onto “{shelf}” — chapters and scene breaks detected"
   },
+  "{n} callouts become flags in the text. They don’t print.": {
+    "one": "{n} callout becomes a flag in the text. It doesn’t print.",
+    "other": "{n} callouts become flags in the text. They don’t print."
+  },
   "{n} chapters added to “{title}”": {
     "one": "{n} chapter added to “{title}”",
     "other": "{n} chapters added to “{title}”"
+  },
+  "{n} commands": {
+    "one": "{n} command",
+    "other": "{n} commands"
   },
   "{n} chapters": {
     "one": "{n} chapter",
@@ -21,6 +33,10 @@
   "{n} words · exported from NEO on {date}": {
     "one": "{n} word · exported from NEO on {date}",
     "other": "{n} words · exported from NEO on {date}"
+  },
+  "{name}, {n} notes": {
+    "one": "{name}, {n} note",
+    "other": "{name}, {n} notes"
   },
   "{name}: {n} words": {
     "one": "{name}: {n} word",
@@ -74,12 +90,132 @@
     "one": "{n} chapter added since",
     "other": "{n} chapters added since"
   },
+  "{n} chapters stay on the page only.": {
+    "one": "{n} chapter stays on the page only.",
+    "other": "{n} chapters stay on the page only."
+  },
   "{n} darlings": {
     "one": "{n} darling",
     "other": "{n} darlings"
   },
+  "{n} footnotes become NEO’s own footnotes.": {
+    "one": "{n} footnote becomes NEO’s own footnote.",
+    "other": "{n} footnotes become NEO’s own footnotes."
+  },
+  "{n} links become plain words.": {
+    "one": "{n} link becomes plain words.",
+    "other": "{n} links become plain words."
+  },
+  "{n} lists become lines that start with a bullet or a number.": {
+    "one": "{n} list becomes lines that start with a bullet or a number.",
+    "other": "{n} lists become lines that start with a bullet or a number."
+  },
+  "{n} lists become lines that start with a bullet.": {
+    "one": "{n} list becomes lines that start with a bullet.",
+    "other": "{n} lists become lines that start with a bullet."
+  },
+  "{n} parts": {
+    "one": "{n} part",
+    "other": "{n} parts"
+  },
+  "{n} smaller headings become flags in the text. They don’t print.": {
+    "one": "{n} smaller heading becomes a flag in the text. It doesn’t print.",
+    "other": "{n} smaller headings become flags in the text. They don’t print."
+  },
   "Snapshot taken, {time}: {n} chapters changed. It’s on the Darlings tab.": {
     "one": "Snapshot taken, {time}: {n} chapter changed. It’s on the Darlings tab.",
     "other": "Snapshot taken, {time}: {n} chapters changed. It’s on the Darlings tab."
+  },
+  "{n} files waiting on this computer.": {
+    "one": "{n} file waiting on this computer.",
+    "other": "{n} files waiting on this computer."
+  },
+  "{n} librarian changes waiting on this computer.": {
+    "one": "{n} librarian change waiting on this computer.",
+    "other": "{n} librarian changes waiting on this computer."
+  },
+  "{n} need a look.": {
+    "one": "{n} needs a look.",
+    "other": "{n} need a look."
+  },
+  "{n} files checked so far": {
+    "one": "{n} file checked so far",
+    "other": "{n} files checked so far"
+  },
+  "{n} librarian changes": {
+    "one": "{n} librarian change",
+    "other": "{n} librarian changes"
+  },
+  "For {n} hours": {
+    "one": "For {n} hour",
+    "other": "For {n} hours"
+  },
+  "{n} pages from the server have not come down yet. NEO tries again at each sync.": {
+    "one": "{n} page from the server has not come down yet. NEO tries again at each sync.",
+    "other": "{n} pages from the server have not come down yet. NEO tries again at each sync."
+  },
+  "{n} files are in folders the server does not serve, so they stay on this computer only: {names}.": {
+    "one": "{n} file is in a folder the server does not serve, so it stays on this computer only: {names}.",
+    "other": "{n} files are in folders the server does not serve, so they stay on this computer only: {names}."
+  },
+  "{n} files still waiting.": {
+    "one": "{n} file still waiting.",
+    "other": "{n} files still waiting."
+  },
+  "{n} librarian changes still waiting.": {
+    "one": "{n} librarian change still waiting.",
+    "other": "{n} librarian changes still waiting."
+  },
+  "{n} files sent.": {
+    "one": "{n} file sent.",
+    "other": "{n} files sent."
+  },
+  "In sync. {n} files sent.": {
+    "one": "In sync. {n} file sent.",
+    "other": "In sync. {n} files sent."
+  },
+  "{n} books": {
+    "one": "{n} book",
+    "other": "{n} books"
+  },
+  "{n} notes": {
+    "one": "{n} note",
+    "other": "{n} notes"
+  },
+  "{n} other files": {
+    "one": "{n} other file",
+    "other": "{n} other files"
+  },
+  "parts of {n} books": {
+    "one": "parts of {n} book",
+    "other": "parts of {n} books"
+  },
+  "the comments on {n} notes": {
+    "one": "the comments on {n} note",
+    "other": "the comments on {n} notes"
+  },
+  "Used in {n} notes": {
+    "one": "Used in {n} note",
+    "other": "Used in {n} notes"
+  },
+  "Point to {title} in {n} notes": {
+    "one": "Point to {title}",
+    "other": "Point to {title} in {n} notes"
+  },
+  "Not written yet, {n} names": {
+    "one": "Not written yet, {n} name",
+    "other": "Not written yet, {n} names"
+  },
+  "{name} now points to {title} in {n} notes.": {
+    "one": "{name} now points to {title}.",
+    "other": "{name} now points to {title} in {n} notes."
+  },
+  "{n} notes could not be changed, so they still use it.": {
+    "one": "{n} note could not be changed, so it still uses it.",
+    "other": "{n} notes could not be changed, so they still use it."
+  },
+  "{n} notes were changed since, so their links still lead to {title}.": {
+    "one": "{n} note was changed since, so its links still lead to {title}.",
+    "other": "{n} notes were changed since, so their links still lead to {title}."
   }
 }

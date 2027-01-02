@@ -11,7 +11,8 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { cardKey, complete, fold, jobId, proposalId, repeatOf, Rulings, RulingsError, sha256, type RippleJob, type RippleProposal } from '../../src/hoard/ripple/rulings.ts';
-import { tempDir } from './git-support.ts';
+import { tempDir } from './server/history/git-support.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../../src/hoard/writer.ts';
 
 const AT = '2026-10-16T12:00:00.000Z';
 const source = { page: 'wiki/Harbour.html', title: 'Harbour' };
@@ -129,4 +130,24 @@ test('a card\'s key names the page its target resolves to, so a title and an id 
   assert.notEqual(cardKey(byTitle, resolve), cardKey({ ...byTitle, target: 'Lighthouse' }, resolve), 'another page is another card');
   const state = fold(lines(proposal({ ...byTitle, status: 'rejected' })));
   assert.equal(repeatOf(state, { ...byId, id: 'r-later0000000' }, undefined, resolve)?.id, byTitle.id);
+});
+
+// Rule Rulings-Never-Write-Over-A-Change: an append names the bytes it read, so a line that
+// lands between its read and its write is kept and the append fails rather than drop it.
+test('an append whose file changes at the moment of writing keeps the other line and fails', async (t) => {
+  const library = tempDir(t);
+  const file = path.join(library, '.neo', 'ripple', 'rulings.jsonl');
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(job())}\n`);
+  const other = `${JSON.stringify(job({ state: 'packeted' }))}\n`;
+  const writer: LibraryWriter = {
+    ...diskWriter,
+    async write(f, bytes, base) {
+      writeFileSync(f, `${readFileSync(f, 'utf8')}${other}`); // another writer appends just then
+      return diskWriter.write(f, bytes, base);
+    },
+  };
+  const rulings = new Rulings(() => library, writer);
+  await assert.rejects(rulings.append([proposal()]), StaleWrite);
+  assert.equal(readFileSync(file, 'utf8'), `${JSON.stringify(job())}\n${other}`, 'the other line is kept');
 });

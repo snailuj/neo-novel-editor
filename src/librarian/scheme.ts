@@ -24,6 +24,8 @@ export interface Scheme {
   librarianSpeaker: string;
   /** The speaker recorded when no rung of the ladder found one (CS1, CS2). */
   unattributed: string;
+  /** IDs tasks had before today's: a code at the end of a task that holds one is its tail, digit or not. */
+  oldTaskIds: string[];
 }
 
 /** A neutral scheme for a library that brings none. */
@@ -40,6 +42,7 @@ export const DEFAULT_SCHEME: Scheme = Object.freeze({
   authorSpeaker: 'author',
   librarianSpeaker: 'librarian',
   unattributed: 'Unattributed',
+  oldTaskIds: [],
 }) as Scheme;
 
 /**
@@ -86,6 +89,8 @@ export interface Layout {
   manifestPath: string;
   /** Where the command line reads the operation log CS2 searches. */
   logPath: string;
+  /** Log lines not yet folded into logPath, one small file each. */
+  logDir: string;
 }
 
 /** Hoard's vault, as vault.py and lint.py laid it out at dac7cb3. */
@@ -102,6 +107,7 @@ export const HOARD_LAYOUT: Layout = Object.freeze({
   indexPage: 'INDEX.md',
   manifestPath: '_meta/MANIFEST.jsonl',
   logPath: '_meta/LOG.md',
+  logDir: '_meta/log.d/',
 }) as Layout;
 
 export function startsWithAny(text: string, prefixes: readonly string[]): boolean {

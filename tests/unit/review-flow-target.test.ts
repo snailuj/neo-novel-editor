@@ -22,10 +22,16 @@ function setup(shown: Partial<ReviewedPage>) {
     isLibrarians: () => true,
     applyAsLibrarian: async () => null,
     applyAsWriter: async () => null,
+    stands: () => 'same',
+    standsOn: (id) => id,
+    saved: async () => {},
+    addsAt: 'at the end',
+    add: async () => null,
     settle: () => {},
     tell: () => {},
     warn: () => {},
     relist: () => {},
+    fresh: async () => {},
     ...shown,
   };
   return { sent, flow: reviewFlow(neo as never, () => ({ get: () => 'any' }), page) };
@@ -34,26 +40,44 @@ function setup(shown: Partial<ReviewedPage>) {
 test('Verdict-Names-Its-Page: a page with a target gets its verdict and its decision by page id, with no book open', async () => {
   const { sent, flow } = setup({ target: () => ({ page: ID }) });
   await flow.review(ID, 'm-1');
-  await flow.decide(ID, 'm-1', 'rejected');
+  await flow.decide(ID, mark, 'rejected');
   assert.deepEqual(sent, [
     { channel: 'review.verdict', payload: { page: ID, markId: 'm-1', state: 'accepted' } },
-    { channel: 'marks.state', payload: { page: ID, markId: 'm-1', state: 'rejected' } },
+    { channel: 'marks.state', payload: { page: ID, markId: 'm-1', state: 'rejected', shown: { exact: 'west', proposed: 'east' } } },
   ]);
 });
 
 test('Verdict-Names-Its-Page: with no target, a chapter is named by its book and chapter as before', async () => {
   const { sent, flow } = setup({ bookId: () => 'book-fox-1' });
   await flow.review('c1', 'm-1');
-  await flow.decide('c1', 'm-1', 'rejected');
+  await flow.decide('c1', mark, 'rejected');
   assert.deepEqual(sent, [
     { channel: 'review.verdict', payload: { bookId: 'book-fox-1', chId: 'c1', markId: 'm-1', state: 'accepted' } },
-    { channel: 'marks.state', payload: { bookId: 'book-fox-1', chId: 'c1', markId: 'm-1', state: 'rejected' } },
+    { channel: 'marks.state', payload: { bookId: 'book-fox-1', chId: 'c1', markId: 'm-1', state: 'rejected', shown: { exact: 'west', proposed: 'east' } } },
   ]);
 });
 
 test('Verdict-Names-Its-Page: with no book and no target, nothing is sent', async () => {
   const { sent, flow } = setup({});
   await flow.review('c1', 'm-1');
-  await flow.decide('c1', 'm-1', 'rejected');
+  await flow.decide('c1', mark, 'rejected');
   assert.deepEqual(sent, []);
+});
+
+// Rule The-Other-One-Rules: a waiting suggestion on a librarian's page is ruled on by whoever did not
+// make it. The librarian reviews the writer's; the librarian's own, such as Ripple's on a line the
+// writer wrote, is the writer's to accept.
+test('The-Other-One-Rules: on a librarian\'s page the librarian\'s own suggestion can be accepted by the writer', async () => {
+  let applied = 0;
+  const { sent, flow } = setup({ target: () => ({ page: ID }), applyAsWriter: async () => { applied++; return null; } });
+  const labels = (m: Mark) => flow.cardActions(m, ID).map((a) => a.label);
+  assert.deepEqual(labels(mark), ['Ask the librarian', 'Withdraw']);
+  const theirs: Mark = { ...mark, created: { ...mark.created, who: 'librarian' } };
+  assert.deepEqual(labels(theirs), ['Accept', 'Reject']);
+  assert.deepEqual(labels({ ...theirs, state: 'accepted' }), ['Open again']);
+  assert.deepEqual(labels({ ...mark, state: 'accepted' }), []);
+  mark.created.who = 'librarian';
+  try { await flow.cardActions(mark, ID)[0]!.run(); } finally { mark.created.who = 'author'; }
+  assert.equal(applied, 1);
+  assert.deepEqual(sent.map(({ channel, payload }) => [channel, payload['state']]), [['marks.state', 'accepted']]);
 });

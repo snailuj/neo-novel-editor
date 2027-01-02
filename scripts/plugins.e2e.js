@@ -4,6 +4,7 @@
 // broken adds the same and throws while it activates; late registers only
 // when asked; missing-script has no script at all; old-api, written for
 // API 1, adds nothing (scripts/plugin-edits.e2e.js reads what it was handed);
+// maker, written for API 9, makes books and names their hubs;
 // and fleeting registers only when scripts/plugin-edits.e2e.js asks.
 // Run with `npm run test:plugins`.
 
@@ -597,7 +598,7 @@ test('pane', () => leaveWritingView(async () => {
   // Notes hides the pane and shows its own title and text
   await clickBookNotes(600);
   assert.deepEqual(await paneView(), {
-    tab: 'Probe Pane', active: false, pane: null, title: 'Notes', notes: 'Notes about owls.', manuscript: false
+    tab: 'Probe Pane', active: false, pane: null, title: 'Book notes', notes: 'Notes about owls.', manuscript: false
   });
   // and so does the manuscript
   await clickTab('plugin:probe:pane');
@@ -720,17 +721,35 @@ test('side sections and tabs share ids, and API 3 takes only the keys it knows',
 });
 
 test('wide widens the right-hand pane while on, and the page pinned beside it moves over', async () => {
-  const width = () => js(`document.getElementById('side-pane').getBoundingClientRect().width`);
-  const left = () => js(`document.getElementById('paper-scroll').getBoundingClientRect().left`);
+  // where an element is once it has stopped moving: under Reduce Motion, which
+  // GitHub's Macs have on, every move is a transition of 0.01 ms (styles.css)
+  const settled = (id, side) => js(`(async () => {
+    const el = document.getElementById(${str(id)});
+    el.getBoundingClientRect();
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished));
+    return el.getBoundingClientRect()[${str(side)}];
+  })()`);
+  const width = () => settled('side-pane', 'width');
+  // the page's right edge: in a narrow window it shrinks to its room, so its left hardly moves
+  const right = () => settled('paper-scroll', 'right');
+  const clear = async (what) => {
+    const [page, pane] = [await right(), await settled('side-pane', 'left')];
+    assert.ok(page <= pane, `the page is clear of the ${what} pane: ${page} against ${pane}`);
+  };
+  const pinned = () => js(`document.getElementById('editor-view').classList.contains('side-pinned')`);
   const narrow = await width();
+  assert.equal(await pinned(), false, 'the pane is pinned before the test pins it');
   try {
     await js(`window.__probe.side.wide(true)`);
     assert.equal(await js(`document.getElementById('side-pane').classList.contains('wide')`), true);
     assert.ok(await width() > narrow + 100, `${await width()} against ${narrow}`);
     await js(`document.getElementById('side-pin').click()`);
-    const pinnedWide = await left();
+    assert.equal(await pinned(), true, 'the pin button pins the pane');
+    const pinnedWide = await right();
+    await clear('wide');
     await js(`window.__probe.side.wide(false)`);
-    assert.ok(pinnedWide < await left() - 50, `the page moves over further for the pinned wide pane: ${pinnedWide} against ${await left()}`);
+    assert.ok(pinnedWide < await right() - 50, `the page moves over further for the pinned wide pane: ${pinnedWide} against ${await right()}`);
+    await clear('narrow');
     await js(`document.getElementById('side-pin').click()`);
     assert.equal(await width(), narrow);
     assert.equal(await js(`(() => { try { window.__probe.pane.wide(true); return 'widened'; } catch (err) { return err.name; } })()`), 'TypeError');
@@ -1092,6 +1111,121 @@ test("another device's words are what the save replaced", async () => {
   } finally {
     await owlsOpen();
   }
+});
+
+// what addBook takes: a book of one chapter
+const draftOf = (title, meta = {}) => ({
+  meta: { title, chapterOrder: ['ch-made'], chapterTitles: { 'ch-made': 'One' }, chapterKinds: {}, wordCount: 3, madeFrom: 'writing/Moths.html', ...meta },
+  chapters: { 'ch-made': '<p>Moths at noon.</p>' },
+  stickies: []
+});
+const madeOnDisk = () => fs.readdirSync(LIBRARY).filter((name) => fs.existsSync(path.join(LIBRARY, name, 'book.json')))
+  .map((name) => JSON.parse(fs.readFileSync(path.join(LIBRARY, name, 'book.json'), 'utf8'))).filter((meta) => meta.madeFrom);
+const shelvesOnDisk = () => JSON.parse(fs.readFileSync(path.join(LIBRARY, 'library.json'), 'utf8')).shelves;
+
+test('a book a plugin makes is on the current name\'s first shelf, by that name, with the library\'s tab names', async () => {
+  await js('backToShelf()');
+  await js(`(() => { library.tabDefaults = { notes: 'Scraps' }; const at = library.authors.length; library.authors.push({ id: 'a-wren', name: 'Wren Ash' });
+    library.shelves.push({ id: 'shelf-wren', name: 'Wren', authorId: 'a-wren', bookIds: [${str(other.id)}] }, { id: 'shelf-wren-2', name: 'Later', authorId: 'a-wren', bookIds: [] });
+    window.__before = library.currentAuthorId; library.currentAuthorId = 'a-wren'; renderShelves(); return at; })()`);
+  try {
+    const made = await js(`window.__maker.addBook(${str(draftOf('Moths'))})`);
+    assert.equal(made.shelved, true);
+    const meta = madeOnDisk().find((m) => m.id === made.id);
+    assert.equal(meta.title, 'Moths');
+    assert.equal(meta.author, 'Wren Ash');
+    assert.deepEqual(meta.tabNames, { notes: 'Scraps', outline: 'Outline' });
+    assert.equal(chapterFile(made.id, 'ch-made'), '<p>Moths at noon.</p>');
+    const shelves = shelvesOnDisk();
+    assert.deepEqual(shelves.find((s) => s.id === 'shelf-wren').bookIds, [other.id, made.id], 'last on the first shelf');
+    assert.ok(!shelves.some((s) => s.id !== 'shelf-wren' && s.bookIds.includes(made.id)), 'and on no other');
+    await until(() => js(`!!document.querySelector('#shelves .book[data-book-id="${made.id}"]')`), 'the new book to show on the shelf');
+  } finally {
+    await js(`(async () => { library.currentAuthorId = window.__before; delete library.tabDefaults; await writeLibrary(library); renderShelves(); })()`);
+  }
+});
+
+test('a book the shelf would not take is made once, says so, and Reshelve finds it', async () => {
+  const before = madeOnDisk().length;
+  const { ipcMain } = require('electron');
+  const write = ipcMain._invokeHandlers.get('library:write');
+  ipcMain._invokeHandlers.set('library:write', async () => { throw new Error('no room on the disk'); });
+  let made;
+  try {
+    made = await js(`window.__maker.addBook(${str(draftOf('Beetles'))})`);
+  } finally {
+    ipcMain._invokeHandlers.set('library:write', write);
+  }
+  assert.equal(made.shelved, false);
+  assert.equal(madeOnDisk().length, before + 1);
+  assert.match(await logWith('no room on the disk'), /Beetles|book-/);
+  // what Reshelve lists: the books on no shelf of the library this window holds
+  assert.equal(await js(`library.shelves.some((s) => s.bookIds.includes(${str(made.id)}))`), false);
+  await js('writeLibrary(library)');
+  assert.ok(!shelvesOnDisk().some((s) => s.bookIds.includes(made.id)));
+});
+
+test('a draft the library refuses makes no book and tells the plugin why', async () => {
+  const before = madeOnDisk().length;
+  const shelves = str(shelvesOnDisk());
+  const said = await js(`window.__maker.addBook(${str(draftOf('  '))}).then(() => 'made', (err) => err.message)`);
+  assert.match(said, /could not be made/);
+  assert.equal(madeOnDisk().length, before);
+  assert.equal(str(shelvesOnDisk()), shelves);
+});
+
+const metaOnDisk = (id) => JSON.parse(fs.readFileSync(path.join(LIBRARY, id, 'book.json'), 'utf8'));
+// NEO's own tallies move with every save, so they say nothing of what the plugin changed
+const facts = ({ modified, lastPosition, wordCount, dailyCounts, ...rest }) => rest;
+
+test('a plugin names the open book\'s hub: book.json changes there alone, at once, and null takes it off', async () => {
+  await owlsOpen();
+  await js('saveMeta()');
+  const before = facts(metaOnDisk(owls.id));
+  assert.equal(before.hub, undefined);
+  await js(`window.__changes = []; window.__unhear = window.__maker.on('book-change', ({ bookId }) => { window.__changes.push([bookId, window.__maker.book().hub, window.__maker.book().title]); }); null`);
+  try {
+    await js('window.__maker.setHub("projects/Owls.html")');
+    assert.deepEqual(facts(metaOnDisk(owls.id)), { ...before, hub: 'projects/Owls.html' }, 'on the disk by the time it is answered');
+    assert.equal(await js('window.__maker.book().hub'), 'projects/Owls.html');
+    assert.deepEqual(await js('window.__changes'), [[owls.id, 'projects/Owls.html', before.title]]);
+    await js('window.__maker.setHub(null)');
+    assert.deepEqual(facts(metaOnDisk(owls.id)), before);
+    assert.equal((await js('window.__changes')).length, 2);
+
+    // typed in the title, the change is heard with the new words in it
+    await js(`(() => { const el = document.querySelector('#tp-title'); el.focus(); getSelection().selectAllChildren(el); getSelection().collapseToEnd(); })()`);
+    await type('s');
+    assert.deepEqual((await js('window.__changes')).at(-1), [owls.id, undefined, before.title + 's']);
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
+    await until(() => js(`book.title === ${str(before.title)}`), 'the title to be as it was');
+  } finally {
+    await js('window.__unhear(); saveMeta()');
+  }
+});
+
+test('a hub that does not save leaves the book as it was and tells the plugin why, on the shelf too', async () => {
+  await owlsOpen();
+  await js('window.__maker.setHub("projects/Owls.html")');
+  const { ipcMain } = require('electron');
+  const write = ipcMain._invokeHandlers.get('book:writeMeta');
+  ipcMain._invokeHandlers.set('book:writeMeta', async () => { throw new Error('no room on the disk'); });
+  try {
+    assert.match(await js('window.__maker.setHub("projects/Moths.html").then(() => "set", (err) => err.message)'), /no room on the disk/);
+    assert.equal(await js('window.__maker.book().hub'), 'projects/Owls.html');
+  } finally {
+    ipcMain._invokeHandlers.set('book:writeMeta', write);
+  }
+  assert.equal(metaOnDisk(owls.id).hub, 'projects/Owls.html');
+  await js('window.__maker.setHub(null)');
+  await js('backToShelf()');
+  try {
+    assert.match(await js('window.__maker.setHub("projects/Owls.html").then(() => "set", (err) => err.message)'), /no book is open/);
+  } finally {
+    await owlsOpen();
+  }
+  assert.equal(metaOnDisk(owls.id).hub, undefined);
 });
 
 test('CSP', async () => {

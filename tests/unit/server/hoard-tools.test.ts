@@ -6,18 +6,21 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test as plainTest, type TestContext } from 'node:test';
+import { servedIn } from '../../../server/folders.ts';
 import { openHoardTools } from '../../../server/hoard.ts';
 import { fakeUv } from './fake-uv.ts';
 import { tempHoard } from './hoard.ts';
-import { startServer, type Client, type Reply } from './support.ts';
+import { startServer, type Client, type LogLine, type Reply } from './support.ts';
+import { PATIENCE_MS, until } from './wait.ts';
 
 // Every test has a deadline, so a request that waits on a tool fails the test instead of hanging the run.
-const test = (name: string, fn: (t: TestContext) => Promise<void>) => plainTest(name, { timeout: 10_000 }, fn);
+// It is past the limit of one wait, so that a wait that runs out fails by name.
+const test = (name: string, fn: (t: TestContext) => Promise<void>) => plainTest(name, { timeout: 2 * PATIENCE_MS }, fn);
 
 const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo }).toString();
 const blob = (repo: string, text: string) => execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: repo, input: text }).toString().trim();
 
-test('projects: only top-level regular .md files are listed, read byte-exact by exact name, and nothing is written', async (t) => {
+test('projects: only top-level regular pages are listed, read byte-exact by exact name, and nothing is written', async (t) => {
   const h = tempHoard(t);
   const fake = fakeUv(t);
   const projects = path.join(h.repo, 'projects');
@@ -58,6 +61,29 @@ test('projects: only top-level regular .md files are listed, read byte-exact by 
   assert.equal(git(h.repo, 'status', '--porcelain'), status);
 });
 
+test('projects: a hub is listed once and read by its kind, a web page before the Markdown it came from', async (t) => {
+  const h = tempHoard(t);
+  const projects = path.join(h.repo, 'projects');
+  mkdirSync(path.join(projects, 'sub.html'), { recursive: true }); // a folder named like a page
+  const page = '<!doctype html>\r\n<h1>Low Water é</h1>\n';
+  writeFileSync(path.join(projects, 'Low Water.html'), page);
+  writeFileSync(path.join(projects, 'Low Water.md'), '# the Markdown it was made from');
+  writeFileSync(path.join(projects, 'Harbour.md'), '# Harbour\n');
+  writeFileSync(path.join(projects, 'notes.htm'), 'not a page');
+  const { client } = await startServer(t, h, { hoardTools: { uv: fakeUv(t).uv } });
+
+  assert.deepEqual((await client.call('GET', '/v1/hoard/projects')).json, { projects: [{ name: 'Harbour' }, { name: 'Low Water' }] });
+  const read = async (name: string) => {
+    const got = await client.call('GET', `/v1/hoard/projects/${encodeURIComponent(name)}`);
+    return [got.status, got.headers['content-type'], got.headers.etag, got.body.toString()];
+  };
+  assert.deepEqual(await read('Low Water'), [200, 'text/html; charset=utf-8', `"${blob(h.repo, page)}"`, page]);
+  assert.deepEqual(await read('Harbour'), [200, 'text/markdown; charset=utf-8', `"${blob(h.repo, '# Harbour\n')}"`, '# Harbour\n']);
+  assert.equal((await client.call('GET', '/v1/hoard/projects/sub')).status, 404);
+  const { headers } = await client.call('GET', '/v1/hoard/projects/Low%20Water');
+  assert.equal(headers['content-security-policy'], 'sandbox', 'a script in a hub does not run on the server\'s own address');
+});
+
 test('a missing projects folder lists nothing and logs a warning', async (t) => {
   const h = tempHoard(t);
   const { client, lines } = await startServer(t, h, { hoardTools: { uv: fakeUv(t).uv } });
@@ -67,16 +93,16 @@ test('a missing projects folder lists nothing and logs a warning', async (t) => 
 });
 
 const post = (client: Client, tool: string) => client.call('POST', `/v1/hoard/librarian/${tool}`, { body: 'ignored' });
+/** What the tool of job `id` printed, which only the server's log holds. */
+const printedBy = (lines: LogLine[], id: string) => lines.find((l) => l.msg === 'hoard.job.output' && l.id === id) as unknown as { stdout: string; stderr: string };
 const job = (client: Client, id: string) => client.call('GET', `/v1/hoard/librarian/jobs/${id}`);
 
 /** Polls the job until it leaves `running`, so a job that never finishes fails the test instead of hanging it. */
-async function finished(client: Client, id: string): Promise<Reply> {
-  for (let i = 0; i < 500; i++) {
+function finished(client: Client, id: string): Promise<Reply> {
+  return until(async () => {
     const r = await job(client, id);
-    if (r.json.state !== 'running') return r;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return assert.fail(`job ${id} never finished`);
+    return r.json.state !== 'running' && r;
+  }, `the end of job ${id}`, { every: 20 });
 }
 
 test('a librarian job answers 202 while the tool still runs, is polled to done, and ran with the redirected environment', async (t) => {
@@ -94,9 +120,11 @@ test('a librarian job answers 202 while the tool still runs, is polled to done, 
 
   fake.release();
   const done = (await finished(client, started.json.id)).json;
-  assert.deepEqual([done.state, done.exitCode, done.signal, done.truncated, done.stderr], ['done', 0, null, false, 'fake stderr\n']);
+  assert.deepEqual([done.state, done.exitCode, done.signal, done.truncated, done.stdout, done.others], ['done', 0, null, false, '', 1]);
   assert.equal(typeof done.ms, 'number');
-  const seen = JSON.parse(done.stdout);
+  const printed = printedBy(lines, started.json.id);
+  assert.equal(printed.stderr, 'fake stderr\n');
+  const seen = JSON.parse(printed.stdout);
   assert.deepEqual(seen.argv, ['run', '--frozen', '--project', '_meta/infra/tools', 'python', '_meta/infra/tools/librarian/cli.py', 'lint']);
   assert.equal(seen.cwd, realpathSync(h.repo));
   assert.equal(seen.env.UV_PROJECT_ENVIRONMENT, path.join(h.state, 'hoard-venv'));
@@ -143,11 +171,12 @@ test('an unknown tool and an unknown job are 404, and a wrong method is 405', as
 
 test('output over the limit is cut to its first bytes and flagged', async (t) => {
   const fake = fakeUv(t);
-  const { client } = await startServer(t, tempHoard(t), { hoardTools: { uv: fake.uv, outputLimit: 100 } });
+  const { client, lines } = await startServer(t, tempHoard(t), { hoardTools: { uv: fake.uv, outputLimit: 100 } });
   fake.steer({ stdoutBytes: 5000 });
   const big = (await finished(client, (await post(client, 'lint')).json.id)).json;
-  assert.deepEqual([big.truncated, big.stdout.length, big.stderr], [true, 100, 'fake stderr\n']);
-  assert.ok(big.stdout.startsWith('{"argv":["run"'), 'the first bytes are the ones kept');
+  const { stdout, stderr } = printedBy(lines, big.id);
+  assert.deepEqual([big.truncated, stdout.length, stderr], [true, 100, 'fake stderr\n']);
+  assert.ok(stdout.startsWith('{"argv":["run"'), 'the first bytes are the ones kept');
 });
 
 test('a job past its timeout is killed and failed with reason timeout', async (t) => {
@@ -240,7 +269,9 @@ test('a uv path under a regular file is unavailable, not a startup failure', asy
   writeFileSync(file, 'x');
   // spawn throws ENOTDIR synchronously for this path instead of emitting an error event.
   const { client, lines } = await startServer(t, h, { hoardTools: { uv: { command: path.join(file, 'uv') } } });
-  assert.ok(lines.some((l) => l.msg === 'hoard.uv.probe' && l.available === false && /could not be started/.test(String(l.reason))));
+  // Windows answers ENOENT for a path under a file, which reads as uv not being there.
+  const why = process.platform === 'win32' ? /was not found on the host/ : /could not be started/;
+  assert.ok(lines.some((l) => l.msg === 'hoard.uv.probe' && l.available === false && why.test(String(l.reason))));
   const r = await post(client, 'lint');
   assert.deepEqual([r.status, r.json.code], [503, 'tool_unavailable']);
 });
@@ -249,7 +280,7 @@ test('a run that cannot be spawned fails its job and does not block the tool', a
   const h = tempHoard(t);
   const lines: string[] = [];
   // A NUL in the state path makes spawn throw ERR_INVALID_ARG_VALUE synchronously, after the probe passed.
-  const tools = await openHoardTools({ repo: h.repo, state: path.join(h.root, 'bad\0state'), log: (_l, msg) => { lines.push(msg); }, uv: fakeUv(t).uv });
+  const tools = await openHoardTools({ repo: h.repo, state: path.join(h.root, 'bad\0state'), serves: () => true, log: (_l, msg) => { lines.push(msg); }, uv: fakeUv(t).uv });
   t.after(() => tools.close());
   const body = async () => Buffer.alloc(0);
   const first = (await tools.handle('POST', '/librarian/lint', body)).json as { id: string; state: string };
@@ -294,23 +325,23 @@ test('close gets past a tool that ignores SIGTERM', async (t) => {
 test('a grandchild holding stdout does not keep a finished job running', async (t) => {
   const fake = fakeUv(t);
   fake.steer({ grandchildMs: 3000 });
-  const { client } = await startServer(t, tempHoard(t), { hoardTools: { uv: fake.uv, graceMs: 200 } });
+  const { client, lines } = await startServer(t, tempHoard(t), { hoardTools: { uv: fake.uv, graceMs: 200 } });
   const ended = (await finished(client, (await post(client, 'lint')).json.id)).json;
   assert.deepEqual([ended.state, ended.exitCode], ['done', 0]);
   assert.ok(ended.ms < 2000, `the job ended ${ended.ms} ms after it started, well before the grandchild exited`);
-  assert.match(ended.stdout, /"argv"/, 'what was read before the grace ran out is kept');
+  assert.match(printedBy(lines, ended.id).stdout, /"argv"/, 'what was read before the grace ran out is kept');
 });
 
-test('a projects folder that is itself a link lists nothing, reads 404 and logs a warning', async (t) => {
+test('a projects folder that is itself a link is not served, and the refusal says what to do', async (t) => {
   const h = tempHoard(t);
   const outside = path.join(h.root, 'outside');
   mkdirSync(outside);
   writeFileSync(path.join(outside, 'sample-hub.md'), 'hub');
   try { symlinkSync(outside, path.join(h.repo, 'projects'), 'junction'); } catch { t.skip('this host refuses to make links'); return; }
-  const { client, lines } = await startServer(t, h, { hoardTools: { uv: fakeUv(t).uv } });
-  const list = await client.call('GET', '/v1/hoard/projects');
-  assert.deepEqual([list.status, list.json], [200, { projects: [] }]);
-  const got = await client.call('GET', '/v1/hoard/projects/sample-hub');
-  assert.deepEqual([got.status, got.json.code], [404, 'not_found']);
-  assert.ok(lines.some((l) => l.level === 'warn' && l.msg === 'hoard.projects.linked'));
+  const { client } = await startServer(t, h, { hoardTools: { uv: fakeUv(t).uv, serves: servedIn(h.repo) } });
+  for (const at of ['', '/sample-hub', '/not-there']) {
+    const got = await client.call('GET', `/v1/hoard/projects${at}`);
+    assert.deepEqual([got.status, got.json.code], [403, 'not_served'], at);
+    assert.match(got.json.message, /--folders/);
+  }
 });

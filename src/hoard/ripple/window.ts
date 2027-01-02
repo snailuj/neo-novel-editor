@@ -1,8 +1,12 @@
-// The Ripple section beside the book: what waits for the judge, and each proposal the
+// The Ripple section, beside the book or over the list of notes: what waits for the judge, and each proposal the
 // judge made, for the writer to apply, reject or set aside. Nothing here runs unless the
 // writer asks: Plugins > Run Ripple, Plugins > Ripple This Page, or a button here.
 // The section is drawn when it is shown or after a run, never while the writer types.
-// A proposal's buttons stay hidden until its card is hovered or holds the focus.
+// Beside a book a proposal's buttons stay hidden until its card is hovered or holds the focus.
+// Below them are the notes that have suggestions typed in their text (typed-notes.ts).
+import { isTaskNote } from '../../librarian/tasks/notes.ts';
+import { isUnread } from '../pages/identity.ts';
+import { startTypedNotes } from './typed-notes.ts';
 
 interface Overview {
   packets: string;
@@ -31,14 +35,18 @@ const button = (className: string, text: string) => {
   return b;
 };
 
+const FOOT_MS = 15_000; // long enough to read a packet's path
+
 const KIND: Record<Overview['proposals'][number]['kind'], string> = {
   claim: 'Change', topic: 'Add a line', mint: 'New page', nothing: 'Leave alone',
 };
 
-/** What Ripple This Page says, asking about the page open in the pane (its id), if any. */
+/** What Ripple This Page says, asking about the page open in the page column (its id), if any. */
 export async function rippleThisPage(neo: Pick<NeoApiV4, 'invoke'>, currentPage: () => string | null): Promise<{ text: string; bad: boolean }> {
   const page = currentPage();
-  if (!page) return { text: 'No page is open in the side pane. Open one there, then choose Ripple This Page.', bad: true };
+  if (!page) return { text: 'No page is open. Open one from Pages in the left pane, or from the list on the Notes screen, then choose Ripple This Page.', bad: true };
+  if (isUnread(page)) return { text: 'Ripple leaves templates out. Open a note, then choose Ripple This Page.', bad: true };
+  if (isTaskNote(page)) return { text: 'Ripple leaves the task notes alone. Open another note, then choose Ripple This Page.', bad: true };
   try {
     const asked = await neo.invoke('ripple.ask', { page }) as { made: boolean; packet: string | null };
     const title = page.slice(page.lastIndexOf('/') + 1).replace(/\.html$/, '');
@@ -50,8 +58,10 @@ export async function rippleThisPage(neo: Pick<NeoApiV4, 'invoke'>, currentPage:
 }
 
 export function startRipple(neo: NeoApiV4, o: {
-  /** The id of the page open in the side pane, or null when none is (a chapter of a book is no page). */
+  /** The id of the page open in the page column, or null when none is (a chapter of a book is no page). */
   currentPage: () => string | null;
+  /** A note opened in the page column at its first typed suggestion. */
+  openNote: (id: string) => Promise<void>;
 }) {
   const pane = neo.addPane({ id: 'ripple', title: 'Ripple', side: true });
   const root = pane.element;
@@ -65,12 +75,28 @@ export function startRipple(neo: NeoApiV4, o: {
   const alert = el('p', 'hoard-alert');
   alert.setAttribute('role', 'alert');
   const list = el('div', 'hoard-ripple-list');
-  root.append(head, status, alert, list);
+  // the section says nothing waits only while no note has suggestions either
+  const nothing = el('p', 'hoard-wiki-empty');
+  const typed = startTypedNotes(neo, { open: o.openNote, drawn: () => showNothing() });
+  const showNothing = () => { nothing.hidden = !!list.childElementCount || !typed.element.hidden || !nothing.textContent; };
+  nothing.hidden = true;
+  root.append(head, status, alert, list, nothing, typed.element);
 
   let busy = false;
+  /** One thing at a time: while the main half answers, the buttons that ask it for more wait. */
+  const hold = (on: boolean) => {
+    busy = on;
+    for (const b of [runButton, ...list.querySelectorAll('button')]) b.setAttribute('aria-disabled', String(on));
+  };
   const say = (text: string, bad = false) => {
     status.textContent = bad ? '' : text;
     alert.textContent = bad ? text : '';
+  };
+  let footTimer: ReturnType<typeof setTimeout> | undefined;
+  const foot = (text: string) => {
+    neo.status(text);
+    clearTimeout(footTimer);
+    footTimer = setTimeout(() => neo.status(''), FOOT_MS);
   };
   const card = (p: Overview['proposals'][number]) => {
     const c = el('div', 'sticky hoard-ripple-card');
@@ -104,6 +130,7 @@ export function startRipple(neo: NeoApiV4, o: {
   };
 
   const draw = async () => {
+    typed.draw();
     let view: Overview;
     try {
       view = await neo.invoke('ripple.overview') as Overview;
@@ -133,39 +160,42 @@ export function startRipple(neo: NeoApiV4, o: {
       list.append(el('h4', 'hoard-ripple-group', `Set aside (${deferred.length})`));
       for (const p of deferred) list.append(card(p));
     }
-    if (!waiting.length && !proposed.length && !deferred.length) {
-      list.append(el('p', 'hoard-wiki-empty', view.applied || view.rejected
-        ? `Nothing waits. ${view.applied} applied and ${view.rejected} rejected so far.`
-        : 'Nothing waits. Run Ripple after importing or changing pages, or use Ripple This Page.'));
-    }
+    hold(busy);
+    nothing.textContent = view.applied || view.rejected
+      ? `Nothing waits. ${view.applied} applied and ${view.rejected} rejected so far.`
+      : 'Nothing waits. Run Ripple after importing or changing pages, or use Ripple This Page.';
+    showNothing();
   };
 
   const decide = async (id: string, decision: 'apply' | 'reject' | 'defer') => {
     if (busy) return;
-    busy = true;
+    hold(true);
     try {
       const done = await neo.invoke('ripple.decide', { id, decision }) as Decided;
       say(done.said);
     } catch (err) {
       say(err instanceof Error ? err.message : String(err), true);
     } finally {
-      busy = false;
+      hold(false);
     }
     await draw();
   };
 
   const run = async () => {
     if (busy) return;
-    busy = true;
+    hold(true);
     const book = neo.book();
+    const onNotes = !book && pane.show();
     say('Ripple is running…');
+    if (onNotes) draw();
     try {
-      const ran = await neo.invoke('ripple.run', { tell: !book }) as Ran;
+      // on the shelf there is nowhere here to say it
+      const ran = await neo.invoke('ripple.run', { tell: !book && !onNotes }) as Ran;
       say(`${ran.said.message} ${ran.said.detail}`);
     } catch (err) {
       say(`Ripple stopped: ${err instanceof Error ? err.message : String(err)}`, true);
     } finally {
-      busy = false;
+      hold(false);
     }
     if (book) pane.show();
     await draw();
@@ -173,13 +203,15 @@ export function startRipple(neo: NeoApiV4, o: {
 
   const ripplePage = async () => {
     if (busy) return;
-    busy = true;
-    pane.show();
+    hold(true);
+    const shown = pane.show();
     try {
       const said = await rippleThisPage(neo, o.currentPage);
       say(said.text, said.bad);
+      // out of sight beside a book, as on the Outline tab, it is said in NEO's own line
+      if (!shown) foot(said.text);
     } finally {
-      busy = false;
+      hold(false);
     }
     await draw();
   };
@@ -192,5 +224,5 @@ export function startRipple(neo: NeoApiV4, o: {
   neo.addCommand('ripple-page', ripplePage);
   neo.on('book-open', () => draw());
 
-  return { run, ripplePage, draw, decide };
+  return { run, ripplePage, draw, drawNotes: typed.draw, decide };
 }

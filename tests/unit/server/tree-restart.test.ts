@@ -93,7 +93,8 @@ test('the library folder is created when missing, and leftover temp files are re
   await first.tree.close();
   write(h, 'wiki/.git/config', 'x');
   write(h, 'wiki/.neo-tmp-abc', 'half written');
-  write(h, 'wiki/bad:name.html', 'x');
+  // Windows reads a colon as a hidden stream of the file `bad`, so it gets another name that is refused.
+  write(h, process.platform === 'win32' ? 'wiki/bad~1.html' : 'wiki/bad:name.html', 'x');
   write(h, 'wiki/ok.html', 'ok');
   const { tree, lines } = await openTestTree(h);
   assert.deepEqual(tree.changes(0, 10).changes.map((c) => c.path), ['wiki/ok.html']);
@@ -144,4 +145,15 @@ test('the epoch survives a restart with intact state and changes when the state 
   assert.notEqual(rebuilt.epoch, original.epoch);
   writeFileSync(path.join(h.state, 'state.json'), 'not json');
   assert.notEqual((await epochOf()).epoch, rebuilt.epoch);
+});
+
+test('a file whose name is not UTF-8 text does not stop the start: it is logged, and the rest is served', { skip: process.platform !== 'linux' }, async (t) => {
+  const h = tempHoard(t);
+  write(h, 'wiki/a.html', 'a');
+  // the disk gives the name with a sign for the byte that is no text, and has no file of that name
+  writeFileSync(Buffer.concat([Buffer.from(lib(h, 'wiki/caf')), Buffer.from([0xe9])]), 'e');
+  const { tree, lines } = await openTestTree(h);
+  assert.deepEqual(tree.changes(0, 50).changes.map((c) => c.path), ['wiki/a.html']);
+  assert.deepEqual(lines.filter((l) => l.msg.startsWith('reconcile.unreadable')).map((l) => [l.level, l.paths]), [['warn', ['wiki/caf\ufffd']]]);
+  await tree.close();
 });

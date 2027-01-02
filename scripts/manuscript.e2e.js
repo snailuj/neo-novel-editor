@@ -172,8 +172,9 @@ test('Save as PDF: the title page, then the story from page 1 under the header',
     assert.match(page(2), /Chapter 1/);
     const all = execFileSync('pdftotext', ['-layout', to, '-']).toString();
     assert.ok(all.includes('#') && /\bEND\b/.test(all));
-    const fonts = execFileSync('pdffonts', [to]).toString();
-    assert.match(fonts, /CourierPrime/, 'Courier Prime set in the file');
+    // Git for Windows brings pdftotext without pdffonts
+    if (has('pdffonts')) assert.match(execFileSync('pdffonts', [to]).toString(), /CourierPrime/, 'Courier Prime set in the file');
+    else console.log('     (pdffonts not here: the fonts not checked)');
     if (process.env.NEO_TEST_SHOTS && has('pdftoppm')) execFileSync('pdftoppm', ['-r', '40', '-png', '-l', '4', to, path.join(process.env.NEO_TEST_SHOTS, 'manuscript-pdf')]);
   } else console.log('     (pdftotext not here: the pages\' text not read back)');
   assert.equal(JSON.parse(fs.readFileSync(path.join(LIB, 'library.json'), 'utf8')).manuscript.font, 'courier');

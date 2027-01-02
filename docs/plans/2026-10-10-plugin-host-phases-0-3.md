@@ -92,7 +92,7 @@ Changes from E:\Dev\neo-hoard\.worktrees\implementation\tests\e2e\neo-baseline.s
 - Collection options, `NEO_HOARD_*` variables and the ProseMirror wait go. electron-main.cjs keeps profile redirection, `guardTestWrites`, dialog stubs, network and updater blocks, and refusing stubs for `shell.openExternal` and `shell.showItemInFolder`.
 - The seeded library.json adds `outlineView: 'list'` (app.js:8254) and `hintShown: true` (:2552).
 - Everything the spec calls still exists, for example `moveSelectionToDarlings` (app.js:7633), the export builders (:13396-14409), `#st-book` (:12853).
-- package-lock.json:2210 resolves Electron 43.7.6: pin it exactly and replace the stale `allowScripts` entry `electron@33.4.11`.
+- package-lock.json:3399 resolves Electron 43.7.6: pin it exactly and replace the stale `allowScripts` entry `electron@33.4.11`.
 
 - [ ] Step 1: write the four tests as ported, the config and `test:e2e`.
 - [ ] Step 2: `npm run test:e2e`. Expected: FAIL, `playwright` is not recognised.

@@ -10,14 +10,21 @@
 //
 // Strings are found in t('…'), tk('…') and NeoI18n.t('…') calls in the
 // JavaScript, and in the data-i18n* attributes of index.html. NEO Pocket's
-// own page and bridge count too: they show the same locales/ files.
+// own page and bridge count too: they show the same locales/ files, and so do
+// the hoard plugin's page column and Pages tab.
 
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
+// src/store/ holds the strings main.js shows for the library (the catalog, a new book, the first shelf)
+const STORE_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'store')).filter((f) => f.endsWith('.ts')).map((f) => 'src/store/' + f);
+// src/web/ holds what the phone browser's page adds to Pocket's: its status line, notices and start-up screen
+const WEB_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'web')).filter((f) => f.endsWith('.ts')).map((f) => 'src/web/' + f);
+// the hoard plugin's page column, Notes screen, Pages tab and the window that makes a book, through NeoI18n (src/hoard/say.ts)
+const COLUMN_FILES = ['split-column.js', 'notes-screen.js', 'src/palette/go-list.ts', 'src/palette/go-to.ts', 'src/palette/listing.ts', 'src/hoard/wiki/templates.ts', 'src/palette/keys.ts', 'src/palette/over.ts', 'src/palette/own-keys.ts', 'src/palette/recorder.ts', 'src/palette/sources.ts', 'src/palette/window.ts', 'src/palette/choose-list.ts', 'src/palette/choose.ts', 'src/hoard/wiki/new-note.ts', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/note-edit.ts', 'src/hoard/wiki/note-commands.ts', 'src/hoard/wiki/note-start.ts', 'src/hoard/wiki/save-line.ts', 'src/hoard/wiki/save-card.ts', 'src/hoard/wiki/not-written.ts', 'src/hoard/wiki/front.ts', 'src/hoard/wiki/note-panel.ts', 'src/hoard/tags/window.ts', 'src/hoard/wiki/property-rows.ts', 'src/hoard/wiki/note-properties.ts', 'src/hoard/wiki/choice-tray.ts', 'src/hoard/wiki/status-cells.ts', 'src/hoard/wiki/status-wishes.ts', 'src/hoard/marks/pane-marks.ts', 'src/hoard/wiki/pane-tree.ts', 'src/hoard/wiki/places.ts', 'src/hoard/book/window.ts', 'src/hoard/book/says.ts', 'src/hoard/book/made.ts', 'src/hoard/book/hub.ts', 'src/hoard/book/hub-row.ts', 'src/hoard/book/choose-hub.ts'];
+const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...COLUMN_FILES, ...STORE_FILES, ...WEB_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
 const HTML_FILES = ['index.html', 'pocket/www/index.html'];
 const LOCALES = path.join(ROOT, 'locales');
 
@@ -62,8 +69,9 @@ function collect() {
 
 const readLocale = (code) => JSON.parse(fs.readFileSync(path.join(LOCALES, code + '.json'), 'utf8'));
 
-const [cmd, code] = process.argv.slice(2);
-const keys = collect();
+module.exports = { collect };
+const [cmd, code] = require.main === module ? process.argv.slice(2) : [];
+const keys = require.main === module ? collect() : new Map();
 
 if (cmd === 'template') {
   const out = { _meta: { name: 'Language name in that language', translators: [] } };
@@ -95,6 +103,6 @@ if (cmd === 'template') {
   if (broken.length) console.log('\nPlaceholders differ from the English:\n  ' + broken.join('\n  '));
   if (unused.length) console.log('\nNo longer used:\n  ' + unused.join('\n  '));
   process.exitCode = missing.length || broken.length ? 1 : 0;
-} else {
+} else if (require.main === module) {
   console.log('usage: node scripts/i18n.js template | check <code>');
 }

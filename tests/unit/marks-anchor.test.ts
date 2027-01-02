@@ -132,3 +132,12 @@ test('an insertion point outside its paragraph is refused', () => {
   assert.throws(() => anchorPoint(book, { pIdx: 0, off: 99 }), RangeError);
   assert.throws(() => anchorPoint(book, { pIdx: 9, off: 0 }), RangeError);
 });
+
+// Rule: a mark over a whole typed link is on that link or on none, however many lines read alike.
+test('of lines alike but for where their link leads, a mark over one link is on it after its line changed, and has no place once it leads elsewhere', () => {
+  const lines = (tax: string) => ['[[Ferry Tolls|toll]]', '[[Harbour Dues|toll]]', tax, '[[Bell Fee|toll]]', '[[Lantern Rate|toll]]'].map((link) => `Pay the ${link} at dusk.`);
+  const was = lines('[[Salt Tax|toll]]');
+  const now = was.with(2, 'Pay the old [[Salt Tax|toll]] at dusk.');
+  assert.deepEqual(locate(now, anchorAt(was, { pIdx: 2, off: 8, len: 17 })), { pIdx: 2, off: 12, len: 17 });
+  for (const [off, len] of [[8, 17], [4, 24]] as const) assert.equal(locate(lines('[[Salt Taxes|toll]]'), anchorAt(was, { pIdx: 2, off, len })), null);
+});

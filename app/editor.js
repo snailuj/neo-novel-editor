@@ -4,7 +4,38 @@
 /*  EDITOR — open / render                                             */
 /* ================================================================== */
 
-let openGeneration = 0;
+let openGeneration = 0; // counts the asks, some of which never open
+let booksOpened = 0; // counts the books put on the page (see undoWatch)
+const lastOpened = {}; // by book, that count as it was last put there
+// A list beside the book (Darlings, the sticky notes) as the book opens. `read` is what
+// its file holds, null with none. A list still waiting for its save has words the file lacks,
+// and another device may have written the file since: the two are merged, and the merged
+// list waits in place of the old one, whose next try would write over the other device's.
+function openedList(bookId, name, read) {
+  const key = bookId + '/' + name;
+  const job = sidecarPending[key];
+  const base = sidecarBase[key];
+  sidecarBase[key] = JSON.stringify(read || []);
+  if (!job) return read || [];
+  if (!Array.isArray(read)) return job.data;
+  const list = mergeSidecar(JSON.parse(base || '[]'), job.data, read, name === 'darlings');
+  writeSidecar(bookId, name, list).catch(() => {}); // logged, and tried again
+  return list;
+}
+// The chapter saves of a book still on their way
+const savesOf = (bookId) => Object.keys(chapterChain).filter((key) => key.startsWith(bookId + '/')).map((key) => chapterChain[key]);
+// The book's chapters this window is still saving: its files are the old ones until those
+// saves land. Not waited on for long, as a save may never answer.
+async function savesLanded(bookId) {
+  const saves = savesOf(bookId);
+  if (!saves.length) return;
+  await Promise.race([Promise.allSettled(saves), new Promise((resolve) => setTimeout(resolve, 3000))]);
+}
+// The shelf goes, and the vault's notes with it if they were what showed (notes-screen.js)
+function leaveShelf() {
+  if (window.NeoNotes) NeoNotes.leave();
+  $('#bookshelf-view').hidden = true;
+}
 async function openBook(bookId) {
   // a book being exported from the shelf finishes first (it borrows the
   // open book's place for the moment it takes)
@@ -13,20 +44,30 @@ async function openBook(bookId) {
   // second book opened while this one loads (a double click, a slow cloud
   // read) never ends up with a mix of the two.
   const gen = ++openGeneration;
+  await savesLanded(bookId);
   const meta = await window.neo.readBookMeta(bookId);
   if (!meta || gen !== openGeneration) return;
   const html = {};
+  const unread = [];
   for (const chId of meta.chapterOrder) {
-    html[chId] = await window.neo.readChapter(bookId, chId);
+    // a chapter whose file has not synced here yet opens empty, with a base of
+    // '' (so a file that arrives later is kept, not replaced); one whose read
+    // failed any other way opens not loaded (see loadChapter), so the rest of
+    // the book opens and that chapter is never taken as empty and saved over
+    const got = await loadChapter('open', bookId, chId);
     if (gen !== openGeneration) return;
+    html[chId] = got === null ? '' : got;
+    if (got === null) unread.push(chId);
   }
-  const sideStickies = await window.neo.readJSON(bookId, 'stickies', []);
-  const sideDarlings = await window.neo.readJSON(bookId, 'darlings', []);
+  const sideStickies = await window.neo.readJSON(bookId, 'stickies', null);
+  const sideDarlings = await window.neo.readJSON(bookId, 'darlings', null);
   if (gen !== openGeneration) return;
   tabPlaces = {}; // a fresh book starts with fresh places
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
   if (window.NeoPlugins && book && !shelfExport) NeoPlugins.emit('book-close', { bookId: book.id });
   book = meta;
+  tookMeta(meta);
+  lastOpened[bookId] = ++booksOpened;
   showWindowTitle();
   forgetSnapshots();
   forgetSpelling();
@@ -35,18 +76,16 @@ async function openBook(bookId) {
   undoStack = []; redoStack = [];
   chapterHTML = html;
   savedHTML = { ...html };
-  for (const chId of Object.keys(html)) knowDisk(bookId, chId, html[chId]);
+  for (const chId of Object.keys(html)) chapterOpened(bookId, chId, unread.includes(chId) ? undefined : html[chId]);
   diskStamps = {};
   savedMetaSig = metaSig(book); // what disk holds; NEO's own defaults don't count as edits
   knownChapters = new Set(book.chapterOrder);
   savedOrder = [...book.chapterOrder];
-  stickies = sideStickies;
-  darlings = sideDarlings;
-  sidecarBase[bookId + '/stickies'] = JSON.stringify(stickies);
-  sidecarBase[bookId + '/darlings'] = JSON.stringify(darlings);
+  stickies = openedList(bookId, 'stickies', sideStickies);
+  darlings = openedList(bookId, 'darlings', sideDarlings);
   if (window.NeoPlugins) NeoPlugins.emit('book-open', { bookId });
 
-  $('#bookshelf-view').hidden = true;
+  leaveShelf();
   $('#editor-view').hidden = false;
   applyBright();
   document.execCommand('defaultParagraphSeparator', false, 'p');
@@ -65,6 +104,8 @@ async function openBook(bookId) {
   migrateDarlingAnchors(); // sweep legacy invisible markers out of the prose
   reconcileMarks();        // re-adopt any note marks orphaned by cut/paste
   updateCounters();
+  const failed = unread.filter((c) => !chapterOnItsWay(bookId, c)); // one on its way says so on the page
+  if (failed.length) toastChaptersNotRead(failed);
 
   // Plotters land in the outline for a brand-new book
   const isNew = book.chapterOrder.length === 0;
@@ -179,6 +220,14 @@ function renderChapters() {
       sec.appendChild(list);
       return;
     }
+    if (chapterUnloaded(book.id, chId)) {
+      // its file could not be read here (see loadChapter): nothing to type
+      // into, so nothing is saved over it, until a look at the disk loads it
+      sec.classList.add('unloaded');
+      body.contentEditable = 'false';
+      body.dataset.ph = chapterOnItsWay(book.id, chId) ? t('Not here yet') : t('Not read on this device yet');
+      return;
+    }
     body.contentEditable = 'true';
     // screen readers name each chapter by its heading (a lone chapter by the book)
     body.setAttribute('role', 'textbox');
@@ -252,34 +301,55 @@ function renderChapters() {
 }
 
 async function deleteChapterToDarlings(chId, quiet = false) {
+  // one not loaded here is refused before anything goes to Darlings (deleteChapterQuiet says so)
+  if (chapterUnloaded(book.id, chId)) return deleteChapterQuiet(chId);
   if (!quiet) snapshotStructure('chapter delete');
+  const overtaken = undoWatch();
   const kind = chapterKind(chId);
   const name = chapterName(chId);
-  const index = book.chapterOrder.indexOf(chId);
   const text = chapterText(chId).trim();
-  if (text) {
-    const bodyEl = document.querySelector(`.chapter[data-id="${chId}"] .chapter-body`);
-    darlings.push({
-      id: 'd-' + Date.now().toString(36),
-      html: bodyEl ? bodyEl.innerHTML : chapterHTML[chId],
-      text: text.slice(0, 2000),
-      chapterId: null,
-      chapterLabel: chapterKind(chId) !== 'chapter' ? chapterName(chId) : t('deleted Chapter {n}', { n: chapterNumber(chId) }),
-      date: new Date().toISOString()
-    });
-    await writeSidecar(book.id, 'darlings', darlings);
-  }
-  const noted = isStory(chId) && await notesPageToDarlings(chId, kind === 'chapter' ? t('deleted Chapter {n}', { n: chapterNumber(chId) }) : name);
-  if (noted) await writeSidecar(book.id, 'darlings', darlings);
+  const noted = await chapterToDarlings(chId, overtaken);
+  if (noted === null) return;
+  // the words it goes with, for an undo to bring back: some may have been typed meanwhile
+  for (const snap of undoStack) snap.gone = { ...snap.gone, [chId]: chapterHTML[chId] };
   if (currentChapterId === chId) currentChapterId = null;
   await deleteChapterQuiet(chId);
-  if (text && !quiet) {
+  if (quiet || overtaken()) return;
+  if (text) {
     toast(kind === 'chapter'
       ? t('Chapter removed — its words are in Darlings, or {key} to undo', { key: KZ })
       : t('{name} removed — its words are in Darlings, or {key} to undo', { name, key: KZ }));
-  } else if (noted && !quiet) {
+  } else if (noted) {
     toast(t('Chapter removed — its notes are in Darlings, or {key} to undo', { key: KZ }));
   }
+}
+
+// A leaving chapter's words and notes page go to Darlings, saved there before
+// the chapter goes. Answers whether notes went, or null once Ctrl+Z or leaving
+// the book has overtaken the delete (see undoWatch). Words typed while a write
+// is on its way go into the same entry: it answers only once what is saved is
+// what the chapter holds, and the caller takes the chapter out in that moment.
+async function chapterToDarlings(chId, overtaken) {
+  const named = chapterKind(chId) !== 'chapter' ? chapterName(chId) : t('deleted Chapter {n}', { n: chapterNumber(chId) });
+  const id = 'd-' + Date.now().toString(36);
+  let sent = '';
+  let noted = null;
+  while (!overtaken()) {
+    const bodyEl = chapterBodyEl(chId);
+    const html = bodyEl ? captureBody(bodyEl) : chapterHTML[chId];
+    const text = chapterText(chId).trim();
+    if (text && html !== sent) {
+      const entry = { id, html, text: text.slice(0, 2000), chapterId: null, chapterLabel: named, date: new Date().toISOString() };
+      const at = darlings.findIndex((d) => d.id === id);
+      darlings.splice(at < 0 ? darlings.length : at, 1, entry);
+      sent = html;
+      await writeSidecar(book.id, 'darlings', darlings);
+    } else if (noted === null) {
+      noted = isStory(chId) && await notesPageToDarlings(chId, named, overtaken);
+      if (noted && !overtaken()) await writeSidecar(book.id, 'darlings', darlings);
+    } else return noted;
+  }
+  return null;
 }
 
 // Right-click a chapter's box in the Chapters pane, its heading, or its
@@ -331,6 +401,7 @@ async function chapterMenu(chId, x = 0, y = 0, from = null) {
     if (currentTab === 'outline') renderOutline();
     return choice;
   }
+  if (refuseNotLoaded([chId])) return null;
   snapshotStructure('chapter kind');
   setChapterKind(chId, choice);
   // a part or a page leaves the story's count, and a chapter coming back

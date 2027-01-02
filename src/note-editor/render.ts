@@ -3,7 +3,9 @@
 // so nothing in it can run or fetch.
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import type { NoteHost } from './host.ts';
+import type { EditorView } from '@codemirror/view';
+import { ARROW, dressing, linkLook, noteHost, type NoteHost } from './host.ts';
+import { safeHref } from './sanitise.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -49,6 +51,44 @@ export function imageElement(document: Document, src: string, alt: string, host:
   return img;
 }
 
+interface Drawing {
+  host: NoteHost;
+  names: ReadonlyMap<number, string> | undefined;
+}
+
+/** The last thing a link shows: a line break or a space after it would put an arrow alone on a line. */
+function lastShown(within: Node): ChildNode | null {
+  for (let node = within.lastChild; node; node = node.previousSibling) {
+    if (node.nodeType === 3 ? !node.textContent!.trim() : /^w?br$/i.test(node.nodeName)) continue;
+    const shown = node.hasChildNodes() ? lastShown(node) : node;
+    if (shown) return shown;
+  }
+  return null;
+}
+
+function addArrow(link: Element): void {
+  let last = lastShown(link);
+  if (!last) return;
+  if (last.nodeType === 3 && /\s$/.test(last.textContent!)) (last as Text).splitText((last as Text).data.trimEnd().length);
+  // outside code and its box, as in the text
+  while (!last.nextSibling && last.parentElement !== link) last = last.parentElement!;
+  const arrow = link.ownerDocument.createElement("span");
+  arrow.className = ARROW;
+  last.replaceWith(arrow);
+  arrow.append(last);
+}
+
+/** A link looks the same here as in the text, and keeps its address only where a press may follow it. */
+function drawLink(el: Element, node: P5Element, { host, names }: Drawing): void {
+  const name = names?.get(node.sourceCodeLocation?.startOffset ?? -1);
+  const href = node.attrs.find((a) => a.name === "href")?.value ?? "";
+  const to = name === undefined ? href !== "" && safeHref(href) && { href } : { name };
+  const look = to ? linkLook(host, to) : { class: "hne-link", attributes: {}, arrow: false };
+  el.setAttribute("class", look.class);
+  for (const [key, value] of Object.entries(look.attributes)) el.setAttribute(key, value);
+  if (look.arrow) addArrow(el);
+}
+
 function placeholder(document: Document, tag: string): HTMLElement {
   const note = document.createElement("span");
   note.className = "hne-inert";
@@ -56,7 +96,7 @@ function placeholder(document: Document, tag: string): HTMLElement {
   return note;
 }
 
-function build(document: Document, node: P5Node, host: NoteHost, out: Node): void {
+function build(document: Document, node: P5Node, drawing: Drawing, out: Node): void {
   if (node.nodeName === "#text" && "value" in node) {
     out.appendChild(document.createTextNode(node.value));
     return;
@@ -70,22 +110,36 @@ function build(document: Document, node: P5Node, host: NoteHost, out: Node): voi
   }
   if (tag === "img" && !svg) {
     const attr = (name: string) => node.attrs.find((a) => a.name === name)?.value ?? "";
-    out.appendChild(imageElement(document, attr("src"), attr("alt"), host));
+    out.appendChild(imageElement(document, attr("src"), attr("alt"), drawing.host));
     return;
   }
   const el = svg ? document.createElementNS(SVG_NS, node.tagName) : document.createElement(tag === "a" ? "span" : tag);
-  if (tag === "a") el.setAttribute("class", "hne-link");
   copyAttributes(node, el, svg ? SVG_ATTRS : HTML_ATTRS);
   if (tag === "details") el.setAttribute("open", "");
-  for (const child of node.childNodes) build(document, child, host, el);
+  for (const child of node.childNodes) build(document, child, drawing, el);
+  if (tag === "a") drawLink(el, node, drawing);
   out.appendChild(el);
 }
 
-export function renderInert(document: Document, source: string, host: NoteHost): DocumentFragment {
+/** `names` holds the name each `<a>` that stands for a typed link leads to, by where it starts in the source. */
+export function renderInert(document: Document, source: string, host: NoteHost, names?: ReadonlyMap<number, string>): DocumentFragment {
   const out = document.createDocumentFragment();
-  for (const node of parseFragment(source).childNodes) build(document, node, host, out);
+  const nodes = parseFragment(source, { sourceCodeLocationInfo: names !== undefined }).childNodes;
+  for (const node of nodes) build(document, node, { host, names }, out);
   return out;
 }
+
+/** A block shown whole, with what the page makes of its words. */
+export function drawBlock({ dom, state }: EditorView, source: string): DocumentFragment {
+  const host = state.facet(noteHost);
+  const out = renderInert(dom.ownerDocument, source, host);
+  for (const dress of state.facet(dressing)) dress(out, source, host);
+  return out;
+}
+
+/** A line's markup as it reads. */
+export const textOf = (html: string): string =>
+  html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "").replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z][a-zA-Z\d]*);/g, decodeEntity);
 
 const decoded = new Map<string, string>();
 

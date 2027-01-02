@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, mock, until } from './kit.ts';
-import { currentCompletions, startCompletion, acceptCompletion } from '@codemirror/autocomplete';
+import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { BlockType, type BlockInfo } from '@codemirror/view';
-import { mount, press, select, type } from './mount.ts';
+import { rowsOf } from '../../../src/note-editor/draft.ts';
+import { host, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -47,6 +47,26 @@ describe("arrow keys", () => {
     press(editor, "Backspace", { ctrlKey: true });
     expect(editor.getDoc()).toBe("<p>one </p>");
   });
+});
+
+describe("a format or a link is drawn over all of its words", () => {
+  const wraps = [
+    ['<a href="keeper.html">', "</a>", ".hne-link"],
+    ["[[", "]]", ".hne-link"],
+    ["[[Keeper|", "]]", ".hne-link"],
+    ["<strong>", "</strong>", ".hne-strong"],
+    ["<em>", "</em>", ".hne-em"],
+  ] as const;
+  for (const [open, close, drawn] of wraps) {
+    it(`by ${open}${close}, with a character reference first, last or alone`, () => {
+      for (const [source, text] of [["&eacute;t&eacute;", "\u00e9t\u00e9"], ["Caf&eacute;", "Caf\u00e9"], ["&#x1F6A2;", "\u{1F6A2}"], ["Salt", "Salt"]]) {
+        const editor = mount(`<p>&amp;${open}${source}${close}&amp;</p>`);
+        const marks = [...editor.view.contentDOM.querySelectorAll(drawn)];
+        expect(marks.map((m) => m.textContent)).toEqual([text]);
+        expect(editor.view.contentDOM.querySelector(".cm-line")!.textContent).toBe(`&${text}&`);
+      }
+    });
+  }
 });
 
 describe("task lists", () => {
@@ -119,7 +139,7 @@ describe("links", () => {
   describe("pressing one", () => {
     const setUp = () => {
       const openLink = mock.fn((_href: string, _newTab: boolean) => {});
-      const editor = mount('<p><a href="keeper.html">k</a> and more</p>', { host: { resourceUrl: () => null, linkExists: () => true, openLink, suggestNotes: () => [] } });
+      const editor = mount('<p><a href="keeper.html">k</a> and more</p>', { host: { ...host, linkExists: () => true, openLink, suggestNotes: () => [] } });
       return { openLink, editor, link: editor.view.dom.querySelector("[data-href]")! };
     };
     const click = (target: Element, init: MouseEventInit = {}) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
@@ -158,37 +178,19 @@ describe("links", () => {
     });
   });
 
-  it("are suggested for the words the writer sees, not the file's escapes", async () => {
+  it("are suggested for the words the writer sees, not the file's escapes", () => {
     const suggestNotes = mock.fn((_query: string) => []);
-    const editor = mount("<p></p>", { host: { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes } });
+    const editor = mount("<p></p>", { host: { ...host, suggestNotes } });
     type(editor, "[[Sand & Gravel");
-    startCompletion(editor.view);
-    await until(() => expect(suggestNotes.mock.calls.at(-1)?.arguments).toEqual(["Sand & Gravel"]));
+    rowsOf(editor.view.state);
+    expect(suggestNotes.mock.calls.at(-1)?.arguments).toEqual(["Sand & Gravel"]);
   });
 
-  const picked = async (editor: ReturnType<typeof mount>) => {
-    await until(() => expect(currentCompletions(editor.view.state)).toHaveLength(1));
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
-    expect(acceptCompletion(editor.view)).toBe(true);
-    return editor.getDoc();
-  };
-
-  it('are written by choosing a note after "[["', async () => {
-    const editor = mount("<p>see </p>");
-    select(editor, 7);
-    type(editor, "[[Kee");
-    startCompletion(editor.view);
-    expect(await picked(editor)).toBe('<p>see <a href="keeper.html">Keeper</a></p>');
-  });
-
-  it("wrap the selection through the link command", async () => {
+  it("wrap the selection through the link command", () => {
     const editor = mount("<p>the keeper</p>");
     select(editor, 7, 13);
-    editor.view.focus();
     editor.run("link");
-    await until(() => expect(currentCompletions(editor.view.state)).toHaveLength(1));
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
-    acceptCompletion(editor.view);
+    press(editor, "Enter");
     expect(editor.getDoc()).toBe('<p>the <a href="keeper.html">keeper</a></p>');
   });
 });

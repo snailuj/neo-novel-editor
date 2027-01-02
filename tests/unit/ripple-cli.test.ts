@@ -8,7 +8,7 @@ import { type TestContext, test } from 'node:test';
 import { DEFAULT_BRIEF } from '../../src/hoard/ripple/engine.ts';
 import { sha256 } from '../../src/hoard/ripple/rulings.ts';
 import type { Scan } from '../../src/hoard/ripple/cli.ts';
-import { isolateGitConfig, tempDir } from './git-support.ts';
+import { isolateGitConfig, tempDir } from './server/history/git-support.ts';
 
 const CLI = path.join(import.meta.dirname, '../../src/hoard/ripple/cli.ts');
 const EARLY = '2026-01-02T03:04:05Z';
@@ -68,7 +68,7 @@ test('once the judge has answered, the note is not flagged again', (t) => {
   assert.deepEqual(status.jobs.map((j) => j.packet), [packet]);
   const echo = 'When you are unsure, say nothing about the page: the writer would rather miss a ripple than undo a wrong one.';
   const lines = [
-    { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo },
+    { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo, model: 'a-judge' },
     { kind: 'nothing', target: 'Glass Tower', reason: 'The diary adds nothing.' },
   ];
   mkdirSync(path.dirname(status.jobs[0]!.answer), { recursive: true });

@@ -1,6 +1,6 @@
 // Rules for importing into the library's trees of page files (sources/ and wiki/):
 // - a source page lands in the folder its file has in its vault, a wiki page at the top
-//   of wiki/, and a folder the list names places either; each page's sidecar is at
+//   of wiki/, and a folder the pick names places either; each page's sidecar is at
 //   .neo/pages/<tree>/<path>.json with the hash the page was written with, and its
 //   change line names the page by id;
 // - a changed source updates a page nobody has changed, wherever it was moved to, and
@@ -8,7 +8,7 @@
 //   its folder;
 // - a title is one to a tree: a second page of a title is a clash in its tree only, and
 //   a name no link could reach is refused;
-// - splits, line ranges and attachments carry over from the Wiki book's import;
+// - a page's attachments are copied into the tree;
 // - a page hoard already holds stays out once hoard is known, from a page of either tree
 //   or from hoard's own pages in the same pick;
 // - a page's marks go to the page marks store, or, with none, are counted as left out;
@@ -24,7 +24,7 @@ import { paragraphTexts } from '../../src/hoard/html.ts';
 import type { Tree } from '../../src/hoard/pages/identity.ts';
 import { PageImport, type PageImportOptions, type PageMarks } from '../../src/hoard/wiki/page-import.ts';
 import { parseManifest } from '../../src/librarian/manifest.ts';
-import { tempDir } from './git-support.ts';
+import { tempDir } from './server/history/git-support.ts';
 
 type T = { after(fn: () => void): void };
 
@@ -167,25 +167,38 @@ test('a title is one to a tree, and a name no link could reach is refused', asyn
   assert.deepEqual(s.kinds(wiki.sort([{ path: b, name: 'harbour' }])), [['clash', 'harbour']]);
 });
 
-test('sections and line ranges become one page, recorded as a split, and attachments are copied into the tree', async (t) => {
+test('attachments are copied into the tree, each recorded beside its page', async (t) => {
   const s = setup(t);
-  const day = s.put('vault/Daily/2025-12-15.md', '---\ntype: daily\n---\n# Tasks\n- [ ] sweep\n# Idea\nA ship of glass.\n![[Glass.png]]\nIt sails.\n');
+  const ship = s.put('vault/Daily/Glass Ship.md', 'A ship of glass.\n![[Glass.png]]\n');
   s.put('vault/assets/Glass.png', Buffer.from([1, 2, 3]));
   const wiki = s.into('wiki');
-  const sorted = wiki.sort([
-    { path: day, name: 'Glass Ship', section: 'Idea' },
-    { path: day, name: 'Glass Ship', section: 'L9-L9', sha: sha(readFileSync(day)).slice(0, 12) },
-  ]);
-  assert.deepEqual(s.kinds(sorted), [['new', 'Glass Ship']]);
-  const done = await wiki.apply(sorted);
+  const done = await wiki.apply(wiki.sort([ship]));
   assert.deepEqual([done.attachments, done.missing], [1, []]);
-  assert.deepEqual(s.text('wiki/Glass Ship.html'), ['Idea', 'A ship of glass.', '![[Glass.png]]', 'It sails.', 'It sails.']);
-  assert.deepEqual(s.json('.neo/pages/wiki/Glass Ship.html.json').source.sections, ['Idea', 'L9-L9']);
   assert.deepEqual(s.files('wiki'), ['Glass Ship.html', 'attachments/Glass.png']);
-  assert.deepEqual(s.manifest().map((r) => [r.dest, r.method]), [['wiki/attachments/Glass.png', 'verbatim'], ['wiki/Glass Ship.html', 'split']]);
+  assert.deepEqual(s.manifest().map((r) => [r.dest, r.method]), [['wiki/attachments/Glass.png', 'verbatim'], ['wiki/Glass Ship.html', 'converted']]);
   assert.deepEqual(s.changes().map((c) => [c.kind, c.page, c.dest]), [
     ['attachment-imported', 'wiki/Glass Ship.html', 'wiki/attachments/Glass.png'], ['page-imported', 'wiki/Glass Ship.html', 'wiki/Glass Ship.html'],
   ]);
+});
+
+// Rule: a page an earlier import list cut from sections of a file is not that file's page,
+// so importing the whole file neither updates it nor counts as already done.
+test('a file whose section came in earlier still comes in whole, beside that page', async (t) => {
+  const s = setup(t);
+  const day = s.put('vault/Daily/2025-12-15.md', '# Tasks\nSweep.\n# Idea\nA ship of glass.\n');
+  const wiki = s.into('wiki');
+  const cutPage = '<p data-block="c1">A ship of glass.</p>';
+  mkdirSync(s.at('wiki'), { recursive: true });
+  mkdirSync(s.at('.neo/pages/wiki'), { recursive: true });
+  writeFileSync(s.at('wiki/Glass Ship.html'), cutPage);
+  writeFileSync(s.at('.neo/pages/wiki/Glass Ship.html.json'), JSON.stringify({
+    version: 1, source: { path: day, name: 'Glass Ship', sha256: sha(readFileSync(day)), sections: ['Idea'] }, frontmatter: null, written: sha(cutPage), imported: '2026-11-01T08:00:00.000Z',
+  }));
+  const sorted = wiki.sort([day]);
+  assert.deepEqual(s.kinds(sorted), [['new', '2025-12-15']]);
+  await wiki.apply(sorted);
+  assert.equal(s.read('wiki/Glass Ship.html'), cutPage);
+  assert.deepEqual(s.text('wiki/2025-12-15.html'), ['Tasks', 'Sweep.', 'Idea', 'A ship of glass.']);
 });
 
 test('a page hoard holds stays out once hoard is known, from either tree or from the same pick', async (t) => {
@@ -281,19 +294,4 @@ test('a retry that writes a page anew records its new hash, even when the manife
   await wiki.apply(wiki.sort([ebb]));
   assert.deepEqual(s.manifest().map((r) => r.file_sha256), ['f'.repeat(64), sha(readFileSync(s.at('wiki/Ebb.html')))]);
   assert.deepEqual(s.changes().map((c) => c.kind), ['page-imported']);
-});
-
-// Rule: a pick's further folders are searched for the attachments its own vault lacks.
-test('an attachment that stayed in another vault is copied when the pick names that folder', async (t) => {
-  const s = setup(t);
-  s.put('hoard/.obsidian/app.json', '{}');
-  const page = s.put('hoard/lore/Cabin.md', 'The cabin.\n![[Cabin Map.png]]\n');
-  const old = path.dirname(path.dirname(s.put('old/Media/Cabin Map.png', Buffer.from([4, 5, 6]))));
-  const wiki = s.into('wiki');
-  const without = wiki.sort([{ path: page }]);
-  assert.deepEqual(without.verdicts.map((v) => ('missing' in v ? v.missing : null)), [['Cabin Map.png']], 'baseline: the vault alone lacks it');
-  const sorted = wiki.sort([{ path: page, lookIn: [old] }]);
-  const done = await wiki.apply(sorted);
-  assert.deepEqual([done.attachments, done.missing], [1, []]);
-  assert.deepEqual(s.files('wiki'), ['Cabin.html', 'attachments/Cabin Map.png']);
 });

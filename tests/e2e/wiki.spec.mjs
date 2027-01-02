@@ -89,7 +89,7 @@ test('picked pages come into the wiki as page files, with their comments, and th
     const sidecar = JSON.parse(readFileSync(path.join(library, '.neo', 'marks', 'wiki', 'Harbour.html.json'), 'utf8'));
     expect(sidecar.marks.map((m) => [m.kind, m.anchor.exact, m.thread[0].body])).toEqual([['comment', 'harbour wall', 'Which side?']]);
     await expect.poll(() => git(library, 'status', '--porcelain')).toBe('');
-    expect(git(library, 'log', '--format=%s|%an')).toContain('Pages imported to the wiki|Librarian');
+    expect(git(library, 'log', '--format=%s|%an')).toContain('librarian: pages imported to the wiki|Librarian');
 
     // the same files again change nothing
     await answer(app, files);

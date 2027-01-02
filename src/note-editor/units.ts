@@ -3,6 +3,7 @@
 
 import { findClusterBreak } from '@codemirror/state';
 import type { Elem, Model, Range, Run } from './model.ts';
+import { WIKI } from './wiki.ts';
 
 /** tag and hidden take no space on screen; the rest is one thing the eye sees. */
 export type PieceKind = "tag" | "hidden" | "entity" | "atom" | "space" | "break";
@@ -131,4 +132,59 @@ export function snap(model: Model, pos: number, dir: -1 | 1): number {
   for (let unit = solidAt(model, at); unit; unit = solidAt(model, at)) at = dir < 0 ? unit.from : unit.to;
   const code = model.source.charCodeAt(at);
   return code >= 0xdc00 && code <= 0xdfff ? at + dir : at;
+}
+
+/** An anchor with nowhere to go is not a link: typing treats it as any other formatting. */
+export const isLink = (elem: Elem): boolean => elem.tag === WIKI || (elem.tag === "a" && elem.attrs["href"] !== undefined);
+
+export interface Edge {
+  link: Elem;
+  /** The right-hand edge; otherwise the left. */
+  end: boolean;
+}
+
+/** The link that shows nothing between `pos`, inside it, and one of its ends. */
+export function linkEdge(model: Model, pos: number): Edge | null {
+  const run = runAt(model, pos);
+  const link = run && openAt(run, pos).find(isLink);
+  if (!link) return null;
+  const next = nextUnit(model, run, pos);
+  if (!next || next.from >= link.closeFrom) return { link, end: true };
+  const before = prevUnit(model, run, pos);
+  return !before || before.to <= link.openTo ? { link, end: false } : null;
+}
+
+/** A link's inner edge looks the same as the place just outside it, which is where new text goes. */
+export function outsideLink(model: Model, pos: number): number {
+  const edge = linkEdge(model, pos);
+  return edge ? (edge.end ? edge.link.to : edge.link.from) : pos;
+}
+
+/** True when nothing can be seen between two positions, so a caret at either looks the same. */
+export function sameSpot(model: Model, a: number, b: number): boolean {
+  const run = runAt(model, a);
+  return !!run && run === runAt(model, b) && nextUnit(model, run, a)?.from === nextUnit(model, run, b)?.from;
+}
+
+/** The link whose words are exactly what can be seen of [from, to). */
+export function linkOfWords(model: Model, from: number, to: number): Elem | null {
+  const run = runAt(model, from);
+  if (!run || to > run.to) return null;
+  const first = nextUnit(model, run, from);
+  const last = prevUnit(model, run, to);
+  if (!first || !last) return null;
+  const holds = (e: Elem) => e.openTo <= first.from && last.to <= e.closeFrom;
+  const whole = (e: Elem) => sameSpot(model, e.openTo, first.from) && prevUnit(model, run, e.closeFrom)?.to === last.to;
+  return run.inlines.find((e) => isLink(e) && holds(e) && whole(e)) ?? null;
+}
+
+/**
+ * Where text put over [from, to) starts: among a link's words when they are all it replaces,
+ * and otherwise outside a link whose right edge the range only touches.
+ */
+export function overStart(model: Model, from: number, to: number): number {
+  const words = linkOfWords(model, from, to);
+  if (words) return Math.max(from, words.openTo);
+  const edge = linkEdge(model, from);
+  return edge?.end ? edge.link.to : from;
 }

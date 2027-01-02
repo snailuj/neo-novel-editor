@@ -11,10 +11,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { Mark } from '../../src/generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../src/generated/validators.cjs';
+import { anchorAt } from '../../src/hoard/marks/anchor.ts';
 import { newMark } from '../../src/hoard/marks/model.ts';
 import { MarkFileError, MarkStore, pageSidecarPath, sidecarPath } from '../../src/hoard/marks/store.ts';
 import { PageRefused } from '../../src/hoard/pages/identity.ts';
-import { tempDir } from './git-support.ts';
+import { diskWriter, StaleWrite } from '../../src/hoard/writer.ts';
+import { tempDir } from './server/history/git-support.ts';
 
 const anchor = { exact: 'boats', prefix: 'counted the ', suffix: ' twice.', pIdx: 1, off: 17 };
 const ids = { bookId: 'book-fox-1', chId: 'c1' };
@@ -118,9 +120,51 @@ test('resolving and reopening are recorded; a move the mark cannot make changes 
   assert.deepEqual(onDisk(file).marks[0].history.map((h) => `${h.state}:${h.who}`), ['resolved:author', 'open:librarian']);
 });
 
+test('Answers-What-Was-Shown: an answer to a suggestion whose words have changed since is not written, and says so', async (t) => {
+  const { store, file } = storeFor(t);
+  const { id } = await store.add({ ...ids, kind: 'substitution', anchor, proposed: 'ships' }, 'author');
+  const shown = { exact: anchor.exact, proposed: 'ships' };
+  // another device's words came into the file
+  const data = onDisk(file);
+  data.marks[0].proposed = 'ships and rafts';
+  writeFileSync(file, JSON.stringify(data));
+  const before = readFileSync(file, 'utf8');
+  for (const state of ['accepted', 'rejected'] as const) {
+    const answer = await store.setState({ ...ids, markId: id, state, shown }, 'author');
+    assert.deepEqual([answer.changed, answer.marks[0].proposed, answer.marks[0].state], [true, 'ships and rafts', 'open'], state);
+  }
+  assert.equal(readFileSync(file, 'utf8'), before);
+  const answer = await store.setState({ ...ids, markId: id, state: 'accepted', shown: { ...shown, proposed: 'ships and rafts' } }, 'author');
+  assert.deepEqual([answer.changed, answer.marks[0].state], [undefined, 'accepted']);
+});
+
+test('Closed-On-What-Is-Filed: a card is closed because its page reads as it asks only when the page\'s file does', async (t) => {
+  const { library, store, file } = storeFor(t);
+  const other = 'c2';
+  const swap = { page: ['<p>Two.</p>'], card: ['<p>Two, mine.</p>'] };
+  const { id } = await store.add({ ...ids, kind: 'substitution', anchor: anchorAt(['One.', 'Two.', 'Three.'], { pIdx: 1, off: 0, len: 4 }), proposed: 'Two, mine.' }, 'author');
+  const data = onDisk(file);
+  Object.assign(data.marks[0], { swap });
+  writeFileSync(file, JSON.stringify(data));
+  const chapter = path.join(library, ids.bookId, 'chapters', `${other}.html`);
+  const close = () => store.setState({ ...ids, markId: id, state: 'accepted', on: other }, 'author');
+  const before = readFileSync(file, 'utf8');
+  const refused = async (what: string) => {
+    const answer = await close();
+    assert.deepEqual([answer.unread, answer.marks[0].state, readFileSync(file, 'utf8')], [true, 'open', before], what);
+  };
+  await refused('no file');
+  mkdirSync(path.dirname(chapter), { recursive: true });
+  writeFileSync(chapter, '<p>One.</p><p>Two.</p><p>Three.</p>');
+  await refused('the other words');
+  writeFileSync(chapter, '<p>One.</p><p>Two, mine.</p><p>Three.</p>');
+  const answer = await close();
+  assert.deepEqual([answer.unread, onDisk(file).marks[0].state, onDisk(file).marks[0].history.at(-1)!.on], [undefined, 'accepted', other]);
+});
+
 test('listing reads every chapter of a book and writes nothing', async (t) => {
   const { library, store, wrote, file } = storeFor(t);
-  assert.deepEqual(await store.listBook('book-fox-1'), { chapters: {}, unreadable: [] });
+  assert.deepEqual(await store.listBook('book-fox-1'), { chapters: {}, unreadable: [], stamp: '' });
   assert.equal(existsSync(path.join(library, '.neo')), false, 'a book with no marks makes no folder');
   await store.add({ ...ids, kind: 'comment', anchor, body: 'One.' }, 'author');
   await store.add({ bookId: 'book-fox-1', chId: 'c2', kind: 'highlight', anchor }, 'author');
@@ -133,6 +177,26 @@ test('listing reads every chapter of a book and writes nothing', async (t) => {
   assert.deepEqual(listed.unreadable, []);
   assert.equal(statSync(file).mtimeMs, stamp);
   assert.deepEqual(wrote, []);
+});
+
+test('Stamp-Follows-The-Files: the stamp holds while no marks file of the book changes, and moves when one is written, added or taken away', async (t) => {
+  const { library, store, file } = storeFor(t);
+  const steps: [string, () => unknown][] = [
+    ['added', () => store.add({ ...ids, kind: 'comment', anchor, body: 'One.' }, 'author')],
+    ['a second chapter', () => store.add({ bookId: 'book-fox-1', chId: 'c2', kind: 'highlight', anchor }, 'author')],
+    ['written by sync', () => writeFileSync(file, readFileSync(file, 'utf8').replace('One.', 'Won.'))],
+    ['taken away', () => rmSync(file)],
+  ];
+  for (const [what, step] of steps) {
+    const { stamp } = await store.listBook('book-fox-1');
+    assert.equal(store.unchangedSince('book-fox-1', stamp), true, `before: ${what}`);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    await step();
+    assert.equal(store.unchangedSince('book-fox-1', stamp), false, what);
+  }
+  const { stamp } = await store.listBook('book-fox-1');
+  writeFileSync(path.join(library, '.neo', 'book-fox-1', 'chapters', 'c1.json.tmp'), '{"torn');
+  assert.equal(store.unchangedSince('book-fox-1', stamp), true, 'a file half written under another name is not a marks file');
 });
 
 // Page marks: the same marks, on a page named by its id (<tree>/<path>) instead of a chapter.
@@ -321,4 +385,46 @@ test('addAll on a page that is gone, say renamed, writes nothing and never recre
   await assert.rejects(adding, gone);
   await assert.rejects(importing, gone);
   assert.equal(existsSync(file), false, 'no marks file at the old id');
+});
+
+// Rule: Keyed-Ids-Ignore-Retries: an op's ids depend only on the op, never on how many stale
+// writes it met, so a re-run of an add or a reply after a crash finds what the first run wrote.
+test('Keyed-Ids-Ignore-Retries: an add, a reply and a verdict note that met a stale write are found, not made again, by a re-run', async (t) => {
+  const library = tempDir(t);
+  const file = sidecarPath(library, ids.bookId, ids.chId);
+  // One life of an op: ids counted per prefix from 0, as the server makes them from an op's key.
+  const life = (staleWrites: number, key = 'key') => {
+    const made = new Map<string, number>();
+    let stale = staleWrites;
+    return new MarkStore({
+      library: () => library,
+      newId: (prefix) => { const n = made.get(prefix) ?? 0; made.set(prefix, n + 1); return `${prefix}-k${key}${n}`; },
+      writer: {
+        write: async (f, bytes, base) => {
+          if (stale-- > 0) throw new StaleWrite(f);
+          return diskWriter.write(f, bytes, base);
+        },
+        remove: (f) => diskWriter.remove(f),
+        move: (a, b) => diskWriter.move(a, b),
+      },
+      log: () => {},
+    });
+  };
+  const added = await life(1).add({ ...ids, kind: 'comment', anchor, body: 'Two boats?' }, 'author');
+  assert.equal(onDisk(file).marks.length, 1, 'the baseline: the add landed after one stale write');
+  const again = await life(0).add({ ...ids, kind: 'comment', anchor, body: 'Two boats?' }, 'author');
+  assert.equal(again.id, added.id);
+  assert.equal(onDisk(file).marks.length, 1, 'the re-run made no second mark');
+
+  await life(1).reply({ ...ids, markId: added.id, body: 'Three.' }, 'author');
+  assert.equal(onDisk(file).marks[0].thread.length, 2, 'the baseline: the reply landed after one stale write');
+  await life(0).reply({ ...ids, markId: added.id, body: 'Three.' }, 'author');
+  assert.equal(onDisk(file).marks[0].thread.length, 2, 'the re-run made no second reply');
+
+  const suggestion = await life(0, 'add-2').add({ ...ids, kind: 'substitution', anchor, proposed: 'vessels' }, 'librarian');
+  await life(1, 'review').review({ ...ids, markId: suggestion.id, state: 'accepted' }, 'author', 'Applied.');
+  const reviewed = () => onDisk(file).marks.find((m) => m.id === suggestion.id)!;
+  assert.deepEqual([reviewed().state, reviewed().thread.length], ['accepted', 1], 'the baseline: the verdict and its note landed after one stale write');
+  await life(0, 'review').review({ ...ids, markId: suggestion.id, state: 'accepted' }, 'author', 'Applied.');
+  assert.equal(reviewed().thread.length, 1, 'the re-run made no second note');
 });

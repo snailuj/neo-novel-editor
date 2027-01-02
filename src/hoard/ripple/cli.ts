@@ -19,12 +19,13 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { changedSince, showAt } from '../../../server/history/history.ts';
+import { toRepo } from '../../../server/history/pathspec.ts';
+import { createGit } from '../../../server/history/runner.ts';
 import { git as gitNow } from '../../librarian/cli-git.ts';
 import { bornTimes } from '../../librarian/cli-history.ts';
 import { isHtmlNote, linkedText, noteBlocks } from '../../librarian/html-note.ts';
 import { linksIn } from '../../librarian/links.ts';
-import { changedSince, showAt } from '../git/history.ts';
-import { createGit } from '../git/runner.ts';
 import { linkedTexts } from '../html.ts';
 import { MarkStore } from '../marks/store.ts';
 import { PageStore } from '../pages/store.ts';
@@ -109,8 +110,8 @@ function open(library: string, librarian: string) {
     library: () => library, pages: store, log, ownerOf: (root, page) => ownerOf(root, page, log),
     marks: new MarkStore({ library: () => library, head, log }),
     layer: {
-      head, show: (commit, rel) => showAt(git, library, commit, rel),
-      changed: (from, to, under) => changedSince(git, library, librarian, { from, to, under }),
+      head, show: (commit, rel) => showAt(git, toRepo(library), commit, rel),
+      changed: (from, to, under) => changedSince(git, toRepo(library), librarian, { from, to, under, log }),
       around: inTheApp, release: inTheApp, held: () => [],
     },
   });

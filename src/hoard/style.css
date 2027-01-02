@@ -17,14 +17,14 @@
 .hoard-blame { flex: 1; margin: 0; font-size: 11px; color: var(--muted); }
 .hoard-add {
   background: none; border: none; color: var(--muted); font-size: 11px;
-  min-block-size: 44px; min-inline-size: 44px; opacity: 0;
+  min-block-size: var(--press); min-inline-size: 44px; opacity: 0;
 }
 .hoard-marks:hover .hoard-add, .hoard-add:focus-visible { opacity: 1; }
 .hoard-add:hover { color: var(--accent); }
-.hoard-alert, .hoard-status { margin-inline: 12px; margin-block: 0 8px; font-size: 12px; }
+.hoard-alert, .hoard-front-alert, .hoard-status { margin-inline: 12px; margin-block: 0 8px; font-size: 12px; }
 .hoard-alert { color: var(--red); }
 .hoard-status { color: var(--muted); }
-.hoard-alert:empty, .hoard-status:empty { display: none; }
+:is(.hoard-alert, .hoard-front-alert, .hoard-status):empty { display: none; }
 
 .hoard-mark { cursor: default; }
 .hoard-mark.active { border-inline-start-width: 6px; }
@@ -34,21 +34,29 @@
   display: block; inline-size: 100%; text-align: start; background: none; border: none; padding: 0;
   font: inherit; font-size: 10px; cursor: pointer; text-transform: none; letter-spacing: 0;
 }
+/* A suggestion is accepted or rejected on its words, so they read as they were typed. */
+:is(.hoard-marks, .hoard-pane-marks) .hoard-mark.waiting .hoard-quote { font-size: 12px; line-height: 1.45; text-transform: none; letter-spacing: 0; color: inherit; }
+/* Whole paragraphs, one to a line, all of them to be read before they are accepted. */
+:is(.hoard-marks, .hoard-pane-marks) .hoard-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hoard-note { margin-block: 6px 0; font-size: 12px; line-height: 1.45; }
+.hoard-note:empty { display: none; }
 .hoard-quote:disabled { cursor: default; font-style: italic; }
 .hoard-entry { margin-block: 6px 0; white-space: pre-wrap; }
 .hoard-who { display: block; font-size: 10px; color: var(--muted); }
 .hoard-label { display: block; margin-block-start: 6px; font-size: 10px; color: var(--muted); }
-.hoard-marks .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
+.hoard-marks .s-actions button { min-block-size: var(--press); min-inline-size: 44px; }
 .hoard-marks textarea:focus-visible, .hoard-marks button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hoard-mark .hoard-label, .hoard-mark .hoard-reply, .hoard-mark .s-actions { opacity: 0; }
 .hoard-mark:hover .hoard-label, .hoard-mark:hover .hoard-reply, .hoard-mark:hover .s-actions,
 .hoard-mark:focus-within .hoard-label, .hoard-mark:focus-within .hoard-reply, .hoard-mark:focus-within .s-actions { opacity: 1; }
+/* A suggestion waits for an answer, so its Accept and Reject show without hovering. */
+:is(.hoard-marks, .hoard-pane-marks) .hoard-mark.waiting .s-actions { opacity: 1; }
 .hoard-composer { cursor: default; }
 
-/* The wiki: a [[link]] to a page is underlined in the accent, one to no page dotted and
-   muted. Its pages are set flush left without indents (window.ts). */
+/* The wiki: a [[link]] to a page is underlined in the accent, one to no page dashed and
+   muted, as in a note (note-editor/theme.ts). Its pages are set flush left without indents (window.ts). */
 ::highlight(plugin-hoard-wiki-link) { color: var(--accent); text-decoration: underline solid var(--accent); }
-::highlight(plugin-hoard-wiki-missing) { color: var(--muted); text-decoration: underline dotted var(--muted); }
+::highlight(plugin-hoard-wiki-missing) { color: var(--muted); text-decoration: underline dashed var(--muted); }
 
 /* A page's blocks, in a chapter and in the pane alike: each is a paragraph whose
    class names what it is (wiki/convert.ts). Markers are drawn, so they are never text. */
@@ -89,26 +97,110 @@
 :is(.chapter-body, .hoard-wiki-page) code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
 .hoard-wiki-page p.scene-break { text-align: center; color: var(--muted); }
 
-/* The wiki pane beside the book: a page looked up, with Back and Forward.
-   Links on the page are buttons that look like links. */
-.hoard-wiki-pane { margin-inline: 12px; }
-.hoard-wiki-nav { display: flex; flex-wrap: wrap; gap: 4px; }
-.hoard-wiki-nav button {
-  background: none; border: none; color: var(--muted); font-size: 11px;
-  min-block-size: 44px; min-inline-size: 44px;
+/* The page column (wiki/pane.ts), in the host's #split-body: paper, not pane, so the page
+   takes NEO's --paper and --ink in every page look, and its quieter colours are mixed from
+   them. Four sizes: 12px labels, 13px comments, 15px page text, 20px title, the page in the
+   book's own typeface. Below the window's 28px drag strip, a toolbar that stays put, then the
+   page and its comments in one measure that scrolls. */
+.hoard-page-column {
+  --pc-muted: color-mix(in srgb, var(--ink) 66%, var(--paper));
+  --pc-rule: color-mix(in srgb, var(--ink) 14%, var(--paper));
+  --pc-card: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --pc-accent: var(--accent);
+  --pc-mark: color-mix(in srgb, var(--accent) 30%, transparent);
+  --muted: var(--pc-muted);
+  position: relative; display: flex; flex-direction: column; block-size: 100%;
+  padding-block-start: calc(28px / var(--ui-zoom, 1));
+  color: var(--ink);
 }
-.hoard-wiki-nav button:hover:not(:disabled) { color: var(--accent); }
-.hoard-wiki-nav button:disabled { opacity: 0.4; cursor: default; }
-.hoard-wiki-title { margin-block: 4px 8px; font-size: 14px; }
-.hoard-wiki-title:focus-visible, .hoard-wiki-pane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-wiki-line { margin-block: 0 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* white paper in NEO's dark room: its gold is too pale for words on white, as a light room's is too dark for a night page */
+body:not(.night):not(.light) .hoard-page-column, body.night.light .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
+/* what is scrolled to stops short of the toolbar (.hoard-col-bar), and not under it */
+.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
+.hoard-col-inner { max-inline-size: 38em; margin-inline: auto; padding-block-end: 32px; font-size: 15px; }
+.hoard-col-bar {
+  position: sticky; inset-block-start: 0; z-index: 2;
+  display: flex; align-items: center; min-block-size: 44px; margin-block-end: 16px;
+  background: var(--paper); border-block-end: 1px solid var(--pc-rule);
+}
+/* no weight of its own, so each button's size below wins */
+:where(.hoard-page-column) button { font: inherit; cursor: pointer; }
+.hoard-col-button {
+  display: inline-grid; place-items: center; flex: none; min-inline-size: var(--press); min-block-size: var(--press);
+  padding: 0; background: none; border: none; border-radius: 6px; color: var(--pc-muted);
+}
+.hoard-col-button svg { inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hoard-col-button svg.hoard-icon-more { fill: currentColor; stroke: none; }
+/* Back and Forward point the way the text runs */
+:dir(rtl) :is(.hoard-icon-back, .hoard-icon-forward) { scale: -1 1; }
+.hoard-col-button:hover:not(:disabled), .hoard-crumb:hover, .hoard-col-quiet:hover { color: var(--pc-accent); }
+.hoard-col-button:disabled { opacity: 0.4; cursor: default; }
+/* its sign stands over the text's edge: half of what its button has round 16px */
+.hoard-wiki-back { margin-inline-start: calc((16px - var(--press)) / 2); }
+.hoard-col-close { margin-inline-end: calc((16px - var(--press)) / 2); }
+.hoard-col-gap { flex: 1; }
+/* a phone's Edit and Done (wiki/note-edit.ts) */
+.hoard-note-toggle { padding-inline: 4px; font-size: 14px; color: var(--pc-accent, var(--accent)); }
+.hoard-note-toggle[hidden] { display: none; }
+/* smaller phones have no room left for where the page is, and a clipped word of it says nothing */
+@media (max-width: 389.98px) { .hoard-col-bar:has(.hoard-note-toggle:not([hidden])) .hoard-crumbs { display: none; } }
+/* the folders of the page; where they do not fit, the first ones go */
+.hoard-crumbs { flex: 0 1 auto; min-inline-size: 0; display: flex; justify-content: flex-end; overflow: hidden; }
+.hoard-crumbs ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
+.hoard-crumbs li { display: flex; flex: none; align-items: center; white-space: nowrap; }
+.hoard-crumbs li + li::before { content: '›' / ''; padding-inline: 2px; color: var(--pc-muted); }
+.hoard-crumb, .hoard-col-quiet {
+  min-block-size: var(--press); min-inline-size: var(--press); padding-inline: 4px; background: none; border: none; border-radius: 4px;
+  font-size: 12px; color: var(--pc-muted);
+}
+.hoard-page-column :is(button, [tabindex], textarea):focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.hoard-page-column .hoard-wiki-title {
+  margin: 0; font-family: var(--body-font); font-size: 20px; font-weight: 700; line-height: 1.3;
+  color: var(--ink); overflow-wrap: break-word;
+}
+.hoard-page-column .hoard-wiki-status { margin: 8px 0 0; font-size: 12px; color: var(--pc-muted); }
+.hoard-wiki-page { margin-block-start: 8px; font-family: var(--body-font); font-size: 15px; line-height: 1.45; }
+.hoard-wiki-line { margin-block: 0 8px; white-space: pre-wrap; overflow-wrap: break-word; }
+/* headings stay under the title: the title's size for #, the text's for the rest */
+.hoard-wiki-page p:is(.wiki-h1, .wiki-h2, .wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-size: 1em; line-height: 1.3; margin-block: 16px 8px; }
+.hoard-wiki-page p.wiki-h1 { font-size: calc(20em / 15); }
+.hoard-wiki-page p:is(.wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-style: italic; }
+.hoard-wiki-empty { font-size: 13px; color: var(--pc-muted); }
+.hoard-wiki-empty p { margin: 0; }
+/* The names no note answers to (wiki/not-written.ts), where a page would be. */
+.hoard-unwritten { margin-block-start: 8px; }
+.hoard-unwritten[hidden] { display: none; }
+.hoard-unwritten .hoard-status { margin: 0; font-size: 13px; }
+.hoard-unwritten ul { list-style: none; margin: 0; padding: 0; }
+.hoard-unwritten li { padding-block: 12px 4px; }
+.hoard-unwritten li + li { border-block-start: 1px solid var(--pc-rule); }
+.hoard-unwritten-head, .hoard-unwritten-foot { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.hoard-unwritten-head { align-items: baseline; }
+.hoard-unwritten-foot { align-items: center; }
+.hoard-unwritten-name { min-inline-size: 0; font-weight: 600; overflow-wrap: anywhere; }
+.hoard-unwritten :is(.hoard-unwritten-used, .hoard-unwritten-from) { margin-inline-start: auto; font-size: 13px; color: var(--pc-muted); overflow-wrap: anywhere; }
+.hoard-unwritten p { margin: 0; }
+.hoard-unwritten-words { font-family: var(--body-font); line-height: 1.4; overflow-wrap: anywhere; }
+.hoard-unwritten-link { color: var(--pc-muted); text-decoration: underline dashed; text-underline-offset: 3px; }
+.hoard-unwritten :is(.hoard-unwritten-topic, .hoard-unwritten-about) { font-family: inherit; font-size: 14px; color: var(--pc-muted); }
+.hoard-unwritten .hoard-unwritten-said { padding-block-start: 4px; font-size: 14px; overflow-wrap: anywhere; }
+/* a quiet button: the words are the link's colour, and the whole height is there to hit */
+.hoard-unwritten-do {
+  min-block-size: var(--press); min-inline-size: 44px; padding: 0; background: none; border: none; border-radius: 4px;
+  font-size: 14px; color: var(--pc-accent); text-align: start; text-decoration: underline; text-underline-offset: 4px; overflow-wrap: anywhere;
+}
+.hoard-unwritten-do[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+.hoard-unwritten-group + .hoard-unwritten-group { margin-block-start: 16px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-muted); }
+.hoard-unwritten h3 { margin: 0; font-size: 15px; font-weight: 600; }
+/* Links on a page are buttons that look like links, the size of their line (WCAG's inline
+   exception); one to no page is dashed and muted, and says so in its tooltip. */
 .hoard-wiki-link {
-  background: none; border: none; padding: 0; font: inherit; color: var(--accent);
-  text-decoration: underline; cursor: pointer; text-align: start;
+  background: none; border: none; padding: 0; font: inherit; color: var(--pc-accent, var(--accent));
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: start;
 }
 .hoard-marks .hoard-wiki-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-wiki-missing { color: var(--muted); text-decoration: underline dotted; }
-/* A real link or image on a page in the pane: one locked piece of the text, kept as written.
+.hoard-wiki-missing { color: var(--muted); text-decoration: underline dashed; text-underline-offset: 2px; }
+/* A real link or image on a page in the column: one locked piece of the text, kept as written.
    A border and a label mark it, not colour alone; an image has no words, so its label is
    drawn from its alt text. */
 .hoard-wiki-chip {
@@ -116,122 +208,667 @@
   padding-inline: 0.2em; cursor: default; user-select: all;
 }
 .hoard-wiki-chip-link { text-decoration: underline dotted; }
+.hoard-wiki-chip-link[role='link'] { cursor: pointer; }
+.hoard-wiki-chip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* beside a link or an image at a line's edge, where the caret stands (wiki/pane-caret.ts) */
+.hoard-wiki-guard { inline-size: 0; block-size: 1.15em; vertical-align: text-bottom; }
+/* what is not drawn is not copied (drawGuards, wiki/pane-caret.ts) */
+.cap-copying .hoard-wiki-guard { display: none; }
 .hoard-wiki-chip-image::before { content: 'Image: ' attr(data-alt); color: var(--muted); font-style: italic; }
 .hoard-wiki-chip-image[data-alt='']::before { content: 'Image'; }
-.hoard-wiki-page[contenteditable='true']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-wiki-empty { font-size: 12px; color: var(--muted); }
-.hoard-wiki-where { margin-block: -6px 8px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.hoard-wiki-where:empty { display: none; }
 
-/* The Pages tree at the top of the wiki pane (wiki/pane-tree.ts): rows are buttons in
-   nested lists, indented by depth, each at least 44px tall; a row's Rename and Move show
-   on hover or while the row holds the focus, as NEO's controls do. The page shown is
-   marked by weight and a bar as well as colour. No transitions. */
-.hoard-tree { margin-block-end: 8px; border-block-end: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
-.hoard-tree-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.hoard-tree button {
-  background: none; border: none; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer;
-  min-block-size: 44px; min-inline-size: 44px; padding-inline: 6px; text-align: start;
+/* The Pages tab of the left pane (wiki/pane-tree.ts). Rows are full-width buttons in nested
+   lists, in NEO's row colours: 16px in, and 16px more a level up to level 5,
+   with a faint guide under each open folder's chevron. A name wraps to two lines, then ends
+   in an ellipsis, all of it in the tooltip and shown while the row has the focus. The page
+   shown is marked by weight, aria-current and a gold bar, not colour alone. No transitions. */
+.plugin-nav-body.hoard-pages-tab { padding: 0; }
+.hoard-tree {
+  --hoard-row: #aaa; --hoard-row-hi: #eee; --hoard-row-hover: #282828; --hoard-line: #2c2c2c;
+  font-size: 13px;
 }
-.hoard-tree button:hover, .hoard-tree .hoard-tree-name[aria-current='page'] { color: var(--accent); }
-.hoard-tree button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
-.hoard-tree button:focus-visible, .hoard-tree-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-tree .hoard-tree-fold { flex: 1; font-size: 12px; font-weight: 600; padding-inline-start: 0; }
-.hoard-tree-chevron { display: inline-block; inline-size: 1.2em; }
+body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-row-hover: #ebe8e2; --hoard-line: #dedad2; }
+.hoard-tree button { font: inherit; cursor: pointer; }
+.hoard-tree-head { display: flex; padding-inline: 8px; }
+.hoard-tree-head button {
+  min-block-size: var(--press); padding-inline: 8px; background: none; border: none; border-radius: 4px;
+  font-size: 12px; color: var(--muted);
+}
+.hoard-tree-new::before { content: '+ ' / ''; }
+.hoard-tree-head button:hover { color: var(--accent); }
+.hoard-tree-head button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+/* the label holds the field, so all of its row puts the caret there */
+.hoard-tree-filter { display: flex; align-items: center; gap: 8px; min-block-size: var(--press); padding-inline: 16px; font-size: 12px; color: var(--muted); }
+.hoard-tree-filter-input {
+  flex: 1; min-inline-size: 0; min-block-size: 32px; padding-inline: 8px;
+  font: inherit; font-size: 13px; color: var(--hoard-row-hi); background: transparent;
+  border: 1px solid var(--muted); border-radius: 4px;
+}
+.hoard-tree :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hoard-tree :is(.hoard-alert, .hoard-front-alert, .hoard-status), .hoard-tree-empty { margin-inline: var(--tree-in, 16px) var(--tree-out, 16px); }
+/* in sight however far down the list the writer is */
+.hoard-tree .hoard-tree-status { position: sticky; inset-block-start: 0; z-index: 4; margin: 0; padding: 4px 16px 8px; background: var(--pane); }
+.hoard-tree-empty { font-size: 12px; color: var(--muted); }
+/* The book's hub, over the pages (book/hub-row.ts): its name and what it is, lit as the row of the
+   page shown is, with a hairline under it. Its menu's button shows while the row is pointed at or
+   has the keyboard, and always where there is no pointer to hover with. */
+.hoard-hub { padding-block: 4px; border-block-end: 1px solid var(--hoard-line); }
+.hoard-hub-line { position: relative; display: flex; align-items: stretch; }
+.hoard-hub-line:hover { background: var(--hoard-row-hover); }
+.hoard-tree .hoard-hub-name {
+  flex: 1; min-inline-size: 0; min-block-size: var(--press); padding-block: 4px; padding-inline: calc(var(--tree-in, 16px) + 16px) 4px;
+  background: none; border: none; border-radius: 0; text-align: start; line-height: 1.3; color: var(--hoard-row);
+}
+.hoard-hub-line:hover .hoard-hub-name { color: var(--hoard-row-hi); }
+.hoard-hub-title { display: block; overflow-wrap: break-word; }
+.hoard-hub-words { display: block; margin-block-start: 1px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.hoard-hub-words:empty { display: none; }
+.hoard-tree .hoard-hub-name[data-state='none'] { padding-inline-start: var(--tree-in, 16px); font-size: 12px; color: var(--muted); }
+.hoard-tree .hoard-hub-name[data-state='gone'] .hoard-hub-title { text-decoration: line-through; }
+.hoard-tree .hoard-hub-name[aria-current='page'] .hoard-hub-title { font-weight: 600; color: var(--hoard-row-hi); }
+.hoard-hub-name[aria-current='page']::before {
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: calc(var(--tree-in, 16px) - 4px);
+  inline-size: 3px; border-radius: 2px; background: var(--accent);
+}
+.hoard-tree .hoard-hub-name[aria-busy='true'] { opacity: 0.6; }
+.hoard-tree .hoard-hub-more { flex: none; inline-size: 44px; background: none; border: none; font-size: 16px; color: var(--muted); }
+.hoard-tree .hoard-hub-more:hover { color: var(--accent); }
+@media (hover: hover) and (pointer: fine) { .hoard-hub-line:not(:hover, :focus-within) .hoard-hub-more { opacity: 0; } }
+.hoard-hub > :is(.hoard-status, .hoard-alert) { margin-block: 4px; }
+/* --tree-in and --tree-out: where the rows start and end, which the Notes screen sets for itself */
 .hoard-tree-list, .hoard-tree-sub { list-style: none; margin: 0; padding: 0; }
-.hoard-tree-row { display: flex; align-items: center; padding-inline-start: calc(var(--depth, 0) * 0.9em); }
-.hoard-tree .hoard-tree-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; font-size: 12px; }
-.hoard-tree-folder > .hoard-tree-row > .hoard-tree-name::before { content: '▸ '; color: var(--muted); }
-.hoard-tree-folder > .hoard-tree-row > .hoard-tree-name[aria-expanded='true']::before { content: '▾ '; }
-.hoard-tree .hoard-tree-name[aria-current='page'] { font-weight: 600; border-inline-start: 2px solid var(--accent); }
-.hoard-tree-count { font-size: 11px; color: var(--muted); padding-inline-end: 6px; }
-.hoard-tree-act { opacity: 0; }
-.hoard-tree-row:hover .hoard-tree-act, .hoard-tree-row:focus-within .hoard-tree-act { opacity: 1; }
-.hoard-tree-editor { margin-block: 4px 8px; margin-inline-start: 1.2em; }
-.hoard-tree-editor .hoard-label { margin-block-end: 6px; font-size: 11px; }
+.hoard-tree-sub { position: relative; }
+.hoard-tree-sub::before {
+  content: ''; position: absolute; inset-block: 0; z-index: 1; pointer-events: none;
+  inset-inline-start: calc(var(--tree-in, 16px) + min(var(--depth, 0), 5) * 16px + 5px);
+  border-inline-start: 1px solid var(--hoard-line);
+}
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten) {
+  position: relative; display: flex; align-items: center; gap: 4px; inline-size: 100%;
+  min-block-size: var(--press); padding-block: 4px; padding-inline: calc(var(--tree-in, 16px) + min(var(--depth, 0), 5) * 16px) var(--tree-out, 16px);
+  background: none; border: none; border-radius: 0; text-align: start;
+  font-size: 13px; line-height: 1.3; color: var(--hoard-row);
+}
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten):hover { background: var(--hoard-row-hover); color: var(--hoard-row-hi); }
+.hoard-tree :is(.hoard-tree-name, .hoard-tree-unwritten)[aria-current='page'] { font-weight: 600; color: var(--hoard-row-hi); }
+:is(.hoard-tree-name, .hoard-tree-unwritten)[aria-current='page']::before {
+  content: ''; position: absolute; z-index: 2; inset-block: 8px;
+  inset-inline-start: calc(var(--tree-in, 16px) - 4px + min(var(--depth, 0), 5) * 16px);
+  inline-size: 3px; border-radius: 2px; background: var(--accent);
+}
+.hoard-tree-chevron { flex: none; inline-size: 12px; font-size: 10px; color: var(--muted); text-align: center; }
+.hoard-tree-name[aria-expanded='false'] .hoard-tree-chevron::before { content: '▸'; }
+.hoard-tree-name[aria-expanded='true'] .hoard-tree-chevron::before { content: '▾'; }
+:dir(rtl) .hoard-tree-name[aria-expanded='false'] .hoard-tree-chevron { scale: -1 1; }
+:is(.hoard-tree-label, .hoard-tags-name) {
+  flex: 1; min-inline-size: 0; overflow: hidden; overflow-wrap: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+:is(.hoard-tree-name, .hoard-tags-row):focus-visible :is(.hoard-tree-label, .hoard-tags-name) { -webkit-line-clamp: unset; }
+:is(.hoard-tree-count, .hoard-tags-count) { flex: none; font-size: 12px; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* the names with no note, above the list: a line keeps its row apart from the folders */
+.hoard-tree .hoard-tree-unwritten { border-block-end: 1px solid var(--hoard-line); }
+.hoard-tree .hoard-tree-unwritten[hidden] { display: none; }
+.hoard-tree-unwritten .hoard-tree-count { margin-inline-start: auto; color: inherit; }
+#notes-list .hoard-tree-unwritten { padding-inline-start: var(--notes-indent); }
+/* a tree's own folder reads as the pane's heads do, and stays in sight while its rows scroll */
+.hoard-tree .hoard-tree-root > .hoard-tree-name {
+  position: sticky; inset-block-start: 0; z-index: 3; background: var(--pane);
+  font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted);
+}
+.hoard-tree .hoard-tree-root > .hoard-tree-name:hover { background: var(--hoard-row-hover); }
+.hoard-tree-editor { margin-block: 4px 8px; margin-inline: var(--tree-in, 16px) var(--tree-out, 16px); }
+.hoard-tree-editor .hoard-label { margin-block-end: 4px; font-size: 12px; }
+.hoard-tree-editor button {
+  min-block-size: var(--press); min-inline-size: 44px; padding-inline: 8px; background: none; border: none;
+  font-size: 12px; color: var(--muted);
+}
+.hoard-tree-editor button:hover { color: var(--accent); }
+.hoard-tree-editor button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .hoard-tree-input {
-  display: block; box-sizing: border-box; inline-size: 100%; min-block-size: 44px; padding-inline: 6px;
-  font: inherit; font-size: 12px; color: inherit; background: transparent;
-  border: 1px solid color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 3px;
+  display: block; box-sizing: border-box; inline-size: 100%; min-block-size: var(--press); padding-inline: 8px;
+  font: inherit; font-size: 13px; color: var(--hoard-row-hi); background: transparent;
+  border: 1px solid var(--muted); border-radius: 3px;
 }
 /* NEO's red is too dark for small text on the dark pane, so it is lifted there */
 .hoard-tree-input[aria-invalid='true'] { border-color: color-mix(in srgb, var(--red) 70%, var(--paper)); border-width: 2px; }
 body.light .hoard-tree-input[aria-invalid='true'] { border-color: var(--red); }
 .hoard-tree-input[aria-busy='true'] { opacity: 0.6; }
-.hoard-tree-hint, .hoard-tree-error { margin-block: 4px 0; font-size: 11px; }
+.hoard-tree-hint, .hoard-tree-error { margin-block: 4px 0; font-size: 12px; }
 .hoard-tree-hint { color: var(--muted); }
-.hoard-tree-error { color: color-mix(in srgb, var(--red) 70%, var(--paper)); }
-body.light .hoard-tree-error { color: var(--red); }
+:is(.hoard-tree-error, #notes-section .hoard-alert) { color: color-mix(in srgb, var(--red) 60%, white); }
+body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--red); }
 .hoard-tree-error:empty { display: none; }
 .hoard-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .hoard-tree .hoard-tree-submit { color: var(--accent); font-weight: 600; }
-.hoard-tree-empty { font-size: 12px; color: var(--muted); }
-.hoard-tree-body[hidden], .hoard-tree-empty[hidden] { display: none; }
 
-/* Editing in the pane (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
+/* The same page and tree on the Notes screen (wiki/places.ts), which has the room for larger type:
+   17px text and a 22px title, in a measure of 34em. The list lines up under NEO's name. */
+.hoard-again {
+  min-block-size: var(--press); margin-block: 8px; padding-inline: 16px; background: none; border: 1px solid currentColor;
+  border-radius: 6px; font-size: 13px; color: var(--pc-accent, var(--accent)); cursor: pointer;
+}
+.hoard-tree .hoard-again { margin-inline: var(--tree-in, 16px) var(--tree-out, 16px); }
+/* what is still of the other place's page is out of sight; why it is slow to change is not */
+.hoard-moving .hoard-col-inner > :not(.hoard-wiki-status, .hoard-again) { visibility: hidden; }
+#notes-page .hoard-col-scroll { padding-inline: 32px 21px; }
+#notes-page .hoard-col-inner { max-inline-size: 578px; }
+#notes-page .hoard-front { container: front / inline-size; }
+#notes-page .hoard-wiki-title { font-size: 22px; }
+#notes-page .hoard-wiki-page, #notes-page .hoard-note-editor { font-size: 17px; }
+/* nothing to come back to the book for, so the menu ends the toolbar */
+#notes-page .hoard-col-actions { margin-inline-end: calc((16px - var(--press)) / 2); }
+#notes-page .sticky textarea { min-block-size: var(--press); }
+/* a name starts 16px in from its row, past the arrow; the 11px kept for the scroll bar are the rest of the 16 at the end */
+#notes-list .hoard-tree { --tree-in: calc(var(--notes-indent) - 16px); --tree-out: 5px; display: flex; flex-direction: column; block-size: 100%; }
+/* what the list says starts where the names do, past the arrow */
+#notes-list .hoard-tree :is(.hoard-alert, .hoard-front-alert, .hoard-status, .hoard-again, .hoard-tree-empty) { margin-inline-start: var(--notes-indent); }
+/* its own ground covers the rows it stands over, from edge to edge */
+#notes-list .hoard-tree .hoard-tree-status { margin-inline: 0; padding-inline: var(--notes-indent) var(--tree-out); }
+#notes-list .hoard-tree-body { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 24px; }
+#notes-list .hoard-tree-filter { flex-wrap: wrap; padding-inline: var(--notes-indent) 16px; font-size: 13px; color: var(--hoard-row); }
+#notes-list .hoard-tree-filter-input { min-block-size: var(--press); padding-inline: 8px; border-radius: 6px; }
+#notes-list .hoard-tree-head { padding-block: 8px 12px; padding-inline: var(--notes-indent) 16px; border-block-end: 1px solid var(--hoard-line); }
+#notes-list .hoard-tree-refresh { display: none; }
+#notes-list .hoard-tree-new { flex: 1; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
+#notes-list .hoard-tree-new:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* Search and Ripple over that list (notes-sections.ts), lined up with it. They are something to go
+   through rather than the margin of a page, so their type is the list's, which a phone makes larger
+   (web/web.css), and what can be done to a card shows without hovering. What was pressed to open the
+   note shown is marked as the note's own row is. */
+#notes-section .plugin-side { margin: 0; padding-block-start: 16px; padding-inline: var(--notes-indent) var(--notes-out, 5px); }
+#notes-section .plugin-side-title { margin-inline: 0; }
+#notes-section .plugin-side-body, #notes-section .plugin-side-body :is(.hoard-status, .hoard-alert, .sticky) { margin-inline: 0; }
+#notes-section .plugin-side-body :is(p, li, h4, button, blockquote, ins, del, .hoard-who) { font-size: var(--notes-letters, 13px); line-height: 1.4; }
+#notes-section :is(.hoard-label, .hoard-search-label, .hoard-search-where, .hoard-typed-note-count) { font-size: 12px; }
+#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-tags-field, .hoard-tags-sort, .hoard-ripple-head button) {
+  min-block-size: var(--press); min-inline-size: 0; border: 1px solid var(--muted); border-radius: 6px; background: transparent; color: inherit;
+}
+#notes-section :is(.hoard-search-field, .hoard-tags-field) { padding-inline: 8px; }
+#notes-section :is(.hoard-search-property, .hoard-search-hint) { min-block-size: 44px; }
+#notes-section :is(.hoard-search-scope, .hoard-tags-sort) { padding-inline: 8px; background: var(--pane); }
+#notes-section .hoard-search .hoard-status { margin-block: 10px; }
+#notes-section .hoard-ripple-head button { padding-inline: 12px; }
+#notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
+#notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
+#notes-section .hoard-ripple-card .s-actions { display: flex; gap: 8px; margin-inline: -8px; }
+#notes-section .hoard-ripple-card .s-actions button { padding-inline: 8px; color: inherit; }
+#notes-section .hoard-ripple-card .s-actions button:hover { color: var(--accent); }
+/* a row's words start where the headings do, and its ground reaches past them */
+#notes-section :is(.hoard-search-hit, .hoard-typed-note, .hoard-tags-row) { inline-size: calc(100% + 8px); margin-inline: -4px; }
+#notes-section .hoard-typed-refresh { margin-inline-end: -4px; padding-inline-end: 4px; }
+#notes-section [aria-current='page'] { position: relative; font-weight: 600; }
+#notes-section [aria-current='page'] :is(.hoard-search-words, .hoard-typed-note-title .hoard-search-where, .hoard-typed-note-count) { font-weight: normal; }
+#notes-section [aria-current='page']::before {
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -8px; inline-size: 3px; border-radius: 2px; background: var(--accent);
+}
+
+/* The Notes screen with nothing picked (wiki/front.ts): the notes changed lately, on the page's side
+   or, where one side shows at a time (web/web.css), over the folders. */
+:is(.hoard-front, .hoard-front *, .hoard-col-bar, .hoard-wiki-title)[hidden] { display: none; }
+.hoard-front-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-block-size: var(--press); margin-block: 32px 8px; }
+/* under the toolbar it needs no room of its own */
+.hoard-col-bar:not([hidden]) ~ .hoard-front .hoard-front-head { margin-block-start: 0; }
+.hoard-front-heading { margin: 0; font-family: var(--body-font); font-size: 22px; font-weight: 700; line-height: 1.3; color: var(--ink); }
+.hoard-front-heading:focus { outline: none; }
+.hoard-front-heading:focus-visible { outline: 2px solid var(--pc-accent, var(--accent)); outline-offset: 4px; }
+.hoard-front-folders { display: none; }
+.hoard-front-list { list-style: none; margin: 0; padding: 0; }
+.hoard-front-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 190px 112px; align-items: baseline; align-content: center; gap: 0 16px;
+  inline-size: 100%; min-block-size: var(--press); padding: 8px 0; background: none; border: 0; border-block-start: 1px solid var(--pc-rule);
+  font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+.hoard-front-list li:last-child .hoard-front-row { border-block-end: 1px solid var(--pc-rule); }
+.hoard-front-row:hover .hoard-front-title { color: var(--pc-accent, var(--accent)); }
+.hoard-front-row:focus-visible, .hoard-front .hoard-again:focus-visible { outline: 2px solid var(--pc-accent, var(--accent)); outline-offset: -2px; }
+.hoard-front-title { font-family: var(--body-font); font-size: 17px; line-height: 1.3; color: var(--ink); }
+.hoard-front-where, .hoard-front-when, .hoard-front-none { font-size: 13px; color: var(--muted); }
+.hoard-front-when { text-align: end; font-variant-numeric: tabular-nums; }
+.hoard-front :is(.hoard-front-alert, .hoard-status) { margin-inline: 0; font-size: 13px; }
+.hoard-front .hoard-front-alert { color: color-mix(in srgb, var(--red) 50%, var(--ink)); }
+.hoard-front .hoard-again { margin-block-end: 16px; }
+/* a narrow note side: the folder goes under the title */
+@container front (max-width: 520px) {
+  .hoard-front-row { grid-template-columns: minmax(0, 1fr) 112px; }
+  .hoard-front-where { grid-row: 2; grid-column: 1; }
+}
+/* its own row, over the folders */
+#notes-list .hoard-tree-top { padding-block-end: 4px; margin-block-end: 4px; border-block-end: 1px solid var(--hoard-line); }
+.hoard-tree.filtering :is(.hoard-tree-top, .hoard-front) { display: none; }
+
+/* Editing in the column (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
    do, with no outline of its own; an empty line keeps a line's height so the caret can
-   go in. The librarian's mode line reads as the book's does. */
-.hoard-wiki-page[contenteditable='true'] { outline: none; cursor: text; caret-color: var(--accent); }
+   go in. The librarian's mode line reads as the column's meta does. */
+.hoard-wiki-page[contenteditable='true'] { outline: none; cursor: text; caret-color: var(--pc-accent); }
 .hoard-wiki-page[contenteditable='true'] .hoard-wiki-line { min-block-size: 1.2em; }
-.hoard-pane-mode, .hoard-note-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-end: 8px; }
+.hoard-pane-mode, .hoard-note-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-start: 8px; }
 .hoard-pane-mode[hidden], .hoard-note-mode[hidden] { display: none; }
-.hoard-pane-mode-text { flex: 1 1 100%; margin: 0; font-size: 11px; color: var(--muted); }
+.hoard-pane-mode-text { flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--pc-muted); }
 .hoard-pane-direct {
-  background: none; border: none; color: var(--muted); font-size: 11px; padding: 0;
-  min-block-size: 44px; min-inline-size: 44px; opacity: 0;
+  background: none; border: none; color: var(--pc-muted); font-size: 12px; padding: 0;
+  min-block-size: var(--press); min-inline-size: 44px;
 }
-.hoard-wiki-pane:hover .hoard-pane-direct, .hoard-pane-direct:focus-visible { opacity: 1; }
-.hoard-pane-direct:hover { color: var(--accent); }
-/* An ordinary HTML note's editor (wiki/note-edit.ts), in the pane's own colours. */
-.hoard-note-mode button {
-  background: none; border: 1px solid var(--muted); border-radius: 4px; color: inherit; font-size: 12px;
-  padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
+.hoard-pane-direct:hover { color: var(--pc-accent); }
+/* An ordinary HTML note's editor (wiki/note-edit.ts), on the column's paper: the page's
+   typeface and size, so a note reads the same while it is edited. */
+.hoard-note-mode button, .hoard-note-beside button {
+  background: none; border: 1px solid var(--pc-muted); border-radius: 4px; color: inherit; font-size: 12px;
+  padding-inline: 12px; min-block-size: var(--press); min-inline-size: 44px;
 }
-.hoard-note-mode button:hover { border-color: var(--accent); color: var(--accent); }
-.hoard-note-mode button[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+.hoard-note-mode { margin-block-end: 12px; }
+/* as high as the longest it says as a note begins, whose words stand unseen beside it with no width of their own */
+.hoard-note-mode p { display: flow-root; }
+.hoard-note-mode p[data-room]::before { content: attr(data-room); float: inline-start; inline-size: 100%; margin-inline-end: -100%; visibility: hidden; }
+.hoard-note-mode button { margin-block-start: 8px; }
+.hoard-note-mode button:hover, .hoard-note-beside button:hover { border-color: var(--pc-accent); color: var(--pc-accent); }
+.hoard-note-mode button[hidden], .hoard-note-mode p[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+/* where the note is on its way to being written, said once when that changes and not at each word */
+.hoard-note-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The notes that have words and no file: above any page, and on the Notes screen above
+   the list or the section in its place. */
+.hoard-unmade-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-block-end: 12px; padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent); font-size: 13px;
+}
+.hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 8px; overflow-wrap: anywhere; }
+.hoard-unmade-open { min-block-size: var(--press); min-inline-size: 44px; padding-inline: 8px; background: none; border: 0; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#notes-left .hoard-unmade { flex: none; max-block-size: 40%; overflow-y: auto; }
+#notes-left .hoard-unmade-note { color: #eee; margin-inline: var(--notes-indent) 8px; margin-block-start: 12px; }
+body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
+/* on a phone the two buttons go under the words, side by side, with their own words in line with those */
+.hoard-wish-acts { display: flex; gap: 0 12px; margin-inline-start: -8px; }
+.hoard-wishes .hoard-unmade-note p { flex-basis: 16em; }
+/* asked for again, and out: pressed again it does nothing */
+.hoard-unmade-open[aria-disabled=true] { text-decoration: none; cursor: default; }
+.hoard-unmade-open[hidden] { display: none; }
+/* the note itself says it, where it is in sight */
+.hoard-unmade-note.shown { display: none; }
+/* Words typed that the note or page may lack, shown with it until they are removed. */
+.hoard-note-beside {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 12px; padding: 8px 12px;
+  border: 1px solid var(--pc-muted); border-radius: 4px;
+}
+.hoard-note-beside-words {
+  flex: 1 1 100%; max-block-size: 12em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 13px; user-select: text; cursor: text;
+}
+.hoard-note-beside-words:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .hoard-note-editor {
-  --hne-text: currentColor; --hne-muted: var(--muted); --hne-accent: var(--accent); --hne-on-accent: var(--bg);
-  --hne-border: color-mix(in srgb, var(--muted) 45%, transparent); --hne-tooltip-bg: var(--pane);
-  --hne-code-bg: color-mix(in srgb, var(--muted) 14%, transparent);
-  margin-block-end: 12px; cursor: text;
+  --hne-text: currentColor; --hne-muted: var(--pc-muted); --hne-accent: var(--pc-accent); --hne-on-accent: var(--paper);
+  --hne-border: var(--pc-rule); --hne-tooltip-bg: var(--paper); --hne-code-bg: var(--pc-card);
+  --hne-raised: color-mix(in srgb, var(--pc-muted) 22%, var(--paper)); --hne-selection: color-mix(in srgb, var(--pc-accent) 28%, transparent);
+  /* NEO's own letters (styles.css, body), for what is NEO's to say among the note's */
+  --hoard-ui-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --hne-press: var(--press);
+  margin-block: 12px; font-family: var(--body-font); font-size: 15px; cursor: text;
 }
-.hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; }
-.hoard-note-editor .hne-block-edit { min-block-size: 44px; min-inline-size: 44px; padding-inline: 12px; }
-.hoard-note-editor:focus-within { outline: 2px solid var(--accent); outline-offset: 4px; }
+/* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */
+.hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; line-height: 1.45; overflow: visible; }
+.hoard-note-editor .cm-editor.hne-source .cm-scroller { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+/* a space at the end of a line hangs there, as on NEO's own pages, and does not start the next */
+.hoard-note-editor .cm-editor .cm-content { white-space: pre-wrap; caret-color: var(--pc-accent); }
+.hoard-note-editor .hne-block-edit { min-block-size: var(--press); min-inline-size: 44px; padding-inline: 12px; }
+/* a note that is only read offers no piece of it to edit */
+.hoard-note-editor .cm-content[contenteditable="false"] :is(.hne-block-edit, .hne-table-strip) { display: none; }
+.hoard-note-editor .cm-content[contenteditable="false"] .hne-table-open:not(:has(> .hne-table-foot:not(:empty))) { padding-block-end: 16px; }
+/* the title is above it, and the page's menu has the rest */
+.hoard-note-editor .hne-head { display: none; }
+/* as on NEO's own pages, headings stay under the title */
+.hoard-note-editor .cm-content { padding-block: 0; }
+.hoard-note-editor .cm-line { padding-inline: 0; }
+.hoard-note-editor .hne-line:is(.hne-h1, .hne-h2, .hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-size: 1em; font-weight: 700; line-height: 1.3; padding-block: 16px 8px; }
+.hoard-note-editor .hne-line.hne-h1 { font-size: calc(20em / 15); }
+.hoard-note-editor .hne-line:is(.hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-style: italic; }
+.hoard-note-editor .hne-line.hne-p { padding-block: 0 8px; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p:not(.hne-item) { padding-block-start: 8px; }
+/* under the item, as a quote's bar is as tall as the quote's own room */
+.hoard-note-editor .hne-item:has(+ .hne-gap + .hne-quote) { padding-block-end: 12px; }
+.hoard-note-editor .hne-block { margin-inline: 0; }
+/* What is said of a note's saving (wiki/save-line.ts, save-card.ts): a word beside its title, and
+   a card for what the writer must know or choose, in sight however far down the note they are. */
+.hoard-note-save, .hoard-note-remark { font-size: 12px; line-height: 1.3; color: var(--pc-muted); }
+:is(.hoard-note-save, .hoard-note-remark, .hoard-note-card)[hidden], .hoard-note-card [hidden] { display: none; }
+.hoard-col-bar .hoard-note-save { flex: 0 1 auto; padding-inline: 8px; text-align: end; text-wrap: balance; }
+.hoard-note-card {
+  position: sticky; inset-block-start: 48px; z-index: 1;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; box-sizing: border-box; max-block-size: calc(100vh / var(--ui-zoom, 1) - 108px); margin-block-end: 12px; padding: 8px 12px;
+  background: var(--pc-card); border-radius: 6px; font-size: 13px; line-height: 1.45;
+}
+.hoard-note-card.asks { border-inline-start: 3px solid var(--red); }
+/* while the keyboard is in the text it stands over the column, and the text stays where it is */
+.hoard-note-card.over { position: absolute; inset-inline: max(20px, (100% - 599px) / 2); inset-block-start: calc(28px / var(--ui-zoom, 1) + 48px); z-index: 4; max-block-size: calc(100% - 28px / var(--ui-zoom, 1) - 60px); margin: 0; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
+.hoard-note-card.over.foot { inset-block: auto 12px; }
+/* What is said at the foot of the window (#hint in styles.css) stands on the card while that is in the way there, and in its own place otherwise. */
+.hoard-note-card.over.foot { anchor-name: --hoard-note-card; }
+#hint { bottom: max(54px, min(anchor(--hoard-note-card top, 0px) + 8px, (180px - anchor(--hoard-note-card bottom, 180px)) * 99)); }
+.hoard-panel-beside .hoard-note-card.over { inset-inline: max(20px, (100% - var(--panel-side) - 599px) / 2) calc(var(--panel-side) + max(20px, (100% - var(--panel-side) - 599px) / 2)); }
+/* the two texts give way to what is said and the buttons, and scroll */
+.hoard-note-card.both { flex-flow: column nowrap; align-items: stretch; }
+.hoard-note-card.both > p { flex: none; }
+.hoard-note-asks { display: flex; flex-wrap: wrap; gap: 8px; }
+.hoard-note-card > p { flex: 1 1 15em; margin: 0; font-size: 13px; color: inherit; }
+.hoard-note-card .hoard-note-remark { color: inherit; }
+.hoard-note-texts { flex: 0 1 auto; min-block-size: 44px; max-block-size: calc((100vh - var(--kb, 0px)) * 0.24 / var(--ui-zoom, 1)); overflow-y: auto; }
+.hoard-note-texts > p { font-size: 12px; }
+.hoard-note-text { margin-block: 2px 8px; padding-inline-start: 10px; border-inline-start: 1px solid var(--pc-muted); font-family: var(--body-font); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.hoard-note-card button { flex: none; min-block-size: var(--press); min-inline-size: 44px; padding-inline: 12px; background: none; border: 1px solid var(--pc-muted); border-radius: 4px; color: inherit; font-size: 13px; }
+.hoard-note-card button:not(.hoard-note-other) { border-color: var(--pc-accent); color: var(--pc-accent); font-weight: 600; }
+.hoard-note-card button:hover { border-color: var(--pc-accent); color: var(--pc-accent); }
+.hoard-note-card button[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+
+/* Properties: what a note's head holds, over its words (wiki/note-properties.ts). An index card,
+   each name over its value: four to a line where there is room and two where there is not. The
+   field being changed joins its tray of choices, so that the two read as one thing. */
+.hoard-props { container: hoard-props / inline-size; margin-block: 8px 24px; font-size: 13px; line-height: 1.4; color: var(--ink); }
+.hoard-props[hidden], .hoard-props [hidden] { display: none; }
+/* the room a save's message leaves over them (wiki/save-card.ts) has the margin, and is as much as it says:
+   between two margins it would part them, and move the text by the smaller */
+.hoard-note-room { margin-block-start: 8px; }
+.hoard-note-room:has(+ .hoard-props[hidden]) { margin-block-start: 12px; }
+.hoard-note-room + .hoard-props, .hoard-note-room + .hoard-props[hidden] ~ .hoard-note-editor { margin-block-start: 0; }
+.hoard-props button { padding: 0; background: none; border: none; border-radius: 4px; color: inherit; }
+.hoard-props-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: dense; column-gap: 24px; }
+/* a line of its own, its word where the text starts, whether it is folded or not; folded it says what matters most too */
+.hoard-props .hoard-props-fold { display: flex; align-items: center; gap: 12px; inline-size: 100%; min-block-size: var(--press); border-block: 1px solid transparent; border-radius: 0; font-size: 13px; color: var(--pc-muted); text-align: start; }
+.hoard-props-fold .hoard-props-chevron { font-size: 10px; }
+.hoard-props .hoard-props-fold:hover { color: var(--pc-accent); }
+.hoard-props .hoard-props-fold[aria-expanded='false'] { border-block-color: var(--pc-rule); color: var(--ink); }
+.hoard-props-summary { flex: 1; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--pc-muted); }
+.hoard-props-fold[aria-expanded='true'] .hoard-props-summary { display: none; }
+.hoard-props-fold[aria-expanded='false'] .hoard-props-chevron { margin-inline-start: auto; rotate: -90deg; color: var(--pc-muted); }
+:dir(rtl) .hoard-props-fold[aria-expanded='false'] .hoard-props-chevron { rotate: 90deg; }
+
+.hoard-prop { position: relative; min-block-size: 44px; padding-block: 4px; border-block-end: 1px solid var(--pc-line); --pc-line: color-mix(in srgb, var(--ink) 26%, var(--paper)); }
+.hoard-prop:is([data-key='tags'], [data-key='topics'], [data-key='aliases'], .two) { grid-column: span 2; }
+/* the book's own are only read here: their line is the page's rule, and not one to write on */
+.hoard-prop.of-book { border-block-end-color: var(--pc-rule); }
+.hoard-prop-name { display: block; font-size: 12px; line-height: 1.3; color: var(--pc-muted); }
+.hoard-prop-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; overflow-wrap: anywhere; }
+.hoard-prop-value:empty { display: none; }
+.hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { position: relative; z-index: 1; }
+/* a mouse has 24px to hit, which take no room in the line */
+.hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag)::after { content: ''; position: absolute; inset-inline: 0; inset-block: -3px; }
+.hoard-props .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { color: var(--pc-accent); text-align: start; overflow-wrap: anywhere; }
+.hoard-props .hoard-prop-value .hoard-wiki-missing { color: var(--pc-muted); }
+.hoard-prop-odd { font-size: 12px; font-style: italic; white-space: nowrap; color: var(--pc-muted); }
+/* beside the first line of the value, however many there are */
+.hoard-prop-value:has(> .hoard-prop-down) { position: relative; padding-inline-end: 16px; }
+.hoard-prop-down { position: absolute; inset-block-start: 0; inset-inline-end: 0; line-height: 2; font-size: 10px; color: var(--pc-muted); }
+/* the whole field is the button, and its links lie over it */
+.hoard-props .hoard-prop-press { position: absolute; inset: 0; }
+.hoard-prop:has(> .hoard-prop-press:hover) { border-block-end-color: var(--pc-accent); }
+.hoard-prop-press:focus-visible { outline-offset: -2px; }
+
+.hoard-prop.on { margin-inline: -8px; padding-inline: 8px; background: var(--pc-card); border-block-end-color: transparent; border-radius: 6px 6px 0 0; box-shadow: inset 0 2px 0 var(--pc-accent); }
+.hoard-prop.whole { grid-column: 1 / -1; }
+.hoard-prop-box { display: flex; align-items: center; margin-block: -3px -8px; }
+.hoard-prop-input { flex: 1; min-inline-size: 0; inline-size: 100%; block-size: 44px; margin-block-start: -12px; padding: 12px 0 0; font: inherit; color: var(--ink); background: none; border: none; border-radius: 0; }
+.hoard-prop-input:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--pc-accent); }
+.hoard-prop-input::selection { background: color-mix(in srgb, var(--pc-accent) 28%, transparent); }
+.hoard-prop-input[aria-invalid='true'] { box-shadow: inset 0 -2px 0 var(--red); }
+.hoard-props .hoard-prop-off { position: relative; flex: none; inline-size: 24px; block-size: 32px; font-size: 15px; color: var(--pc-muted); }
+.hoard-prop-off::after { content: ''; position: absolute; inset-block: -6px; inset-inline: -4px; }
+.hoard-props .hoard-prop-off:hover { color: var(--pc-accent); }
+.hoard-prop-chip { display: inline-flex; align-items: center; }
+.hoard-props-tray { grid-column: 1 / -1; margin: 0 -8px 16px; padding: 4px 8px 8px; background: var(--pc-card); border-radius: 0 0 6px 6px; }
+.hoard-prop.whole + .hoard-props-tray { border-radius: 0 0 6px 6px; }
+.hoard-props-note { margin: 0; padding-block: 4px; font-size: 12px; color: var(--pc-muted); }
+.hoard-props-note:empty { display: none; }
+.hoard-props-offers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; margin: 0; padding: 0; list-style: none; }
+.hoard-props-offer { display: flex; flex-wrap: wrap; align-content: center; align-items: baseline; min-block-size: var(--press); margin-inline: -8px; padding-inline: 8px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hoard-props-offer small { flex-basis: 100%; font-size: 12px; line-height: 1.3; color: var(--pc-muted); }
+.hoard-props-offer u { text-decoration-color: var(--pc-accent); text-underline-offset: 3px; }
+.hoard-props-offers[aria-disabled='true'] { opacity: 0.6; }
+.hoard-props-offer:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.hoard-props-offer.lit { box-shadow: inset 0 0 0 2px var(--pc-accent); }
+.hoard-props-offer[aria-selected='true'] { font-weight: 600; }
+.hoard-props-offer[aria-selected='true']::after { content: '✓' / ''; margin-inline-start: 8px; color: var(--pc-accent); }
+
+.hoard-props-line, .hoard-props-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-block-size: var(--press); margin: 0; color: var(--pc-muted); }
+.hoard-props-foot { justify-content: space-between; gap: 0 24px; font-size: 12px; }
+.hoard-props .hoard-props-act { min-block-size: var(--press); min-inline-size: 44px; font-size: 13px; color: var(--pc-accent); }
+.hoard-props .hoard-props-act:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hoard-props-said:not(:has(:not(:empty, [hidden]))) { display: none; }
+.hoard-props-said .hoard-props-act { margin-inline-start: 8px; }
+
+@container hoard-props (max-width: 479.98px) {
+  .hoard-props-grid, .hoard-props-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* a finger's sizes: 44px and over, and beside its links a field keeps a place to press */
+@media (pointer: coarse) {
+  .hoard-prop { min-block-size: 56px; padding-block: 8px; }
+  /* the words stand where others do, and a second line of them is a finger's width below */
+  .hoard-prop-value:has(.hoard-wiki-link, .hoard-prop-tag) { row-gap: 24px; }
+  .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { min-block-size: 44px; min-inline-size: 44px; margin-block: calc((1lh - 44px) / 2); }
+  .hoard-prop:has(.hoard-prop-press):has(.hoard-wiki-link, .hoard-prop-tag) { padding-inline-end: 44px; }
+  .hoard-props .hoard-prop-off { inline-size: 44px; block-size: 44px; }
+  .hoard-prop-off::after { content: none; }
+}
+@media (max-width: 699.98px) {
+  .hoard-props { font-size: 15px; margin-block-end: 16px; }
+  .hoard-props .hoard-props-fold { font-size: 15px; }
+  .hoard-props :is(.hoard-prop-name, .hoard-prop-odd, .hoard-prop-down, .hoard-props-summary, .hoard-props-note, .hoard-props-foot, .hoard-props-act, small) { font-size: 13px; }
+  .hoard-prop-input { font-size: 17px; }
+}
+
+/* ---- a draft status in a table the librarian fills in (wiki/status-cells.ts) ---- */
+.hoard-note-editor .hne-choice, .hoard-note-editor .hne-table-foot { font-family: var(--hoard-ui-font); font-size: 13px; }
+.hoard-note-editor .hne-table-foot { font-size: 12px; }
+/* what the librarian says of the pieces is in NEO's letters, and their names in the note's */
+.hoard-note-editor thead .hne-cell-locked, .hoard-note-editor .hne-cell-day { font-family: var(--hoard-ui-font); font-size: 13px; }
+.hoard-note-editor .hne-cell-day:not(:has(.cm-editor)) { color: var(--pc-muted); }
+/* the box lies over the button it stands for, so no column moves as it opens */
+.hoard-note-editor td:has(> .hoard-status-box) { background: var(--pc-card); box-shadow: inset 0 2px 0 var(--pc-accent); }
+.hoard-note-editor td:has(> .hoard-status-box) > .hne-choice { visibility: hidden; }
+.hoard-note-editor td:has(> .hoard-status-box) { outline: none; }
+.hoard-status-box { position: absolute; inset: 0; display: flex; }
+.hoard-status-box .hoard-prop-input { block-size: auto; margin: 0; padding: 0 10px; font-family: var(--hoard-ui-font); font-size: 13px; }
+.hoard-note-editor .hne-table .hoard-status-row > td { height: auto; padding: 0; border: none; }
+.hoard-status-row .hoard-props { margin: 0; font-family: var(--hoard-ui-font); }
+.hoard-status-row .hoard-props-tray { margin: 0 0 6px; border-radius: 0 0 6px 6px; }
+/* what came of it stands at the end of the heading's line where there is room, in sight however far down the table is read, and over the table where there is none */
+.hoard-status-said { position: sticky; inset-block-start: 52px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; background: var(--paper); font-family: var(--hoard-ui-font); font-size: 13px; line-height: 1.4; }
+.hoard-status-said.beside { block-size: 0; justify-content: flex-end; background: none; }
+.hoard-status-line { display: flex; align-items: center; gap: 8px; min-block-size: 32px; margin: 0; padding-inline: 6px 0; background: var(--paper); color: var(--ink); }
+.hoard-status-said.beside .hoard-status-line { flex: none; white-space: nowrap; }
+.hoard-status-line[data-alert]::before { content: '!' / ''; flex: none; display: inline-grid; place-items: center; inline-size: 16px; block-size: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 1; }
+.hoard-status-act { position: relative; flex: none; min-inline-size: 44px; min-block-size: 32px; padding: 0 6px; background: none; border: none; border-radius: 4px; font: inherit; color: var(--pc-accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.hoard-status-act::after { content: ''; position: absolute; inset-block: -6px; inset-inline: 0; }
+@media (pointer: coarse) {
+  .hoard-note-editor :is(.hne-choice, .hoard-status-said, .hoard-status-box .hoard-prop-input) { font-size: 15px; }
+  .hoard-note-editor .hne-table-foot { font-size: 13px; }
+  .hoard-status-act { min-block-size: 44px; }
+  .hoard-status-act::after { content: none; }
+}
 
 .hoard-extra { display: inline-flex; gap: 8px; margin-inline-start: 8px; }
 .hoard-extra[hidden] { display: none; }
-.hoard-mark .hoard-extra button { min-block-size: 44px; min-inline-size: 44px; }
+.hoard-mark .hoard-extra button { min-block-size: var(--press); min-inline-size: 44px; }
 
-/* Marks in the Wiki pane (marks/pane-marks.ts): drawn on the pane's own lines with the
-   plugin's own highlights, the same look as on the page. */
-::highlight(hoard-pane-comment) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
-::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
-::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
-::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
-::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
-.hoard-pane-marks { margin-block-start: 12px; }
-.hoard-pane-marks-head { display: flex; align-items: center; gap: 8px; margin-inline: 12px; }
-.hoard-pane-marks-title { flex: 1; margin: 0; font-size: 11px; font-weight: normal; color: var(--muted); }
+/* Comments on the page shown (marks/pane-marks.ts): under the page after a rule, drawn on
+   its lines with the plugin's own highlights. The cards are NEO's sticky shape on paper. */
+/* in the column alone: a style for the whole window is worked out for every element of a long note */
+:where(.hoard-page-column)::highlight(hoard-pane-comment) { background-color: var(--pc-mark); }
+:where(.hoard-page-column)::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
+/* the words of the card the writer is at, over what already marks them; in full ink, as a struck word's own grey is too faint on it */
+:where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: var(--ink); }
+/* a link's own colours are too faint on these, and its line takes the colour of its words */
+.hoard-note-editor .hne-link::highlight(hoard-pane-comment),
+.hoard-note-editor .hne-link::highlight(hoard-pane-highlight),
+.hoard-note-editor .hne-link::highlight(hoard-pane-flagged),
+.hoard-note-editor .hne-link::highlight(hoard-wiki-found) { color: var(--ink); }
+/* a suggestion's line goes under a link's, which says what the link leads to */
+.hoard-note-editor .hne-link::highlight(hoard-pane-suggestion),
+.hoard-note-editor .hne-link::highlight(hoard-pane-insertion) { text-underline-offset: 0.5em; }
+.hoard-pane-marks { margin-block-start: 32px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
+.hoard-pane-marks.bare { border-block-start: 0; }
+.hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
+.hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
 .hoard-pane-add, .hoard-pane-suggest {
-  background: none; border: none; color: var(--muted); font-size: 11px;
-  min-block-size: 44px; min-inline-size: 44px; opacity: 0;
+  min-block-size: var(--press); padding-inline: 8px; background: none; border: none; border-radius: 4px;
+  font-size: 12px; color: var(--pc-muted);
 }
-.hoard-wiki-pane:hover :is(.hoard-pane-add, .hoard-pane-suggest), .hoard-pane-add:focus-visible, .hoard-pane-suggest:focus-visible { opacity: 1; }
-.hoard-pane-add:hover, .hoard-pane-suggest:hover { color: var(--accent); }
+/* on a phone they have a row of their own under the heading, and start where it does */
+@media (max-width: 699.98px) {
+  .hoard-pane-marks-title { flex-basis: 100%; }
+  .hoard-pane-add { margin-inline-start: -8px; }
+}
+.hoard-pane-add:hover, .hoard-pane-suggest:hover { color: var(--pc-accent); }
+.hoard-pane-marks .hoard-alert, .hoard-pane-marks .hoard-status { margin-inline: 0; }
+/* what an undo says (wiki/page-undo.ts), over the foot of the column until the next change: its place is under a long page's text */
+.hoard-pane-marks > :is(.hoard-in-sight, .hoard-pinned):not(:empty) {
+  position: absolute; inset-inline: 0; inset-block-end: var(--hoard-foot, 0); z-index: 3; margin: 0; padding-block: 10px 12px; padding-inline: max(32px, (100% - 575px) / 2);
+  background: var(--paper); border-block-start: 1px solid var(--pc-rule);
+}
+/* the card of the words the writer is at, or what a choice made on it left (marks/pinned.ts), there while its own place is under the text */
+:is(#split-body, #notes-page) .hoard-pane-marks .hoard-pinned:is(.hoard-mark, .hoard-typed-done, .hoard-typed-problem) {
+  position: absolute; inset-inline: max(20px, (100% - 599px) / 2); inset-block-end: 12px; z-index: 3; margin: 0; max-block-size: 45%; overflow-y: auto;
+  padding: 8px 12px; border: 1px solid var(--pc-muted); border-radius: 6px; background: var(--pc-card);
+}
+:is(#split-body, #notes-page) .hoard-pane-marks .hoard-mark.hoard-pinned { border-inline-start: 6px solid var(--pc-accent); }
+.hoard-typed-cards:has(.hoard-pinned) { position: static; }
 .hoard-pane-composer { cursor: default; }
-.hoard-pane-marks textarea:focus-visible, .hoard-pane-marks button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hoard-pane-marks .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
-.hoard-pane-marks .hoard-mark .hoard-label, .hoard-pane-marks .hoard-mark .hoard-reply, .hoard-pane-marks .hoard-mark .s-actions { opacity: 0; }
-.hoard-pane-marks .hoard-mark:hover :is(.hoard-label, .hoard-reply, .s-actions),
-.hoard-pane-marks .hoard-mark:focus-within :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+.hoard-pane-marks .s-actions button { min-block-size: var(--press); min-inline-size: 44px; }
+:is(#split-body, #notes-page) .sticky:is(.hoard-mark, .hoard-pane-composer) {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; box-shadow: none;
+  background: var(--pc-card); color: var(--ink); border-inline-start: 3px solid var(--pc-accent);
+  font-size: 13px; line-height: 1.4;
+}
+:is(#split-body, #notes-page) .sticky.hoard-mark.active { border-inline-start-width: 6px; }
+:is(#split-body, #notes-page) .sticky.hoard-mark.resolved { border-inline-start-color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .s-ch { font-size: 12px; font-style: italic; text-transform: none; letter-spacing: 0; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .hoard-quote { display: flex; align-items: center; min-block-size: var(--press); margin-block: -8px -4px; }
+/* the words a comment on a note is about, which a press goes to */
+.hoard-page-column .sticky button.hoard-quote { inline-size: 100%; padding: 0; background: none; border: none; text-align: start; }
+.hoard-page-column .sticky button.hoard-quote:hover { text-decoration: underline; text-underline-offset: 2px; }
+:is(#split-body, #notes-page) .sticky :is(.hoard-who, .hoard-label) { font-size: 12px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky textarea { color: var(--ink); }
+:is(#split-body, #notes-page) .sticky .s-actions button { font-size: 12px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .s-actions button:hover { color: var(--pc-accent); }
+:is(#split-body, #notes-page) .sticky .s-actions .s-sep { color: var(--pc-rule); }
+/* a suggestion's words read as they were typed, and a typed one's card names what it is */
+:is(#split-body, #notes-page) .sticky:is(.waiting, .hoard-typed-card) .hoard-quote { font-size: 13px; font-style: normal; color: inherit; }
+:is(#split-body, #notes-page) .sticky.hoard-typed-card .hoard-quote { display: block; min-block-size: 0; margin-block: 0; font-weight: 600; }
+:is(#split-body, #notes-page) .stickies-empty { padding: 0; text-align: start; font-size: 13px; line-height: 1.4; color: var(--pc-muted); }
+/* what a card can do is in sight before the pointer comes to it: a tap has no hover */
+.hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+/* Suggestions typed in an ordinary HTML note (marks/note-signs.ts), drawn in its editor with
+   their signs hidden: words asked for underlined, words that would go struck, a comment in
+   brackets, and a whole paragraph or item asked for behind a double rule, so each reads
+   without colour. */
+.hoard-typed-sign { display: none; }
+ins.hoard-typed { text-decoration: underline solid var(--pc-accent); text-underline-offset: 0.2em; }
+/* clear of a link's own line, which says what the link leads to */
+ins.hoard-typed:has(.hne-link), .hne-link ins.hoard-typed { text-underline-offset: 0.5em; }
+del.hoard-typed { text-decoration: line-through; color: var(--pc-muted); }
+mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, transparent); color: inherit; }
+.hoard-typed-aside { font-style: italic; color: var(--pc-muted); }
+.hoard-typed-aside::before { content: '['; }
+.hoard-typed-aside::after { content: ']'; }
+/* words that stand for others, and a comment on them, keep clear of what they follow */
+.hoard-typed-apart { margin-inline-start: 0.25em; }
+.hoard-note-editor .hne-line.hoard-callout { padding-block: 0.15em; border-inline-start-color: var(--pc-accent); color: inherit; }
+.hoard-note-editor .hoard-callout + .hne-gap + .hne-line { padding-block-start: 8px; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout] { font-weight: 600; }
+.hoard-note-editor .hne-line.hoard-callout[data-callout]::before {
+  content: attr(data-callout); display: block; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; color: var(--pc-accent);
+}
+.hoard-note-editor .hne-line.hoard-typed-added { position: relative; isolation: isolate; padding-inline-start: 0.95em; }
+.hoard-note-editor .hne-line.hoard-typed-added.hne-item { padding-inline-start: calc(var(--hne-depth, 1) * 1.6em); }
+/* clear of the lines beside it, and round its own words alike */
+.hoard-note-editor .hne-line.hoard-typed-added::after {
+  content: ''; position: absolute; inset-inline: 0; inset-block: 0; z-index: -1;
+  border-inline-start: 4px double var(--pc-accent); background-color: color-mix(in srgb, var(--pc-accent) 9%, transparent);
+}
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item) { padding-block: 4px 12px; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item) { padding-block-start: 12px; }
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-end: 8px; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-start: 8px; }
+.hoard-typed-added ins.hoard-typed { text-decoration: none; }
+
+/* Their cards, above the page's comments. A card's words are the change itself, whole, and
+   its small text keeps to a share of the card's own colour, which reads on it in every
+   theme. The last choice made leaves a line in its card's place, with Undo. */
+.hoard-typed-cards { position: relative; margin-block-end: 20px; }
+.hoard-typed-cards > h4 { margin-block: 0 8px; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
+/* said aloud only: the heading's count and the line with Undo already show it */
+.hoard-typed-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hoard-typed-problem { margin: 0 0 12px; padding-inline-start: 9px; border-inline-start: 3px solid var(--red); font-size: 12px; }
+.hoard-typed-problem:empty { display: none; }
+.hoard-typed-cards .hoard-typed-card.sticky .hoard-quote { cursor: default; }
+.hoard-typed-cards .hoard-typed-card.sticky .hoard-typed-change del { color: var(--pc-muted); }
+/* the choices share one row, each in the same place on every card */
+.hoard-typed-cards .hoard-typed-card.sticky .s-actions { display: flex; flex-wrap: wrap; justify-content: space-between; margin-inline: -4px; }
+.hoard-typed-cards .hoard-typed-card.sticky .s-actions button { padding-inline: 4px; }
+.hoard-typed-change { margin-block: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hoard-typed-change ins { text-decoration: underline solid var(--pc-accent); text-underline-offset: 0.2em; }
+.hoard-typed-change mark { background-color: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; }
+.hoard-pane-marks .hoard-mark:focus-visible, .hoard-typed-cards h4:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.hoard-typed-done { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 12px; color: var(--muted); }
+.hoard-typed-done p { flex: 1; min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
+.hoard-typed-onward { margin-block: 0; font-size: 12px; color: var(--muted); }
+:is(.hoard-typed-undo, .hoard-typed-next, .hoard-typed-refresh) {
+  background: none; border: 1px solid var(--muted); border-radius: 4px; color: inherit; font: inherit; font-size: 12px;
+  padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
+}
+:is(.hoard-typed-undo, .hoard-typed-next, .hoard-typed-refresh):hover { border-color: var(--pc-accent, var(--accent)); color: var(--pc-accent, var(--accent)); }
+:is(.hoard-pane-marks, .hoard-typed-notes) button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+
+/* The notes that have them, at the foot of the Ripple section: a button each, its count at
+   the end of the row. */
+.hoard-typed-notes-head { display: flex; align-items: center; gap: 8px; margin-block-start: 12px; }
+.hoard-typed-notes-head .hoard-ripple-group { flex: 1; margin-block: 0; }
+.hoard-typed-refresh { border-color: transparent; color: var(--muted); }
+button.hoard-typed-note {
+  display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: 44px; padding: 6px 4px;
+  background: none; border: none; border-radius: 4px; color: inherit; font: inherit; font-size: 12px; text-align: start; cursor: pointer;
+}
+button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.hoard-typed-note-title { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+
 /* Search beside the book: a field, where to look, a line saying what was found, and the
    results in a group per book, each a button with the words around the match. */
 .hoard-search { margin-inline: 12px; }
-.hoard-search-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hoard-search-form { position: relative; display: flex; flex-wrap: wrap; gap: 6px 2px; align-items: center; }
 .hoard-search-label { flex-basis: 100%; font-size: 11px; color: var(--muted); }
-.hoard-search-field { flex: 1 1 10em; min-block-size: 32px; font: inherit; font-size: 13px; }
-.hoard-search-scope { min-block-size: 32px; font: inherit; font-size: 12px; }
+.hoard-search-field { flex: 1 1 100%; min-inline-size: 0; min-block-size: 32px; font: inherit; font-size: 13px; }
+.hoard-search-scope { flex: none; min-block-size: 32px; margin-inline-start: auto; font: inherit; font-size: 12px; }
+
+/* The properties to search by (search/offers-list.ts): a button that shows them, under the field a
+   name that typed letters may begin, and the list. That lies over the results and pushes none of
+   them, and is no taller than its pane has room for (--room). */
+:is(.hoard-search-property, .hoard-search-hint) { min-block-size: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+/* beside where to look in the narrowest pane too, on two lines of its own if it must */
+.hoard-search-property { flex: 1 1 4em; max-inline-size: max-content; margin-inline-start: -8px; padding-inline-end: 4px; text-align: start; }
+:is(.hoard-search-property, .hoard-search-hint):hover, .hoard-search-property[aria-expanded='true'] { color: var(--accent); }
+.hoard-search-down { margin-inline-start: 5px; }
+.hoard-search-hints { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+.hoard-search-hint { max-inline-size: 100%; border-color: color-mix(in srgb, currentColor 45%, transparent); color: var(--accent); overflow-wrap: anywhere; }
+.hoard-search-tray {
+  --quiet: color-mix(in srgb, currentColor 74%, transparent);
+  position: absolute; z-index: 3; inset-block-start: calc(100% + 2px); inset-inline: 0; display: flex; flex-direction: column;
+  max-block-size: clamp(84px, var(--room, 312px), 312px);
+  padding: 4px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, var(--pane)); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+}
+.hoard-search-offers { flex: 0 1 auto; min-block-size: 0; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.hoard-search-offer { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 0 10px; min-block-size: 32px; padding: 3px 8px; border-radius: 5px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; cursor: pointer; }
+.hoard-search-offer > span { min-inline-size: 0; }
+.hoard-search-offer small { margin-inline-start: auto; font-size: 12px; color: var(--quiet); }
+.hoard-search-offer u { text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.hoard-search-offer:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.hoard-search-offer[aria-selected='true'] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hoard-search-note { margin: 0; padding: 6px 8px; font-size: 12px; line-height: 1.4; color: var(--quiet); }
+.hoard-search-note:empty { display: none; }
+#notes-section .hoard-search-offer { min-block-size: 44px; }
+@media (pointer: coarse) {
+  :is(.hoard-search-property, .hoard-search-hint, .hoard-search-offer) { min-block-size: 44px; }
+}
 .hoard-search .hoard-status { font-size: 12px; color: var(--muted); }
 .hoard-search-book { margin-block: 12px 4px; font-size: 12px; }
 .hoard-search-list { list-style: none; margin: 0; padding: 0; }
@@ -240,13 +877,33 @@ body.light .hoard-tree-error { color: var(--red); }
   background: none; border: none; border-radius: 4px; color: inherit; font: inherit; font-size: 12px; cursor: pointer;
 }
 .hoard-search-hit:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.hoard-search-hit:focus-visible, .hoard-search-field:focus-visible, .hoard-search-scope:focus-visible {
+:is(.hoard-search-hit, .hoard-search-field, .hoard-search-scope, .hoard-search-property, .hoard-search-hint):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 .hoard-search-where { display: block; font-size: 11px; color: var(--muted); }
 .hoard-search-words { display: block; overflow-wrap: anywhere; }
 .hoard-search-words mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; }
-::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* The tags of the notes (tags/window.ts), over the list of notes alone: beside a book, whose pane
+   stacks its sections, some hundreds of rows would put the others out of reach. The field that
+   narrows them stays in sight over the rows, and a row the arrows come to is never behind it. */
+#side-pane [data-pane='tags'] { display: none; }
+.hoard-tags-top { position: sticky; inset-block-start: 0; z-index: 2; padding-block-end: 8px; background: var(--pane); }
+:is(.hoard-tags-filter, .hoard-tags-order) { display: flex; align-items: center; gap: 8px; min-block-size: var(--press); font-size: 13px; }
+:is(.hoard-tags-filter, .hoard-tags-order) > span { color: var(--muted); }
+.hoard-tags-order { justify-content: space-between; margin-block-end: 8px; }
+.hoard-tags-field { flex: 1; font: inherit; }
+.hoard-tags-sort { font: inherit; font-size: 12px; }
+.hoard-tags .hoard-status { margin-block: 8px 0; }
+.hoard-tags-list { list-style: none; margin: 0; padding: 0; }
+.hoard-tags-row {
+  display: flex; align-items: center; gap: 12px; min-block-size: var(--press); padding: 4px; scroll-margin-block-start: calc(var(--hoard-tags-top, 52px) + 8px);
+  text-align: start; background: none; border: none; border-radius: 4px; color: inherit; font: inherit; cursor: pointer;
+}
+.hoard-tags-row:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.hoard-tags-row:hover .hoard-tags-count { color: inherit; }
+:is(.hoard-tags-row, .hoard-tags-field, .hoard-tags-sort):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Ripple beside the book: two buttons, what waits for the judge, and a card per proposal
    whose buttons show on hover or focus, as a comment's do. A change shows the old words
@@ -257,13 +914,206 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-ripple-group { margin-block: 12px 4px; font-size: 12px; font-weight: 600; }
 .hoard-ripple-jobs { margin: 0; padding-inline-start: 1.2em; font-size: 12px; }
 .hoard-ripple-problem { display: block; margin: 2px 0 0; }
-.hoard-ripple-card { cursor: default; }
+/* the pane's muted is made for the pane, and a card is a shade lighter */
+.hoard-ripple-card { cursor: default; --muted: color-mix(in srgb, currentColor 72%, transparent); }
 .hoard-ripple-card[data-status="deferred"] { opacity: 0.75; border-inline-start-style: dashed; }
 .hoard-ripple-change { margin-block: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hoard-ripple-change del { text-decoration: line-through; color: var(--muted); }
 .hoard-ripple-change ins { text-decoration: underline solid var(--accent); }
 .hoard-ripple-quote { margin: 6px 0 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); font-size: 11px; color: var(--muted); }
-.hoard-ripple .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
+.hoard-ripple .s-actions button { min-block-size: var(--press); min-inline-size: 44px; }
 .hoard-ripple-card .s-actions { opacity: 0; }
 .hoard-ripple-card:hover .s-actions, .hoard-ripple-card:focus-within .s-actions { opacity: 1; }
+.hoard-ripple button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .hoard-ripple button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The window that turns a page into a book (book/window.ts), in NEO's .modal, .fr-choice,
+   .btn-gold and .btn-quiet. NEO's rules for a dialog's labels and inputs are for a field under its
+   name, so a row, a choice and a box take their own here. The list scrolls and the rest stays in
+   view; in a window too low for that the whole dialog scrolls. */
+.hoard-book {
+  --book-line: color-mix(in srgb, var(--muted) 30%, var(--bg-soft)); --book-field: var(--bg); --book-text: #ddd;
+  --book-edge: color-mix(in srgb, var(--muted) 85%, var(--book-field)); color-scheme: dark;
+}
+body.light .hoard-book { --book-field: #fff; --book-text: #2b2926; color-scheme: light; }
+.hoard-book .modal {
+  display: flex; flex-direction: column; inline-size: 640px; max-inline-size: calc(100vw / var(--ui-zoom, 1) - 32px);
+  max-block-size: calc((100vh - 48px) / var(--ui-zoom, 1)); padding: 22px 38px 16px; color: var(--book-text);
+}
+.hoard-book .modal > * { flex: none; }
+.hoard-book h2 { margin-block-end: 4px; font-size: 24px; line-height: 1.25; }
+.hoard-book h3 { font-size: 13px; font-weight: 400; line-height: 1.4; }
+.hoard-book :is(p, label, ul) { margin: 0; }
+.hoard-book ul { padding: 0; list-style: none; }
+.hoard-book .hoard-book-about { margin-block-end: 14px; }
+.hoard-book :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hoard-book-unseen { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.hoard-book-earlier { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-end: 14px; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); }
+.hoard-book-earlier p { flex: 1 1 240px; min-inline-size: 0; font-size: 13px; overflow-wrap: anywhere; }
+
+.hoard-book-form { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-block-end: 14px; font-size: 13px; }
+.hoard-book .modal input[type='text'] {
+  min-block-size: 44px; margin: 0; padding-inline: 12px; font: inherit; font-size: 14px;
+  background: var(--book-field); border-color: var(--book-edge);
+}
+.hoard-book .modal input[type='text']:focus { border-color: var(--accent); }
+.hoard-book .modal input[type='text'][aria-invalid='true'] { border-color: var(--red); border-width: 2px; }
+.hoard-book-levels { display: contents; }
+.hoard-book-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.hoard-book .modal .fr-choice {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-block-size: 44px; padding: 0 8px;
+  background: var(--book-field); border: 1px solid var(--book-edge); border-radius: 6px;
+  color: inherit; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.hoard-book .modal .fr-choice:hover { border-color: var(--accent); }
+.hoard-book .fr-choice span { font-size: 13px; color: inherit; }
+.hoard-book .modal .fr-choice:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--book-field)); font-weight: 600; }
+.hoard-book :is(input[type='radio'], input[type='checkbox']) { flex: none; inline-size: 16px; block-size: 16px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.hoard-book input[type='radio'] { inline-size: 14px; block-size: 14px; }
+/* the ring goes round all that a press takes, not the box alone */
+.hoard-book :is(.fr-choice, .hoard-book-row) input:focus-visible { outline: none; }
+.hoard-book :is(.fr-choice, .hoard-book-row):has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hoard-book .hoard-book-hint { grid-column: 2; margin-block-start: -4px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
+.hoard-book-cols { display: flex; align-items: baseline; justify-content: space-between; margin-block-end: 6px; }
+.hoard-book-cols span { padding-inline-end: 24px; font-size: 12px; color: var(--muted); }
+.hoard-book .modal > .hoard-book-list {
+  flex: 0 1 auto; min-block-size: min(180px, 40vh); overflow-y: scroll; scrollbar-width: thin;
+  background: var(--book-field); border: 1px solid var(--book-line); border-radius: 6px;
+}
+.hoard-book .hoard-book-row {
+  display: flex; align-items: center; gap: 11px; min-block-size: 44px; padding-block: 6px;
+  padding-inline: calc(13px + min(var(--depth), 3) * 27px) 12px; font-size: 13px; line-height: 1.35; cursor: pointer;
+}
+.hoard-book .hoard-book-row:has(:focus-visible) { outline-offset: -2px; border-radius: 4px; }
+.hoard-book-row:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.hoard-book-row:has(:disabled), .hoard-book-row :disabled { cursor: default; }
+.hoard-book-row:has(:disabled):hover { background: none; }
+li:not(:first-child) > .hoard-book-part { border-block-start: 1px solid var(--book-line); }
+.hoard-book-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.hoard-book-part .hoard-book-name { font-weight: 600; }
+.hoard-book-untitled { font-style: italic; }
+/* beside the name, and under it where they do not both fit */
+.hoard-book-reason { display: inline-block; margin-inline-start: 8px; font-size: 12px; font-style: normal; font-weight: 400; }
+.hoard-book-reason::before { content: '\00b7\00a0\00a0' / ''; }
+.hoard-book-words { flex: none; font-variant-numeric: tabular-nums; }
+.hoard-book-off, .hoard-book-part .hoard-book-words { color: var(--muted); }
+
+.hoard-book-way { margin-block-start: 12px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.hoard-book-way h3 { color: var(--book-text); }
+.hoard-book-way ul { min-block-size: calc(var(--lines, 1) * 1lh); }
+/* empty it takes no room, and is there all the same, so what comes into it is read out */
+.hoard-book .hoard-book-alert:not(:empty) { margin-block-start: 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--red); }
+.hoard-book .hoard-book-alert:not(:empty)::before { content: '\26A0\FE0E\00a0\00a0' / ''; }
+.hoard-book-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--book-line); }
+.hoard-book .hoard-book-total { flex: 1 1 240px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.hoard-book-total span { display: block; }
+.hoard-book-total span + span { color: var(--muted); }
+.hoard-book-foot button { min-block-size: 44px; padding-inline: 20px; }
+.hoard-book-foot .btn-quiet { padding-inline: 14px; color: color-mix(in srgb, var(--muted) 60%, var(--book-text)); }
+.hoard-book-foot .btn-quiet:hover { color: var(--book-text); }
+.hoard-book-foot .btn-gold[aria-disabled='true'] { opacity: 0.5; cursor: default; filter: none; }
+/* it is still at work, so its words stay easy to read */
+.hoard-book [aria-busy='true'] .btn-gold[aria-disabled='true'], .hoard-book .modal[aria-busy='true'] .btn-gold[aria-disabled='true'] { opacity: 1; cursor: progress; }
+.hoard-book-small.modal { inline-size: 480px; }
+.hoard-book-said { display: grid; gap: 10px; margin-block: 6px 4px; }
+.hoard-book-said p { overflow-wrap: anywhere; }
+
+/* 44px to press, 30px to look at */
+.hoard-book-open {
+  position: relative; flex: none; min-block-size: 30px; padding-inline: 12px; background: none; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 60%, transparent); font-size: 12px; color: inherit;
+}
+.hoard-book-open::after { content: ''; position: absolute; inset-inline: 0; inset-block: -8px; }
+.hoard-book-open:hover { border-color: currentColor; }
+
+/* The line under the bar of a page that became a book (book/made.ts). */
+.hoard-book-became {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-block-size: 48px; margin-block: -20px 20px; padding-block: 8px;
+  border-block-end: 1px solid var(--pc-rule); font-size: 12px; line-height: 1.45; color: var(--pc-muted);
+}
+.hoard-book-became p { flex: 1 1 240px; min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
+.hoard-book-became .hoard-book-open { color: var(--ink); }
+.hoard-book-became .hoard-book-open:hover { color: var(--pc-accent); }
+
+@media (max-width: 760px) {
+  .hoard-book .modal { padding-inline: 18px; }
+  .hoard-book-form { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .hoard-book .hoard-book-hint { grid-column: 1; margin-block-start: 0; }
+}
+
+/* Outline and backlinks (wiki/note-panel.ts), beside the note or over the end of its side. The
+   page's frame is a grid for it: beside the text it has a column of its own; over it, it takes no
+   room, and lies in the same place below the window's strip. */
+.hoard-page-column { --panel-side: 280px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.hoard-note-panel {
+  position: absolute; z-index: 8; grid-area: 1 / 1 / 2 / 3; inset-block: 0; inset-inline-end: 0; inline-size: 300px;
+  background: var(--paper); box-shadow: 0 18px 60px var(--panel-shade);
+}
+.hoard-page-column { --panel-shade: rgba(0, 0, 0, 0.6); }
+body.light .hoard-page-column { --panel-shade: rgba(60, 54, 44, 0.35); }
+.hoard-panel-beside .hoard-note-panel { position: relative; z-index: auto; grid-area: 1 / 2; inline-size: var(--panel-side); border-inline-start: 1px solid var(--pc-rule); box-shadow: none; }
+.hoard-note-panel[hidden], .hoard-panel-part [hidden], .hoard-note-meta[hidden], .hoard-note-count[hidden], .hoard-panel-toggle[hidden] { display: none; }
+.hoard-moving .hoard-note-panel { visibility: hidden; }
+/* what stands over the foot of the page keeps to the text's side of it */
+.hoard-panel-beside .hoard-pane-marks > :is(.hoard-in-sight, .hoard-pinned):not(:empty) { inset-inline-end: var(--panel-side); }
+:is(#split-body, #notes-page) .hoard-panel-beside .hoard-pane-marks .hoard-pinned:is(.hoard-mark, .hoard-typed-done, .hoard-typed-problem) {
+  inset-inline: max(20px, (100% - var(--panel-side) - 599px) / 2) calc(var(--panel-side) + max(20px, (100% - var(--panel-side) - 599px) / 2));
+}
+
+/* a phone draws the flash of a tap over everything, and so over the panel that the tap has just opened */
+.hoard-panel-toggle, .hoard-note-count, .hoard-panel-tab, .hoard-template-start { -webkit-tap-highlight-color: transparent; }
+.hoard-panel-scroll { position: relative; block-size: 100%; overflow-y: auto; padding-inline-end: 12px; padding-block-end: 32px; scroll-padding-block-start: 48px; }
+/* Close stays in its corner, over the name of the part that is scrolled to */
+.hoard-panel-close { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 12px; }
+.hoard-panel-part + .hoard-panel-part { margin-block-start: 16px; }
+.hoard-panel-name {
+  position: sticky; z-index: 1; inset-block-start: 0; display: flex; align-items: center; min-block-size: 44px; margin: 0; padding-inline: 24px 44px;
+  background: var(--paper); font-size: 12px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--pc-muted);
+}
+.hoard-page-column .hoard-panel-name:focus-visible { outline-offset: -4px; }
+.hoard-panel-name b { margin-inline-start: 8px; font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.hoard-panel-part ul { margin: 0; padding: 0; list-style: none; }
+.hoard-outline-row, .hoard-backlink {
+  display: block; inline-size: 100%; min-block-size: var(--press); background: none; border: none; border-radius: 4px;
+  font-size: 13px; text-align: start; color: var(--pc-muted); overflow-wrap: anywhere;
+}
+.hoard-page-column :is(.hoard-outline-row, .hoard-backlink):focus-visible { outline-offset: -2px; }
+.hoard-outline-row { position: relative; padding-block: 4px; padding-inline: calc(24px + var(--depth, 0) * 16px) 8px; line-height: 1.3; }
+.hoard-outline-row:hover { color: var(--ink); background: var(--pc-card); }
+.hoard-outline-row[aria-current] { color: var(--ink); font-weight: 600; }
+.hoard-outline-row[aria-current]::before { content: ''; position: absolute; inset-block: 8px; inset-inline-start: 12px; inline-size: 3px; border-radius: 2px; background: var(--pc-accent); }
+.hoard-backlink { padding-block: 8px; padding-inline: 24px 8px; line-height: 1.4; }
+.hoard-backlink:hover { background: var(--pc-card); }
+.hoard-backlink strong { display: block; font-weight: 600; color: var(--ink); }
+.hoard-backlink-words { display: block; }
+.hoard-backlink u { color: var(--ink); text-decoration-color: var(--pc-accent); text-underline-offset: 3px; }
+.hoard-panel-line { margin: 0; padding-inline: 24px 8px; font-size: 13px; line-height: 1.4; color: var(--pc-muted); overflow-wrap: anywhere; }
+.hoard-panel-part .hoard-again { margin-inline-start: 24px; }
+
+/* the line under the title, which keeps its room while the count is not known; a new note with nothing in it offers a template there (wiki/templates.ts) */
+.hoard-note-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-block-size: var(--press); margin-block: 0 8px; font-size: 12px; color: var(--pc-muted); }
+.hoard-note-count, .hoard-template-start {
+  min-block-size: var(--press); min-inline-size: 44px; padding: 0; background: none; border: none; border-radius: 4px; font-size: 12px; text-align: start; color: var(--pc-muted);
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 50%, var(--paper)); text-underline-offset: 3px;
+}
+.hoard-note-count:hover, .hoard-template-start:hover { color: var(--pc-accent); }
+
+/* a phone: letters as large as its other lists have, and on a narrow one no sliver of the page beside it */
+@media (max-width: 699.98px) { .hoard-outline-row, .hoard-backlink, .hoard-panel-line { font-size: 15px; } }
+/* there its two parts are sheets, one at a time, under a line with their names (wiki/note-panel.ts) */
+.hoard-panel-tabs { display: none; }
+@media (max-width: 479.98px) {
+  .hoard-note-panel { display: flex; flex-direction: column; inline-size: 100%; }
+  .hoard-panel-tabs { display: flex; flex: none; gap: 8px; padding-inline: 12px 60px; border-block-end: 1px solid var(--pc-rule); }
+  .hoard-panel-tab { min-block-size: 48px; min-inline-size: 44px; padding-inline: 12px; background: none; border: none; box-shadow: none; font-size: 15px; color: var(--pc-muted); }
+  .hoard-panel-tab span { font-weight: 400; font-variant-numeric: tabular-nums; }
+  .hoard-panel-tab[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--pc-accent); }
+  .hoard-page-column .hoard-panel-tab:focus-visible { outline-offset: -4px; }
+  .hoard-panel-close { inset-block-start: 2px; }
+  .hoard-panel-line { padding-block-start: 8px; }
+  .hoard-panel-scroll { flex: 1; min-block-size: 0; padding-block-start: 8px; scroll-padding-block-start: 8px; }
+  .hoard-panel-name, .hoard-panel-part.hoard-panel-away { display: none; }
+  .hoard-panel-part + .hoard-panel-part { margin-block-start: 0; }
+}

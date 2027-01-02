@@ -1,7 +1,7 @@
 // The librarian's watcher on the main side: hoard's companion, driven by the chapters the
 // writer leaves instead of by polling files. The window hands over a chapter's HTML as it
 // was when the writer came to it and as last saved; the paragraphs that are new are
-// searched for the pages of every tree (as the page store lists them) by
+// searched for the pages of every tree of notes (as the page store lists them) by
 // bare name (mentions.ts), and each page the chapter has not been told about yet gets
 // one librarian comment on its first mention. The chapter's own findings are the record
 // of what it has been told (finding.ts), so a page is flagged once per chapter, however
@@ -19,12 +19,13 @@ import { validateHoardCompanionV1, validateHoardPageV1 } from '../../generated/v
 import { isMapping } from '../../librarian/frontmatter.ts';
 import { isHtmlNote, noteProperties } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
-import { oneName, writeWhole } from '../files.ts';
+import { oneName } from '../files.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { paragraphTexts } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
 import { MarkFileError, type MarkStore, pageSidecarPath, sidecarPath } from '../marks/store.ts';
-import { byPreference, parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
+import { byPreference, isUnread, parseId, READ_TREES, titleOf, type Tree } from '../pages/identity.ts';
 import { newParagraphs } from './delta.ts';
 import { findingWords, reported } from './finding.ts';
 import { mentionsIn, type WikiPage } from './mentions.ts';
@@ -42,6 +43,10 @@ export interface CompanionOptions {
   newId?: () => string;
   head?: () => Promise<string | null>;
   wrote?: (name: string) => void;
+  /** How the quiet pages' file is written; the disk when absent. */
+  writer?: LibraryWriter;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
   log: (level: Level, message: string, data?: unknown) => void;
 }
 
@@ -58,9 +63,11 @@ export type ReadRequest = ({ bookId: string; chId: string; page?: never } | { pa
 };
 
 export class CompanionFileError extends Error {
+  readonly file: string;
   constructor(file: string, why: string) {
     super(`${file} cannot be read as the librarian's quiet pages (${why}); it is left as it is until it is mended`);
     this.name = 'CompanionFileError';
+    this.file = file;
   }
 }
 
@@ -122,6 +129,8 @@ export class Companion {
     let name: string;
     if (req.page !== undefined) {
       parseId(req.page);
+      // a blank is no prose of the writer's to read
+      if (isUnread(req.page)) return { added: 0 };
       name = req.page;
     } else {
       oneName(req.bookId, 'bookId');
@@ -185,25 +194,38 @@ export class Companion {
   }
 
   /** Stop Flagging This Page, or Flag This Page Again; answers the quiet pages' ids. */
-  quiet(page: string, quiet: boolean): { quiet: string[] } {
+  async quiet(page: string, quiet: boolean): Promise<{ quiet: string[] }> {
     if (typeof page !== 'string' || page === '') throw new TypeError(`page must be a page id: ${JSON.stringify(page)}`);
-    const data = this.#quiet();
-    if (quiet) {
-      const title = this.#titleOf(page);
-      data.quiet[page] = { title, at: (this.#o.now?.() ?? new Date()).toISOString() };
-    } else {
-      delete data.quiet[page];
+    for (let attempt = 1; ; attempt += 1) {
+      const { data, raw } = this.#loadQuiet();
+      if (quiet) {
+        const title = this.#titleOf(page);
+        data.quiet[page] = { title, at: (this.#o.now?.() ?? new Date()).toISOString() };
+      } else {
+        delete data.quiet[page];
+      }
+      if (!validateHoardCompanionV1(data)) throw new TypeError(`companion: refusing to write ${JSON.stringify(validateHoardCompanionV1.errors)}`);
+      try {
+        await (this.#o.writer ?? diskWriter).write(this.#file, `${JSON.stringify(data, null, 2)}\n`, raw);
+      } catch (err) {
+        // another device changed the quiet pages between the read and the write: read them again
+        if (err instanceof StaleWrite && attempt < 5) continue;
+        throw err;
+      }
+      this.#o.wrote?.('.neo');
+      this.#o.log('info', 'companion.quiet', { page, quiet });
+      return { quiet: this.#served(data) };
     }
-    if (!validateHoardCompanionV1(data)) throw new TypeError(`companion: refusing to write ${JSON.stringify(validateHoardCompanionV1.errors)}`);
-    writeWhole(this.#file, `${JSON.stringify(data, null, 2)}\n`);
-    this.#o.wrote?.('.neo');
-    this.#o.log('info', 'companion.quiet', { page, quiet });
-    return { quiet: Object.keys(data.quiet) };
   }
 
   /** The quiet pages' ids. */
   state(): { quiet: string[] } {
-    return { quiet: Object.keys(this.#quiet().quiet) };
+    return { quiet: this.#served(this.#quiet()) };
+  }
+
+  // The quiet ids to tell: one the library does not serve stays in the file, unsaid.
+  #served(data: HoardCompanionV1): string[] {
+    return Object.keys(data.quiet).filter((id) => this.#o.serves?.(id) !== false);
   }
 
   // The title of a page that exists, or a RangeError. One stat, no listing.
@@ -215,24 +237,31 @@ export class Companion {
       throw new RangeError(`${JSON.stringify(id)} is not a page id`);
     }
     try {
-      if (statSync(path.join(this.#o.library(), ref.tree, ...ref.path.split('/'))).isFile()) return titleOf(ref.path);
+      if (this.#o.serves?.(id) !== false && statSync(path.join(this.#o.library(), ref.tree, ...ref.path.split('/'))).isFile()) return titleOf(ref.path);
     } catch { /* absent: refused below */ }
     throw new RangeError(`no page ${id}`);
   }
 
   #quiet(): HoardCompanionV1 {
+    return this.#loadQuiet().data;
+  }
+
+  /** The quiet pages, and the text they were read from (null: no file), for the write's base. */
+  #loadQuiet(): { data: HoardCompanionV1; raw: string | null } {
     const file = this.#file;
-    if (!existsSync(file)) return { version: 1, quiet: {} };
+    if (!existsSync(file)) return { data: { version: 1, quiet: {} }, raw: null };
     let data: unknown;
+    let raw: string;
     try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
+      raw = readFileSync(file, 'utf8');
+      data = JSON.parse(raw);
     } catch (err) {
       throw this.#unreadable(file, err instanceof Error ? err.message : String(err));
     }
     if (!validateHoardCompanionV1(data)) {
       throw this.#unreadable(file, (validateHoardCompanionV1.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`).join('; '));
     }
-    return data;
+    return { data, raw };
   }
 
   #unreadable(file: string, why: string): CompanionFileError {
@@ -264,7 +293,7 @@ export class Companion {
     const kept = this.#listing;
     if (kept && kept.folders && now() - kept.at < LISTING_TTL_MS && this.#sameFolders(kept.folders)) return kept.pages;
     const at = now();
-    const pages = await this.#o.pages.list();
+    const pages = (await this.#o.pages.list()).filter(({ id }) => !isUnread(id));
     const folders = this.#folders(pages);
     const recent = [...folders.values()].some((stamp) => Number(stamp) > Date.now() - RACY_MS);
     this.#listing = { pages, at, folders: recent ? null : folders };
@@ -272,7 +301,7 @@ export class Companion {
   }
 
   #folders(pages: Listed[]): Map<string, string> {
-    const names = new Set<string>(TREES);
+    const names = new Set<string>(READ_TREES);
     for (const { id } of pages) {
       for (let slash = id.indexOf('/', id.indexOf('/') + 1); slash >= 0; slash = id.indexOf('/', slash + 1)) names.add(id.slice(0, slash));
     }

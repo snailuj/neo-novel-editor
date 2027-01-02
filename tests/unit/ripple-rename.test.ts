@@ -1,18 +1,19 @@
 // Rule: only a rename's own link rewrites are ignored. A page rename rewrites [[links]] in
 // other pages in the author's commit; ripple maps the old title to the new through the
-// rename in the commit range, so those pages' words are the same and make no job. The
+// rename in the commit range, and the words of a link that were the old name to the new one's, so
+// those pages' words are the same and make no job. The
 // renamed page itself is a new id and is judged again. An author retargeting a link to
 // another page, or changing the words around a link or its shown text, is a change.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { GitLayer, resolveSettings } from '../../src/hoard/git/layer.ts';
+import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { MarkStore } from '../../src/hoard/marks/store.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
 import { Ripple } from '../../src/hoard/ripple/engine.ts';
 import { wordsOf } from '../../src/hoard/ripple/reconcile.ts';
 import { ownerOf } from '../../src/hoard/review/owner.ts';
-import { isolateGitConfig, tempDir, tempLibrary } from './git-support.ts';
+import { isolateGitConfig, tempDir, tempLibrary } from './server/history/git-support.ts';
 
 async function gitRipple(t: { after(fn: () => void): void }) {
   isolateGitConfig(t, { name: 'Ada', email: 'ada@example.com' });
@@ -44,6 +45,25 @@ test('a rename that only rewrites link targets makes no job for the pages it tou
   const done = await ripple.run();
   assert.deepEqual(ripple.overview().jobs.map((j) => j.title), ['Port'], 'only the renamed page is judged again');
   assert.equal(done.made, 1);
+});
+
+test('a rename that rewords the links it changes makes no job for the pages it touched, and other words changed with it do', async (t) => {
+  const { write, layer, store, ripple } = await gitRipple(t);
+  const note = (title: string, body: string) => `<!doctype html>\n<title>${title}</title>\n<body>\n<p>${body}</p>\n</body>\n`;
+  write('lore/Guild (Tidewake).html', note('Guild (Tidewake)', 'A guild.'));
+  write('lore/Bay.html', note('Bay', 'By <a href="Guild%20(Tidewake).html">Guild</a> and [[Guild (Tidewake)|Guild (Tidewake)]].'));
+  write('lore/Cove.html', note('Cove', 'By <a href="Guild%20(Tidewake).html">Guild (Tidewake)</a>.'));
+  write('wiki/Quay.html', '<p data-block="b1">Run by the [[Guild (Tidewake)|Guild]].</p>');
+  write('sources/Notes.html', '<p data-block="c1">See [[Guild (Tidewake)|Guild]].</p>');
+  await layer.commitNow('import-author');
+  await ripple.run();
+  // twice, so the words follow from one name to the next
+  await store.rename('lore/Guild (Tidewake).html', 'Lamp House (Tidewake).html', null);
+  await store.rename('lore/Lamp House (Tidewake).html', 'Candle House (Tidewake).html', null);
+  write('sources/Notes.html', '<p data-block="c1">See the old [[Candle House (Tidewake)|Candle House]].</p>');
+  await layer.commitNow('import-author');
+  await ripple.run();
+  assert.deepEqual(ripple.overview().jobs.map((j) => j.title).sort(), ['Candle House (Tidewake)', 'Notes']);
 });
 
 test('an author retargeting a link to another page is a change, rename or none', async (t) => {

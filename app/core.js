@@ -11,6 +11,78 @@
 })();
 const { t, fmtNum, fmtDate } = NeoI18n;
 
+// The store marks every refusal it throws with `[store:<code>]` at the front of
+// its message, and Electron carries that message across IPC inside its own
+// wrapper. This reads the code back out (null when the error is not the store's).
+function storeErrorCode(err) {
+  const m = /\[store:([a-z_]+)\]/.exec(String(err && err.message !== undefined ? err.message : err));
+  return m ? m[1] : null;
+}
+// A chapter this device has not seen yet may have no file yet: that is an
+// empty new chapter, and every other failure is the caller's to handle, never
+// read as empty (`not_here` too: its words are still to come from another device).
+async function readNewChapter(bookId, chId) {
+  try { return await window.neo.readChapter(bookId, chId); } catch (err) {
+    if (storeErrorCode(err) === 'not_found') return '';
+    throw err;
+  }
+}
+// A chapter of the open book whose file is there but could not be read here
+// (iCloud has not downloaded it, an antivirus holds it) stays in the book,
+// listed and known, with no body loaded: it is not open for writing and no
+// save sends its body, so nothing goes over the file. The next read that
+// works loads it (refreshFromDisk). Keyed bookId/chId.
+const unloadedChapters = new Set();
+const chapterUnloaded = (bookId, chId) => unloadedChapters.has(bookId + '/' + chId);
+// Of those, the ones whose book.json arrived before their file did: nothing
+// went wrong, and the file is on its way from the other device.
+const onItsWay = new Set();
+const chapterOnItsWay = (bookId, chId) => chapterUnloaded(bookId, chId) && onItsWay.has(bookId + '/' + chId);
+// A failed read is logged once for each chapter and reason, not at every look
+const chapterReadLogged = new Set();
+function logChapterNotRead(where, bookId, chId, err) {
+  const tag = bookId + '/' + chId + ':' + storeErrorCode(err);
+  if (chapterReadLogged.has(tag)) return;
+  chapterReadLogged.add(tag);
+  console.error(where + ': chapter not read', tag, err);
+  try { window.neo.logError(where + ': chapter not read ' + tag + ' ' + (err && err.message || err)); } catch { /* the log is a courtesy */ }
+}
+// Tells the writer which chapters could not be read here
+function toastChaptersNotRead(chIds) {
+  const late = book ? chIds.filter((c) => chapterOnItsWay(book.id, c)) : [];
+  if (late.length === chIds.length) {
+    toast(t('“{name}” has not arrived from your other device yet. It opens for writing once it is here.', { name: late.map((c) => chapterName(c)).join('”, “') }), 10000);
+    return;
+  }
+  chIds = chIds.filter((c) => !late.includes(c));
+  toast(t('“{name}” could not be read on this device yet. It is left as it is on disk, and opens for writing once it can be read.', { name: chIds.map((c) => chapterName(c)).join('”, “') }), 10000);
+}
+// A structural action (a join, a move, a snapshot, an export) that would read,
+// write or delete one of these chapters is refused up front: true when one is
+// not loaded, after telling the writer which
+function refuseNotLoaded(chIds) {
+  if (!book) return false;
+  const stuck = chIds.filter((c) => c && chapterUnloaded(book.id, c));
+  if (!stuck.length) return false;
+  console.error('refused: chapter not loaded', stuck.map((c) => book.id + '/' + c).join(' '));
+  toastChaptersNotRead(stuck);
+  return true;
+}
+// A chapter for the open book: its HTML, '' when it has no file yet, or null
+// when it could not be read (it is then not loaded, as above)
+async function loadChapter(where, bookId, chId) {
+  try {
+    const html = await readNewChapter(bookId, chId);
+    unloadedChapters.delete(bookId + '/' + chId);
+    return html;
+  } catch (err) {
+    unloadedChapters.add(bookId + '/' + chId);
+    if (storeErrorCode(err) === 'not_here') onItsWay.add(bookId + '/' + chId);
+    else { onItsWay.delete(bookId + '/' + chId); logChapterNotRead(where, bookId, chId, err); }
+    return null;
+  }
+}
+
 // index.html marks its words with data-i18n (text), data-i18n-title,
 // data-i18n-placeholder and data-i18n-ph (the empty-field hints)
 function applyStaticI18n(root = document) {
@@ -43,9 +115,15 @@ const tk = (s) => s;
 
 // The Notes and Outline tabs keep their default names in English and show
 // them in the current language; a name the writer chose shows as written.
+// The Notes tab reads Book notes, because Notes is the vault's own screen
+// (notes-screen.js); the name kept in book.json stays Notes, as other copies
+// of NEO write it. A writer who typed Notes themselves keeps it: renaming a tab
+// is the one thing that writes library.tabDefaults. A later rename of the tab in
+// another book replaces that record, and book.json alone cannot tell the two apart.
 const tabName = (kind) => {
   const n = (book && book.tabNames && book.tabNames[kind]) || (kind === 'notes' ? 'Notes' : kind === 'outline' ? 'Outline' : kind);
-  return n === 'Notes' || n === 'Outline' ? t(n) : n;
+  if (n === 'Notes') return library.tabDefaults && library.tabDefaults.notes === 'Notes' ? n : t('Book notes');
+  return n === 'Outline' ? t(n) : n;
 };
 
 // What each entry in the Chapters pane is. Every entry is a chapter unless
@@ -207,6 +285,13 @@ let savedMetaSig = '';       // book.json as last read/written, minus the volati
 // its book.json merely never heard of is kept.
 let knownChapters = new Set();
 let savedOrder = [];
+// The open book's book.json as this window last took it from the disk. It goes with every write
+// of the open book, so a change another device made that this window has not taken in yet (a
+// chapter deleted there) is kept, not written over. The key tells one taking from the next.
+let takenMeta = null; // { bookId, key, text }
+function tookMeta(meta) {
+  takenMeta = { bookId: meta.id, key: Date.now().toString(36) + Math.random().toString(36).slice(2), text: JSON.stringify(meta) };
+}
 let diskStamps = {};         // chapterId -> file mtime as of the last look at the disk
 let writing = {};            // chapterId -> chapter writes still on their way to disk
 let stickies = [];           // [{id, chapterId, text, resolved}]
@@ -262,6 +347,12 @@ function applyDeviceLook(lib) {
 }
 
 const $ = (sel) => document.querySelector(sel);
+// The page column (split-column.js) holds a plugin's own editor. A key or action that acts on the
+// book does nothing to the book while the caret is there, so each of them asks this first.
+const inPageColumn = (node) => !!(window.NeoSplit && NeoSplit.contains && NeoSplit.contains(node));
+// The vault's notes show, with no book open (notes-screen.js): what acts on a book, or on the shelf,
+// asks this first and does nothing. Pocket has no such screen.
+const notesShowing = () => !!window.NeoNotes && NeoNotes.showing();
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 // The counters change as the writer types. Swapping their text node (what
@@ -535,7 +626,7 @@ function popMenu(x, y, items, { title = '', from = null } = {}) {
       window.removeEventListener('blur', cancel);
       // the Chapters pane it kept open closes if the pointer has left it
       const nav = $('#nav-pane');
-      if (nav && nav.dataset.pinned !== '1' && !nav.matches(':hover')) nav.classList.remove('open');
+      if (nav && !pinnedOpen(nav) && !nav.matches(':hover')) nav.classList.remove('open');
       if (value === null && back && back.isConnected && back.focus) back.focus({ preventScroll: true });
       resolve(value);
     };

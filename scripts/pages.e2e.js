@@ -249,10 +249,14 @@ test('the page zoom comes back to 75% at the least when the pages are hidden', a
 test('a click in a page\'s margin puts the caret in that page\'s text', async () => {
   const hit = await js(`(() => {
     const body = document.querySelector('.chapter-body');
+    // the second page on screen: in a shorter window (a Mac's) its middle is
+    // below the foot, and a click there reaches nothing
+    const scroller = document.getElementById('paper-scroll');
+    scroller.scrollTop += body.getClientRects()[1].top - scroller.getBoundingClientRect().top - 100;
     const rects = [...body.getClientRects()];
     const sec = body.closest('.chapter');
     const sheets = [...sec.getClientRects()];
-    return { x: sheets[1].left + 8, y: rects[1].top + rects[1].height / 2, top: rects[1].top, bottom: rects[1].top + rects[1].height };
+    return { x: sheets[1].left + 8, y: rects[1].top + 200, top: rects[1].top, bottom: rects[1].top + rects[1].height };
   })()`);
   wc.sendInputEvent({ type: 'mouseDown', x: Math.round(hit.x), y: Math.round(hit.y), button: 'left', clickCount: 1 });
   wc.sendInputEvent({ type: 'mouseUp', x: Math.round(hit.x), y: Math.round(hit.y), button: 'left', clickCount: 1 });

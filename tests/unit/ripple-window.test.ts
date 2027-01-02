@@ -1,6 +1,7 @@
 // Rules for Ripple This Page (ripple/window.ts):
-// - it asks about the page open in the side pane, by its id, and about nothing else;
+// - it asks about the page open in the page column, by its id, and about nothing else;
 // - with no page open it says so and asks nothing;
+// - of a template it says that Ripple leaves those out, and asks nothing;
 // - a page ripple already has the words of is said to be known, with its packet.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -23,11 +24,11 @@ function fakeNeo(asked: { made: boolean; packet: string | null } | Error) {
 test('with no page open it says so and asks nothing', async () => {
   const { neo, calls } = fakeNeo({ made: true, packet: '/p.md' });
   const said = await rippleThisPage(neo, () => null);
-  assert.deepEqual(said, { text: 'No page is open in the side pane. Open one there, then choose Ripple This Page.', bad: true });
+  assert.deepEqual(said, { text: 'No page is open. Open one from Pages in the left pane, or from the list on the Notes screen, then choose Ripple This Page.', bad: true });
   assert.deepEqual(calls, []);
 });
 
-test('it asks about the page open in the pane, by id, whichever tree', async () => {
+test('it asks about the page open in the column, by id, whichever tree', async () => {
   for (const page of ['wiki/People/Name.html', 'sources/Notes/Field.html']) {
     const { neo, calls } = fakeNeo({ made: true, packet: '/lib/.neo/ripple/packets/j.md' });
     const said = await rippleThisPage(neo, () => page);
@@ -35,6 +36,12 @@ test('it asks about the page open in the pane, by id, whichever tree', async () 
     assert.equal(said.bad, false);
     assert.match(said.text, /The packet for .* is in the packets folder, for the judge: \/lib\/\.neo\/ripple\/packets\/j\.md/);
   }
+});
+
+test('of a template it says that Ripple leaves templates out, and asks nothing', async () => {
+  const { neo, calls } = fakeNeo({ made: true, packet: '/p.md' });
+  assert.deepEqual(await rippleThisPage(neo, () => 'templates/Trips/Ferry.html'), { text: 'Ripple leaves templates out. Open a note, then choose Ripple This Page.', bad: true });
+  assert.deepEqual(calls, []);
 });
 
 test('a page whose words ripple has already is said to be known, and a refusal is shown as one', async () => {

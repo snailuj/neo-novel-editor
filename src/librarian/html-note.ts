@@ -24,9 +24,9 @@ export function decode(text: string): string {
   });
 }
 
-/** The text of a fragment of HTML, as textContent reads it. */
+/** The text of a fragment of HTML, as textContent reads it. A `<` with no name after it opens no tag. */
 export function textOf(html: string): string {
-  return decode(html.replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>/g, ''));
+  return decode(html.replace(/<(?=[a-z/!?])(?:(?:[^>"']|"[^"]*"|'[^']*')*>|[^>]*>)/gi, ''));
 }
 
 export function escapeHtml(text: string): string {
@@ -61,8 +61,72 @@ export interface NoteBlock {
   row: number;
 }
 
-// Attribute values are read as values, so a > inside one does not end the tag.
-const TAG = /<!--[\s\S]*?(?:-->|$)|<!doctype[^>]*>|<(\/?)([a-z][a-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+// Where a tag, a comment or a doctype may begin. As in a browser, `<!` and `<?` open a comment
+// that ends at the next `>`, or with the file.
+const OPENING = /<!--[\s\S]*?(?:-->|$)|<[!?][^>]*(?:>|$)|<(\/?)([a-z][a-z0-9-]*)/gi;
+/** What counts in a tag's attributes: its end, a quote, or an `=` with the unquoted value behind it. */
+const SIGN = /[>"'=]/g;
+const BARE = /\s*[^\s"'>]/y;
+const BARE_END = /[\s>]/g;
+
+interface Tag { at: number; end: number; closes: boolean; tag: string; attrs: string }
+
+/** Finds the first match at or after a place, or the end of the text; asked again from before that one, it does not look again. */
+function firstOf(pattern: RegExp, text: string): (from: number) => number {
+  let [asked, found] = [0, -1];
+  return (from) => {
+    if (from < asked || from > found) {
+      pattern.lastIndex = from;
+      [asked, found] = [from, pattern.exec(text)?.index ?? text.length];
+    }
+    return found;
+  };
+}
+
+/**
+ * Finds the `>` that ends a tag, or -1. Attribute values are read as values, so a > inside one
+ * does not end the tag, nor does a quote inside an unquoted one (title=it's) open another.
+ */
+function endFinder(html: string): (from: number) => number {
+  const nextSign = firstOf(SIGN, html);
+  const bareEnd = firstOf(BARE_END, html);
+  // signs that a tag with no end went past: a tag that comes to one has no end either. Without
+  // this, each `<` of a long broken note reads on to the end of the file.
+  const endless = new Set<number>();
+  const pastValue = (at: number): number => {
+    const sign = html[at]!;
+    if (sign !== '=') return html.indexOf(sign, at + 1) + 1 || html.length;
+    BARE.lastIndex = at + 1;
+    return BARE.test(html) ? bareEnd(BARE.lastIndex) : at + 1;
+  };
+  return (from) => {
+    const seen: number[] = [];
+    let at = nextSign(from);
+    while (at < html.length && html[at] !== '>' && !endless.has(at)) {
+      seen.push(at);
+      at = nextSign(pastValue(at));
+    }
+    if (html[at] === '>') return at;
+    for (const sign of seen) endless.add(sign);
+    return -1;
+  };
+}
+
+/** Finds the next tag from a place, with '' for the name of a comment or a doctype; null for none. A `<` whose tag has no end opens none. */
+function tagFinder(html: string): (from: number) => Tag | null {
+  const opening = new RegExp(OPENING.source, OPENING.flags);
+  const endOf = endFinder(html);
+  return (from) => {
+    opening.lastIndex = from;
+    for (let m = opening.exec(html); m; m = opening.exec(html)) {
+      const [past, name] = [opening.lastIndex, m[2]];
+      if (!name) return { at: m.index, end: past, closes: false, tag: '', attrs: '' };
+      const end = endOf(past);
+      if (end !== -1) return { at: m.index, end: end + 1, closes: !!m[1], tag: name.toLowerCase(), attrs: html.slice(past, end) };
+    }
+    return null;
+  };
+}
 const BLOCK = new Set(['html', 'head', 'body', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'blockquote', 'pre', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'div', 'section', 'article',
   'header', 'footer', 'nav', 'main', 'aside', 'figure', 'figcaption', 'details', 'summary', 'address', 'hr']);
@@ -71,9 +135,11 @@ const SILENT = new Set(['script', 'style', 'template', 'title', 'noscript']);
 /** Elements that end when the next of their kind opens, their end tag being optional. */
 const SELF_ENDING = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th']);
 
-interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
+/** A block tag that stands open. */
+export interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
 
-function attr(attrs: string, name: string): string | null {
+/** An attribute's value in a tag's attributes, its entities read; null when the tag has none of that name. */
+export function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
   return m ? decode(m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
@@ -125,40 +191,81 @@ function pastSilent(html: string, tag: string, from: number): number {
   return close.exec(html) ? close.lastIndex : html.length;
 }
 
+/** One piece of a note's markup: a tag, or whole a comment, a doctype ('' for its tag) or a silent element. */
+export interface Markup {
+  at: number;
+  end: number;
+  tag: string;
+  closes: boolean;
+  attrs: string;
+  silent: boolean;
+  /** It parts the words before it from those after. */
+  block: boolean;
+}
+
+/** The note's markup in order; what lies between two pieces is words. */
+export function* markup(html: string): Generator<Markup> {
+  const next = tagFinder(html);
+  for (let m = next(0); m; ) {
+    const silent = !m.closes && SILENT.has(m.tag);
+    const end = silent ? pastSilent(html, m.tag, m.end) : m.end;
+    yield { ...m, end, silent, block: !m.tag || silent || BLOCK.has(m.tag) };
+    m = next(end);
+  }
+}
+
+/** A fragment's text as it was read, and where in the fragment the bytes of each UTF-16 unit of it start and end. */
+export interface Units { text: string; start: number[]; end: number[] }
+
+/** A fragment's text unit by unit, tags left out. `read` reads an entity or a line end. */
+export function unitsOf(html: string, read: (piece: string) => string = decode): Units {
+  const units: Units = { text: '', start: [], end: [] };
+  const put = (from: number, to: number) => {
+    for (const m of html.slice(from, to).matchAll(/&(?:#\w+|\w+);?|\r\n?|[^&\r]+|&/g)) {
+      const text = read(m[0]);
+      const asWritten = text === m[0];
+      for (let i = 0; i < text.length; i++) {
+        units.start.push(from + m.index + (asWritten ? i : 0));
+        units.end.push(from + m.index + (asWritten ? i + 1 : m[0].length));
+      }
+      units.text += text;
+    }
+  };
+  let at = 0;
+  for (const m of markup(html)) {
+    put(at, m.at);
+    at = m.end;
+  }
+  put(at, html.length);
+  return units;
+}
+
 /** Each tag that opens in the note, with where its attributes begin; none in a comment, a script or a style. */
 export function* openTags(html: string): Generator<{ at: number; attrs: string }> {
-  const tags = new RegExp(TAG.source, TAG.flags);
-  for (let m = tags.exec(html); m; m = tags.exec(html)) {
-    const tag = m[2]?.toLowerCase();
-    if (tag === undefined || m[1]) continue;
-    yield { at: m.index + 1 + tag.length, attrs: m[3] ?? '' };
-    if (SILENT.has(tag)) tags.lastIndex = pastSilent(html, tag, tags.lastIndex);
-  }
+  for (const m of markup(html)) if (m.tag && !m.closes) yield { at: m.at + 1 + m.tag.length, attrs: m.attrs };
+}
+
+/** The tags open after this piece of markup, `stack` being those before it. */
+export function nest(stack: Open[], { tag, silent, block, closes, attrs, at }: Markup): void {
+  if (!block || !tag || silent) return;
+  if (closes) leave(stack, tag);
+  else enter(stack, tag, attrs, at);
 }
 
 /** The note's blocks in order: each run of words that no block tag parts. */
 export function noteBlocks(html: string): NoteBlock[] {
   const blocks: NoteBlock[] = [];
   const stack: Open[] = [];
-  const tags = new RegExp(TAG.source, TAG.flags);
   let from = 0;
   const cut = (to: number, next: number) => {
     const block = blockFrom(html, from, to, stack);
     if (block) blocks.push(block);
     from = next;
   };
-  for (let m = tags.exec(html); m; m = tags.exec(html)) {
-    const tag = m[2]?.toLowerCase();
-    if (tag === undefined) { cut(m.index, tags.lastIndex); continue; } // a comment or the doctype
-    if (!m[1] && SILENT.has(tag)) {
-      cut(m.index, pastSilent(html, tag, tags.lastIndex));
-      tags.lastIndex = from;
-      continue;
-    }
-    if (!BLOCK.has(tag)) continue;
-    cut(m.index, tags.lastIndex);
-    if (m[1]) leave(stack, tag);
-    else enter(stack, tag, m[3] ?? '', m.index);
+  for (const m of markup(html)) {
+    if (!m.block) continue;
+    cut(m.at, m.end);
+    nest(stack, m);
   }
   cut(html.length, html.length);
   return blocks;
@@ -170,10 +277,13 @@ export function replaceBlock(html: string, block: Pick<NoteBlock, 'start' | 'end
 }
 
 /** The file with a paragraph added after its last block, on a line of its own so git blames it alone. */
-export function appendParagraph(html: string, inner: string): string {
+export const appendParagraph = (html: string, inner: string): string => appendLines(html, [`<p>${inner}</p>`]);
+
+/** The file with lines of HTML added after its last block. */
+export function appendLines(html: string, lines: readonly string[]): string {
   const close = /<\/body\s*>|<\/html\s*>/i.exec(html)?.index ?? html.length;
   const head = html.slice(0, close).trimEnd();
-  return `${head}\n<p>${inner}</p>\n${html.slice(close)}`;
+  return `${head}\n${lines.join('\n')}\n${html.slice(close)}`;
 }
 
 /** A new note: its properties in the head (a dotted name for a nested one), then a heading and its paragraphs, each on its own line. */
@@ -281,11 +391,12 @@ function propertyIn(attrs: string): Property | null {
 /** The tags of the head that hold the note's properties, in order. */
 export function* propertyTags(html: string): Generator<PropertyTag> {
   const body = html.search(/<body\b/i);
-  for (const m of (body === -1 ? html : html.slice(0, body)).matchAll(TAG)) {
-    const tag = m[2]?.toLowerCase();
-    if (m[1] || (tag !== 'meta' && tag !== 'link')) continue;
-    const found = tag === 'link' ? topicIn(m[3] ?? '') : propertyIn(m[3] ?? '');
-    if (found) yield { ...found, at: m.index, end: m.index + m[0].length };
+  const head = body === -1 ? html : html.slice(0, body);
+  const next = tagFinder(head);
+  for (let m = next(0); m; m = next(m.end)) {
+    if (m.closes || (m.tag !== 'meta' && m.tag !== 'link')) continue;
+    const found = m.tag === 'link' ? topicIn(m.attrs) : propertyIn(m.attrs);
+    if (found) yield { ...found, at: m.at, end: m.end };
   }
 }
 

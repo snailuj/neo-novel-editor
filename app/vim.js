@@ -394,6 +394,14 @@ function newChapter() {
 }
 
 async function deleteChapterQuiet(chId) {
+  // a chapter not loaded here (see loadChapter) has its words only on disk:
+  // its file is never deleted, so it stays in the book
+  if (book && chapterUnloaded(book.id, chId)) {
+    console.error('delete refused: chapter not loaded', book.id + '/' + chId);
+    try { window.neo.logError('delete refused: chapter not loaded ' + book.id + '/' + chId); } catch { /* the log is a courtesy */ }
+    toastChaptersNotRead([chId]);
+    return false;
+  }
   // a save still queued for this chapter must not resurrect it (nejcc, #70)
   clearTimeout(saveTimers[chId]);
   delete saveTimers[chId];
@@ -403,14 +411,18 @@ async function deleteChapterQuiet(chId) {
   if (book.sectionNotes) delete book.sectionNotes[chId];
   if (book.chapterNotes) delete book.chapterNotes[chId];
   if (book.chapterKinds) delete book.chapterKinds[chId];
+  // for an undo to bring back with the chapter, as they went (see stickiesNow)
+  const notes = stickies.filter((s) => s.chapterId === chId);
+  for (const snap of undoStack) snap.goneStickies = { ...snap.goneStickies, [chId]: notes };
   stickies = stickies.filter((s) => s.chapterId !== chId);
   writeSidecar(book.id, 'stickies', stickies);
   const bookId = book.id;
+  const left = leftSince();
   renderChapters();
   renderStickies();
   // book.json lets go of the chapter before its file goes
   await saveMeta();
-  if (book && book.id === bookId) await window.neo.deleteChapter(bookId, chId);
+  if (!left()) await deleteChapterFile(bookId, chId);
 }
 
 function focusChapter(chId) {

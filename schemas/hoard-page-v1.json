@@ -20,6 +20,7 @@
     },
     "frontmatter": { "description": "The frontmatter as read, dates as written; null for a page with none.", "oneOf": [{ "type": "object" }, { "type": "null" }] },
     "written": { "description": "For a page file in wiki/ or sources/: SHA-256 of the page file as the import last wrote it, in hex. While the file still hashes so, nobody has changed it, and a newer source updates it in place.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "writing": { "description": "While an import is part way: SHA-256 of the text it writes to the page file next, in hex. A page file that hashes so is also as the import left it, so an import stopped between that write and the sidecar's is taken up again in place.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "imported": { "description": "An ISO 8601 time in UTC.", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" }
   }
 }

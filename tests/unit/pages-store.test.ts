@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { PageRefused } from '../../src/hoard/pages/identity.ts';
 import { PageStore, type PageEntry } from '../../src/hoard/pages/store.ts';
-import { tempDir } from './git-support.ts';
+import { tempDir } from './server/history/git-support.ts';
 import { pagesLibrary } from './pages-support.ts';
 
 test('list returns both trees\' .html files with their facts, and no body', async (t) => {
@@ -296,4 +296,18 @@ test('a page id below a page file is refused for every request, and nothing is m
   assert.equal(get('wiki/Foo.html'), '<p>foo</p>');
   assert.equal(has('wiki/Deep/Bar.html'), true);
   assert.equal(logged('pages.refused').length, 6);
+});
+
+test('a store is busy from the moment a change is asked for until the last one has landed or failed', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  put('wiki/Tide.html', '<p>one</p>');
+  assert.equal(store.busy, false);
+  const first = store.write('wiki/Tide.html', '<p>one</p>', '<p>two</p>');
+  const failing = store.write('wiki/../Tide.html', 'x', 'y').catch(() => 'failed');
+  const last = store.write('wiki/Tide.html', '<p>two</p>', '<p>three</p>');
+  assert.equal(store.busy, true);
+  await store.settled();
+  assert.equal(store.busy, false);
+  assert.equal(get('wiki/Tide.html'), '<p>three</p>');
+  assert.deepEqual([await first, await failing, await last], [{ ok: true }, 'failed', { ok: true }]);
 });

@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { main } from '../../../src/librarian/cli.ts';
-import { isolateGitConfig, tempDir } from '../git-support.ts';
+import { isolateGitConfig, tempDir } from '../server/history/git-support.ts';
 
 const RECORD = '_meta/infra/docs/ownership/html-conversion.jsonl';
 const LIBRARIAN = 'Librarian';

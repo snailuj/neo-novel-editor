@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A request to lead every link that waits for a name to a page, version 1. The id is the tree and the path inside it, such as lore/Ferry Tolls.html. undo is what the caller will ask to undo it by, so that a lost answer does not lose the undo; one is made where there is none.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "id"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "undo": { "type": "string", "minLength": 1, "maxLength": 100 }
+  }
+}

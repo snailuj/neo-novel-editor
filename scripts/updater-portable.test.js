@@ -41,7 +41,7 @@ function build({ portable = false, packaged = true } = {}) {
     __dirname: root,
     process: { platform: 'win32', env: portable ? { PORTABLE_EXECUTABLE_FILE: 'C:\\Users\\me\\NEO-1.5.0-portable.exe' } : {}, on() {} },
     console,
-    fetch: async () => ({ ok: true, json: async () => ({ tag_name: 'v9.9.9', html_url: 'https://github.com/hughhowey/neo/releases/tag/v9.9.9' }) })
+    fetch: async () => ({ ok: true, json: async () => ({ tag_name: 'v9.9.9', html_url: 'https://github.com/snailuj/neo-novel-editor/releases/tag/v9.9.9' }) })
   });
   vm.runInContext(source, context, { filename: path.join(root, 'main.js') });
   return { seen, autoUpdater, getUpdater: () => vm.runInContext('getUpdater()', context), holdUpdateForShutdown: () => vm.runInContext('holdUpdateForShutdown()', context), check: () => handlers.get('update:check')() };

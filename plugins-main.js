@@ -2,7 +2,8 @@
 
 // Plugins, main-process half. A plugin is a folder holding a plugin.json; the
 // folders sit under plugins/ in the app folder and, outside a packaged app,
-// under each comma-separated folder in NEO_PLUGIN_DIRS. This file finds them,
+// under each comma-separated folder in NEO_PLUGIN_DIRS (and with
+// NEO_BUNDLED_PLUGINS=0, there alone). This file finds them,
 // lists them for the window (plugins:list), puts their commands in a Plugins
 // menu, and starts the main half of each plugin that has one (its manifest's
 // main): an activate(host) that answers the plugin's own window half
@@ -19,7 +20,7 @@ const MANIFEST_KEYS = ['id', 'apiVersion', 'renderer', 'main', 'style', 'command
 const COMMAND_KEYS = ['id', 'title'];
 const PLUGIN_ID = /^[a-z][a-z0-9-]{1,31}$/;
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*\.(js|cjs|css)$/;
-const NEWEST_API = 5; // the newest plugin API this NEO knows (plugins.js has the list)
+const NEWEST_API = 9; // the newest plugin API this NEO knows (plugins.js has the list)
 const MAX_COMMANDS = 16;
 const MAX_TITLE = 64;
 // how long a main half's activate may take to settle (start)
@@ -45,7 +46,8 @@ function validManifest(m) {
 }
 
 // { app, ipcMain, logError, appRoot, readSettings, writeSettings,
-// libraryDir }, from wire(), and, where a test needs another, activateMs
+// libraryDir }, from wire(), and route(id, channel, payload, handler) when
+// main.js answers some channels another way; where a test needs another, activateMs
 // (ACTIVATE_MS) and defer (see holdUntilAsked). readSettings answers {} when
 // there is no settings.json yet and throws when it cannot read or parse the
 // one there.
@@ -154,6 +156,10 @@ function extraRoots() {
     .map((dir) => path.resolve(appRoot, dir));
 }
 
+// NEO_BUNDLED_PLUGINS=0 is for development too: a spec of NEO's own plugin surfaces runs its
+// fixture plugins without the ones the app carries
+const carried = (bundled) => (host.app.isPackaged || process.env.NEO_BUNDLED_PLUGINS !== '0' ? [bundled] : []);
+
 function discover() {
   if (found) return found;
   const { appRoot } = host;
@@ -168,7 +174,7 @@ function discover() {
   const bundled = path.join(appRoot, 'plugins');
   const byId = new Map();
   const list = [];
-  for (const root of [bundled, ...extraRoots()]) {
+  for (const root of [...carried(bundled), ...extraRoots()]) {
     // path.relative compares without regard to case on Windows
     const rel = path.relative(appRoot, root);
     if (outsideApp(rel)) { skip(root, 'skipped: outside the app folder'); continue; }
@@ -231,7 +237,7 @@ function menuItems(send, label = 'Plugins') {
   const submenu = [];
   for (const m of discover()) {
     for (const c of m.commands || []) {
-      submenu.push({ label: c.title, click: () => send({ type: 'plugin-command', plugin: m.id, command: c.id }) });
+      submenu.push({ id: `plugin:${m.id}.${c.id}`, label: c.title, click: () => send({ type: 'plugin-command', plugin: m.id, command: c.id }) });
     }
   }
   return submenu.length ? [{ label, submenu }] : [];
@@ -462,7 +468,9 @@ async function invoke(id, channel, payload) {
     // clone (a function, a Promise inside an object) would leave the invoke
     // waiting for ever, with only the console to say why. Cloned here, it
     // fails as a failure of the handler.
-    return structuredClone(await fn(payload));
+    // main.js's router may answer it another way (the hoard server, or here and queued),
+    // given the handler to run on this machine
+    return structuredClone(await (host.route ? host.route(entry.id, channel, payload, fn) : fn(payload)));
   } catch (err) {
     logFailure(entry, fn, `invoke ${channel}`, err, 'handler');
     throw new Error(`plugin ${entry.id}: ${channel} failed: ${messageOf(err)}`);

@@ -20,7 +20,9 @@ function rangeIn(p: Element, off: number, len: number): Range | null {
   let started = false;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const n = node.textContent?.length ?? 0;
-    if (!started && off <= at + n) { range.setStart(node, off - at); started = true; }
+    // words replaced start in the node that holds them, so a tag or a break before them stays
+    // outside; words added where two nodes meet go to the first
+    if (!started && (off < at + n || (!len && off === at + n))) { range.setStart(node, off - at); started = true; }
     if (started && off + len <= at + n) { range.setEnd(node, off + len - at); return range; }
     at += n;
   }
@@ -85,7 +87,8 @@ function changeWords(p: Element, at: Spot, expected: string, text: string): bool
 // with the id citations point at (data-block). Blocks the writer did not touch are kept
 // as bytes; one touched keeps its stored opening tag, and so every attribute the pane does
 // not show, with the pane's id and aliases put in it; a block the pane made is written from
-// the opening tag the pane gives; a block the pane no longer holds is gone.
+// the opening tag the pane gives; a block the pane no longer holds is gone. A block that came
+// into the page from elsewhere since the pane read it is not one the pane let go, and stays.
 
 export interface NowBlock {
   /** The stored block this one came from (blockKeys), or null for one the pane made. */
@@ -138,32 +141,64 @@ export function withIds(open: string, id: string, alias: string): string {
   return ALIAS.test(tag) ? tag.replace(ALIAS, attr) : tag.replace(/>$/, `${attr}>`);
 }
 
+/** The page's blocks that readFrom does not have, by the key of the block now holds that each follows; null for none. */
+function arrivals(stored: readonly Stored[], then: ReadonlyMap<string, Stored>, now: readonly NowBlock[]): Map<string | null, Stored[]> {
+  const holds = new Set(now.map((b) => b.key));
+  const out = new Map<string | null, Stored[]>();
+  let after: string | null = null;
+  for (const block of stored) {
+    if (holds.has(block.key)) after = block.key;
+    else if (!then.has(block.key)) out.set(after, [...(out.get(after) ?? []), block]);
+  }
+  return out;
+}
+
+/** A line made in the pane, by the block of the file that it is by now, if a save has put it there; read otherwise there, as the change to that block which it then is. */
+function landed(block: NowBlock, stored: ReadonlyMap<string, Stored>, then: ReadonlyMap<string, Stored>): NowBlock {
+  const there = block.key === null && !then.has(block.id) ? stored.get(block.id) : undefined;
+  return there ? { ...block, key: there.key, touched: there.inner !== block.inner } : block;
+}
+
 /**
  * The page's HTML with the pane's blocks in it, or null when the page's blocks cannot be
- * told apart in its bytes, a stored block the pane touched is not as it was when read from
- * readFrom (another device changed it), or one is not there.
+ * told apart in its bytes, a stored block the pane touched or removed is not as it was when
+ * read from readFrom (another device changed it), or one it holds is not there. A line made in the
+ * pane that is in the file already, by a save whose answer never came, is not put in again.
  */
-export function patchBlocks(html: string, now: readonly NowBlock[], readFrom: string = html): string | null {
+export function patchBlocks(html: string, pane: readonly NowBlock[], readFrom: string = html): string | null {
   const stored = readBlocks(html);
   if (stored.length !== paragraphHtml(html).length) return null;
   // anything between the blocks would have no place in the new order
   for (let i = 1; i < stored.length; i++) if (html.slice(stored[i - 1]!.end, stored[i]!.start) !== '') return null;
   const byKey = new Map(stored.map((b) => [b.key, b]));
   const then = new Map(readBlocks(readFrom).map((b) => [b.key, b]));
-  const out: string[] = [];
+  const now = pane.map((b) => landed(b, byKey, then));
+  // a place only means the same block while the page is the one the pane read
+  const asRead = (at: Stored) => {
+    const read = then.get(at.key);
+    return !!read && read.inner === at.inner && read.open === at.open && !(at.key.startsWith('@') && html !== readFrom);
+  };
+  const holds = new Set(now.map((b) => b.key));
+  if (stored.some((b) => then.has(b.key) && !holds.has(b.key) && !asRead(b))) return null;
+  const came = arrivals(stored, then, now);
+  const bytes = (blocks: readonly Stored[] = []) => blocks.map((b) => html.slice(b.start, b.end));
+  const out = bytes(came.get(null));
+  // those that follow a block wait for what the writer made after it, such as its other half
+  let waiting: string[] = [];
   for (const block of now) {
     if (block.key === null) {
       out.push(`${withIds(block.open, block.id, block.alias)}${block.inner || '<br>'}</p>`);
       continue;
     }
+    out.push(...waiting);
+    waiting = bytes(came.get(block.key));
     const at = byKey.get(block.key);
     if (!at) return null;
     if (!block.touched) { out.push(html.slice(at.start, at.end)); continue; }
-    const read = then.get(block.key);
-    // a place only means the same block while the page is the one the pane read
-    if (!read || read.inner !== at.inner || read.open !== at.open || (block.key.startsWith('@') && html !== readFrom)) return null;
+    if (!asRead(at)) return null;
     out.push(`${withIds(at.open, block.id, block.alias)}${block.inner || '<br>'}</p>`);
   }
+  out.push(...waiting);
   const first = stored[0]?.start ?? html.length;
   const last = stored.at(-1)?.end ?? html.length;
   return html.slice(0, first) + out.join('') + html.slice(last);

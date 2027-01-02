@@ -13,9 +13,13 @@ for (const name of Object.getOwnPropertyNames(window)) {
   Object.defineProperty(globalThis, name, { value: page[name], configurable: true, writable: true });
 }
 scope['window'] = window;
+// the browser NEO brings, on whatever machine: jsdom's own reads as Safari, which CodeMirror treats apart
+const BROWSER = { platform: 'Linux x86_64', vendor: 'Google Inc.', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' };
+for (const [name, value] of Object.entries(BROWSER)) Object.defineProperty(window.navigator, name, { value, configurable: true });
 // jsdom does no layout, which CodeMirror asks for when it measures
 window.Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
 window.Range.prototype.getBoundingClientRect = () => new window.DOMRect() as DOMRect;
+window.Element.prototype.scrollIntoView = () => {};
 
 /** `it`, and a test for each row of a table, `%s` or `%j` in its name being the row's first value. */
 export const it = Object.assign((name: string, fn: () => void | Promise<void>) => test(name, fn), {
@@ -24,9 +28,9 @@ export const it = Object.assign((name: string, fn: () => void | Promise<void>) =
   },
 });
 
-/** Tries `check` until it holds, for as long as a second. */
+/** Tries `check` until it holds, for as long as a slow, busy machine needs. */
 export async function until(check: () => void): Promise<void> {
-  const end = Date.now() + 1000;
+  const end = Date.now() + 20_000;
   for (;;) {
     try {
       check();

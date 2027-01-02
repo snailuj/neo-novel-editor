@@ -21,8 +21,9 @@ const sandboxes: string[] = [];
 function sandbox(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'hoard-build-'));
   sandboxes.push(dir);
-  // tools/git holds the chapter textconv, which the build bundles for blame.
-  for (const name of ['schemas', 'src', path.join('tools', 'git')]) {
+  // tools/git holds the chapter textconv, which the build bundles for blame; server/history
+  // holds the git layer the plugin still imports.
+  for (const name of ['schemas', 'src', path.join('server', 'history'), path.join('tools', 'git')]) {
     cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
   }
   copyFileSync(path.join(root, 'tsconfig.json'), path.join(dir, 'tsconfig.json'));
@@ -102,13 +103,13 @@ test('packaging builds first', () => {
 test('clean build', () => {
   const dir = sandbox();
   const log = build(dir);
-  for (const file of ['renderer.js', 'main.cjs', 'plugin.json', 'search-worker.cjs', 'textconv.cjs', 'style.css']) {
+  for (const file of ['renderer.js', 'palette.js', 'main.cjs', 'plugin.json', 'search-worker.cjs', 'textconv.cjs', 'style.css']) {
     assert.ok(statSync(path.join(dir, 'plugins', 'hoard', file)).size > 0, `${file} is written`);
   }
   const events = log.trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(
     events.map((e) => e.name).sort(),
-    ['main', 'manifest', 'renderer', 'search-worker', 'style', 'textconv'],
+    ['main', 'manifest', 'palette', 'renderer', 'search-worker', 'style', 'textconv'],
   );
   // The bundled textconv, which blame runs in the packaged app, lines a chapter as tools/git's does.
   const chapter = path.join(dir, 'chapter.html');

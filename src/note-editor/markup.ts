@@ -2,6 +2,7 @@
 
 import type { Elem, Model } from './model.ts';
 import type { Patch } from './patch.ts';
+import { WIKI } from './wiki.ts';
 
 /** Only what would be read as markup; anything else stays as typed. */
 export const escapeText = (text: string): string => text.replace(/\r/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -9,6 +10,8 @@ export const escapeText = (text: string): string => text.replace(/\r/g, "").repl
 export const escapeAttr = (value: string): string => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 export const openTag = (model: Model, elem: Elem): string => model.source.slice(elem.from, elem.openTo);
+
+export const closeTag = (elem: Elem): string => (elem.tag === WIKI ? "]]" : `</${elem.tag}>`);
 
 /** A copy of an element's open tag for a second element, which may not share its id. */
 export function openWithoutId(model: Model, elem: Elem): string {
@@ -18,7 +21,7 @@ export function openWithoutId(model: Model, elem: Elem): string {
 }
 
 /** The line break between blocks, with the indent of the block being copied. */
-export function lineBreak(model: Model, elem: Elem): string {
+export function lineBreak(model: Model, elem: Pick<Elem, "from">): string {
   const { source } = model;
   const start = source.lastIndexOf("\n", elem.from - 1) + 1;
   const lead = source.slice(start, elem.from);

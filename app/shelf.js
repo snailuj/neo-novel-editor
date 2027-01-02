@@ -6,19 +6,39 @@
 
 let libraryDirPath = '';
 
-function coverUrl(meta) {
-  // Pocket serves the library through a URL; desktop hands a plain path
-  if (/^[a-z]+:\/\//.test(libraryDirPath)) {
-    return libraryDirPath + '/' + encodeURIComponent(meta.id) + '/' + encodeURIComponent(meta.coverImage);
+// The writer's own cover image, as the main process reads it (cover:read): a data URL, so
+// the window never builds a path to a library file. Names carry the time they were set, so
+// a cover is never stale; a few dozen are kept, the oldest first out.
+// bookId/file -> data URL, or null for a cover that could not be read (gone, still in
+// iCloud, or the read failed), so a redraw neither reads nor logs it again
+const coverCache = new Map();
+const COVER_CACHE_MAX = 60;
+
+async function coverDataUrl(meta) {
+  const key = meta.id + '/' + meta.coverImage;
+  if (coverCache.has(key)) return coverCache.get(key);
+  let url = null;
+  try {
+    const data = await window.neo.readCover(meta.id, meta.coverImage);
+    if (data) url = `data:${data.mime};base64,${data.base64}`;
+    else window.neo.logError('cover image could not be read: ' + key);
+  } catch (err) {
+    window.neo.logError('cover image: ' + key + ' ' + (err && err.stack || err));
   }
-  const p = (libraryDirPath + '/' + meta.id + '/' + meta.coverImage).replace(/\\/g, '/');
-  return encodeURI('file://' + (p.startsWith('/') ? '' : '/') + p);
+  coverCache.set(key, url);
+  if (coverCache.size > COVER_CACHE_MAX) coverCache.delete(coverCache.keys().next().value);
+  return url;
 }
 
+// library.json as just read from the disk, with the writer's own keys in it (src/palette/own-keys.ts)
+function takeLibrary(lib) {
+  library = lib;
+  if (window.NeoPalette) NeoPalette.readKeys();
+}
 async function loadLibrary() {
   libraryDirPath = await window.neo.libraryPath();
   applyShelfZoom();
-  library = applyDeviceLook(await window.neo.readLibrary());
+  takeLibrary(applyDeviceLook(await window.neo.readLibrary()));
   // A first shelf is named in the language NEO had when it was made. If the
   // writer never renamed it, it follows a change of language.
   const DEFAULT_SHELF = 'Works in Progress';
@@ -30,8 +50,11 @@ async function loadLibrary() {
   await setupFeatures();
   if (window.neo.writingStyleState) window.neo.writingStyleState(library.writingStyle);
   const existing = !!library.firstRunDone;
+  const onShelves = library.shelves ? library.shelves.reduce((n, s) => n + s.bookIds.length, 0) : 0;
+  if (window.NeoNotes) NeoNotes.start(onShelves);
   if (!existing) {
-    showFirstRun();
+    // the questions are about books, so on the Notes screen they wait for the shelf
+    if (window.NeoNotes) NeoNotes.onShelf(showFirstRun); else showFirstRun();
   }
   renderShelves();
   whatsNewAtLaunch(existing);
@@ -172,7 +195,8 @@ async function shelfMeta(bookId) {
 // read-only, so the assignment threw and app.js stopped loading.
 function writeBookMeta(bookId, meta, known) {
   bookMetaCache.delete(bookId);
-  return window.neo.writeBookMeta(bookId, meta, known);
+  const taken = meta === book && takenMeta && takenMeta.bookId === bookId ? takenMeta : undefined;
+  return window.neo.writeBookMeta(bookId, meta, known, taken);
 }
 
 async function renderShelves() {
@@ -564,10 +588,7 @@ async function createPageBook(shelf, kind) {
   meta.shelfId = shelf.id; // which bound book it belongs to, for anyone reading the folder
   if (written) {
     meta.subtitle = shelf.name;
-    meta.tabNames = {
-      notes: (library.tabDefaults && library.tabDefaults.notes) || 'Notes',
-      outline: (library.tabDefaults && library.tabDefaults.outline) || 'Outline'
-    };
+    meta.tabNames = newTabNames();
   }
   if (kind === 'cover') {
     meta.coverSeed = 'bound:' + shelf.id;
@@ -919,7 +940,12 @@ async function openPageSheet(shelf, meta, label) {
     live.chapterOrder = [chId];
     await writeBookMeta(live.id, live);
   }
-  const html = await window.neo.readChapter(live.id, chId);
+  let html;
+  try { html = await readNewChapter(live.id, chId); } catch (err) {
+    if (storeErrorCode(err) !== 'not_here') throw err;
+    toast(t('“{name}” has not arrived from your other device yet. It opens for writing once it is here.', { name: label }), 10000);
+    return;
+  }
   const bd = sheetBackdrop(live.kind, label, '<div class="ps-label" hidden></div><div class="ps-body" contenteditable="true" role="textbox" aria-multiline="true"></div>');
   const lab = bd.querySelector('.ps-label');
   if (live.kind === 'part') { lab.hidden = false; lab.textContent = label; }
@@ -1141,13 +1167,25 @@ function dressTile(el, meta) {
   if (isScript(meta)) return; // a script wears its card (scriptTile)
   el.classList.remove('has-cover');
   const mode = coverMode(meta);
+  const token = (el._dressToken = (el._dressToken || 0) + 1);
   if (mode === 'image') {
+    const wear = (url) => { el.style.background = `#1d1d1d url("${url}") center / cover no-repeat`; };
     el.classList.add('has-cover');
-    el.style.background = `#1d1d1d url("${coverUrl(meta)}") center / cover no-repeat`;
+    const key = meta.id + '/' + meta.coverImage;
+    // the tile shows its dark ground until the image is read; if it cannot be read (the file
+    // is gone, or still in iCloud) the abstract covers it, as it does a book with no image
+    const show = (url) => {
+      if (url) { wear(url); return; }
+      el.classList.remove('has-cover');
+      el.style.background = '';
+      NeoCovers.dress(el, NeoCovers.plan(meta));
+    };
+    if (coverCache.has(key)) { show(coverCache.get(key)); return; }
+    el.style.background = '#1d1d1d';
+    coverDataUrl(meta).then((url) => { if (el._dressToken === token) show(url); });
     return;
   }
   el.classList.toggle('cv-painting', !!(meta.coverArt && meta.coverArt.status === 'pending'));
-  const token = (el._dressToken = (el._dressToken || 0) + 1);
   // a painting already decoded is drawn straight away; otherwise the
   // abstract shows instantly and the painting replaces it once read.
   // The tile may not be on the page yet when the art arrives, so the only
@@ -1360,6 +1398,8 @@ function bookTile(meta, opts = {}) {
 // words go to disk first, so the copy has them.
 async function duplicateBook(meta) {
   if (book && book.id === meta.id) {
+    // a chapter not loaded here would be copied empty, and its save throws
+    if (refuseNotLoaded(book.chapterOrder)) return;
     await Promise.all(book.chapterOrder.filter((c) => chapterHTML[c] !== undefined && chapterHTML[c] !== savedHTML[c]).map((c) => persistChapter(c)));
     flushAllSaves();
     await saveMeta();
@@ -1454,14 +1494,26 @@ async function requestPaint(meta, text) {
   else await writeBookMeta(meta.id, meta);
   markPainting(meta.id, true);
   if (text == null) {
-    const m = await window.neo.readBookMeta(meta.id);
     const parts = [];
-    for (const chId of (m && m.chapterOrder) || []) {
-      if (!isStory(chId, m)) continue; // (the story alone, as bookPlainText)
-      const holder = document.createElement('div');
-      holder.innerHTML = await window.neo.readChapter(meta.id, chId);
-      holder.querySelectorAll(UNCOUNTED).forEach((n) => n.remove());
-      parts.push(holder.innerText);
+    try {
+      const m = await window.neo.readBookMeta(meta.id);
+      for (const chId of (m && m.chapterOrder) || []) {
+        if (!isStory(chId, m)) continue; // (the story alone, as bookPlainText)
+        const holder = document.createElement('div');
+        holder.innerHTML = await window.neo.readChapter(meta.id, chId);
+        holder.querySelectorAll(UNCOUNTED).forEach((n) => n.remove());
+        parts.push(holder.innerText);
+      }
+    } catch (err) {
+      // a chapter that cannot be read is not an empty one: no painting is
+      // asked for from half a book, and the tile stops waiting
+      window.neo.logError('paint request: a chapter could not be read: ' + (err && err.stack || err));
+      meta.coverArt = { status: 'failed', error: String((err && err.message) || err), at: new Date().toISOString() };
+      if (book && book.id === meta.id) scheduleMetaSave();
+      else await writeBookMeta(meta.id, meta);
+      markPainting(meta.id, false);
+      toast(t('NEO couldn’t paint that cover: {error}', { error: meta.coverArt.error }), 7000);
+      return;
     }
     text = parts.join('\n\n');
   }
@@ -1538,16 +1590,39 @@ async function refreshCover(meta, el) {
   dressTile(el, live);
 }
 
+// What a new book calls its Notes and Outline tabs
+function newTabNames() {
+  const { notes, outline } = library.tabDefaults || {};
+  return { notes: notes || 'Notes', outline: outline || 'Outline' };
+}
+
 async function createBookOnShelf(shelf) {
   const meta = await window.neo.createBook({ author: displayAuthor() });
-  meta.tabNames = {
-    notes: (library.tabDefaults && library.tabDefaults.notes) || 'Notes',
-    outline: (library.tabDefaults && library.tabDefaults.outline) || 'Outline'
-  };
+  meta.tabNames = newTabNames();
   await writeBookMeta(meta.id, meta);
   await placeTitle(shelf, meta.id);
   await writeLibrary(library);
   openBook(meta.id);
+}
+
+// A plugin makes a book (plugins.js, addBook): saved whole, then put on the current name's first
+// shelf. A shelf that would not save leaves the book in the library and on no shelf, here as on
+// the disk, so File > Reshelve lists it.
+async function addBookForPlugin(draft) {
+  const { id } = await window.neo.makeBook({ ...draft, meta: { author: displayAuthor(), tabNames: newTabNames(), ...draft.meta } });
+  let shelved = true;
+  try {
+    await placeTitle(shelvesFor(currentAuthor().id)[0] || library.shelves[0], id);
+    await writeLibrary(library);
+  } catch (err) {
+    shelved = false;
+    for (const s of library.shelves) s.bookIds = s.bookIds.filter((b) => b !== id);
+    window.neo.logError(`${id} was made but not shelved: ${(err && err.message) || err}`);
+  }
+  // Behind the Notes screen too, which shows the shelf again as it was left. The book is made
+  // whether or not the shelf draws, so that is not waited for.
+  if (!book) renderShelves().catch((err) => window.neo.logError(`the shelf did not draw ${id}: ${(err && err.message) || err}`));
+  return { id, shelved };
 }
 
 // While dragging a book or shelf, nearing the window's top or bottom edge
@@ -1704,7 +1779,7 @@ async function undoShelfMove() {
   return true;
 }
 document.addEventListener('keydown', (e) => {
-  if (!$('#editor-view').hidden || !lastShelfMove) return;
+  if (!shelfShowing() || !lastShelfMove) return;
   const undoKey = e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z');
   if (!undoKey) return;
   if (document.querySelector('.modal-backdrop:not([hidden])')) return;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { makeSyncDir } from '../../../server/durable.ts';
-import { openTree } from '../../../server/tree.ts';
+import { openTree, parentsOfMade } from '../../../server/tree.ts';
 import { captureLog, tempHoard, type Hoard } from './hoard.ts';
 
 const NEW = { ifNoneMatch: '*' } as const;
@@ -15,6 +15,18 @@ async function recorded(h: Hoard) {
   const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, syncDir: async (d) => { calls.push(path.relative(path.join(h.repo, 'library'), d) || '.'); } });
   return { tree, calls, mark: () => calls.splice(0) };
 }
+
+// Windows' mkdir answers the first folder it made as \\?\D:\..., whatever spelling it was given.
+test('the folders synced are the parent of each folder made, spelt as asked for, however mkdir spells the first', () => {
+  const dir = 'D:\\vault\\library\\a\\b';
+  const want = ['D:\\vault\\library', 'D:\\vault\\library\\a'];
+  for (const first of ['D:\\vault\\library\\a', '\\\\?\\D:\\vault\\library\\a', '\\\\?\\d:\\Vault\\library\\a']) {
+    assert.deepEqual(parentsOfMade(first, dir, path.win32), want, first);
+  }
+  // a library on a network share
+  assert.deepEqual(parentsOfMade('\\\\?\\UNC\\nas\\books\\library\\a', '\\\\nas\\books\\library\\a\\b', path.win32), ['\\\\nas\\books\\library', '\\\\nas\\books\\library\\a']);
+  assert.deepEqual(parentsOfMade('/vault/library/a', '/vault/library/a/b/c', path.posix), ['/vault/library', '/vault/library/a', '/vault/library/a/b']);
+});
 
 test('a create syncs each folder it made in its parent, and the folder of the file', async (t) => {
   const h = tempHoard(t);

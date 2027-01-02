@@ -109,7 +109,7 @@ test('a mention of a source page\'s title in a saved chapter is found and names 
   assert.equal(mark.thread[0].body, '[[lighthouse]]: matched as a bare name in your prose (a guess, not a link you typed).');
   // the chapter is told once, and the id is what quieting the page is keyed by
   assert.deepEqual(await companion.read({ bookId: 'book-a', chId: 'c1', before: html('The lighthouse stood.'), after: html('The lighthouse stood.', 'Lighthouse again.') }), { added: 0 });
-  assert.deepEqual(companion.quiet('sources/Notes/Lighthouse.html', true), { quiet: ['sources/Notes/Lighthouse.html'] });
+  assert.deepEqual(await companion.quiet('sources/Notes/Lighthouse.html', true), { quiet: ['sources/Notes/Lighthouse.html'] });
   assert.deepEqual(await companion.read({ bookId: 'book-a', chId: 'c2', before: '', after: html('The lighthouse.') }), { added: 0 });
 });
 
@@ -122,7 +122,7 @@ test('a wiki page wins over a source with the same title, and the pair is one en
   assert.deepEqual(await companion.read({ bookId: 'book-a', chId: 'c1', before: '', after: html('The Kraken and the deep one and the sea beast at the harbour.') }), { added: 2 });
   assert.equal(marksOf('c1').length, 2);
   // quieting the wiki page is enough: no source page is left to flag the name
-  companion.quiet('wiki/Kraken.html', true);
+  await companion.quiet('wiki/Kraken.html', true);
   assert.deepEqual(await companion.read({ bookId: 'book-a', chId: 'c2', before: '', after: html('The Kraken, the deep one.') }), { added: 0 });
 });
 
@@ -137,7 +137,7 @@ test('a draft or pantsing page behaves as before, in either tree', async (t) => 
 
 test('quieting a page by id silences it across reloads', async (t) => {
   const { companion, library, store, marks, marksOf, wrote, lines } = await setup(t);
-  assert.deepEqual(companion.quiet('wiki/Kraken.html', true), { quiet: ['wiki/Kraken.html'] });
+  assert.deepEqual(await companion.quiet('wiki/Kraken.html', true), { quiet: ['wiki/Kraken.html'] });
   const file = JSON.parse(readFileSync(path.join(library, '.neo', 'companion.json'), 'utf8'));
   assert.ok(validateHoardCompanionV1(file));
   assert.deepEqual(file.quiet['wiki/Kraken.html'], { title: 'Kraken', at: '2026-10-15T23:00:00.000Z' });
@@ -145,11 +145,11 @@ test('quieting a page by id silences it across reloads', async (t) => {
   const reloaded = new Companion({ library: () => library, marks, pages: store, log: (level, message) => { lines.push({ level, message }); }, wrote: (n) => wrote.push(n) });
   assert.deepEqual(reloaded.state(), { quiet: ['wiki/Kraken.html'] });
   assert.deepEqual(await reloaded.read({ bookId: 'book-a', chId: 'c1', before: '', after: html('The Kraken.') }), { added: 0 });
-  assert.deepEqual(companion.quiet('wiki/Kraken.html', false), { quiet: [] });
+  assert.deepEqual(await companion.quiet('wiki/Kraken.html', false), { quiet: [] });
   assert.deepEqual(await companion.read({ bookId: 'book-a', chId: 'c1', before: html('The Kraken.'), after: html('The Kraken.', 'Kraken!') }), { added: 1 });
   assert.equal(marksOf('c1').length, 1);
-  assert.throws(() => companion.quiet('wiki/No Such Page.html', true), RangeError);
-  assert.throws(() => companion.quiet('no-such-page', true), RangeError);
+  await assert.rejects(companion.quiet('wiki/No Such Page.html', true), RangeError);
+  await assert.rejects(companion.quiet('no-such-page', true), RangeError);
 });
 
 test('a quiet file that does not read is never taken for empty or written over', async (t) => {
@@ -157,7 +157,7 @@ test('a quiet file that does not read is never taken for empty or written over',
   const file = path.join(library, '.neo', 'companion.json');
   writeFileSync(file, '{"version": 1, "quiet": ');
   await assert.rejects(companion.read({ bookId: 'book-a', chId: 'c1', before: '', after: html('The Kraken.') }), CompanionFileError);
-  assert.throws(() => companion.quiet('wiki/Kraken.html', true), CompanionFileError);
+  await assert.rejects(companion.quiet('wiki/Kraken.html', true), CompanionFileError);
   assert.equal(readFileSync(file, 'utf8'), '{"version": 1, "quiet": ');
   assert.ok(lines.some((l) => l.level === 'error' && l.message.includes('companion.json')));
 });

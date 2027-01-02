@@ -1,18 +1,31 @@
 // What names a page: its tree (a folder at the library's root) and its path inside that
 // folder, with forward slashes on every system. wiki/ and sources/ are NEO's own; lore/,
-// projects/, writing/ and inbox/ are a notes vault's, kept as ordinary HTML notes
+// projects/, writing/, inbox/ and templates/ are a notes vault's, kept as ordinary HTML notes
 // (librarian/html-note.ts). Pure. A path is checked here once, so
 // the store never joins one that could leave its tree or land in a hidden folder.
 
-export type Tree = 'wiki' | 'lore' | 'projects' | 'sources' | 'writing' | 'inbox';
+export type Tree = 'wiki' | 'lore' | 'projects' | 'sources' | 'writing' | 'inbox' | 'templates';
 /** The trees an import puts pages in. */
 export type ImportTree = 'wiki' | 'sources';
 /** Every tree, in the order a [[link]] looks for its page: the pages about things, then the writer's own text. */
-export const TREES: readonly Tree[] = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox'];
+export const TREES: readonly Tree[] = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox', 'templates'];
 /** Trees that hold only the writer's words: the librarian suggests on their pages and never writes one. */
-export const AUTHOR_TREES: ReadonlySet<Tree> = new Set<Tree>(['sources', 'writing', 'inbox']);
+export const AUTHOR_TREES: ReadonlySet<Tree> = new Set<Tree>(['sources', 'writing', 'inbox', 'templates']);
 /** A notes vault's own folders, whose pages are ordinary HTML notes. */
-export const VAULT_TREES: ReadonlySet<Tree> = new Set<Tree>(['lore', 'projects', 'writing', 'inbox']);
+export const VAULT_TREES: ReadonlySet<Tree> = new Set<Tree>(['lore', 'projects', 'writing', 'inbox', 'templates']);
+/**
+ * Trees of blanks, which are pages and not notes: in the folder tree and in pages.names, and
+ * no reader of notes returns them (search, Ctrl+O, the "[" list, the notes changed lately,
+ * backlinks, the Ripple, the librarian's checks and hub tables). Marks, merge and history take
+ * them as they do any page.
+ */
+export const UNREAD_TREES: ReadonlySet<Tree> = new Set<Tree>(['templates']);
+/** The trees of the notes, as TREES orders them. */
+export const READ_TREES: readonly Tree[] = TREES.filter((tree) => !UNREAD_TREES.has(tree));
+/** Whether a page id, or a folder with its slash, is in a tree of blanks. */
+export const isUnread = (id: string): boolean => UNREAD_TREES.has(id.slice(0, id.indexOf('/')) as Tree);
+/** The pages whose names a page going to `to` (an id, or a folder with its slash) cannot have: a blank takes a name from a blank alone. */
+export const rivalsOf = <P extends { id: string }>(pages: readonly P[], to: string): readonly P[] => (isUnread(to) ? pages : pages.filter((p) => !isUnread(p.id)));
 
 /** Pages in the order a link prefers them: by tree, then by id. */
 export function byPreference(a: { id: string; tree: Tree }, b: { id: string; tree: Tree }): number {
@@ -74,7 +87,7 @@ export function parseId(id: unknown): PageRef {
 
 // A title becomes the target of a [[link]], which the grammar ends at ] | # or ^; a
 // backtick starts inline code, where no link is read (librarian/links.ts maskCodeSpans).
-const UNLINKABLE = /[[\]|#^`\p{Cc}]/u;
+export const UNLINKABLE = /[[\]|#^`\p{Cc}]/u;
 
 /** The path's title, or a PageRefused('title') when no link could name it. */
 export function checkTitle(p: string): string {

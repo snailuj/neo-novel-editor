@@ -1,0 +1,5 @@
+{
+  "id": "maker",
+  "apiVersion": 9,
+  "renderer": "renderer.js"
+}

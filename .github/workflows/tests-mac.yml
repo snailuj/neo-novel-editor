@@ -1,0 +1,52 @@
+# Every test on a Mac, once a week and from the Actions tab. It is not a check
+# on a pull request: GitHub is short of Macs, and a check with no Mac after
+# about 15 minutes is cancelled and shown as failed, with nothing run.
+name: Tests on a Mac
+
+on:
+  schedule:
+    - cron: '20 15 * * 0' # early Monday in New Zealand
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Four parts, because one Mac is too slow for the whole, and because GitHub may hand out only
+  # some of them. An Intel Mac, because no other kind turned up in December 2026.
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [quick and end-to-end, unit 1 of 3, unit 2 of 3, unit 3 of 3]
+    name: mac (${{ matrix.tests }})
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Quick tests
+        if: ${{ startsWith(matrix.tests, 'quick') }}
+        run: npm test
+      # one kind of test failing does not hide the next
+      - name: End-to-end tests
+        if: ${{ !cancelled() && startsWith(matrix.tests, 'quick') }}
+        run: npm run test:e2e
+      # npm run test:unit, one third of its files in each part. The step has a limit of its own,
+      # because a job stopped at its limit leaves no log.
+      - name: Unit tests
+        if: ${{ startsWith(matrix.tests, 'unit') }}
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.tests }}
+        run: |
+          npm run gen
+          node --test --test-shard="$(echo "$PART" | cut -d' ' -f2)/3" "tests/unit/**/*.test.ts"

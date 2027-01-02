@@ -47,3 +47,31 @@ test('a git failure keeps its exit code and stderr', async (t) => {
   const git = createRepoGit(path.join(root, 'not-a-repo'));
   await assert.rejects(git.hashBytes(Buffer.from('x')), (e: Error & { kind?: string }) => e.name === 'GitError' && e.kind !== undefined);
 });
+
+test('blobId is the id git gives the bytes and stores nothing, in a repository of either object format', async (t) => {
+  const { repo, root } = tempHoard(t);
+  const sha256 = path.join(root, 'sha256');
+  execFileSync('git', ['init', '-q', '--object-format=sha256', sha256]);
+  for (const [dir, length] of [[repo, 40], [sha256, 64]] as const) {
+    const git = createRepoGit(dir);
+    for (const text of ['x', 'one\r\ntwo\n', 'wh\u0101nau']) {
+      const id = await git.blobId(Buffer.from(text));
+      assert.equal(id, rawId(dir, text));
+      assert.equal(id.length, length);
+      assert.throws(() => execFileSync('git', ['cat-file', '-e', id], { cwd: dir, stdio: 'pipe' }));
+    }
+  }
+});
+
+test('readBlob gives back the raw bytes of a stored version, and null for an id the store lacks or that is not an id', async (t) => {
+  const { repo } = tempHoard(t);
+  const git = createRepoGit(repo);
+  const bytes = Buffer.from([0x3c, 0x70, 0x3e, 0xc3, 0xa9, 0x0d, 0x0a, 0xff, 0x3c, 0x2f, 0x70, 0x3e]);
+  const id = await git.hashBytes(bytes);
+  assert.deepEqual(await git.readBlob(id), bytes);
+  assert.equal(await git.readBlob('0'.repeat(40)), null);
+  assert.equal(await git.readBlob('HEAD'), null);
+  assert.equal(await git.readBlob('--help'), null);
+  const tree = execFileSync('git', ['write-tree'], { cwd: repo }).toString().trim();
+  assert.equal(await git.readBlob(tree), null, 'a tree is not a blob');
+});

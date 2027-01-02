@@ -26,6 +26,7 @@ const made = [];
 afterEach(() => {
   if (envDirs === undefined) delete process.env.NEO_PLUGIN_DIRS;
   else process.env.NEO_PLUGIN_DIRS = envDirs;
+  delete process.env.NEO_BUNDLED_PLUGINS;
   while (made.length) fs.rmSync(made.pop(), { recursive: true, force: true });
 });
 
@@ -54,7 +55,7 @@ after(() => {
 function wire({
   appRoot = fixtureApp(), isPackaged = false, dirs,
   app = { isPackaged, getPath: (name) => path.join(appRoot, name) },
-  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs,
+  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs, route,
   // plugins-main.js starts each main half a turn after activateMains; the
   // tests start theirs at once unless a test passes null for its own way
   defer = (run) => run()
@@ -73,7 +74,8 @@ function wire({
     writeSettings: (obj) => { saved.settings = structuredClone(obj); },
     libraryDir: library,
     defer,
-    ...(activateMs === undefined ? {} : { activateMs })
+    ...(activateMs === undefined ? {} : { activateMs }),
+    ...(route === undefined ? {} : { route })
   });
   return { logs, handlers, saved, appRoot };
 }
@@ -167,19 +169,19 @@ describe('plugin discovery', { concurrency: 1 }, () => {
   // manifest is not judged
   test('a manifest for a newer plugin API than this NEO knows is refused with a reason that names both versions', () => {
     const app = appFolder({
-      'plugins/ahead': plugin('ahead', { apiVersion: 6 }),
+      'plugins/ahead': plugin('ahead', { apiVersion: 10 }),
       'plugins/far-ahead': plugin('far-ahead', { apiVersion: 12, newKey: true }),
       'plugins/zero': plugin('zero', { apiVersion: 0 }),
       'plugins/fraction': plugin('fraction', { apiVersion: 2.5 }),
       'plugins/text': plugin('text', { apiVersion: '5' }),
-      'plugins/current': plugin('current', { apiVersion: 5 })
+      'plugins/current': plugin('current', { apiVersion: 9 })
     });
     const { logs } = wire({ appRoot: app });
     assert.deepEqual(ids(), ['current']);
     assert.equal(logs.length, 5, logs.join('\n'));
     const line = (name) => logs.find((l) => l.includes(path.join(app, 'plugins', name))) || `nothing logged for ${name}`;
-    assert.match(line('ahead'), /needs plugin API 6\b.*\bthis NEO knows up to 5\b/);
-    assert.match(line('far-ahead'), /needs plugin API 12\b.*\bthis NEO knows up to 5\b/);
+    assert.match(line('ahead'), /needs plugin API 10\b.*\bthis NEO knows up to 9\b/);
+    assert.match(line('far-ahead'), /needs plugin API 12\b.*\bthis NEO knows up to 9\b/);
     for (const name of ['zero', 'fraction', 'text']) assert.match(line(name), /does not match the manifest format/, name);
   });
 
@@ -223,6 +225,20 @@ describe('plugin discovery', { concurrency: 1 }, () => {
   test('NEO_PLUGIN_DIRS is ignored in a packaged app', () => {
     wire({ isPackaged: true, dirs: fixtures });
     assert.equal(find('probe'), undefined);
+  });
+
+  // a spec of NEO's own plugin surfaces (the page column, the left pane's tabs) runs its
+  // fixture plugins alone, without the ones the app carries
+  test('NEO_BUNDLED_PLUGINS=0 leaves out plugins/ outside a packaged app, and is ignored in one', () => {
+    const app = appFolder({ 'plugins/carried': plugin('carried'), 'extra/fixture': plugin('fixture') });
+    process.env.NEO_BUNDLED_PLUGINS = '0';
+    wire({ appRoot: app, dirs: 'extra' });
+    assert.deepEqual(ids(), ['fixture']);
+    wire({ appRoot: app, dirs: 'extra', isPackaged: true });
+    assert.deepEqual(ids(), ['carried']);
+    delete process.env.NEO_BUNDLED_PLUGINS;
+    wire({ appRoot: app, dirs: 'extra' });
+    assert.deepEqual(ids(), ['carried', 'fixture']);
   });
 
   test('discover reads the folders once, for the menu and the window alike', () => {
@@ -510,7 +526,7 @@ describe('the Plugins menu', { concurrency: 1 }, () => {
       libraryRoot: tempFolder()
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), context, { filename: path.join(root, 'main.js') });
-    vm.runInContext('LIBRARY_DIR = libraryRoot; LIBRARY_FILE = require("path").join(libraryRoot, "library.json");', context);
+    vm.runInContext('LIBRARY_DIR = libraryRoot;', context);
 
     const event = {};
     on.get('plugins:list')(event);
@@ -555,6 +571,17 @@ describe('a plugin\'s main half', { concurrency: 1 }, () => {
     // an answer that looks like a failure is still an answer
     assert.deepEqual(await invoke(handlers, 'probe', 'echo', { error: 'not a failure' }), { error: 'not a failure' });
     assert.equal(await invoke(handlers, 'probe', 'echo'), undefined);
+  });
+
+  // Rule: with a router, every invoke goes through it, given the plugin's own handler to run.
+  test('a router answers each invoke, with the handler it may run itself', async () => {
+    const seen = [];
+    const route = async (id, channel, payload, local) => { seen.push([id, channel]); return { routed: await local(payload) }; };
+    const { handlers } = wire({ dirs: fixtures, route });
+    plugins.activateMains();
+    assert.deepEqual(await invoke(handlers, 'probe', 'echo', { a: 1 }), { routed: { a: 1 } });
+    assert.deepEqual(seen, [['probe', 'echo']]);
+    await assert.rejects(invoke(handlers, 'probe', 'fail'), /failed on purpose/);
   });
 
   test('an invoke sent before a slow activate ends waits for it, then resolves', async () => {
@@ -1002,6 +1029,8 @@ function loadMain(profile, appDir) {
     Menu: { buildFromTemplate: (items) => items, setApplicationMenu() {} },
     dialog: { showMessageBox: async (...args) => { dialogs.push(args); return {}; } },
     utilityProcess: { fork: () => ({ on() {}, postMessage() {} }) },
+    // startup sets macOS defaults on darwin, so the stub needs this for the test to run on a Mac
+    systemPreferences: { setUserDefault() {} },
     screen: {}
   };
   const localRequire = createRequire(path.join(root, 'main.js'));
@@ -1018,7 +1047,7 @@ function loadMain(profile, appDir) {
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), context, { filename: path.join(root, 'main.js') });
   // nothing is logged into the real Documents folder before ready() moves the library
-  vm.runInContext('LIBRARY_DIR = libraryRoot; LIBRARY_FILE = require("path").join(libraryRoot, "library.json");', context);
+  vm.runInContext('LIBRARY_DIR = libraryRoot;', context);
   return {
     dialogs,
     call: (channel, ...args) => handlers.get(channel)(null, ...args),
@@ -1029,7 +1058,8 @@ function loadMain(profile, appDir) {
     },
     ready(order) {
       for (const name of ['createWindow', 'announceLibraryFallback', 'initSpell', 'buildMenu', 'dailyBackup', 'checkForUpdates']) {
-        context[name] = () => { order.push(name); };
+        // (initSpell is async: startup attaches a catch to what it returns)
+        context[name] = () => { order.push(name); return name === 'initSpell' ? Promise.resolve() : undefined; };
       }
       whenReady();
     }
@@ -1156,12 +1186,12 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
       host.onAfterWrite((event) => heard.push(event))
     ];
     try {
-      const book = main.call('book:create', { title: 'Owls', author: 'Ada' });
-      assert.equal(main.call('chapter:write', book.id, 'c1', '<p>Owl</p>'), true);
+      const book = await main.call('book:create', { title: 'Owls', author: 'Ada' });
+      assert.equal(await main.call('chapter:write', book.id, 'c1', '<p>Owl</p>'), true);
       assert.deepEqual(heard, [], 'the write answered before any listener ran');
       await turn();
       assert.deepEqual(heard, [{ kind: 'chapter', bookId: book.id, name: 'c1' }]);
-      assert.equal(main.call('chapter:read', book.id, 'c1'), '<p>Owl</p>');
+      assert.equal(await main.call('chapter:read', book.id, 'c1'), '<p>Owl</p>');
       assert.match(errorLog(), /\[plugin probe: after-write\] Error: an after-write listener throws on purpose\r?\n\s+at /);
     } finally {
       for (const off of offs) off();
@@ -1173,11 +1203,11 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
     const heard = [];
     const off = host.onAfterWrite((event) => heard.push(event));
     try {
-      const book = main.call('book:create', { title: 'Foxes', author: 'Ada' });
-      main.call('aux:write', book.id, 'notes', '<p>margin</p>');
-      main.call('json:write', book.id, 'darlings', []);
-      main.call('book:writeMeta', book.id, { ...book });
-      main.call('chapter:write', book.id, 'c1', '<p>Fox</p>');
+      const book = await main.call('book:create', { title: 'Foxes', author: 'Ada' });
+      await main.call('aux:write', book.id, 'notes', '<p>margin</p>');
+      await main.call('json:write', book.id, 'darlings', []);
+      await main.call('book:writeMeta', book.id, { ...book });
+      await main.call('chapter:write', book.id, 'c1', '<p>Fox</p>');
       await turn();
       assert.deepEqual(heard, [
         { kind: 'aux', bookId: book.id, name: 'notes' },
@@ -1186,7 +1216,7 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
         { kind: 'chapter', bookId: book.id, name: 'c1' }
       ]);
       // another device wrote other words since: nothing is written, so nothing is heard
-      const refused = main.call('chapter:write', book.id, 'c1', '<p>Badger</p>', '<p>An older text</p>');
+      const refused = await main.call('chapter:write', book.id, 'c1', '<p>Badger</p>', '<p>An older text</p>');
       assert.equal(JSON.stringify(refused), '{"conflict":"<p>Fox</p>"}');
       await turn();
       assert.equal(heard.length, 4);
@@ -1336,14 +1366,14 @@ describe('the window half', () => {
   });
 
   test('a listed plugin written for an API this NEO does not know is refused', () => {
-    const host = windowHalf([{ id: 'ahead', apiVersion: 6, rendererUrl: 'plugins/ahead/renderer.js', styleUrl: null }]);
+    const host = windowHalf([{ id: 'ahead', apiVersion: 10, rendererUrl: 'plugins/ahead/renderer.js', styleUrl: null }]);
     host.attach();
     assert.deepEqual(host.added.map((el) => [el.tag, el.src]), [['script', 'plugins/ahead/renderer.js']]);
     let activated = false;
-    host.NeoPlugins.register({ id: 'ahead', apiVersion: 6, activate() { activated = true; } });
+    host.NeoPlugins.register({ id: 'ahead', apiVersion: 10, activate() { activated = true; } });
     assert.equal(activated, false);
     assert.equal(host.logged.length, 1);
-    assert.match(host.logged[0], /^plugin ahead: apiVersion 6\b.*knows 1\b.*not activated/);
+    assert.match(host.logged[0], /^plugin ahead: apiVersion 10\b.*knows 1\b.*not activated/);
   });
 
   test('invoke reaches the calling plugin\'s own main half, and a plugin that failed to activate invokes nothing', async () => {
@@ -1624,7 +1654,7 @@ describe('the window half', () => {
     // the host answering a plugin's call (plugins.js frames, and no other
     // script before the plugin's) is the plugin's call
     host.clock.now += 60000;
-    assert.equal(taken(dropped(thrown('status takes a string', 'setStatus (plugins.js:697:11)', 'Object.status (plugins.js:760:20)', 'plugins/works/renderer.js:3:3'))), true);
+    assert.equal(taken(dropped(thrown('status takes a string', 'setStatus (plugins.js:851:11)', 'Object.status (plugins.js:914:20)', 'plugins/works/renderer.js:3:3'))), true);
     assert.match(logged()[5], /^plugin works: Error: status takes a string\n/);
     // Anything else is NEO's, left to its net and not logged here: not an
     // Error with a stack, or any script but this file and the plugin's comes
@@ -1637,9 +1667,9 @@ describe('the window half', () => {
       Object.assign(new Error('app'), { stack: 'Error: app\n    at app.js:1:1' }),
       thrown('a NEO bug', 'openBook (app.js:2513:9)', 'async reopen (plugins/works/renderer.js:7:5)'),
       thrown('a NEO bug under a native frame', 'new Promise (<anonymous>)', 'openBook (app.js:2513:9)', 'async plugins/works/renderer.js:7:5'),
-      thrown('NEO calls the host', 'emit (plugins.js:200:5)', 'run (app.js:11236:39)'),
-      thrown('through NEO', 'showTab (plugins.js:640:5)', 'switchTab (app.js:7889:5)', 'go (plugins.js:359:9)', 'async plugins/broken/renderer.js:7:5'),
-      thrown('a bug in NEO during a plugin\'s call', 'emit (plugins.js:200:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:480:12)', 'plugins/works/renderer.js:3:3'),
+      thrown('NEO calls the host', 'emit (plugins.js:234:5)', 'run (app.js:11236:39)'),
+      thrown('through NEO', 'showTab (plugins.js:794:5)', 'switchTab (app.js:7889:5)', 'go (plugins.js:393:9)', 'async plugins/broken/renderer.js:7:5'),
+      thrown('a bug in NEO during a plugin\'s call', 'emit (plugins.js:234:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:518:12)', 'plugins/works/renderer.js:3:3'),
       'a string', undefined, null
     ];
     for (const reason of neos) {
@@ -1680,17 +1710,17 @@ describe('the window half', () => {
       return event.stopped;
     };
     // thrown in plugins.js, called from a callback in works' script: the first plugin frame
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'Object.status (plugins.js:760:20)', 'plugins/works/renderer.js:12:30', 'plugins/other/renderer.js:3:3'), true);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:851:11)', 'Object.status (plugins.js:914:20)', 'plugins/works/renderer.js:12:30', 'plugins/other/renderer.js:3:3'), true);
     assert.match(host.logged[0], /^plugin works: TypeError: status takes a string, not 42\n\s+at setStatus /);
     // an async frame, from a function with a name
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'async Timeout.tick (plugins/other/renderer.js:8:5)'), true);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:851:11)', 'async Timeout.tick (plugins/other/renderer.js:8:5)'), true);
     assert.match(host.logged[1], /^plugin other: TypeError/);
     // no plugin in the stack: left to NEO's net, as is an error from any other file
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'app.js:16064:74', '<anonymous>:1:47'), false);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:851:11)', 'app.js:16064:74', '<anonymous>:1:47'), false);
     assert.equal(error('app.js', 'plugins/works/renderer.js:12:30'), false);
     // NEO's own code between the host and the plugin (neo.replace reaching
     // app.js, which calls the host again and finds a bug there): not the plugin's
-    assert.equal(error('plugins.js', 'emit (plugins.js:200:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:480:12)', 'plugins/works/renderer.js:3:3'), false);
+    assert.equal(error('plugins.js', 'emit (plugins.js:234:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:518:12)', 'plugins/works/renderer.js:3:3'), false);
     assert.equal(host.logged.length, 2);
     // and an error in plugins.js that holds no stack at all
     const bare = { filename: 'plugins.js', lineno: 1, message: 'Uncaught thrown', error: null, stopImmediatePropagation() { throw new Error('was stopped'); } };
@@ -1846,12 +1876,21 @@ describe('the window half', () => {
 
   test('API 2 adds where, go, replace and highlight; a plugin written for API 1 is handed none of them', () => {
     const { NeoPlugins, neo } = bothApis();
-    assert.deepEqual([...NeoPlugins.apiVersions], [1, 2, 3, 4, 5]);
+    assert.deepEqual([...NeoPlugins.apiVersions], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual(Object.keys(neo.api2).filter((name) => !(name in neo.api1)), ['where', 'go', 'replace', 'highlight']);
     assert.equal(neo.api1.where, undefined);
     assert.equal(neo.api1.go, undefined);
     assert.equal(neo.api1.replace, undefined);
     assert.equal(neo.api1.highlight, undefined);
+  });
+
+  test('a nav key makes a pane a tab of the left-hand pane from API 7 on: API 1 and 2 ignore it as they do any other key', () => {
+    const { neo, added } = bothApis();
+    for (const v of [1, 2]) {
+      const before = added.length;
+      assert.ok(neo[`api${v}`].addPane({ id: `old${v}`, title: 'Old', nav: true }).element, `API ${v}`);
+      assert.ok(added.slice(before).some((el) => el.className === 'tab'), `API ${v}: a tab beside Notes, Outline and Darlings`);
+    }
   });
 
   test('API 3 adds hold; a plugin written for API 2 is handed none of it', () => {
@@ -1886,6 +1925,99 @@ describe('the window half', () => {
     assert.equal(await neo.gone.open('book-there-1'), false);
     assert.deepEqual(opened, ['book-there-1', 'book-gone-1']);
     for (const bad of [undefined, '', 7, {}]) assert.throws(() => neo.api4.open(bad), { name: 'TypeError' }, String(bad));
+  });
+
+  // a host with one plugin for each API given, all registered; neo holds what each was handed
+  function onApis(versions, reads, fails = []) {
+    const host = windowHalf(versions.map((v) => ({ id: `api${v}`, apiVersion: v, rendererUrl: `plugins/api${v}/renderer.js`, styleUrl: null })), reads);
+    host.attach();
+    const neo = {};
+    for (const v of versions) {
+      host.NeoPlugins.register({ id: `api${v}`, apiVersion: v, activate(api) {
+        neo[v] = api;
+        if (fails.includes(v)) throw new Error('activate fails on purpose');
+      } });
+    }
+    return { ...host, neo };
+  }
+
+  test('API 8 adds addBook; a plugin written for API 7 is handed none of it', () => {
+    const { neo } = onApis([7, 8], { addBook: async () => ({ id: 'book-1', shelved: true }) });
+    assert.deepEqual(Object.keys(neo[8]).filter((name) => !(name in neo[7])), ['addBook']);
+    assert.equal(neo[7].addBook, undefined);
+  });
+
+  test('addBook hands the draft over once and says which book it made, and whether it is on a shelf', async () => {
+    for (const shelved of [true, false]) {
+      const taken = [];
+      const { neo } = onApis([8], { addBook: async (draft) => { taken.push(draft); return { id: 'book-owls-1', shelved }; } });
+      const draft = { meta: { title: 'Owls' }, chapters: {}, stickies: [] };
+      assert.deepEqual({ ...await neo[8].addBook(draft) }, { id: 'book-owls-1', shelved });
+      assert.deepEqual(taken, [draft]);
+    }
+  });
+
+  test('a book that could not be made is refused with the reason, as is what is no draft, and a failed plugin makes none', async () => {
+    const taken = [];
+    const { neo } = onApis([8], { addBook: async (draft) => { taken.push(draft); throw new Error('no room on the disk'); } });
+    await assert.rejects(neo[8].addBook({ meta: { title: 'Owls' } }), /no room on the disk/);
+    assert.equal(taken.length, 1);
+    for (const bad of [undefined, null, 'Owls', 7, []]) await assert.rejects(neo[8].addBook(bad), { name: 'TypeError', message: /\baddBook takes a book\b/ }, String(bad));
+    const failed = onApis([8], { addBook: async (draft) => { taken.push(draft); return { id: 'book-1', shelved: true }; } }, [8]);
+    await assert.rejects(failed.neo[8].addBook({ meta: { title: 'Owls' } }), /failed to activate/);
+    assert.equal(taken.length, 1, 'and nothing else was asked for');
+  });
+
+  test('API 9 adds setHub and the book-change event; a plugin written for API 8 is handed neither', () => {
+    const { NeoPlugins, neo } = onApis([8, 9]);
+    assert.deepEqual(Object.keys(neo[9]).filter((name) => !(name in neo[8])), ['setHub']);
+    assert.throws(() => neo[8].on('book-change', () => {}), { message: 'no plugin event is called book-change' });
+    const heard = [];
+    neo[9].on('book-change', ({ bookId }) => { heard.push(bookId); });
+    NeoPlugins.emit('book-open', { bookId: 'book-owls-1' });
+    NeoPlugins.emit('book-change', { bookId: 'book-owls-1' });
+    assert.deepEqual(heard, ['book-owls-1']);
+  });
+
+  // a host with a book open, whose hub setHub changes
+  function withBook(fails = []) {
+    const asked = [];
+    const book = { id: 'book-owls-1', chapterOrder: [] };
+    const host = onApis([9], { book: () => book, setHub: async (id) => { asked.push(id); } }, fails);
+    return { ...host, asked };
+  }
+
+  test('setHub names the hub of the open book, or takes it off with null', async () => {
+    const { NeoPlugins, neo, asked } = withBook();
+    await assert.rejects(neo[9].setHub('projects/Owls.html'), /setHub: no book is open/);
+    NeoPlugins.emit('book-open', { bookId: 'book-owls-1' });
+    assert.equal(await neo[9].setHub('projects/Owls.html'), undefined);
+    await neo[9].setHub('projects/birds/Owls at noon.html');
+    await neo[9].setHub(null);
+    assert.deepEqual(asked, ['projects/Owls.html', 'projects/birds/Owls at noon.html', null]);
+    NeoPlugins.emit('book-close', { bookId: 'book-owls-1' });
+    await assert.rejects(neo[9].setHub(null), /setHub: no book is open/);
+    assert.equal(asked.length, 3);
+  });
+
+  test('setHub takes the id of a page under projects/ and nothing else, and a failed plugin sets none', async () => {
+    const { NeoPlugins, neo, asked } = withBook();
+    NeoPlugins.emit('book-open', { bookId: 'book-owls-1' });
+    for (const bad of [undefined, '', 7, {}, { hub: 'projects/Owls.html' }, 'projects', 'projects/', 'projects/Owls', 'projects/Owls.md', 'lore/Owls.html', 'projects/../lore/Owls.html',
+      'projects/.html', 'projects/.neo/Owls.html', 'projects//Owls.html', 'projects/./Owls.html', '/projects/Owls.html', 'projects\\Owls.html', 'projects/a\\b.html', 'projects/Owls\0.html', '../projects/Owls.html']) {
+      await assert.rejects(neo[9].setHub(bad), { name: 'TypeError', message: /\bsetHub takes a page under projects\/, or null\b/ }, String(bad));
+    }
+    assert.deepEqual(asked, []);
+    const failed = withBook([9]);
+    failed.NeoPlugins.emit('book-open', { bookId: 'book-owls-1' });
+    await assert.rejects(failed.neo[9].setHub('projects/Owls.html'), /failed to activate/);
+    assert.deepEqual(failed.asked, []);
+  });
+
+  test('a hub the library would not save is refused with the reason', async () => {
+    const { NeoPlugins, neo } = onApis([9], { book: () => ({ id: 'book-owls-1', chapterOrder: [] }), setHub: async () => { throw new Error('no room on the disk'); } });
+    NeoPlugins.emit('book-open', { bookId: 'book-owls-1' });
+    await assert.rejects(neo[9].setHub('projects/Owls.html'), /no room on the disk/);
   });
 
   test('API 5 adds wide to a side section, which widens the right-hand pane while any section asks; API 4 hands none of it', () => {

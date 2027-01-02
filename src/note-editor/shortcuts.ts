@@ -5,8 +5,9 @@ import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { addRule, setBlock, type BlockName } from './blocks.ts';
+import { draftField } from './draft.ts';
 import { sound } from './filter.ts';
-import { isBare, parseModel, type Model, type Run } from './model.ts';
+import { isBare, type Model, type Run } from './model.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { modelField, trusted } from './state.ts';
 
@@ -35,22 +36,22 @@ function blockShortcut(model: Model, run: Run, cursor: number): Result | null {
   if (!plain && !(run.block.tag === "li" && target === "taskList" && !run.task)) return null;
   if (run.block.tag === "p" && run.block.parent?.tag === "blockquote" && target === "quote") return null;
   const strip = [{ from: run.from, to: cursor, insert: "" }];
-  const next = parseModel(applyChanges(model.source, strip));
+  const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   setBlock(next, patch, run.from, run.from, target);
-  const first = ChangeSet.of(strip, model.source.length);
-  const second = ChangeSet.of(patch.changes(), next.source.length);
+  const first = ChangeSet.of(strip, model.source.length, "\n");
+  const second = ChangeSet.of(patch.changes(), next.source.length, "\n");
   return { changes: first.compose(second), cursor: second.mapPos(run.from, 1) };
 }
 
 function ruleShortcut(model: Model, run: Run): Result | null {
   if (model.source.slice(run.from, run.to) !== "---" || !(run.block.tag === "p" || isBare(run.block))) return null;
   const strip = [{ from: run.from, to: run.to, insert: "" }];
-  const next = parseModel(applyChanges(model.source, strip));
+  const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   const cursor = addRule(next, patch, run.from);
-  const first = ChangeSet.of(strip, model.source.length);
-  return { changes: first.compose(ChangeSet.of(patch.changes(), next.source.length)), cursor };
+  const first = ChangeSet.of(strip, model.source.length, "\n");
+  return { changes: first.compose(ChangeSet.of(patch.changes(), next.source.length, "\n")), cursor };
 }
 
 const INLINE_MARKERS: [RegExp, string][] = [
@@ -70,7 +71,7 @@ function inlineShortcut(model: Model, run: Run, cursor: number): Result | null {
     if (run.inlines.some((e) => e.tag === "code" && e.openTo <= from && cursor <= e.closeFrom)) return null;
     const insert = `<${tag}>${m[1]}</${tag}>`;
     const changes: Change[] = [{ from, to: cursor, insert }];
-    return { changes: ChangeSet.of(changes, model.source.length), cursor: from + insert.length };
+    return { changes: ChangeSet.of(changes, model.source.length, "\n"), cursor: from + insert.length };
   }
   return null;
 }
@@ -93,7 +94,7 @@ export const shortcuts: Extension = EditorView.updateListener.of((update) => {
   if (!update.transactions.some(typedOne)) return;
   const { state, view } = update;
   const range = state.selection.main;
-  if (!range.empty || view.composing) return;
+  if (!range.empty || view.composing || state.field(draftField, false)) return;
   const model = state.field(modelField);
   const result = shortcutAt(model, range.head);
   if (!result) return;

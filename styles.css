@@ -53,15 +53,102 @@ button { font: inherit; cursor: pointer; }
 }
 
 #shelf-header {
-  display: flex; align-items: baseline; justify-content: space-between;
+  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; justify-content: space-between;
   margin-bottom: 36px;
 }
 #shelf-header h1 {
   font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent);
 }
-.shelf-header-right { display: flex; gap: 16px; align-items: center; -webkit-app-region: no-drag; }
+/* on a line of its own in a narrow window at a large Interface size, still at the end of it */
+.shelf-header-right { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 16px; align-items: center; margin-inline-start: auto; -webkit-app-region: no-drag; }
 #author-chip { color: var(--muted); font-size: 13px; cursor: pointer; }
 #author-chip:hover { color: #ddd; }
+/* Books | Notes (notes-screen.js), beside NEO's name in the same spot on the shelf and on the Notes
+   screen. The place shown is marked by weight, a tint and an underline, not by colour alone; each
+   button is 32px to look at and 44px to press. The block margins keep the shelf's header the height
+   it had without the switch. */
+#places {
+  display: inline-flex; gap: 2px; margin-block: -8px; margin-inline: 14px auto; padding: 3px; -webkit-app-region: no-drag;
+  border: 1px solid var(--places-line); border-radius: 8px;
+}
+#places button {
+  position: relative; min-width: 64px; min-height: 32px; padding: 0 12px; background: none; border: none; border-radius: 5px;
+  font-size: 13px; color: var(--places-ink);
+}
+#places button::after { content: ''; position: absolute; inset: -6px 0; }
+#places button:hover { color: var(--places-ink-hi); }
+#places button[aria-current="page"] {
+  color: var(--places-ink-hi); font-weight: 600; background: color-mix(in srgb, var(--places-ink-hi) 11%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent); cursor: default;
+}
+:root { --places-line: #3a3a3a; --places-ink: #aaa; --places-ink-hi: #eee; }
+body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c1a17; }
+
+/* How tall a row, a field or a button is: a finger needs more to press than a mouse does. */
+:root { --press: 32px; }
+@media (pointer: coarse) { :root { --press: 44px; } }
+
+/* ========================= NOTES ========================= */
+
+/* The notes with no book open (notes-screen.js): the list on the panes' colour, the note on paper,
+   and an edge between them that drags. A plugin fills #notes-list and #notes-page. The window's drag
+   strip, 28px, lies over the top of both. */
+#notes-view {
+  position: absolute; inset: 0; display: grid; grid-template-columns: var(--notes-list, 344px) minmax(0, 1fr);
+  background: var(--paper);
+}
+#notes-left {
+  /* where NEO's name and all under it start: nearer the edge than the shelf's 60px, so the switch moves along, and not up or down, between the two */
+  --notes-indent: 24px;
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  padding-top: 28px; background: var(--pane); border-inline-end: 1px solid var(--notes-line);
+}
+#notes-top {
+  display: flex; flex-wrap: wrap; row-gap: 12px; align-items: center; flex: none; min-height: 64px;
+  padding-block: 16px 8px; padding-inline: var(--notes-indent) 8px;
+}
+#notes-top #places { margin-block: 0; } /* level with NEO's name, or on a line of its own */
+#notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
+#notes-list { flex: 1; min-height: 0; overflow-y: auto; } /* it scrolls only where its own rows have no room, as at a large Interface size */
+/* a plugin's section, in the list's place while the bar at the foot has it chosen (src/hoard/notes-sections.ts) */
+:is(#notes-list, #notes-section, #notes-tabs)[hidden] { display: none; }
+#notes-section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 24px; }
+/* the status line with the sync mark at its end */
+#notes-foot { display: flex; flex: none; align-items: center; }
+#notes-status { flex: 1 1 auto; min-inline-size: 0; padding-inline: 24px 16px; font-size: 12px; color: var(--places-ink); }
+#notes-status .plugin-status { padding-block: 8px; }
+/* what is over the foot: the notes or a section. The words start under NEO's name, and the last button
+   stops short of the 11px the edge lies over. The buttons share the room their words leave, down to
+   44px each. The first word is at its button's start, 4px in at the least, so how wide it is moves nothing. Two rows where the letters are too large for one. */
+#notes-tabs {
+  display: flex; flex: none; flex-wrap: wrap; border-block-start: 1px solid var(--notes-line);
+  --tab-pad: clamp(2px, (var(--notes-list, 344px) - var(--notes-indent) - 174px) / 7, 16px);
+  padding-inline: calc(var(--notes-indent) - max(var(--tab-pad), 4px)) 11px;
+}
+#notes-tabs :where(button:first-child) { --tab-start: max(var(--tab-pad), 4px); text-align: start; }
+#notes-tabs button {
+  position: relative; min-block-size: var(--press); min-inline-size: 44px; padding-block: 0; padding-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); background: none; border: 0;
+  color: var(--places-ink); font: inherit; font-size: 13px;
+}
+#notes-tabs button:hover { color: var(--places-ink-hi); }
+#notes-tabs button[aria-current] { color: var(--places-ink-hi); font-weight: 600; cursor: default; }
+#notes-tabs button[aria-current]::before {
+  content: ''; position: absolute; inset-block-start: -1px; inset-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); block-size: 2px; background: var(--accent);
+}
+#notes-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notes-page { min-width: 0; min-height: 0; overflow: hidden; color: var(--ink); }
+:is(#notes-list, #notes-section, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+/* 44px to take hold of, 11 of them over the list and the rest over the note's margin */
+#notes-edge {
+  position: absolute; z-index: 5; top: 28px; bottom: 0; inset-inline-end: -33px; width: 44px;
+  cursor: col-resize; touch-action: none;
+}
+#notes-edge .split-grip { inset-inline-start: 9px; }
+#notes-edge:is(:hover, :focus-visible, :active) .split-grip { background: var(--accent); }
+#notes-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root { --notes-line: #2c2c2c; }
+body.light { --notes-line: #dedad2; }
+
 /* the rack of pen-name shelves that unfolds when a book is dragged to the name */
 #pen-rack {
   position: fixed; z-index: 90; width: 300px; padding: 10px 14px 6px;
@@ -583,6 +670,118 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
   color: #eee; font-size: 14px;
 }
 .modal input:focus { outline: none; border-color: var(--accent); }
+/* the server address, asked at launch until one is set (app/startup.js showServerSetup) */
+.server-setup label { margin-bottom: 0; }
+.server-setup .ss-hint { font-size: 13px; color: var(--muted, inherit); margin: 6px 0 12px; }
+.server-setup .ss-error { font-size: 14px; margin: 0 0 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--red); }
+.server-setup .ss-error::before { content: '\26A0\FE0E  '; }
+.server-setup .ss-status { font-size: 13px; margin: 0 0 12px; min-height: 1.2em; }
+.server-setup input[aria-invalid="true"] { border-color: var(--red); }
+.server-setup .ss-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+.server-setup .ss-buttons button { min-height: 44px; min-width: 44px; padding-inline: 16px; }
+.server-setup button:focus-visible, .server-setup input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ==================== COMMAND PALETTE ==================== */
+
+/* Ctrl+P (src/palette/over.ts, window.ts). One row is chosen, and says so by a tint and a bar at its start; a
+   command that can't run here is in the quieter ink, and its key has no frame. */
+.palette-over { align-items: flex-start; }
+.palette {
+  display: flex; flex-direction: column; width: 680px; max-width: calc(100vw / var(--ui-zoom) - 32px);
+  /* the room above and below goes first where the window is low */
+  --room: clamp(0px, (100vh / var(--ui-zoom) - 400px) / 2, 60px); max-height: calc(100vh / var(--ui-zoom) - 2 * var(--room)); margin-top: var(--room); overflow: hidden;
+  background: var(--bg-soft); color: var(--places-ink-hi); border: 1px solid var(--places-line); border-radius: 12px;
+  box-shadow: 0 18px 60px rgba(0,0,0,0.35); zoom: var(--ui-zoom);
+}
+.palette-top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 0; font-size: 13px; color: var(--places-ink); }
+.palette-top label { flex: 1; line-height: 18px; } /* as tall as the key beside it, which not every one has */
+.palette-top .m-cancel.btn-quiet { display: none; min-height: 44px; min-width: 44px; color: var(--places-ink-hi); }
+.palette-field {
+  flex: none; height: 44px; margin: 8px 16px 12px; padding: 0 12px; font-size: 16px;
+  background: var(--bg); color: inherit; border: 1px solid var(--places-ink); border-radius: 6px;
+}
+.palette :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.palette-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; border-top: 1px solid var(--places-line); }
+.palette-head { padding: 12px 16px 4px; font-size: 12px; color: var(--places-ink); }
+.palette-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; padding-block: 4px; padding-inline: 13px 16px; font-size: 13px; cursor: pointer;
+  border-inline-start: 3px solid transparent;
+}
+.palette-row:hover { background: color-mix(in srgb, var(--places-ink-hi) 5%, transparent); }
+.palette-row[aria-selected="true"] { background: color-mix(in srgb, var(--places-ink-hi) 10%, transparent); border-inline-start-color: var(--accent); }
+.palette-words { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 200px); overflow-wrap: anywhere; }
+.palette-words b { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.palette-place { flex: none; font-size: 12px; color: var(--places-ink); }
+.palette kbd {
+  flex: none; font-family: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
+}
+.palette-row kbd { padding: 1px 6px; border: 1px solid var(--places-line); border-radius: 4px; }
+.palette-row:has(> [aria-disabled]) { color: var(--places-ink); cursor: default; }
+.palette-row:has(> [aria-disabled]) kbd { border-color: transparent; }
+/* the key is a button as tall as its row, and gives the command another */
+.palette-key-cell { margin-inline-start: auto; }
+.palette :is(.palette-key, .palette-acts button, .palette-told button) { font-family: inherit; background: none; cursor: pointer; }
+.palette-key { min-width: 44px; min-height: 44px; margin-block: -4px; margin-inline-end: -8px; padding-inline: 8px; font-size: 12px; text-align: end; color: var(--places-ink); border: none; border-radius: 6px; }
+.palette-key kbd { color: var(--places-ink-hi); }
+.palette-key:hover { color: var(--places-ink-hi); }
+.palette-key:hover kbd, .palette-row.palette-clash kbd { border-color: var(--accent); }
+.palette-row.palette-clash kbd { outline: 1px solid var(--accent); font-weight: 700; color: var(--places-ink-hi); }
+.palette-record { flex-basis: 100%; padding-bottom: 12px; line-height: 1.5; color: var(--places-ink-hi); cursor: default; }
+.palette-record-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.palette-record input {
+  width: 200px; max-width: 100%; min-height: 44px; padding: 0 12px; font-family: inherit; font-size: 16px; font-weight: 600; text-align: center;
+  color: inherit; background: var(--bg); border: 2px solid var(--accent); border-radius: 6px; caret-color: transparent;
+}
+.palette .palette-record input:focus-visible { outline-offset: -2px; }
+.palette-warns:not(:empty)::before { content: '!'; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-inline-end: 8px; font-size: 12px; font-weight: 600; line-height: 1; border: 1px solid currentColor; border-radius: 50%; }
+.palette-warns:not(:empty) + .palette-says { color: var(--places-ink); }
+.palette-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.palette :is(.palette-acts, .palette-told) button { min-width: 44px; min-height: 44px; padding-inline: 16px; font-size: 13px; color: var(--places-ink-hi); border: 1px solid var(--places-ink); border-radius: 6px; }
+.palette .palette-acts .first { font-weight: 600; border-color: var(--accent); }
+.palette :is(.palette-acts, .palette-told) button:hover { border-color: var(--accent); }
+.palette-told { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; flex-basis: 100%; padding-bottom: 8px; color: var(--places-ink-hi); cursor: default; }
+.palette-none { padding: 24px 16px; font-size: 13px; }
+.palette-foot { flex: none; min-height: 37px; padding: 8px 16px; font-size: 12px; color: var(--places-ink); border-top: 1px solid var(--places-line); }
+.palette-why { color: var(--places-ink-hi); }
+.palette-why:empty, .palette-why:not(:empty) + .palette-hints { display: none; }
+.palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
+.palette-hints span { display: inline-block; margin-inline-end: 12px; }
+/* what is typed while a new note is on its way (src/hoard/wiki/typed-ahead.ts) */
+.typed-ahead { position: fixed; inset: 40% auto auto 50%; width: 1px; height: 1px; padding: 0; border: none; opacity: 0; pointer-events: none; resize: none; font-size: 16px; white-space: pre; }
+.palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* "Go to a note or book" (src/palette/go-to.ts) and the choice of a book's hub (choose.ts): the name, whose it is where it is an old one, and the place at the end */
+.go-tell { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; font-size: 13px; line-height: 1.5; border-top: 1px solid var(--places-line); }
+.go-tell[hidden] { display: none; }
+.go-tell p { flex: 1; min-width: 200px; }
+.go-tell button { min-width: 44px; min-height: 44px; padding-inline: 16px; font-family: inherit; font-size: 13px; color: var(--places-ink-hi); background: none; border: 1px solid var(--places-ink); border-radius: 6px; cursor: pointer; }
+.go-tell button:hover { border-color: var(--accent); }
+.go-row { flex-wrap: nowrap; min-height: 48px; }
+.go-row .go-icon { flex: none; display: flex; color: var(--places-ink); }
+.go-row .palette-words { flex: 1; max-width: none; line-height: 1.4; }
+.go-row small { display: block; font-size: 12px; color: var(--places-ink); }
+.go-row .palette-place { flex: 0 1 auto; max-width: 45%; overflow-wrap: anywhere; text-align: end; }
+.go-make { margin-top: 6px; border-top: 1px solid var(--places-line); }
+.go-make:first-child { margin-top: 0; border-top: none; }
+.go-make .palette-words, .go-make .go-icon { color: var(--accent); }
+@media (max-width: 699.98px) {
+  .go-row { flex-wrap: wrap; align-content: center; row-gap: 2px; padding-block: 8px; }
+  .go-row .palette-words { flex-basis: calc(100% - 28px); }
+  .go-row .palette-place { max-width: none; margin-inline-start: 28px; text-align: start; }
+}
+/* with no keys to tell of, the foot is there only while it says something */
+@media (pointer: coarse), (max-width: 640px) {
+  :is(#go-to, #choose-note) .palette-foot:has(.palette-why:empty) { min-height: 0; padding-block: 0; border-top: none; }
+}
+@media (pointer: coarse) {
+  :is(#go-to, #choose-note) .palette-top .m-cancel.btn-quiet { display: block; }
+  :is(#go-to, #choose-note) :is(.palette-top kbd, .palette-hints) { display: none; }
+}
+@media (max-width: 640px) {
+  .palette { width: 100%; max-width: none; height: calc((100dvh - var(--kb, 0px)) / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
+  .palette-top .m-cancel.btn-quiet { display: block; }
+  .palette-top kbd, .palette-hints { display: none; }
+  .palette-words { max-width: 100%; } /* the place and the key go under long words, which are not broken for them */
+}
 
 /* NEO → Options… (File → Options… off the Mac): the features, then the settings */
 .modal.options-modal { width: 540px; padding: 30px 34px 22px; display: flex; flex-direction: column; max-height: calc(88vh / var(--ui-zoom, 1)); overflow: hidden; }
@@ -692,7 +891,14 @@ body.light .print-modal select, body.light .print-modal textarea { background: #
 
 /* ========================= EDITOR ========================= */
 
-#editor-view { position: absolute; inset: 0; animation: neo-fade 0.25s ease; }
+#editor-view {
+  position: absolute; inset: 0; animation: neo-fade 0.25s ease;
+  /* What is docked beside the page, in px with the zoom applied (see "Interface size"). The right
+     side is a pinned right pane (--side-dock) and, beside the book, the page column
+     (--split-dock, from --split-px: split-column.js). */
+  --dock-left: 0px; --side-dock: 0px; --split-dock: 0px;
+  --dock-right: calc(var(--side-dock) + var(--split-dock));
+}
 #bookshelf-view { animation: neo-fade 0.25s ease; }
 @keyframes neo-fade { from { opacity: 0; } to { opacity: 1; } }
 
@@ -724,8 +930,13 @@ body.night #aux-editor * { color: inherit; }
    zones at the window edges. */
 #paper-scroll {
   position: absolute; top: 0; bottom: 40px;
-  left: 50%; transform: translateX(-50%);
-  width: min(calc((var(--sheet-w) + var(--page-gutter)) * var(--page-zoom, 1)), 94%);
+  /* Centred in the room between what is docked on each side: --dock-left and
+     --dock-right on #editor-view (px, 0 when nothing is docked). They already
+     carry --ui-zoom, so this is the one place the page's position is decided. */
+  left: calc(var(--dock-left) + (100% - var(--dock-left) - var(--dock-right)) / 2);
+  transform: translateX(-50%);
+  /* never wider than 94% of that room, so a narrow room never puts the page under a pane or the column */
+  width: min(calc((var(--sheet-w) + var(--page-gutter)) * var(--page-zoom, 1)), calc((100% - var(--dock-left) - var(--dock-right)) * 0.94));
   overflow-y: auto;
 }
 
@@ -1120,9 +1331,7 @@ body.night .ol-part .ol-num, body.night .ol-part-name { color: #918b7d; }
 body.light #editor-view.board-on #outline-views button.on { color: #2b2926; }
 
 /* the board takes the whole window, in the room rather than on a page */
-#editor-view.board-on #paper-scroll { left: 0; right: 0; width: auto; transform: none; }
-#editor-view.board-on.nav-pinned #paper-scroll { left: 248px; }
-#editor-view.board-on.side-pinned #paper-scroll { right: 250px; }
+#editor-view.board-on #paper-scroll { left: var(--dock-left); right: var(--dock-right); width: auto; transform: none; }
 #editor-view.board-on #aux-paper {
   width: auto; max-width: none; background: none; box-shadow: none; border: none;
   margin: 0; padding: 30px clamp(18px, 3vw, 44px) 90px; min-height: 0; color: var(--muted);
@@ -1354,6 +1563,18 @@ body.focus-mode .walk-note { opacity: 0.6; }
   padding: 0 16px 10px 18px; font-size: 12px; text-transform: uppercase;
   letter-spacing: 2px; color: var(--muted);
 }
+/* the tabs: the view's own list, then a plugin's. A lone tab is the old title, so it draws no underline. */
+#nav-tabs { display: flex; flex-wrap: wrap; min-width: 0; margin-inline-start: -10px; }
+.nav-tab {
+  background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  min-height: 44px; padding: 0 10px; font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--muted);
+}
+.nav-tab:hover, .nav-tab[aria-selected="true"] { color: #eee; }
+body.light .nav-tab:hover, body.light .nav-tab[aria-selected="true"] { color: #1c1a17; }
+#nav-tabs.multi .nav-tab[aria-selected="true"] { border-bottom-color: var(--accent); }
+.nav-tab:focus-visible { outline-offset: -2px; }
+#nav-own[hidden], .plugin-nav-body[hidden] { display: none; }
+.plugin-nav-body { padding: 0 12px; }
 #nav-pin { background: none; border: none; color: #555; font-size: 15px; }
 #nav-pin.pinned { color: var(--accent); }
 .nav-item {
@@ -1441,6 +1662,7 @@ body.focus-mode .walk-note { opacity: 0.6; }
   background: none; border: none; color: #ddd; text-align: left; font: inherit;
   padding: 5px 14px 5px 26px; border-radius: 5px; position: relative; white-space: nowrap;
 }
+@media (pointer: coarse) { .pop-menu button { min-height: var(--press); } }
 .pop-menu button:focus { background: #353535; outline: none; }
 .pop-menu button.on::before { content: '✓'; position: absolute; left: 9px; color: var(--accent); }
 .pop-menu button:disabled { color: #5d5d5d; cursor: default; }
@@ -1472,6 +1694,60 @@ body.focus-mode .walk-note { opacity: 0.6; }
   background: none; border: none; color: #555; font-size: 15px;
 }
 #side-pin.pinned { color: var(--accent); }
+
+/* --- The page column (split-column.js; a plugin fills #split-body) ---
+   Beside the book it is the full editor height at the right, left of a pinned right pane; with
+   less than 960px of room (.split-overlay) it lies over the book instead. Closed, it slides out
+   and leaves the tab order (visibility). The divider is its left edge, with a grab area wider
+   than the 1px line: 12px over the book's margin, the rest over the column. */
+:root { --split-grip: #7d7d7d; }
+#split-column {
+  position: fixed; top: 0; bottom: calc(40px * var(--ui-zoom)); z-index: 65; /* over the left hover zone, under the panes */
+  inset-inline-end: var(--side-dock); width: var(--split-px, 0px);
+  padding-inline-end: calc(20px * var(--ui-zoom)); /* the strip where the right pane wakes */
+  background: var(--paper); color: var(--ink);
+  transform: translateX(100%); visibility: hidden;
+}
+#editor-view.split-open:not(.split-overlay) { --split-dock: var(--split-px); }
+#editor-view.split-open #split-column { transform: none; visibility: visible; }
+#editor-view.split-overlay #split-column { box-shadow: -10px 0 36px rgba(0, 0, 0, 0.55); }
+#split-body { height: 100%; overflow-y: auto; zoom: var(--ui-zoom); }
+#split-body:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; }
+#split-divider {
+  position: absolute; top: calc(28px * var(--ui-zoom)); bottom: 0; z-index: 1; /* below the window's drag strip */
+  inset-inline-start: calc(-12px * var(--ui-zoom)); width: max(44px, calc(44px * var(--ui-zoom)));
+  cursor: col-resize; touch-action: none;
+}
+#split-divider::before {
+  content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(12px * var(--ui-zoom));
+  width: 1px; background: var(--split-grip);
+}
+.split-grip {
+  position: absolute; top: 50%; inset-inline-start: calc(12px * var(--ui-zoom) - 2px);
+  width: 5px; height: 36px; margin-top: -18px; border-radius: 3px; background: var(--split-grip);
+}
+#split-divider:hover .split-grip, #split-divider:focus-visible .split-grip, .split-dragging .split-grip { background: var(--accent); }
+#split-divider:focus-visible { outline: 2px solid var(--accent); box-shadow: inset 0 0 0 2px var(--bg); }
+/* While the column is open the right pane wakes on the column's outer strip, not on the page */
+#editor-view.split-open #side-hotzone { width: calc(20px * var(--ui-zoom)); z-index: 66; }
+/* The Find bar is the book's. Beside the column it is centred over the book's side; where that
+   side is narrower than the bar, its fields give up width first and then it wraps. Over an
+   overlaid column it drops below the column's toolbar (the 28px drag strip, then 44px of buttons). The bar is zoomed by --ui-zoom, so
+   lengths already measured on screen are divided by it. */
+#editor-view.split-open:not(.split-overlay) #searchbar {
+  left: calc(50% + (var(--dock-left) - var(--dock-right)) / 2 / var(--ui-zoom));
+  width: max-content; max-width: calc(100% - (var(--dock-left) + var(--dock-right)) / var(--ui-zoom) - 32px);
+  flex-wrap: wrap; justify-content: center;
+}
+#editor-view.split-open:not(.split-overlay) #searchbar input { flex: 1 1 100px; min-width: 0; }
+#editor-view.split-overlay #searchbar { top: calc(28px / var(--ui-zoom) + 48px); }
+@media (prefers-reduced-motion: no-preference) {
+  #split-column { transition: transform 0.18s ease, visibility 0s linear 0.18s; }
+  #editor-view.split-open #split-column { transition: transform 0.18s ease; }
+  #paper-scroll { transition: left 0.18s ease; }
+  /* the column follows the pointer as it drags, with no animation */
+  #editor-view.split-dragging #split-column, #editor-view.split-dragging #paper-scroll { transition: none; }
+}
 .sticky {
   margin: 0 12px 12px; background: #2a2a26; border-radius: 6px;
   padding: 10px 12px; font-size: 13px; line-height: 1.45; color: #ccc;
@@ -1517,7 +1793,7 @@ body.full-screen.focus-mode #bottombar:not(:hover):not(.attn) { opacity: 0; }
 .tab.active { color: var(--accent); background: #232323; }
 .tab.darlings { margin-left: 18px; }
 .tab.drag-over { background: var(--accent); color: var(--bg); }
-#counters { display: flex; gap: 18px; font-size: 12px; color: var(--muted); }
+#counters { display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--muted); }
 #counters span { cursor: pointer; user-select: none; }
 #counters span:hover { color: #ddd; }
 #zoom-control { display: inline-flex; align-items: center; gap: 6px; }
@@ -1526,6 +1802,198 @@ body.full-screen.focus-mode #bottombar:not(:hover):not(.attn) { opacity: 0; }
   cursor: pointer; padding: 0 2px; line-height: 1;
 }
 #zoom-control button:hover, #zoom-control:hover { color: #ddd; }
+
+/* --- Sync mark (app/sync-mark.js; port-plan/plans/sync-state-design.md) ---
+   One small control, last in the bar: shape and word tell the states apart,
+   never colour. It rests and wakes with the bar, except that it keeps full
+   strength while Offline or while something needs a look. Nothing in it
+   moves. */
+:root {
+  --sync-hi: #dddddd;
+  --sync-pop-bg: #262626;
+  --sync-pop-line: #3a3a3a;
+  --sync-pop-text: #dddddd;
+  --sync-pop-muted: #9a9a9a; /* --muted is 4.4:1 on the popover; this is 5.4:1 */
+  --sync-pop-card: #2e2e2e;
+  --sync-pop-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  --sync-badge-ink: #191919;
+  --sync-bar-rest: 0.35; /* the bar's resting fade, as #bottombar has it */
+}
+body.light {
+  --sync-hi: #1c1a17;
+  --sync-pop-bg: #ffffff;
+  --sync-pop-line: #d9d4ca;
+  --sync-pop-text: #2b2926;
+  --sync-pop-muted: #6a665e;
+  --sync-pop-card: #f5f3ef;
+  --sync-pop-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  --sync-badge-ink: #ffffff;
+}
+.sync-icons { position: absolute; }
+.sync-vh { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sync-mark[hidden], .sm-badge[hidden], #sync-pop[hidden] { display: none; }
+/* 40px tall in the bar, 44px to hit (the ::before reaches past it) */
+.sync-mark {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  min-inline-size: 44px; block-size: 40px; padding-inline: 6px; margin-inline: -6px -8px;
+  background: none; border: none; border-radius: 6px; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap;
+}
+.sync-mark::before { content: ''; position: absolute; inset-block: -2px; inset-inline: 0; }
+.sync-mark:hover, .sync-mark[aria-expanded="true"] { color: var(--sync-hi); }
+.sync-mark:focus-visible { outline-offset: -2px; }
+.sm-icon { inline-size: 14px; block-size: 14px; flex: none; }
+/* one icon per face in each mark, the face's own shown (app/sync-mark.js) */
+.sync-mark .sm-icon[data-icon] { display: none; }
+.sync-mark:not([data-face]) .sm-icon[data-icon="offline"],
+.sync-mark[data-face="local"] .sm-icon[data-icon="local"],
+.sync-mark[data-face="checking"] .sm-icon[data-icon="checking"],
+.sync-mark[data-face="insync"] .sm-icon[data-icon="insync"],
+.sync-mark[data-face="waiting"] .sm-icon[data-icon="waiting"],
+.sync-mark[data-face="offline"] .sm-icon[data-icon="offline"],
+.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"],
+.sync-mark[data-face="stuck"] .sm-icon[data-icon="stuck"] { display: inline; }
+/* digits on gold, so it reads as a count and not a tint */
+.sm-badge {
+  display: inline-block; min-inline-size: 18px; block-size: 18px; padding-inline: 5px; border-radius: 9px;
+  background: var(--accent); color: var(--sync-badge-ink);
+  font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.sm-badge::before { content: attr(data-n); }
+/* on the shelf, beside the author and the header's buttons: 44px to press, and the block margins keep
+   the header the height its 27px buttons give it, so the Books | Notes switch sits where it does on Notes */
+.shelf-header-right .sync-mark { block-size: 44px; margin-block: -10px; margin-inline: 0; font-size: 13px; }
+/* on Notes: 44px to press in a row as tall as one status line (30px), reaching 14px up over the list's
+   end and never below the column; the top padding keeps its words level with the status's. It stops
+   short of the 11px the list's edge (#notes-edge) lies over, so its words end 16px in */
+/* above the tree's sticky folder headings (3), which pass under the mark's top; below #notes-edge (5) */
+#notes-foot { position: relative; z-index: 4; }
+#notes-foot .sync-mark {
+  flex: none; block-size: 44px; margin-block: -14px 0; padding-block: 14px 0;
+  margin-inline: 0 11px; padding-inline: 6px 5px;
+}
+#notes-foot .sync-mark::before { content: none; }
+/* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */
+body.sync-open #bottombar { opacity: 1; }
+@media (forced-colors: none) {
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) { opacity: 1; }
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) > :not(#counters),
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) #counters > :not(.sync-mark) { opacity: var(--sync-bar-rest); }
+}
+@media (forced-colors: active) {
+  .sm-badge { border: 1px solid CanvasText; }
+}
+
+/* the popover: NEO's .pop-menu look, at the body's level so the bar's
+   focus handling (app/startup.js) never closes it */
+/* the kept copy's dialog opens from the panel, so it must sit above it (the panel is 950) */
+.sync-kept-backdrop { z-index: 960; }
+
+#sync-pop {
+  position: fixed; z-index: 950; zoom: var(--ui-zoom, 1);
+  inline-size: min(360px, calc(100vw / var(--ui-zoom, 1) - 16px));
+  max-block-size: calc(min(72vh, 600px) / var(--ui-zoom, 1)); overflow-y: auto;
+  background: var(--sync-pop-bg); color: var(--sync-pop-text);
+  border: 1px solid var(--sync-pop-line); border-radius: 8px; box-shadow: var(--sync-pop-shadow);
+  padding: 14px 16px 0; scroll-padding-block-end: 24px;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; text-align: start;
+}
+/* what goes on below the edge fades out, so a row cut there reads as one to scroll to; at the end it lies under the last row */
+#sync-pop::after {
+  content: ""; display: block; position: sticky; inset-block-end: 0; block-size: 20px; margin-inline: -16px;
+  background: linear-gradient(to top, var(--sync-pop-bg), transparent); pointer-events: none;
+}
+#sync-pop button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+.syp-head { display: flex; align-items: center; gap: 8px; }
+.syp-head .sm-icon { inline-size: 16px; block-size: 16px; color: var(--sync-pop-muted); }
+.syp-title { font-size: 13px; font-weight: 600; color: inherit; margin: 0; }
+/* where the focus lands on opening, not a control: the dialog's name is read, no ring is drawn */
+.syp-title:focus, .syp-title:focus-visible { outline: none; }
+.syp-detail { margin-block-start: 6px; }
+.syp-times, .syp-progress { margin-block-start: 4px; font-size: 12px; color: var(--sync-pop-muted); }
+.syp-bar { margin-block-start: 4px; block-size: 4px; border-radius: 2px; background: var(--sync-pop-line); overflow: hidden; }
+.syp-bar span { display: block; block-size: 100%; background: var(--accent); }
+.syp-act { display: flex; align-items: center; gap: 12px; margin-block-start: 10px; }
+#sync-pop .syp-btn { min-block-size: 44px; padding-inline: 16px; border-radius: 6px; border: 1px solid var(--sync-pop-line); color: var(--sync-pop-text); }
+#sync-pop .syp-btn:hover { border-color: var(--accent); color: var(--accent); }
+#sync-pop .syp-btn.primary { border-color: var(--accent); color: var(--accent); }
+#sync-pop .syp-btn[aria-disabled="true"] { cursor: default; border-color: var(--sync-pop-line); color: var(--sync-pop-muted); }
+.syp-result { margin-block-start: 8px; }
+.syp-result:empty { margin: 0; }
+.syp-sec { margin-block-start: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); }
+.syp-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 24px; }
+.syp-h { font-size: 12px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--sync-pop-muted); margin: 0; }
+#sync-pop .syp-link {
+  min-block-size: 44px; margin-block: -10px; padding-inline: 4px; margin-inline-end: -4px;
+  font-size: 12px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap;
+}
+.syp-list { list-style: none; margin-block-start: 6px; }
+.syp-list li { padding-block: 2px; overflow-wrap: anywhere; }
+.syp-list .syp-more { color: var(--sync-pop-muted); }
+.syp-items { list-style: none; margin-block-start: 8px; display: grid; gap: 8px; }
+.syp-item { background: var(--sync-pop-card); border-radius: 6px; border-inline-start: 3px solid var(--accent); padding: 8px 10px 0; }
+.syp-item.seen { border-inline-start-style: dashed; border-inline-start-color: var(--sync-pop-line); }
+.syp-item-title { font-weight: 600; overflow-wrap: anywhere; }
+.syp-item-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px; font-size: 12px; color: var(--sync-pop-muted); }
+#sync-pop .syp-item-foot .syp-link, #sync-pop .syp-foot .syp-link { margin-block: 0; }
+.syp-pair { display: flex; gap: 12px; }
+.syp-earlier { margin-block-start: 10px; }
+.syp-earlier summary { min-block-size: 44px; display: flex; align-items: center; font-size: 12px; color: var(--sync-pop-muted); cursor: pointer; list-style-position: inside; }
+.syp-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px;
+  margin-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); font-size: 12px; color: var(--sync-pop-muted);
+}
+/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge. The bar is zoomed
+   by --ui-zoom, so these widths are the bar's own: 700px of bar (its content box) is about a 1090px window at 150% */
+.ui-zoomed .sync-mark { white-space: nowrap; }
+@container (max-width: 700px) {
+  .ui-zoomed #bottombar .sm-word { display: none; }
+}
+/* At Normal size NEO sheds nothing, but a window near its 700px minimum has
+   no room for the mark's word beside a badge: the mark keeps its icon and
+   badge, and its name keeps the words */
+#bottombar { container-type: inline-size; }
+@container (max-width: 760px) {
+  #bottombar #counters { gap: 12px; }
+  #bottombar .sm-word { display: none; }
+}
+/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen, and
+   inside the bar's own end margin (the container is the bar, so the tabs' margins narrow its gaps) */
+@container (max-width: 520px) {
+  /* #tabs and #bottombar lift these over NEO's own shedding rules further down */
+  .ui-zoomed #tabs .tab { padding-inline: 4px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 4px; }
+  .ui-zoomed #bottombar #counters { gap: 8px; }
+  .ui-zoomed #bottombar #tabs { margin-inline: -8px; }
+  .ui-zoomed #bottombar .sync-mark { margin-inline-end: 0; }
+}
+/* under 450px of bar (150% and up at the 700px minimum) the mark still has room for its badge */
+@container (max-width: 450px) {
+  .ui-zoomed #bottombar #tabs { margin-inline: -14px; gap: 2px; }
+  .ui-zoomed #tabs .tab { padding-inline: 2px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 2px; }
+  .ui-zoomed #bottombar #counters { gap: 6px; }
+  .ui-zoomed #bottombar .sync-mark { padding-inline: 2px; margin-inline-start: -2px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #sync-pop:not([hidden]) { animation: sync-pop-in 0.12s ease-out; }
+  @keyframes sync-pop-in { from { opacity: 0; translate: 0 4px; } }
+}
+
+/* the kept copy, read-only, in NEO's own dialog */
+.modal.sync-kept { width: 620px; display: flex; flex-direction: column; }
+.sync-kept .sk-about { font-size: 13px; color: var(--muted); margin-block-end: 12px; }
+.sync-kept .sk-text {
+  flex: 1; min-block-size: 0; overflow-y: auto; padding: 18px 22px; border-radius: 6px;
+  background: var(--paper); color: var(--ink); font-family: var(--body-font); font-size: 15px; line-height: 1.6;
+}
+.sync-kept .sk-text p { margin-block-end: 0.6em; }
+.sync-kept pre.sk-text { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sync-kept .sk-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-block-start: 16px; }
+.sync-kept .sk-buttons button { min-block-size: 44px; min-inline-size: 44px; padding-inline: 16px; }
+.sync-kept .sk-status:empty { display: none; }
+.sync-kept .sk-status { font-size: 13px; margin-block-start: 10px; }
+.sync-kept .btn-quiet { color: var(--sync-pop-muted); }
 
 /* --- Find & replace bar --- */
 #searchbar {
@@ -1602,7 +2070,7 @@ body.full-screen.focus-mode #bottombar:not(:hover):not(.attn) { opacity: 0; }
 .shortcuts-content::-webkit-scrollbar-thumb { background: #555; }
 .shortcuts-column { flex: 1; min-width: 0; }
 /* a long section under both columns, its rows in two columns of their own */
-.shortcuts-wide { flex-basis: 100%; min-width: 0; }
+.shortcuts-wide { order: 6; flex-basis: 100%; min-width: 0; }
 .shortcuts-wide dl { columns: 2; column-gap: 32px; }
 .shortcuts-wide .shortcut-row { break-inside: avoid; }
 .shortcuts-section + .shortcuts-section { margin-top: 24px; }
@@ -1669,9 +2137,6 @@ body.bright #add-shelf-btn, body.bright #import-btn { color: #b4b4b4; border-col
 /* bright mode is still a dark theme — thumbs stay light, just more present */
 body.bright .show-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.26); }
 body.bright .show-scrollbar::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.4); }
-
-/* pinned notes pane: the page column shifts left to clear the pane */
-#editor-view.side-pinned #paper-scroll { left: calc(50% - 125px); }
 
 /* ================================================================== */
 /* ACCESSIBILITY                                                        */
@@ -1770,18 +2235,18 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
    dialogs grow together; the page keeps its own size and zoom. Lengths
    that meet the page or the window are corrected for the zoom. */
 :root { --ui-zoom: 1; }
-#bookshelf-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
+#bookshelf-view, #notes-view, #nav-pane, #side-pane, #bottombar, #searchbar, #hint, .modal { zoom: var(--ui-zoom); }
 #paper-scroll, #nav-hotzone, #side-hotzone { bottom: calc(40px * var(--ui-zoom)); }
-#editor-view.side-pinned #paper-scroll { left: calc(50% - 125px * var(--ui-zoom)); }
-#editor-view.nav-pinned #paper-scroll { left: calc(50% + 124px * var(--ui-zoom)); }
-#editor-view.nav-pinned.side-pinned #paper-scroll { left: calc(50% - 1px * var(--ui-zoom)); }
-#editor-view.side-pinned:has(#side-pane.wide) #paper-scroll { left: calc(50% - 220px * var(--ui-zoom)); }
-#editor-view.nav-pinned.side-pinned:has(#side-pane.wide) #paper-scroll { left: calc(50% - 96px * var(--ui-zoom)); }
-/* …except the Outline's cards, which fill the room between whichever panes
-   are pinned (these come after the page rules above, so they win, #312) */
-#editor-view.board-on.side-pinned #paper-scroll { left: 0; right: calc(250px * var(--ui-zoom)); }
-#editor-view.board-on.nav-pinned #paper-scroll { left: calc(248px * var(--ui-zoom)); }
-#editor-view.board-on.nav-pinned.side-pinned #paper-scroll { left: calc(248px * var(--ui-zoom)); right: calc(250px * var(--ui-zoom)); }
+/* What is docked beside the page, in px with the zoom applied once (the panes
+   scale by it): the pane widths above. The page centres itself in the room
+   they leave (#paper-scroll), and the Outline's cards fill it. */
+#editor-view { --nav-w: calc(248px * var(--ui-zoom)); --side-w: calc(250px * var(--ui-zoom)); }
+#editor-view:has(#side-pane.wide) { --side-w: calc(440px * var(--ui-zoom)); }
+/* a pinned pane that floats (split-column.js: the page column needs the room) docks nothing */
+#editor-view.nav-pinned:not(.nav-floating) { --dock-left: var(--nav-w); }
+#editor-view.side-pinned:not(.side-floating), #editor-view.darlings-tab { --side-dock: var(--side-w); }
+/* a floating pane's pin keeps its state and says so with a dashed ring, which is not colour alone */
+#nav-pin.floating, #side-pin.floating { border: 1px dashed var(--accent); border-radius: 4px; }
 .modal { max-height: calc(85vh / var(--ui-zoom)); max-width: calc(100vw / var(--ui-zoom) - 32px); }
 .font-list { max-height: calc(50vh / var(--ui-zoom)); }
 .shortcuts-modal {
@@ -1799,6 +2264,7 @@ body.bright .pop-menu button:disabled { color: #8a8a8a; }
   .ui-zoomed #counters { gap: 12px; }
 }
 @container (max-width: 700px) {
+  .ui-zoomed .tab { padding: 5px 6px; } /* "Book notes" is the longest tab: this is its room */
   .ui-zoomed #zoom-control { display: none; }
   .ui-zoomed #back-to-shelf span[data-i18n] { display: none; }
 }
@@ -2273,9 +2739,7 @@ body.full-screen #dragstrip, body.focus-mode #dragstrip { color: transparent; }
 #editor-view.darlings-tab .side-title-notes, #editor-view.darlings-tab #sticky-list { display: none; }
 #editor-view.darlings-tab .side-title-snaps { display: inline; }
 #editor-view.darlings-tab #snap-list { display: block; }
-/* the pane stays open there, so the page moves over to clear it */
-#editor-view.darlings-tab #paper-scroll { left: calc(50% - 125px * var(--ui-zoom)); }
-#editor-view.darlings-tab.nav-pinned #paper-scroll { left: calc(50% - 1px * var(--ui-zoom)); }
+/* the pane stays open there, so the page moves over to clear it (--dock-right, above) */
 #snap-list { padding-bottom: 12px; }
 .snap-item {
   display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left;

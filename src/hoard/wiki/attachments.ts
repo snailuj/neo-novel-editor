@@ -1,7 +1,7 @@
 // A wiki page's attachments: the images and PDFs a Markdown page embeds or links. Each
 // one is copied byte for byte into the attachments folder of a folder of the library (sources or wiki), so nothing the
 // page shows is left behind in the old vault. NEO draws no image in a chapter, so the
-// page keeps its embed as written until the wiki pane draws attachments.
+// page keeps its embed as written until the page column draws attachments.
 //
 // An attachment is found as Obsidian finds it: the path from the vault's root, then
 // from the page's folder, then by its name anywhere in the vault outside dot-folders.
@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { isFence, maskCodeSpans } from '../../librarian/links.ts';
-import { oneName, writeWhole } from '../files.ts';
+import { oneName } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 
 const KINDS = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|pdf)$/i;
 const WIKI = /(!?)\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
@@ -53,12 +54,10 @@ export function attachmentsIn(markdown: string): string[] {
 /** Finds a page's attachments inside one vault; the vault is walked once, when first needed. */
 export class AttachmentFinder {
   readonly #root: string;
-  readonly #further: AttachmentFinder[];
   #byName: Map<string, string> | null = null;
 
-  constructor(vaultRoot: string, further: readonly string[] = []) {
+  constructor(vaultRoot: string) {
     this.#root = path.resolve(vaultRoot);
-    this.#further = further.map((dir) => new AttachmentFinder(dir));
   }
 
   #inside(file: string): boolean {
@@ -100,13 +99,7 @@ export class AttachmentFinder {
 
   /** The file a page's target names, or null when the vault has none. */
   find(target: string, page: string): string | null {
-    const found = this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
-    if (found) return found;
-    for (const other of this.#further) {
-      const there = other.#own(target, [other.#root]);
-      if (there) return there;
-    }
-    return null;
+    return this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
   }
 
   #own(target: string, bases: string[]): string | null {
@@ -123,7 +116,7 @@ export class AttachmentFinder {
  * with the same bytes already there is used again; a different file under a name
  * already taken gets a numbered name. `dest` is relative to the library.
  */
-export function copyAttachment(library: string, folder: string, file: string): { dest: string; sha256: string; copied: boolean } {
+export async function copyAttachment(library: string, folder: string, file: string, writer: LibraryWriter = diskWriter): Promise<{ dest: string; sha256: string; copied: boolean }> {
   const dir = path.join(library, oneName(folder, 'folder'), 'attachments');
   const bytes = readFileSync(file);
   const sha = sha256(bytes);
@@ -133,7 +126,7 @@ export function copyAttachment(library: string, folder: string, file: string): {
     const dest = path.join(dir, name);
     const rel = `${folder}/attachments/${name}`;
     if (!existsSync(dest)) {
-      writeWhole(dest, bytes);
+      await writer.write(dest, bytes);
       return { dest: rel, sha256: sha, copied: true };
     }
     if (sha256(readFileSync(dest)) === sha) return { dest: rel, sha256: sha, copied: false };

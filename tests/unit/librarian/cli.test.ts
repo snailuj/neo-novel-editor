@@ -373,3 +373,20 @@ test('usage errors exit 2', () => {
   assert.equal(run(['relink', '--scope', 'everything']).code, 2);
   assert.equal(run(['lint', '--layout', 'neo']).code, 2);
 });
+
+// --- the operation log in two places --------------------------------------------------
+
+const UNATTRIBUTED_SOURCE = '---\ntype: source\nprovenance:\n  author: Unattributed\n---\n# Signal\n';
+const cs2 = (files: Record<string, string>): string[] =>
+  run(['lint', '--vault', vault({ 'sources/signal-engine.md': UNATTRIBUTED_SOURCE, ...files }), '--scheme', SCHEME])
+    .out.split('\n').filter((line) => line.includes(' CS2 '));
+
+test('lint counts a log line wherever the log keeps it: folded in, or still in its own file', () => {
+  const line = '- 2026-01-02T00:00:00Z · speaker · sources/signal-engine.md · no name found\n';
+  assert.equal(cs2({}).length, 1);
+  assert.equal(cs2({ '_meta/LOG.md': '# Log\n' }).length, 1);
+  assert.equal(cs2({ '_meta/LOG.md': '# Log\n', '_meta/log.d/2026-01-02T000000Z-other-aa.md': '- 2026-01-02T00:00:00Z · speaker · sources/tide.md · none\n' }).length, 1);
+  assert.deepEqual(cs2({ '_meta/LOG.md': line }), []);
+  assert.deepEqual(cs2({ '_meta/log.d/2026-01-02T000000Z-speaker-ab.md': line }), []);
+  assert.deepEqual(cs2({ '_meta/LOG.md': '# Log', '_meta/log.d/2026-01-02T000000Z-speaker-ab.md': line }), []);
+});

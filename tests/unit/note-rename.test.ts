@@ -1,14 +1,18 @@
 // Rules for renaming and moving pages while ordinary HTML notes link by address:
 // - Links-Lead-Where-They-Led: after any rename or move, every address in every note leads
 //   to the file it led to before, under its new name if that is the one renamed;
-// - Only-Addresses-Change: nothing in a note changes but its addresses and a <title> that
-//   was its file's name; the words, headings among them, are the writer's;
+// - Only-Addresses-Change: nothing in a note changes but its addresses, a <title> that
+//   was its file's name, and a link's words that were exactly that name; every other word,
+//   headings among them, is the writer's;
 // - Half-Done-Is-Finished: a rename stopped at any step is finished by the next start, to
-//   the same bytes as one that was not stopped.
+//   the same bytes as one that was not stopped;
+// - Another-Note-Is-Never-Written-Over: whatever number the disk gives a file, a rename that
+//   finds another note at its new place leaves both notes as they are.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import fs, { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { openTags, pathFrom } from '../../src/librarian/html-note.ts';
 import { movedNote, readdress } from '../../src/librarian/note-address.ts';
 import { pagesLibrary } from './pages-support.ts';
@@ -97,7 +101,12 @@ for (const [from, newPath] of RENAMES) {
     const expected = Object.fromEntries(Object.entries(before).map(([rel, l]) => [is(rel), rel.startsWith('_deprecated') ? l : l.map(is)]));
     assert.deepEqual(leads(library), expected);
     assert.equal(has(from), false);
-    for (const [rel, text] of Object.entries(FILES)) if (rel !== 'wiki/Kelp.html' && rel !== 'projects/Tide.html') assert.equal(without(get(is(rel))), without(text), `Only-Addresses-Change in ${rel}`);
+    const [was, now] = [from, to].map((id) => path.basename(id, '.html').replaceAll('&', '&amp;'));
+    for (const [rel, text] of Object.entries(FILES)) {
+      if (rel === 'wiki/Kelp.html' || rel === 'projects/Tide.html') continue;
+      const worded = rel.startsWith('_deprecated') ? text : text.replaceAll(`>${was}</a>`, `>${now}</a>`);
+      assert.equal(without(get(is(rel))), without(worded), `Only-Addresses-Change in ${rel}`);
+    }
     assert.equal(done.headingLeft, path.basename(from) !== path.basename(to));
   });
 }
@@ -108,11 +117,22 @@ test('Only-Addresses-Change: a rename writes the notes that link to the page, th
   const done = await store.rename('lore/People/Ada.html', 'People/Bea.html', null);
   assert.equal(get('lore/People/Bea.html'), FILES['lore/People/Ada.html']!.replace('<title>Ada</title>', '<title>Bea</title>'));
   assert.equal(get('projects/Tide.html'), FILES['projects/Tide.html']!.replace('href=../lore/People/Ada.html>', 'href="../lore/People/Bea.html">').replace('[[Ada]]', '[[Bea]]'));
-  assert.equal(get('INDEX.html'), FILES['INDEX.html']!.replace('lore/People/Ada', 'lore/People/Bea'));
-  assert.equal(get('Daily/2026/One.html'), FILES['Daily/2026/One.html']!.replace('People/Ada', 'People/Bea'));
+  assert.equal(get('INDEX.html'), FILES['INDEX.html']!.replace('lore/People/Ada', 'lore/People/Bea').replace('>Ada</a>', '>Bea</a>'));
+  assert.equal(get('Daily/2026/One.html'), FILES['Daily/2026/One.html']!.replace('People/Ada', 'People/Bea').replace('>Ada</a>', '>Bea</a>'));
   assert.equal(get('_deprecated/Old.html'), FILES['_deprecated/Old.html']);
   assert.equal(get('wiki/Kelp.html'), '<p data-block="a1">[[Bea]] grows.</p>');
   assert.deepEqual([done.rewrittenFiles, done.rewrittenLinks], [5, 6]);
+});
+
+test('a saved copy of a clash keeps the links it was saved with, whichever way they are written, while an ordinary note in another folder has its own rewritten', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  const links = note('Tides', '<p><a href="../../lore/Harbour.html">by address</a> and [[Harbour]]</p>');
+  put('lore/Harbour.html', note('Harbour', '<p>x</p>'));
+  const copies = ['Conflicts/notes/Tides (from GitHub 1a2b3c4).html', 'Conflicts/lore/Tides (from GitHub 1a2b3c4).html'];
+  for (const rel of [...copies, 'Daily/notes/Tides.html']) put(rel, links);
+  await store.rename('lore/Harbour.html', 'Quay.html', null);
+  assert.equal(get('Daily/notes/Tides.html'), links.replace('Harbour.html', 'Quay.html').replace('[[Harbour]]', '[[Quay]]'), 'the baseline: the rename rewrites both kinds of link');
+  for (const rel of copies) assert.equal(get(rel), links, rel);
 });
 
 test('a note whose title another page holds gives up its addresses and none of that page\'s [[links]]', async (t) => {
@@ -160,10 +180,54 @@ test('Half-Done-Is-Finished: a stop between writing a moved note and removing th
   put(from, FILES[from]!);
   put(to, note('Ada', '<p>Another.</p>'));
   journal([]);
-  await assert.rejects(store.recover(null), /already there/);
+  assert.equal(await store.recover(null), null, 'the rename is set aside');
+  assert.equal(has('.neo/pages/.rename.json'), false);
   assert.equal(get(from), FILES[from]);
   assert.equal(get(to), note('Ada', '<p>Another.</p>'));
 });
+
+// Windows numbers files in 64 bits, more than a JavaScript number holds, so two files beside
+// each other can round to one number. Only a stat that asks for a bigint tells them apart.
+function numberFilesAsWindowsDoes(t: TestContext): (file: string) => { rounded: number; whole: bigint } {
+  const real = fs.statSync;
+  const given = new Map<bigint, bigint>();
+  const wide = (file: fs.PathLike) => {
+    const { ino } = real(file, { bigint: true });
+    if (!given.has(ino)) given.set(ino, (4096n << 48n) + 500_000n + BigInt(given.size));
+    return given.get(ino)!;
+  };
+  const mocked = t.mock.method(fs, 'statSync', (file: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const s = real(file, options);
+    if (s) s.ino = typeof s.ino === 'bigint' ? wide(file) : Number(wide(file));
+    return s;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
+  return (file) => ({ rounded: statSync(file).ino, whole: statSync(file, { bigint: true }).ino });
+}
+
+for (const [from, to] of [['lore/People/Ada.html', 'lore/Ada.html'], ['lore/People/Ada.html', 'lore/People/Bea.html']] as const) {
+  test(`Another-Note-Is-Never-Written-Over: ${from} to ${to}, where Windows numbers the two files alike`, async (t) => {
+    const { library, store, put, get, has } = pagesLibrary(t);
+    const numbers = numberFilesAsWindowsDoes(t);
+    const another = note('Another', '<p>Another.</p>');
+    put(from, FILES[from]!);
+    put(to, another);
+    const [a, b] = [numbers(path.join(library, from)), numbers(path.join(library, to))];
+    assert.equal(a.rounded, b.rounded, 'the two numbers look alike');
+    assert.notEqual(a.whole, b.whole, 'and are not');
+    const journal = () => put('.neo/pages/.rename.json', JSON.stringify({ version: 1, from, to, titles: false, files: [], at: '2026-12-22T00:00:00.000Z' }));
+    journal();
+    assert.equal(await store.recover(null), null, 'the rename is set aside');
+    assert.equal(get(to), another);
+    assert.equal(get(from), FILES[from]);
+    // and with nothing in its way the same rename is finished
+    fs.rmSync(path.join(library, to));
+    journal();
+    assert.equal((await store.recover(null))?.id, to);
+    assert.equal(has(from), false);
+  });
+}
 
 test('a rename note naming a file it could not have planned is ignored', async (t) => {
   const { library, store, put, has, lines } = pagesLibrary(t);

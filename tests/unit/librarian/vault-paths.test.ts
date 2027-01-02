@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,8 @@ const FIELDS = JSON.stringify({ type: 'writing', draft_status: 'pantsing', role:
 
 /** A library in a folder of its own, with room beside it for what is outside. */
 function vault(t: TestContext) {
-  const base = mkdtempSync(path.join(tmpdir(), 'paths-'));
+  // the commands name the library by its real path, and a Mac's temp folder is behind a link
+  const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'paths-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, 'vault');
   const out = path.join(base, 'outside');
@@ -77,7 +78,8 @@ test('a write through a link inside the library lands in the file it leads to, a
   assert.equal(v.run('setkey', 'lore/sub/Tides.html', 'role', 'writer').code, 0);
   assert.equal(lstatSync(v.at('lore/Linked.html')).isSymbolicLink(), true);
   assert.match(readFileSync(v.at('lore/Tides.html'), 'utf8'), /content="baby"[\s\S]*content="writer"/);
-  assert.equal(statSync(v.at('lore/Tides.html')).mode & 0o777, 0o600);
+  // Windows keeps no 0600: a writable file there reads back 0666
+  if (process.platform !== 'win32') assert.equal(statSync(v.at('lore/Tides.html')).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(v.at('lore')).filter((f) => f.startsWith('.')), []);
 });
 
@@ -137,7 +139,7 @@ test('--fix-links refuses a page that leads out of the library, and writes nothi
 
 test('no command that keeps a file under _meta/ writes it outside the library', (t) => {
   const v = vault(t);
-  writeFileSync(path.join(v.out, 'MANIFEST.jsonl'), `{"dest": "${v.root}/lore/Tides.html", "method": "split"}\n`);
+  writeFileSync(path.join(v.out, 'MANIFEST.jsonl'), `${JSON.stringify({ dest: `${v.root}/lore/Tides.html`, method: 'split' })}\n`);
   v.link('_meta', v.out);
   v.commit();
   const before = v.outside();

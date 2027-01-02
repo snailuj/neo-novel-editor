@@ -1,127 +1,153 @@
-# NEO
+# Neohoard
 
-**A distraction-free word processor for authors, by a wannabe author.**
+A word processor for novels that keeps your notes beside the book. A librarian reads each chapter when it saves, and tells you when you have named something you already have a page about.
 
-NEO understands from the moment you install it that you are writing *books* and nothing else. No bloat, no distractions, with manuscripts that look like books as you write them.
+Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free word processor for authors. The app still says NEO on screen.
 
-NEO runs locally. WIPs are saved in plain files on your disk. No accounts or subscriptions. And it's free!
+> [!WARNING]
+> **Neohoard is in alpha. Don't use it for real writing yet.** It has known faults that can lose words you have typed, and some of the fixes are still to come. Try it with a made-up book.
 
-## Download
+![A film of the notes screen. It opens on the notes changed last. A new note is made by typing its name. Two hashes and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and a click on it starts that note. Ctrl+O and a few letters go to the Ferry timetable. A row is typed into a table, and Ctrl+P adds another row.](docs/readme/notes.gif)
 
-Get the latest installer from the **[Releases page](../../releases)**:
+*The app as it is today, with a made-up library.*
 
-- **macOS** — download the `.dmg` for older Intel machines or the arm64 file for Mac silicon. Open it and drag NEO to Applications.
-- **Windows** — get `NEO-Setup` (the installer, which keeps itself up to date) and run it, or the `portable` `.exe`, which runs without installing.
+## Works today
 
-  Your library lives in `Documents\NEO Library`. If OneDrive backs up your Documents folder, that puts your books in OneDrive too; File → Library Folder… moves the library anywhere you like. If Windows Security's *Controlled folder access* is on, Windows won't let NEO save in Documents: NEO says so when it starts, and you can allow NEO there or pick another folder.
-- **Linux** — download the `.AppImage`, make it executable, and run it:
+### Your notes, beside the book or on their own
 
-  ```
-  chmod +x NEO-*.AppImage
-  ./NEO-*.AppImage
-  ```
+A note opens in a column beside your chapter, so you can check the ferry times without leaving the scene. Drag the edge to give either side more room.
 
-  If it complains about a sandbox (common on Ubuntu 24.04 and newer), run it as `./NEO-*.AppImage --no-sandbox`. Your library lives in `~/Documents/NEO Library`; File → Library Folder… moves it anywhere you like.
+![A chapter on the left and a note called Ferry timetable open beside it. A cell of the note's table is being typed in, and buttons under the table add and remove rows and columns.](docs/readme/beside.png)
 
-## Why NEO?
+Choose **Notes** at the top of the shelf to work on them with no book open. The ten you changed last are listed first, and **New note** starts one at once. Next time, Neohoard opens on the side you used last.
 
-**The bookshelf** 
+### A hub for each book
 
-Your library looks like a bookshelf, not a file list. Labeled shelves you organize however you like — by series, by status, by pen name. Progress bars on the covers show how far you are from your word goals. You can drag-and-drop books anywhere. You can also drag shelves around and put cover art on your titles.
+![A chapter on the left and a note called Low Water, the book's hub, on the right. It has the book's word goal, its stage and where it has been sent, and a table of five pieces. The draft status of one piece is open, with a list of statuses to pick from.](docs/readme/book-hub.png)
 
-**Just a blank page** 
+Give a book a hub, a note that holds what you know about the whole of it. It opens from the top of the **Pages** tab, beside the chapter, and shows the book's word goal.
 
-There's a white page by default or a dark mode (which I now prefer!). Controls fade until you mouse over them. Chapters number and renumber themselves automatically. Drop caps mark chapter openings, because I'm a sucker for drop-caps. Em dashes, true ellipses, and curly quotes sort themselves out as you type. Spellcheck exists only when you invoke it — no more red squiggles mid-sentence triggering your imposter syndrome.
+The hub can list every piece that belongs to the book. Change a draft status in the list, and the piece's own note changes with it. [A librarian command](docs/guides/librarian-commands.md#status-tables) fills the list in.
 
-**Enter, Enter, Enter** 
+### Notes format as you type
 
-One Enter: new paragraph. Two: a `***` section break. Three: a new chapter. The goal is to KEEP WRITING.
+A note opens ready to type in. `## ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
 
-Right-click the first chapter's heading to make it a prologue, or the last one's to make it an epilogue: they step out of the numbering, and everything renumbers.
+- **Link as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. Click a link to open its note. Web links open in your browser.
+- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row.
 
-**Darlings** 
+### Link first, write later
 
-The writing advice is "kill your darlings" — but I say: *keep the bodies*. Drag any beautiful-but-in-the-way passage onto the Darlings tab. It leaves your manuscript but isn't lost. Darlings restore to the exact spot it came from. More like zombies than darlings.
+You can link to a note you haven't written. The link stays paler until you do, and one click on it starts the note.
 
-**Placeholders** 
+<img src="docs/readme/not-written.png" width="620" alt="A list called Not written yet, with three names. Ness's aunt and the drowned bell each have the sentence they come from and a button, Start this note. Tide table is under Probably a slip, with a button, Point to Tide tables.">
 
-Mid-flow and need a name, a fact, a date? ⌘⇧X drops a mark and a sticky note. The left panel shows a red dot on every chapter that you need to get back to. The right panel will list all these to-do items.
+**Not written yet** gathers every name with no note, the most used first. A name that is a letter or two off a note you do have is set apart as a likely slip, and one press points it to the right note.
 
-**Outlining with index cards** 
+### See what a note is part of
 
-The Outline tab lays your book out as index cards, set like a page: they read left to right, line after line, so forty short chapters or a story of thirty scenes both fill the window. Each chapter starts at its big numeral, with its sections following on the same mat. Click a card and write a few lines on it. A section's note shows up in the manuscript as a gray ghost paragraph, and once you start writing, it rides one line below your words until you dismiss it. Drag a card to move it and the writing moves with it (⌘Z puts it back). Pantsers get cards too: every chapter and every *** section is already a card, showing its first line until you give it a note. Ideas without a home wait on loose cards in the right-hand panel. ⌘− shrinks the cards until a whole novel fits on one screen, and the old list is one click away. Pantsers can ignore all of it or learn to draw a freakin' map for the first time. Try it. You might like it!
+![A note called Gull Rock. Its type, setting, draft status and tags are under the title, with the list of draft statuses open. On the right are the note's headings and the two notes that link to it, each with the sentence around the link.](docs/readme/properties.png)
 
-**Cover Art** 
+A note's properties sit under its title, and you change them there. Beside it are its headings and every note that links to it, with the sentence around each link.
 
-Every book gets a cover! New books are dressed in a seeded abstract (six art styles, six type templates, typefaces bundled with NEO) so no two stories on the shelf look alike. Once a story passes 1,000 words, NEO can read it and paint an abstract cover from the text. This is a bit more work but totally worth it. Get an OpenAI API key from their website and paste it into **File → Cover Art…**. The art is generated in the background for about a penny a picture. (These are not meant for publication, just writing inspiration!) The API key is stored encrypted in NEO's own settings, never in your library folder. The title and author are always set in real type on top, so the lettering is never left to a gen-AI model. The ↻ on any book re-rolls its type and colors, or paints it again. And you can always switch back and forth from the seeded modern look to the painted variety.
+### Start from a template
 
-**Goals and momentum** 
+Keep a note in a folder called `templates`, such as the questions you ask of every new character. Press Ctrl+P, choose **Insert a template**, and its text goes in where you are typing. An empty new note offers **Start from a template** too. Today's date and the note's title can fill themselves in.
 
-Daily word goals, word sprints, and a NaNoWriMo-style progress chart. Needs more testing, but I think it works okay!
+### Any note or command, two keys away
 
-**A shelf can become one book** 
+Press Ctrl+O and type a few letters of a note or a book to open it. If there is no such note, the last line of the list makes one.
 
-Right-click a shelf's name and choose **Bind into one book** for an omnibus, a trilogy, or a story collection. Hover over the bound shelf and the pages a published book carries show up faintly in their places: copyright, dedication, epigraph, prologue, epilogue, acknowledgments, about the author. A small + before each title starts a Part. Click a page and type it the way it will print; a prologue or epilogue opens in the editor like any story. The export is one EPUB, Word file, or PDF with a single cover and one table of contents, and chapters can number straight through the whole book. Unbind any time. Nothing is lost.
+Press Ctrl+P, type a few letters of what you want, and press Enter. The list has every command in the app, with its key if it has one, so there is nothing to hunt for in the menus. A command that can't run just then is greyed, with the reason.
 
-**Screenplays, too!**
+To give a command a key of your own, press Ctrl+Enter on it in the list, then the keys you want.
 
-A lot of you have asked for this feature, so here it is! Right-click the + on any shelf and choose **New Script**. Scripts sit on the same shelves as your books, on white card stock with two brass brads. Inside, the page is set the way it will print: Courier Prime, pages, page numbers, a proper title page.
+### It notices the names
 
-You never have to pick a formatting element. Start a line with INT. or EXT. and it's a scene heading. Type a name in capitals, hit Enter, and the next line is dialogue. Hit Enter twice after a speech and you're on the next speaker, with whoever is being answered already there in gray. Tab or Enter fills it in. ⌘1 through ⌘7 will let you pick an element yourself, the same keys Final Draft uses. The left panel lists your scenes and how long each one runs, in eighths of a page. Drag a scene to move it. (CONT'D) happens automatically. The Outline tab lays every scene out as an index card: its heading, its length, who's in it, and a note you can write on it. Drag the cards to restructure the script, or start a script as a stack of cards and write it from there.
+![A chapter with the words Gull Rock marked, and a comment from the librarian beside it with a link to the Gull Rock page](docs/readme/librarian.png)
 
-Export an industry-format PDF, or a Fountain or Final Draft (.fdx) file. Drop a .fountain or .fdx file on a shelf to import a script. Notes, Darlings, placeholders, sprints, and NEO Pocket all work the same as they do for books.
+Write "Gull Rock" in a chapter. If you have a page about Gull Rock, the librarian leaves a comment in the margin with a link to it. It matches titles and other names by their letters, so no AI is involved and nothing leaves your computer. If one page comes up too often, choose **Plugins > Stop Flagging This Page**. Ctrl+Shift+M hides every comment.
 
-**Exports** 
+### Your words stay yours
 
-EPUB 3 with a proper table of contents built to KDP's guidelines, Word .docx, PDF with page numbers and bookmarks, HTML, markdown, and plain text. Email a timestamped PDF snapshot to yourself with a SHA-256 fingerprint of the text in the body. Might come in handy someday.
+<img src="docs/readme/suggestions.png" width="408" alt="A page about the harbour with two suggestions. Timber is struck out and stone, with twelve iron rings, is added. Below are cards with Accept and Decline.">
 
-**Import** 
+A change to something you wrote arrives as a suggestion with Accept and Decline. Until you accept it, your sentence stands. Comments you add are kept in files of their own, apart from your text.
 
-Bring in existing .docx, .txt, and .md manuscripts; chapters and scene breaks are detected automatically. This is still a bit rough and might require you to tweak things. It will try to grab your title and remove that from the body, and it seems to be working okay.
+Each note says when it was last saved. If a save fails, the note says why and your words stay on the device. If the same place in a note was changed somewhere else, you see both texts and pick one.
 
-For a manuscript with many chapters, turn on **Alignment and other fonts** in **Options** and use **Format → Align Book Prose → Justify** (or Left, Center, Right) to align the story in one move. Poetry, flush lines, scene breaks and special pages keep their formatting. One Undo puts the book back.
+### Keep writing without a connection
 
-**Backups** 
+On one computer you never need a connection, because your library is a folder on it. If you write on several, a server of your own can keep them in step. Each computer has a full copy, so when the server is out of reach you can still write chapters, and edit, rename and make notes. Your changes go up when it is back.
 
-Continuous autosave, daily zip backups kept for two weeks, everything stored as plain files. Set up your NEO library folder on your iCloud if you want for extra safety. You can also email copies of your WIP to yourself with a keystroke: ⌘E.
+![A chapter with one paragraph marked. A panel says that the chapter was changed on another device too, and that your paragraphs are in it as suggestions.](docs/readme/sync.png)
 
-## Your files
+If you change one chapter on two computers while they are apart, changes to different paragraphs are joined. Where both changed the same paragraph, one version stays and the other becomes a suggestion for you to accept or reject.
 
-Everything lives in `~/Documents/NEO Library` — one folder per book, chapters as readable HTML, metadata as JSON. Open them in your favorite text editor.
+A small mark at the foot of the window says whether your words have reached the server. Click it to see what is waiting, and to read any version that couldn't be joined and was kept aside.
 
-## Languages
+### Your books and notes on your phone
 
-NEO speaks English, French, Spanish, Portuguese, German, Italian, Dutch, Polish, Romanian and Russian. Pick one under **View → Language**; on first launch NEO follows your system language when it has it. Adding a language is a single file, no programming needed: see [TRANSLATING.md](TRANSLATING.md).
+![Three phone screens: a cell of the ferry timetable being typed in, a search for the word tide with results from several notes, and Quick note with a thought typed in](docs/readme/phone-today.png)
 
-## Building from source (for the eggheads):
+The same server opens your books and notes in your phone's browser. A note opens to read, and you can tick its boxes there. **Edit** lets you write in it. **Search** looks through every note and book, and you can accept or decline the librarian's suggestions. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox. To link to a note there, type two brackets, `[[`, for now.
 
-Requires [Node.js](https://nodejs.org).
+Your books and notes need a connection to open. If it drops while you write, your words wait in the browser and go up when it is back.
+
+[The phone guide](docs/guides/phone-browser.md) sets up the server on Windows 11, step by step. The server has no password, so the guide keeps it inside your own private network. These pages have been tested in a browser set up like a phone, not yet on a real one.
+
+### Talk or scribble, and get the text
+
+Put a voice memo in a folder, and its words appear in a text file beside it. The listening happens on your own computer, and no recording leaves it. You can turn on photos of handwriting too. Claude reads those, so **each photo is sent to Anthropic**, and a word it wasn't sure of is followed by [?].
+
+This is a separate program that you set up yourself, and [its guide](docs/guides/transcribe.md) has the steps. With your own server running, a page called **Waiting texts** shows each text beside its recording or photo. Nothing becomes a note until you choose Keep.
+
+### And the rest
+
+- **Follow a link.** Ctrl+click a `[[link]]` in a chapter and its page opens beside the book. Rename a page and the links to it follow.
+- **Search everything.** One box looks through every book and every page. Properties work too: `status:revising` finds the notes you are revising, and `tag:sea` the ones with that tag. Type a property's name and a colon, and a list offers its values, with how many notes have each.
+- **Browse by tag.** **Tags** lists every tag in your notes' properties, with the number of notes. Press one to see them.
+- **Collect your to-dos.** Write `#todo` in a note or a chapter as you work. [A librarian command](docs/guides/librarian-commands.md#sweeping-todo-tags) gathers them into one task list, and offers to take each tag out of your text.
+- **See who wrote what.** With [git](https://git-scm.com) installed, Neohoard can save your library's history whenever you pause. It then shows who last changed the paragraph you are in, you or the librarian.
+- **Bring your old notes.** Import the Markdown files you pick, and each becomes a page.
+- **Turn a page into a book.** A long page in your `writing` folder can be copied into a new book. You choose which headings start a chapter, and the page stays as it is.
+- **Chase a change through your notes.** Ripple lists the other pages a change may affect, and proposes edits for you to apply, reject or leave for later. This one needs an AI agent of your own to do the reading.
+- **Plain files.** Books and notes are web pages in a folder. Any browser can open them.
+
+You also get [all of NEO](docs/neo-readme.md): the bookshelf, outline cards, Darlings, screenplays, word goals, and export to EPUB, Word and PDF.
+
+## Coming next
+
+- **Links on your phone.** One `[` will open the list of notes there too.
+- **Buttons where your thumb is.** A bar at the foot of the phone page for undo, moving a paragraph, indenting and tick boxes.
+
+## Added lately
+
+- 2 January 2027: Templates, a list of tags, and to-dos gathered from your notes and chapters.
+- 28 December 2026: A hub for each book, with the draft status of every piece.
+- 28 December 2026: Ctrl+O goes to any note or book, and the notes you changed last are listed first.
+- 28 December 2026: Each note says whether your words are saved.
+- 28 December 2026: Voice memos and photos of handwriting become text.
+
+## Try it
+
+If you already write in NEO, do this first: close it, and copy your library folder somewhere safe. It is `Documents/NEO Library` unless you moved it. Neohoard copies NEO's settings the first time it opens, then uses that same library. Don't have both open at once.
+
+There is no installer yet, so you run it from the source. You need [Node.js](https://nodejs.org) 22.18 or newer.
 
 ```
-git clone https://github.com/hughhowey/neo.git
-cd neo
+git clone https://github.com/snailuj/neo-novel-editor.git
+cd neo-novel-editor
 npm install
 npm start
 ```
 
-**View → Keyboard Shortcuts…** opens the shortcut reference. You can also press `Cmd+/` on macOS or `Ctrl+/` on Windows and Linux, or use **Help → NEO Shortcuts**.
+When Neohoard opens, it asks for the address of a library server. Choose **Not now**: it works without one, and your library stays on your computer. It asks again each time you open it.
 
-To build installers: `npm install electron-builder --save-dev`, then `npm run package` (macOS, also `npm run package:mac`), `npm run package:win` (Windows), or `npm run package:all`. Output lands in `dist/`.
+Make a new book to play with, then look in the **Plugins** menu.
 
-The app is very simple: an Electron shell (`main.js`), a preload bridge (`preload.js`), and a renderer (`app/` + `styles.css` + `index.html`). If you know JavaScript, you can change NEO. Have at it.
+There is no phone app yet either, only the pages for a phone's browser. The NEO Pocket file under Releases here is an old build of NEO's own phone app, not Neohoard.
 
-## Roadmap (things I'm dreaming up but may never get to):
+## Thanks and licence
 
-Chapter version history · manuscript format for agent submissions (Times New Roman, double-spaced, address block, just to make Kristin Nelson happy) · global end matter that updates every book at once (same for copyright pages, bios, etc).
-
-## Contributing
-
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Fair warning: NEO is opinionated by design, and bloat killed every writing app I've ever tried. If you want complex, try Scrivener. It really is a great application beloved by many! There are so many wonderful writing apps out there! Nobody needs to use this but me.
-
-## License
-
-[MIT](LICENSE) — free to use, free to modify, free to share.
-
-## Philosophy
-
-If you didn't know, I opened up the Silo universe to fan fiction years ago. And not just to put on fan fiction sites, but you can charge money for the things you write and keep every penny of the income! Lots of incredible Silo Stories out there. But readers are forever looking for more.
+NEO is by [Hugh Howey](https://github.com/hughhowey), and [his own introduction to it](docs/neo-readme.md) is worth reading. Neohoard and NEO are both under the [MIT licence](LICENSE).

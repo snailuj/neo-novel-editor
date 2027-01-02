@@ -10,7 +10,7 @@ import {
 } from '../../src/generated/validators.cjs';
 import { MarkStore, pageSidecarPath } from '../../src/hoard/marks/store.ts';
 import { startReview } from '../../src/hoard/review/main.ts';
-import { tempDir } from './git-support.ts';
+import { tempDir } from './server/history/git-support.ts';
 
 const anchor = { exact: 'boats', prefix: 'counted the ', suffix: ' twice.', pIdx: 1, off: 17 };
 const chapter = { bookId: 'book-fox-1', chId: 'c1' };
@@ -20,6 +20,7 @@ const requests: [string, (d: unknown) => boolean, Record<string, unknown>][] = [
   ['marks.add', validateHoardMarksAddV1, { kind: 'comment', anchor, body: 'Which?' }],
   ['marks.reply', validateHoardMarksReplyV1, { markId: 'm-1', body: 'Here.' }],
   ['marks.state', validateHoardMarksStateV1, { markId: 'm-1', state: 'resolved' }],
+  ['marks.state', validateHoardMarksStateV1, { markId: 'm-1', state: 'accepted', shown: { exact: 'boats', proposed: 'ships' } }],
   ['review.verdict', validateHoardReviewVerdictV1, { markId: 'm-1', state: 'accepted' }],
   ['marks.list', validateHoardMarksListV1, {}],
 ];

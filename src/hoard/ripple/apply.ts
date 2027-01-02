@@ -15,10 +15,10 @@
 //   replay duplicates nothing.
 import { randomBytes } from 'node:crypto';
 import type { Mark, MarkAnchor } from '../../generated/hoard-marks-v1.js';
-import type { BlameLine } from '../git/blame.ts';
+import type { BlameLine } from '../../../server/history/blame.ts';
 import { appendParagraph, isHtmlNote, linkTo } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
-import { blameParagraphs } from '../git/align.ts';
+import { blameParagraphs } from '../../../server/history/align.ts';
 import { paragraphHtml, paragraphTexts, replaceInner, textOf } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { inline } from '../wiki/inline.ts';
