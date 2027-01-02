@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { goTo } from '../support/go-to.mjs';
+import { resize } from '../support/launch.mjs';
 import { answers, editAt, EDITOR, LAMPS, launchVault, LONG, onDisk, openNote, PAGE, release, TIDES, VAULT } from '../support/notes-vault.mjs';
 import { pressOnCard } from '../support/save-card.mjs';
 
@@ -23,10 +24,7 @@ const beside = (page) => page.locator(`${PAGE} .hoard-note-beside-words`);
 const put = (library, id, text) => writeFileSync(path.join(library, ...id.split('/')), text);
 const change = (library, id, from, to) => put(library, id, onDisk(library, id).replace(from, to));
 
-const narrow = async ({ app, page }) => {
-  await app.evaluate(({ BrowserWindow }) => { const [w] = BrowserWindow.getAllWindows(); w.setMinimumSize(300, 300); w.setContentSize(420, 800); });
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(420);
-};
+const narrow = ({ app, page }) => resize(app, page, 420, 800);
 
 /** The line the caret is in, on the screen, and whether anything but it is what a press there would hit. */
 const typedLine = (page) => page.evaluate((editor) => {
@@ -68,7 +66,7 @@ test('a save refused says why, with Save again, which leaves the keyboard in the
   const { top } = await typedLine(page);
   await answers(app, { 'pages.edit': 'fail' });
   await page.keyboard.type(' Bells ring.');
-  await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are kept on this computer.');
+  await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are kept in this browser.');
   await expect(word(page)).toHaveText('Not saved');
   expect(await typedLine(page)).toEqual({ top, clear: true, typing: true });
   await pressOnCard(button(page, 'Save again'));
@@ -325,7 +323,7 @@ test('with no room to keep words, a failed save says they are only in the window
   await page.keyboard.type(' Bells ring.');
   await expect(card(page).getByRole('alert')).toHaveText('Your change was not saved: the disk could not be reached. Your words are only in this window, so keep it open until they are saved.');
   await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key); });
-  await expect(card(page).getByRole('alert')).toHaveText(/Your words are kept on this computer\.$/);
+  await expect(card(page).getByRole('alert')).toHaveText(/Your words are kept in this browser\.$/);
   await answers(app, {});
   await page.evaluate(() => localStorage.clear());
 }));
