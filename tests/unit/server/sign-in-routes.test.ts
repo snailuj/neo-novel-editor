@@ -474,6 +474,40 @@ test('no token, code or note name of a refused request reaches the log', async (
   assert.ok(requests.some((l) => l.path === '/v1/sign-in/check' && l.code === 'check_failed'));
 });
 
+test('outside /v1 the log takes a path only where it names a file of the page', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  const www = path.join(h.root, 'www');
+  mkdirSync(www);
+  writeFileSync(path.join(www, 'index.html'), '<title>page</title>');
+  writeFileSync(path.join(www, 'main.js'), '1');
+  const written: string[] = [];
+  const log = createLogger((line) => { written.push(line); });
+  const signIn = await openSignIn({ state: h.state, log, checkAfterMinutes: 30, checkEveryHours: 12 });
+  const server = createServer(tree, { log, signIn, web: await openWeb(www, log), guard: { allowHosts: [NAME] } });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
+  const client = clientFor(server);
+
+  for (const url of ['/V1/files/lore/Zorblat.html', '//v1/files/lore/Quixwol.html', '/lore/Vellum.html', '/%76%31/files/lore/Brindle.html']) {
+    assert.equal((await client.call('GET', url)).status, 404, url);
+    assert.equal((await client.call('PUT', url, { body: 'x' })).status, 404, url);
+    assert.equal((await client.call('GET', url, { headers: { Host: 'evil.example' } })).status, 421, url);
+    assert.equal((await client.call('PUT', url, { body: 'x', headers: { Origin: 'https://evil.example' } })).status, 403, url);
+  }
+  // the twin: a file of the page is named, refused or not
+  assert.equal((await client.call('PUT', '/main.js', { body: 'x' })).status, 405);
+  assert.equal((await client.call('GET', '/', { headers: { Host: 'evil.example' } })).status, 421);
+  const all = written.join('');
+  for (const name of ['Zorblat', 'Quixwol', 'Vellum', 'Brindle']) assert.equal(all.includes(name), false, `the log holds ${name}: ${all}`);
+  const lines = written.map((l) => JSON.parse(l)).filter((l) => l.msg === 'request' || l.msg === 'request.refused');
+  assert.equal(lines.filter((l) => l.path === '(not a page)' && l.msg === 'request').length, 16);
+  assert.equal(lines.filter((l) => l.path === '(not a page)' && l.msg === 'request.refused').length, 8);
+  assert.deepEqual(lines.filter((l) => l.path !== '(not a page)').map((l) => [l.msg, l.path, l.status ?? l.code]), [
+    ['request', '/main.js', 405], ['request.refused', '/', 'foreign_host'], ['request', '/', 421],
+  ]);
+});
+
 test('every answer under /v1 says no-store: a page of it, an error, an empty one and a refusal of the guard; the page\'s files do not', async (t) => {
   const s = await served(t);
   const { b } = await s.phone();

@@ -214,6 +214,6 @@ test('a page file that is served writes no log line, and a request that fails or
   await client.call('POST', '/a.js');
   await client.call('GET', '/v1/state');
   assert.deepEqual(lines.filter((l) => l.msg === 'request').map((l) => [l.method, l.path, l.status]), [
-    ['GET', '/nothing.js', 404], ['POST', '/a.js', 405], ['GET', '/v1/state', 200],
+    ['GET', '(not a page)', 404], ['POST', '/a.js', 405], ['GET', '/v1/state', 200],
   ]);
 });
