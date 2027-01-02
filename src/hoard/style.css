@@ -160,9 +160,9 @@ body:not(.night):not(.light) .hoard-page-column, body.night.light .hoard-page-co
 }
 .hoard-page-column .hoard-wiki-status { margin: 8px 0 0; font-size: 12px; color: var(--pc-muted); }
 .hoard-wiki-page { margin-block-start: 8px; font-family: var(--body-font); font-size: 15px; line-height: 1.45; }
-.hoard-wiki-line { margin-block: 0 8px; white-space: pre-wrap; overflow-wrap: break-word; }
+.hoard-wiki-line { margin-block: 0 0.5em; white-space: pre-wrap; overflow-wrap: break-word; }
 /* headings stay under the title: the title's size for #, the text's for the rest */
-.hoard-wiki-page p:is(.wiki-h1, .wiki-h2, .wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-size: 1em; line-height: 1.3; margin-block: 16px 8px; }
+.hoard-wiki-page p:is(.wiki-h1, .wiki-h2, .wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-size: 1em; line-height: 1.3; margin-block: 1em 0.5em; }
 .hoard-wiki-page p.wiki-h1 { font-size: calc(20em / 15); }
 .hoard-wiki-page p:is(.wiki-h3, .wiki-h4, .wiki-h5, .wiki-h6) { font-style: italic; }
 .hoard-wiki-empty { font-size: 13px; color: var(--pc-muted); }
@@ -518,11 +518,11 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 /* as on NEO's own pages, headings stay under the title */
 .hoard-note-editor .cm-content { padding-block: 0; }
 .hoard-note-editor .cm-line { padding-inline: 0; }
-.hoard-note-editor .hne-line:is(.hne-h1, .hne-h2, .hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-size: 1em; font-weight: 700; line-height: 1.3; padding-block: 16px 8px; }
+.hoard-note-editor .hne-line:is(.hne-h1, .hne-h2, .hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-size: 1em; font-weight: 700; line-height: 1.3; padding-block: 1em 0.5em; }
 .hoard-note-editor .hne-line.hne-h1 { font-size: calc(20em / 15); }
 .hoard-note-editor .hne-line:is(.hne-h3, .hne-h4, .hne-h5, .hne-h6) { font-style: italic; }
-.hoard-note-editor .hne-line.hne-p { padding-block: 0 8px; }
-.hoard-note-editor .hne-item + .hne-gap + .hne-p:not(.hne-item) { padding-block-start: 8px; }
+.hoard-note-editor .hne-line.hne-p { padding-block: 0 0.5em; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p:not(.hne-item) { padding-block-start: 0.5em; }
 /* under the item, as a quote's bar is as tall as the quote's own room */
 .hoard-note-editor .hne-item:has(+ .hne-gap + .hne-quote) { padding-block-end: 12px; }
 .hoard-note-editor .hne-block { margin-inline: 0; }
@@ -773,7 +773,7 @@ mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, tra
 /* words that stand for others, and a comment on them, keep clear of what they follow */
 .hoard-typed-apart { margin-inline-start: 0.25em; }
 .hoard-note-editor .hne-line.hoard-callout { padding-block: 0.15em; border-inline-start-color: var(--pc-accent); color: inherit; }
-.hoard-note-editor .hoard-callout + .hne-gap + .hne-line { padding-block-start: 8px; }
+.hoard-note-editor .hoard-callout + .hne-gap + .hne-line { padding-block-start: 0.5em; }
 .hoard-note-editor .hne-line.hoard-callout[data-callout] { font-weight: 600; }
 .hoard-note-editor .hne-line.hoard-callout[data-callout]::before {
   content: attr(data-callout); display: block; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; color: var(--pc-accent);
@@ -785,10 +785,10 @@ mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, tra
   content: ''; position: absolute; inset-inline: 0; inset-block: 0; z-index: -1;
   border-inline-start: 4px double var(--pc-accent); background-color: color-mix(in srgb, var(--pc-accent) 9%, transparent);
 }
-.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item) { padding-block: 4px 12px; }
-.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item) { padding-block-start: 12px; }
-.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-end: 8px; }
-.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-start: 8px; }
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item) { padding-block: 4px calc(0.5em + 4px); }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item) { padding-block-start: calc(0.5em + 4px); }
+.hoard-note-editor .hne-line.hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-end: 0.5em; }
+.hoard-note-editor .hne-item + .hne-gap + .hne-p.hoard-typed-added:not(.hne-item)::after { inset-block-start: 0.5em; }
 .hoard-typed-added ins.hoard-typed { text-decoration: none; }
 
 /* Their cards, above the page's comments. A card's words are the change itself, whole, and
