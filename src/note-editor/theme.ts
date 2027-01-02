@@ -37,27 +37,30 @@ const arrow = {
 const arrowAt = (end: "left" | "right", [across, down, long]: readonly [number, number, number]): string =>
   `${end} ${across}em top calc(50% - 0.19em), ${end} ${down}em top calc(50% - 0.06em), ${end} ${long}em top 50%`;
 
-/** The room under a table: the buttons' words in the middle of 44 pixels, and under them, in type this small, the lines there can be of what the strip has to say. */
-const room = (em: number): string => `calc(22px + ${em} * (0.9em + 1.3em * var(--hne-table-said)))`;
+/** The room under the table that is typed in: the buttons' words in the middle of a button's height, and under them, in type this small, the lines there can be of what the strip has to say. */
+const room = (em: number): string => `calc(var(--hne-press, 44px) / 2 + ${em} * (0.9em + 1.3em * var(--hne-table-said)))`;
 
 /** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
 const table = {
+  // the room is the next line's until the keyboard is in the table (table-room.ts)
   // the text around it breaks long words anywhere, which would squeeze a column to a letter
-  ".hne-table": { "--hne-table-said": "1", position: "relative", paddingBlockEnd: room(0.8), whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table": { "--hne-table-said": "1", position: "relative", paddingBlockEnd: "16px", whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table.hne-table-open": { paddingBlockEnd: room(0.8) },
   // a cell that is locked says more of itself
   ".hne-table-wordy": { "--hne-table-said": "2" },
   ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
   // a table too wide for the page scrolls by itself, and does not widen the text's lines
-  ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
+  // it starts where the text does, and what it clips 6px before that, where the ring round a first cell stands
+  ".hne-table-frame": { boxSizing: "border-box", overflowX: "auto", width: "0", minWidth: "calc(100% + 6px)", marginInlineStart: "-6px", paddingInlineStart: "6px" },
   // a row of blank cells is one line high too, so no row moves as the caret comes or goes
-  ".hne-table td, .hne-table th": { boxSizing: "content-box", height: "1lh", padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
+  ".hne-table td, .hne-table th": { boxSizing: "content-box", height: "1lh", padding: "4px 8px", verticalAlign: "top", textAlign: "start", cursor: "text" },
   // the line under a last line break shows without the caret too, for the same reason
   ".hne-table :is(td, th):has(> br:last-child)::after": { content: "'\\200b'" },
   // its first words stand under the text's
-  ".hne-table tr > :first-child": { paddingInlineStart: "6px" },
+  ".hne-table tr > :first-child": { paddingInlineStart: "0" },
   ".hne-table td": { borderBlockStart: `1px solid ${border}` },
   ".hne-table th": { fontWeight: "inherit" },
-  ".hne-table thead th": { fontSize: "0.85em", fontWeight: "400", color: muted, padding: "6px 10px" },
+  ".hne-table thead th": { fontSize: "0.85em", fontWeight: "400", color: muted, padding: "4px 8px" },
   ".hne-table code, .hne-table kbd, .hne-table samp": looks.code,
   ".hne-table sub": looks.sub,
   ".hne-table sup": looks.sup,
@@ -67,11 +70,14 @@ const table = {
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
   ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
+  // a first cell's is clear of its letters
+  ".hne-table:focus-within .hne-cell-on:first-child": { position: "relative", outlineColor: "transparent" },
+  ".hne-table:focus-within .hne-cell-on:first-child::before": { content: "''", position: "absolute", inset: "0 0 0 -6px", outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px", pointerEvents: "none" },
   ".hne-table .hne-cell-day": { whiteSpace: "nowrap" },
   // a draft status to choose: its button is as large as the cell, and a finger's width high
-  ".hne-table tr:has(> td > .hne-choice) > td": { height: "36px", verticalAlign: "middle" },
+  ".hne-table tr:has(> td > .hne-choice) > td": { height: "32px", verticalAlign: "middle" },
   ".hne-table td:has(> .hne-choice)": { position: "relative" },
-  ".hne-choice": { minHeight: "36px", padding: "0", font: "inherit", color: "inherit", textAlign: "start", background: "none", border: "none", cursor: "pointer" },
+  ".hne-choice": { minHeight: "32px", padding: "0", font: "inherit", color: "inherit", textAlign: "start", background: "none", border: "none", cursor: "pointer" },
   ".hne-choice[hidden]": { display: "none" },
   ".hne-choice::after": { content: "''", position: "absolute", inset: "0" },
   ".hne-choice:hover .hne-choice-words": { color: accent },
@@ -83,8 +89,10 @@ const table = {
   ".hne-choice-sign": { marginInlineStart: "8px", fontSize: "0.7em", color: muted },
   ".hne-choice-odd": { fontSize: "0.85em", color: muted },
   // what fills the table in is said in the room of the strip, and is out of its way while that shows
-  ".hne-table:has(> .hne-table-foot:not(:empty))": { paddingBlockEnd: "0" },
-  ".hne-table-foot": { boxSizing: "border-box", minHeight: room(0.8), margin: "0", padding: "8px 6px", fontSize: "0.8em", lineHeight: "1.5", color: muted, borderBlockStart: `1px solid ${border}` },
+  ".hne-table:has(> .hne-table-foot:not(:empty))": { paddingBlockEnd: "8px" },
+  ".hne-table-open:has(> .hne-table-foot:not(:empty))": { paddingBlockEnd: "0" },
+  ".hne-table-open > .hne-table-foot": { minHeight: room(0.8) },
+  ".hne-table-foot": { boxSizing: "border-box", margin: "0", padding: "8px 0", fontSize: "0.8em", lineHeight: "1.4", color: muted, borderBlockStart: `1px solid ${border}` },
   ".hne-table-foot:empty": { display: "none" },
   ".hne-table:focus-within > .hne-table-foot": { visibility: "hidden" },
   // on a status the strip has nothing to offer, and what the foot says is what is asked
@@ -106,7 +114,7 @@ const table = {
   ".hne-table-strip:has([aria-expanded=true])": { borderBlockEnd: `1px solid ${border}` },
   ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
   ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
-  ".hne-table-strip button": { position: "relative", minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 5cqi - 14px, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-strip button": { position: "relative", minHeight: "var(--hne-press, 44px)", minWidth: "44px", padding: "0 clamp(5px, 5cqi - 14px, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
   ".hne-table-act:nth-child(-n+2), .hne-table-strip button:not([aria-disabled=true]):hover": { color: accent },
   // a short rule between adding and removing
   ".hne-table-act:nth-child(2)": { marginInlineEnd: "4px", paddingInlineEnd: "12px", background: `linear-gradient(${border} 0 0) right / 1px 18px no-repeat` },
@@ -118,10 +126,11 @@ const table = {
   ".hne-table-strip .hne-block-edit": { textDecoration: "underline", textUnderlineOffset: "3px" },
   ".hne-table-strip [hidden]": { display: "none" },
   // cut short at the end of its room until the dots are pressed, and in no press's way
-  ".hne-table-say": { position: "absolute", top: "calc(22px + 0.9em)", insetInline: "6px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "var(--hne-table-said)", overflow: "hidden", pointerEvents: "none" },
-  ".hne-table-more[aria-expanded=true] ~ .hne-table-say:not(:empty)": { position: "static", display: "block", flex: "1 1 100%", padding: "0 6px 0.9em" },
+  ".hne-table-say": { position: "absolute", top: "calc(var(--hne-press, 44px) / 2 + 0.9em)", insetInline: "0", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "var(--hne-table-said)", overflow: "hidden", pointerEvents: "none" },
+  ".hne-table-more[aria-expanded=true] ~ .hne-table-say:not(:empty)": { position: "static", display: "block", flex: "1 1 100%", padding: "0 0 0.9em" },
   // its words stand under the text's first letters
-  ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
+  ".hne-table-strip > :first-child": { paddingInlineStart: "0", textAlign: "start" },
+  ".hne-table-strip > :first-child::after": { insetInlineStart: "-6px" },
   // too narrow for them all: those that take out wait behind the dots, which stay where they are
   "@container (max-width: 29em)": {
     ".hne-table-act:nth-child(n+3), .hne-block-edit, .hne-table-say": { order: "1" },
@@ -130,8 +139,8 @@ const table = {
   },
   // a finger needs more room than a pointer
   "@media (pointer: coarse)": {
-    ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" },
-    ".hne-table tr:has(> td > .hne-choice) > td": { height: "44px", paddingBlock: "5px" },
+    ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "12px" },
+    ".hne-table tr:has(> td > .hne-choice) > td": { height: "44px", paddingBlock: "4px" },
     ".hne-choice": { minHeight: "44px" },
   },
 };
@@ -216,15 +225,17 @@ export const theme = EditorView.baseTheme({
   },
   ".hne-line.hne-bullet::before": { content: '"\\2022"' },
   ".hne-line.hne-number::before": { content: 'attr(data-number) "."' },
-  ".hne-task": { marginLeft: "-1.5em", marginRight: "0.45em", verticalAlign: "middle", cursor: "pointer", touchAction: "manipulation" },
+  // it starts where the text does, and its words where the other items' do: by the text's em, whatever size a page gives its fields
+  ".hne-task": { boxSizing: "border-box", width: "16px", height: "16px", margin: "0", marginLeft: "-1.6em", marginRight: "calc(1.6em - 16px)", fontSize: "inherit !important", verticalAlign: "-0.15em", position: "relative", cursor: "pointer", touchAction: "manipulation" },
   ".hne-task:disabled": { cursor: "default" },
-  // room for a finger round a box, which takes none in the line: it ends where the words begin
+  // room to press round a box, which takes none in the line
+  ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", inset: "-4px" },
+  // a finger's ends where the words begin
   "@media (pointer: coarse)": {
     // the key is the table's too, and the later of two alike replaces the earlier
     ...table["@media (pointer: coarse)"],
-    ".hne-task": { position: "relative" },
     // a task's own box only, which has an empty indent before it: one in running text has words there
-    ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", top: "50%", insetInlineEnd: "-0.45em", width: "44px", height: "26px", zIndex: "1", transform: "translateY(-50%)" },
+    ".hne-task-item > .hne-task:first-of-type:enabled::before": { inset: "auto", top: "50%", insetInlineEnd: "calc(16px - 1.6em)", width: "44px", height: "24px", zIndex: "1", transform: "translateY(-50%)" },
     // between paragraphs and headings, whose padding parts their words from it, it takes the height a finger wants
     [`${PADDED} + .hne-gap + .hne-task-item:not(:has(+ .hne-gap + :not(${PADDED}))) > .hne-task:first-of-type:enabled::before`]: { height: "44px" },
   },
@@ -248,7 +259,7 @@ export const theme = EditorView.baseTheme({
   "mark:not([class]) .hne-link": { textUnderlineOffset: "0.08em" },
   ".hne-link-arrow": { ...arrow, backgroundPosition: arrowAt("right", [0.12, 0.12, 0.14]) },
   ".hne-link-arrow:dir(rtl)": { backgroundPosition: arrowAt("left", [0.24, 0.5, 0.12]) },
-  ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
+  ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "12px 0" },
   ".hne-hr": { padding: "1px 0" },
   ".hne-img": { maxWidth: "100%", verticalAlign: "bottom" },
   ".hne-img-missing, .hne-inert": { color: muted, border: `1px dashed ${border}`, borderRadius: "3px", padding: "0 0.3em", fontFamily: mono, fontSize: "0.85em" },
