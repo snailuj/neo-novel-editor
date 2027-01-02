@@ -29,6 +29,8 @@ export interface Config {
   web: string;
   /** Names the server answers to besides addresses, localhost, the computer's own name and the host it binds. */
   allowHosts: string[];
+  /** The browser PDFs are made with, where the writer names one; absent, Edge or Chrome is looked for. */
+  browser?: string;
   /** Scribe's store, which the waiting tray reads and never writes; absent, the tray is not served. */
   scribeStore?: string;
   /** A passkey sign-in ends this long after the last reported use, */
@@ -167,6 +169,14 @@ function hostNames(flagged: readonly string[] | undefined, fromEnv = ''): string
   return names;
 }
 
+/** The browser is started, so a name to be looked up, or a place that depends on where the server was started, will not do. */
+function browserOption(flags: { browser?: string }, env: Record<string, string | undefined>): Pick<Config, 'browser'> {
+  const browser = flags.browser ?? env.NEO_SERVER_BROWSER;
+  if (!browser) return {};
+  if (!path.isAbsolute(browser)) throw new ConfigError(`--browser takes the whole path of the browser's program, not ${JSON.stringify(browser)}`);
+  return { browser };
+}
+
 /** The tray's store. It must lie apart from what the server writes, or a write could land in it. */
 async function scribeOption(flags: { 'scribe-store'?: string }, env: Record<string, string | undefined>, state: string, repo: string): Promise<Pick<Config, 'scribeStore'>> {
   const flag = flags['scribe-store'] ?? env.NEO_SERVER_SCRIBE_STORE;
@@ -202,7 +212,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
       options: {
         repo: { type: 'string' }, library: { type: 'string' }, folders: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
         author: { type: 'string' }, librarian: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
-        'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' }, 'check-after-minutes': { type: 'string' }, 'check-every-hours': { type: 'string' },
+        'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' }, 'check-after-minutes': { type: 'string' }, 'check-every-hours': { type: 'string' }, browser: { type: 'string' },
       },
       strict: true,
     }).values;
@@ -224,5 +234,5 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const embedDevice = flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu';
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
   const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
-  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice, ...scribe, ...signIn };
+  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice, ...browserOption(flags, env), ...scribe, ...signIn };
 }

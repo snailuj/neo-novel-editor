@@ -15,6 +15,7 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { openSignIn } from '../../../server/sign-in.ts';
+import { openPrinting } from '../../../server/printing.ts';
 import { openWaiting } from '../../../server/waiting.ts';
 import { filePath, TAKES } from '../../support/routes.ts';
 import { addPasskey, browser, codeFor, DEVICE, NAME, ORIGIN, SESSION, type Browser } from '../../support/sign-in-browser.ts';
@@ -44,8 +45,9 @@ async function served(t: Parameters<typeof tempHoard>[0]) {
   const repo = realpathSync(h.repo);
   const hoard = await openHoardTools({ repo, state: h.state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: { command: process.execPath } });
   const waiting = await openWaiting({ store: path.join(h.root, 'scribe'), state: h.state, log });
+  const printing = await openPrinting({ state: h.state, log, find: async () => null });
   const signIn = await openSignIn({ state: h.state, log, checkAfterMinutes: 30, checkEveryHours: 12, now });
-  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting, signIn, guard: { allowHosts: [NAME] } });
+  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting, printing, signIn, guard: { allowHosts: [NAME] } });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections();

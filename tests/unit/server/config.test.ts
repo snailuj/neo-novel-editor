@@ -158,3 +158,13 @@ test('the other names the server answers to are every --allow-host, else NEO_SER
   // a name that could never match a Host is refused instead of kept
   for (const name of ['books.example.org:8417', 'http://books.example.org', 'two words']) await refuses(parseConfig(['--allow-host', name], base), /bare names/);
 });
+
+test('the browser PDFs are made with is --browser, then NEO_SERVER_BROWSER, as a whole path, and none is named by default', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const [flag, env] = [path.join(h.root, 'flag.exe'), path.join(h.root, 'env.exe')];
+  assert.equal((await parseConfig([], base)).browser, undefined);
+  assert.equal((await parseConfig([], { ...base, NEO_SERVER_BROWSER: env })).browser, env);
+  assert.equal((await parseConfig(['--browser', flag], { ...base, NEO_SERVER_BROWSER: env })).browser, flag);
+  for (const bad of ['msedge', './msedge.exe', 'bin/chrome']) await refuses(parseConfig(['--browser', bad], base), /whole path/);
+});

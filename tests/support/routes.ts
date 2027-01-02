@@ -13,6 +13,8 @@ export const TAKES: Record<string, [url: string, ...methods: string[]]> = {
   '/v1/waiting/': [`/v1/waiting/${'0'.repeat(64)}/original`, 'GET'],
   '/v1/ops/': ['/v1/ops/ping', 'POST'],
   '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
+  '/v1/print': ['/v1/print', 'GET', 'POST'],
+  '/v1/print/': ['/v1/print/none', 'GET', 'DELETE'],
   '/v1/log': ['/v1/log', 'POST'],
   '/v1/hoard/': ['/v1/hoard/no-such'],
   '/projects': ['/v1/hoard/projects', 'GET'],
