@@ -303,7 +303,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       set('checking', null, alone);
       if (problem === 'no-answer') {
         const answer = await ask('');
-        if (answer && isStanding(answer.body) && answer.body.signedIn) return take(answer.body);
+        if (!answer) return refused('covered', null);
+        if (isStanding(answer.body) && answer.body.signedIn) return take(answer.body);
       }
       await ceremony('covered', 'check', {}, (options) => {
         const [key] = (options as { allowCredentials?: Key[] }).allowCredentials ?? [];

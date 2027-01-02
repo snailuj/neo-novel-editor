@@ -64,7 +64,7 @@ const chaptersWith = (words) => Object.entries(library()).filter(([name, text]) 
 /** A phone with its own storage. Anything that throws, or that the page's policy blocks, fails the test. */
 async function phone({ context, blocked } = {}) {
   const own = context ?? await browser.newContext({ ...devices['Pixel 7'], extraHTTPHeaders: app.headers });
-  if (blocked) await own.route('**/v1/**', (route) => route.abort('connectionrefused'));
+  if (blocked) await own.route(blocked, (route) => route.abort('connectionrefused'));
   const page = await own.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -226,13 +226,36 @@ test('words typed with the connection down are said to be waiting, and reach the
   expect([...errors, ...again.errors].filter((e) => !/^save:? refused/.test(e))).toEqual([]);
 });
 
-test('with the server unreachable at load the page says so, and Try again brings up the library', async () => {
+test('with the server unreachable at load the page says so, and its button brings up the library', async () => {
   const before = await phone();
   const id = await newBook(before.page);
   await expect.poll(() => library()['library.json'] ?? '').toContain(id);
   await before.context.close();
 
-  const { context, page } = await phone({ blocked: true });
+  const everything = '**/v1/**';
+  const { context, page } = await phone({ blocked: everything });
+  const cover = page.locator('#sign-in');
+  const unreached = cover.getByRole('alert').filter({ hasText: 'Neohoard cannot reach your server.' });
+  await expect(unreached).toBeVisible();
+  await shot(page, 'unreached');
+  const again = cover.getByRole('button', { name: 'Unlock' });
+  await again.tap();
+  await expect(unreached).toBeVisible();
+  await context.unroute(everything);
+  await again.tap();
+  await expect(cover).toHaveCount(0);
+  await shelf(page);
+  await expect(page.locator(`.book[data-book-id="${id}"]`)).toBeVisible();
+});
+
+test('with the library unreadable at load the page says so, and Try again brings it up', async () => {
+  const before = await phone();
+  const id = await newBook(before.page);
+  await expect.poll(() => library()['library.json'] ?? '').toContain(id);
+  await before.context.close();
+
+  const allButSignIn = (at) => at.pathname.startsWith('/v1/') && !at.pathname.startsWith('/v1/sign-in');
+  const { context, page } = await phone({ blocked: allButSignIn });
   const down = page.locator('#web-down');
   await expect(down).toHaveAttribute('role', 'alert');
   await expect(down).toBeVisible();
@@ -241,7 +264,7 @@ test('with the server unreachable at load the page says so, and Try again brings
   await again.tap();
   await expect(down).toBeVisible();
   await expect(again).toBeEnabled();
-  await context.unroute('**/v1/**');
+  await context.unroute(allButSignIn);
   await again.tap();
   await expect(down).toHaveCount(0);
   await shelf(page);

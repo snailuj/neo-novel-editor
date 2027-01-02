@@ -507,6 +507,20 @@ test('a limit longer than a timer can count is kept, not taken for none', async 
   assert.ok(Math.max(...waits) < 2 ** 31, 'a browser runs a longer one at once');
 });
 
+test('a press with still no answer says so again, also where there could be no passkey, and the next answer is heard', async () => {
+  const b = browser();
+  b.server.down = true;
+  const { gate } = b.tab({ passkeys: { missing: () => 'address' } as unknown as Passkeys });
+  await gate.look();
+  assert.deepEqual([gate.now.at, gate.now.problem], ['covered', 'no-answer']);
+  b.server.seen.length = 0;
+  await gate.check();
+  assert.deepEqual([gate.now.at, gate.now.problem, b.server.seen], ['covered', 'no-answer', ['GET /v1/sign-in']]);
+  b.server.down = false;
+  await gate.check();
+  assert.deepEqual([gate.now.at, gate.now.problem], ['no-passkeys', 'address']);
+});
+
 test('a device taken off the list is asked for a code, on its next request or its next check', async () => {
   const asks: ((gate: Gate, b: ReturnType<typeof browser>) => Promise<unknown>)[] = [
     (gate) => Promise.race([gate.fetch('/v1/changes'), settled()]),

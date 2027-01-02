@@ -526,17 +526,18 @@ test('no row moves under a finger that is down, and the tap lands on the words i
   expect(errors).toEqual([]);
 });
 
-test('the server away from the start: the page still takes a note, and says why Recent is empty', async () => {
-  const { page, box, save, status, recent } = await phone();
+test('the server away from the start: the page still takes a note, and says why no other is shown', async () => {
+  const { page, box, save, status } = await phone();
   await page.route('**/v1/**', (route) => route.abort());
+  const unsent = page.getByRole('region', { name: 'Not sent yet' }).getByRole('link');
   await page.reload();
-  await expect(seen(page, /The server did not answer/)).toBeVisible();
+  await expect(seen(page, /Neohoard cannot reach your server/)).toBeVisible();
   await box.fill('Later');
   await save.tap();
   await expect(status).toHaveText(KEPT);
-  await expect(recent).toHaveCount(1);
+  await expect(unsent).toHaveCount(1);
   await page.reload();
-  await expect(recent).toHaveCount(1);
+  await expect(unsent).toHaveCount(1);
   await expect(status).toHaveText(KEPT);
   await page.unroute('**/v1/**');
   await page.evaluate(() => dispatchEvent(new Event('online')));
