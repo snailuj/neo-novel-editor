@@ -493,3 +493,32 @@ test('the room round a box lies over no words of a nested list', async () => {
   });
   expect(covered).toEqual([]);
 });
+
+// Rule: where a note is typed in, the keyboard stays on the box it was taken to, through a save and a
+// change merged in, so that Space ticks the box and types over no words that are selected.
+test('the keyboard stays on a box of a note that is typed in, and Space types over nothing', async () => {
+  const { page, errors } = await opened();
+  await edit(page).tap();
+  const words = page.getByText('Done before the ferry.');
+  await words.evaluate((el) => {
+    el.closest('.cm-content').focus();
+    const range = document.createRange();
+    range.setStart(el.firstChild, 0);
+    range.setEnd(el.firstChild, 11);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  const own = box(page, 'Order whale oil');
+  await own.focus();
+  await expect(own).toBeFocused();
+  const elsewhere = v.read(JOBS).replace('<p>Then the bell.</p>', '<p>Then the bell.</p>\n<p>Wind the clock.</p>');
+  v.write(JOBS, elsewhere);
+  await page.keyboard.press('Space');
+  await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Order whale oil'));
+  await expect(page.getByText('Wind the clock.')).toBeVisible();
+  await expect(own).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect.poll(() => v.read(JOBS)).toBe(elsewhere);
+  await expect(own).toBeFocused();
+  expect(errors).toEqual([]);
+});

@@ -211,8 +211,9 @@ class Keeper implements PluginValue {
     // a word being composed would go on in the new row or column, if its editor went along
     if (this.seat?.view?.compositionStarted && reshapes(update).length) seated.delete(this.seat.box);
     const { activeElement } = this.note.dom.ownerDocument;
-    // a status pressed in a note that is only read has the keyboard with no caret in its cell, and keeps it
-    const byItself = !!activeElement?.matches(".hne-choice") && activeElement.parentElement !== this.seat?.cell;
+    // a status pressed in a note that is only read has the keyboard with no caret in its cell, and keeps it;
+    // so does a task's box, where a space meant for it would be typed over the words selected
+    const byItself = !!activeElement?.matches(".hne-task") || (!!activeElement?.matches(".hne-choice") && activeElement.parentElement !== this.seat?.cell);
     this.focused = this.asked || (!byItself && this.note.dom.contains(activeElement));
   }
 
