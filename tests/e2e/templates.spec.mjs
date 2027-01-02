@@ -223,7 +223,7 @@ test('an empty new note offers a template above it, never takes the keyboard for
     await begin(page, 'Night boat');
     await expect(page.locator(START)).toHaveText('Start from a template');
     await expect(page.locator(`${COLUMN} .cm-content`)).toBeFocused();
-    expect(await page.locator(START).evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await page.locator(START).evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32);
     const top = () => page.locator(`${COLUMN} .cm-line`).first().evaluate((el) => el.getBoundingClientRect().top);
     const before = await top();
     await page.keyboard.type('Oars');

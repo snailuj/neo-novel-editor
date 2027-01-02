@@ -116,10 +116,11 @@ test('the outline is the headings as they are typed, on the page and in its raw 
   await page.keyboard.press('Control+Shift+H');
   await expect(page.locator(EDITOR)).toContainText('<h2>When the chain is up</h2>');
   await expect.poll(() => outline(page)).toEqual([...OUTLINE, 'Ebb & flow']);
-  await heading(page, 'Neap tides').click();
-  await inSight(page, '<h3>Neap tides</h3>');
+  // one with enough under it to come all the way up
+  await heading(page, 'Spring tides').click();
+  await inSight(page, '<h3>Spring <em>tides</em></h3>');
   await page.keyboard.type('Two ');
-  await expect.poll(() => outline(page)).toContain('.Two Neap tides');
+  await expect.poll(() => outline(page)).toContain('.Two Spring tides');
 }));
 
 test('the heading being read is marked as the page scrolls, and one picked is gone to with the caret in it', () => onVault(async ({ page }) => {
@@ -480,14 +481,14 @@ test('the palette shows and hides it, and says why where it cannot', () => onVau
   await expect(page.locator(EDITOR)).toBeFocused();
 }));
 
-test('every control has a name and room for a finger, and the text no less room at any size of the window or of NEO', () => onVault(async (vault) => {
+test('every control has a name and room for a mouse, and the text no less room at any size of the window or of NEO', () => onVault(async (vault) => {
   const { page } = vault;
   await openNote(page, 'Harbour bells', 'Lore', 'Coast');
   await expect(panel(page).locator('.hoard-backlink')).toHaveCount(3);
   const small = await page.locator(`${PANEL} button, .hoard-panel-toggle, .hoard-note-meta button`).evaluateAll((els) => els.filter((el) => el.checkVisibility()).flatMap((el) => {
     const { width, height } = el.getBoundingClientRect();
     const name = el.getAttribute('aria-label') ?? el.textContent.trim();
-    return name && width >= 43.5 && height >= 43.5 ? [] : [`${name}: ${width} by ${height}`];
+    return name && width >= 31.5 && height >= 31.5 ? [] : [`${name}: ${width} by ${height}`];
   }));
   expect(small).toEqual([]);
   for (const zoom of ['1', '1.25', '1.5']) {

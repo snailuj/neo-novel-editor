@@ -78,6 +78,16 @@ export async function pageBeside(html, { librarian = false, extra = {}, userAgen
   }
 }
 
+/**
+ * The Chapters list drawn again after typing in the book, which NEO does 1.2 s later. The browser
+ * ends its undo step whenever a node leaves the document, wherever it stood: a word typed as the
+ * list is drawn takes two undos, so a test that counts on one waits for the list first.
+ */
+export const chaptersDrawn = (page) => page.waitForFunction(() => {
+  const words = document.querySelector('#chapters .chapter-body').textContent.split(/\s+/).filter(Boolean).length;
+  return document.querySelector('#nav-list .n-words').textContent === String(words);
+});
+
 /** The caret put in the column's page at `at` (after, start or end) of `words`, as a click there would. */
 export const caretAt = (page, words, at = 'after') => page.evaluate(({ words, at }) => {
   const body = document.querySelector('.hoard-wiki-page');

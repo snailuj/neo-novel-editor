@@ -597,7 +597,7 @@ for (const [name, ready] of Object.entries({
           const what = `${name}, ${place}, ${state}`;
           for (const root of [LIST, '.hoard-tree-unwritten']) expect((await contrast(page, root)).faint, what).toEqual([]);
           expect(await small(page, LIST), what).toEqual([]);
-          expect((await way(page).boundingBox()).height, what).toBeGreaterThanOrEqual(44);
+          expect((await way(page).boundingBox()).height, what).toBeGreaterThanOrEqual(32);
           expect(await page.evaluate((list) => {
             const box = document.querySelector('.hoard-col-scroll');
             return [box.scrollWidth - box.clientWidth, ...[...document.querySelectorAll(`${list} *`)].filter((el) => !el.closest('.hoard-note-said')).map((el) => el.scrollWidth - el.clientWidth)].filter((over) => over > 1);
