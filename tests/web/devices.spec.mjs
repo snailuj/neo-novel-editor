@@ -10,7 +10,7 @@ import { devices } from 'playwright';
 import { contrast, small } from '../support/looks.mjs';
 import { passkeyDevice } from '../support/sign-in.ts';
 import { fingerprints, vault } from './support.mjs';
-import { chapter, chaptersOf, cover, edit, editor, FILES, HARBOUR, hears, newChapter, others, row, runOut, times, unlock, unlockButton } from './writing.mjs';
+import { chaptersOf, cover, edit, editor, FILES, HARBOUR, hears, newChapter, others, row, runOut, times, unlock } from './writing.mjs';
 
 let v;
 test.beforeEach(async () => { v = await vault(FILES); });
