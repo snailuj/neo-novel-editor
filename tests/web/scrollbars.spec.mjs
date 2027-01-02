@@ -217,13 +217,17 @@ const BESIDE = {
   'lore/Quay.html': note('Quay', '<p>The quay is stone.</p>'.repeat(60)),
 };
 
-// What Pocket's bar at the foot takes of a scrollbar's end, a fault of the served page that is not
-// this test's. The bar is 52px at the interface size; the page column stops 40px at that size short
-// of the window's foot, and the book 52px at any size.
-const footOfThePage = (size) => [
-  { scroller: '.hoard-col-scroll', by: '#bottombar', last: 12 * size },
-  ...(size > 1 ? [{ scroller: '#paper-scroll', by: '#bottombar', last: 52 * size - 52 }] : []),
-];
+// the two scrollers, and the edge that sizes the column
+const FEET = ['#paper-scroll', '.hoard-col-scroll', '#split-divider'];
+const AT_THE_BAR = Object.fromEntries(FEET.map((selector) => [selector, 0]));
+const SCROLLERS = ['#paper-scroll', '.hoard-col-scroll'];
+
+/** How far below the bar's top each of them ends: over 0 it is under the bar, under 0 there is a gap. */
+const feet = (page) => page.evaluate((selectors) => {
+  const { top } = document.getElementById('bottombar').getBoundingClientRect();
+  // + 0, so that -0 is not told from 0
+  return Object.fromEntries(selectors.map((s) => [s, Math.round(document.querySelector(s).getBoundingClientRect().bottom - top) + 0]));
+}, FEET);
 
 test.describe('the served page, a page beside a book', () => {
   let v;
@@ -263,7 +267,8 @@ test.describe('the served page, a page beside a book', () => {
       await setSize(page, size);
       await expect(page.locator('#editor-view'), at).toHaveClass(/split-open/);
       await expect(page.locator('#editor-view'), at).not.toHaveClass(/split-overlay/);
-      expect(await scrollbarFaults(page, ['#paper-scroll'], footOfThePage(size)), at).toEqual([]);
+      expect(await scrollbarFaults(page, SCROLLERS), at).toEqual([]);
+      expect(await feet(page), at).toEqual(AT_THE_BAR);
     }
 
     // with a real mouse, the thumb by its first pixel across and then its last
@@ -289,6 +294,27 @@ test.describe('the served page, a page beside a book', () => {
     await context.close();
   });
 
+  test('with the column over the book, at a phone\'s width, and with the keyboard up, all end where the bar begins', async () => {
+    const { page, errors, context } = await beside();
+    const view = page.locator('#editor-view');
+    // under 960px the column lies over the book, and so over its scrollbar: only the column's is looked for
+    for (const [width, height, over] of [[1440, 900, false], [800, 700, true], [390, 844, true]]) {
+      await page.setViewportSize({ width, height });
+      for (const size of [0.9, 1, 1.5]) {
+        for (const kb of [0, 200]) {
+          const at = `${width}x${height} at ${size}, keyboard ${kb}`;
+          await page.evaluate((kb) => document.documentElement.style.setProperty('--kb', `${kb}px`), kb);
+          await setSize(page, size); // which also waits for the layout to take both
+          await (over ? expect(view, at).toHaveClass(/split-overlay/) : expect(view, at).not.toHaveClass(/split-overlay/));
+          expect(await feet(page), at).toEqual(AT_THE_BAR);
+          if (!over) expect(await scrollbarFaults(page, SCROLLERS), at).toEqual([]);
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test('with the outline beside the page, as a list and as cards, the book keeps its scrollbar', async () => {
     const { page, errors, context } = await beside();
     const view = page.locator('#editor-view');
@@ -307,7 +333,8 @@ test.describe('the served page, a page beside a book', () => {
         await expect(view, at).toHaveClass(/split-open/);
         await expect(view, at).not.toHaveClass(/split-overlay/);
         await (as === 'cards' ? expect(view, at).toHaveClass(/board-on/) : expect(view, at).not.toHaveClass(/board-on/));
-        expect(await scrollbarFaults(page, ['#paper-scroll'], footOfThePage(size)), at).toEqual([]);
+        expect(await scrollbarFaults(page, SCROLLERS), at).toEqual([]);
+        expect(await feet(page), at).toEqual(AT_THE_BAR);
         // the cards run up to where the divider's reach begins, 12px at that size before the column
         if (as === 'cards') await expect.poll(async () => { const e = await edges(); return Math.round(e.column - e.book); }, at).toBe(Math.round(12 * size));
       }
