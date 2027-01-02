@@ -9,13 +9,14 @@
  * What is wrong, as sentences: a scrollbar that something lies over, and each `expected` selector
  * with no scrollbar to look at, so a screen that did not get there cannot pass.
  *
- * `feet` is what a case knows of and excuses at the end of a scrollbar: `{ scroller, by, last }`,
- * where `by` lies over the last `last` pixels of the scrollbar of `scroller`, and no more.
+ * `ends` is what a case knows of and excuses at an end of a scrollbar: `{ scroller, by, first }`
+ * or `{ scroller, by, last }`, where `by` lies over that many pixels at the start or the end of the
+ * scrollbar of `scroller`, and no more.
  */
-export const scrollbarFaults = (page, expected = [], feet = []) => page.evaluate(scan, { expected, feet });
+export const scrollbarFaults = (page, expected = [], ends = []) => page.evaluate(scan, { expected, ends });
 
 // Runs in the page, so it may use nothing from outside itself.
-function scan({ expected, feet }) {
+function scan({ expected, ends }) {
   const name = (el) => (el.id ? `#${el.id}` : [el.localName, ...[...el.classList].filter((c) => c !== 'show-scrollbar')].join('.'));
   const modalOf = (el) => el?.closest('dialog:modal, [aria-modal="true"], .modal-backdrop');
   /** What of the window the scrollers and clippers around it leave it to be seen in. */
@@ -67,18 +68,20 @@ function scan({ expected, feet }) {
     if (y && beside) {
       const left = onLeft ? r.left + inner('Left') : r.right - inner('Right', beside);
       const end = r.bottom - inner('Bottom', under);
-      found.push({ side: onLeft ? 'left' : 'right', end, across: pixels(left, left + beside * zoom), along: pixels(r.top + inner('Top'), end, 4), point: (a, l) => [a, l] });
+      const start = r.top + inner('Top');
+      found.push({ side: onLeft ? 'left' : 'right', start, end, across: pixels(left, left + beside * zoom), along: pixels(start, end, 4), point: (a, l) => [a, l] });
     }
     if (x && under) {
       const top = r.bottom - inner('Bottom', under);
       const end = r.right - inner('Right', onLeft ? 0 : beside);
-      found.push({ side: 'bottom', end, across: pixels(top, top + under * zoom), along: pixels(r.left + inner('Left', onLeft ? beside : 0), end, 4), point: (a, l) => [l, a] });
+      const start = r.left + inner('Left', onLeft ? beside : 0);
+      found.push({ side: 'bottom', start, end, across: pixels(top, top + under * zoom), along: pixels(start, end, 4), point: (a, l) => [l, a] });
     }
     return found;
   };
 
-  /** Whether a case excuses what lies at this place, `from` pixels short of the end of the track. */
-  const excused = (el, hit, from) => feet.some((foot) => el.matches(foot.scroller) && hit?.closest(foot.by) && from <= foot.last + 1);
+  /** Whether a case excuses what lies at a pixel `into` the track, `short` of its end. */
+  const excused = (el, { hit, into, short }) => ends.some((end) => el.matches(end.scroller) && hit?.closest(end.by) && (into < end.first || short <= end.last + 1));
 
   const faults = [];
   const seen = [];
@@ -87,14 +90,14 @@ function scan({ expected, feet }) {
     const bars = tracks(el);
     if (!bars.length) continue;
     const box = inSight(el);
-    for (const { side, end, across, along, point } of bars) {
-      const hits = across.flatMap((a) => along.map((l) => ({ at: point(a, l), from: end - l })))
+    for (const { side, start, end, across, along, point } of bars) {
+      const hits = across.flatMap((a) => along.map((l) => ({ at: point(a, l), into: l - start, short: end - l })))
         .filter(({ at: [x, y] }) => x >= box.left && x < box.right && y >= box.top && y < box.bottom)
-        .map(({ at: [x, y], from }) => ({ hit: document.elementFromPoint(x, y), from }));
+        .map(({ at: [x, y], into, short }) => ({ hit: document.elementFromPoint(x, y), into, short }));
       const behind = ({ hit }) => modalOf(hit) && !modalOf(hit).contains(el);
       if (!hits.length || hits.every(behind)) continue;
       seen.push(el);
-      const over = new Set(hits.filter(({ hit, from }) => hit !== el && !excused(el, hit, from)).map(({ hit }) => (hit ? name(hit) : 'nothing')));
+      const over = new Set(hits.filter((found) => found.hit !== el && !excused(el, found)).map(({ hit }) => (hit ? name(hit) : 'nothing')));
       for (const by of over) faults.push(`${name(el)}: the ${side} scrollbar is covered by ${by}`);
     }
   }
