@@ -44,7 +44,7 @@ export function propertyTag(key: string, value: string, { path, find }: Pick<Wri
 }
 
 /** Where a property the note does not have goes: after its others, else after its title, else before its words. */
-function placeForNew(html: string): number {
+export function placeForNew(html: string): number {
   const last = [...propertyTags(html)].at(-1);
   if (last) return last.end;
   const title = /<title\b[^>]*>[\s\S]*?<\/title\s*>/i.exec(html);

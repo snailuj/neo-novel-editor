@@ -31,12 +31,12 @@
 //   Made, a note has the keyboard, and what was typed since (hoard/wiki/new-note.ts). One that does not
 //   show puts the writer back where they were, and says why.
 import type { NamesAnswer, NameRow } from '../hoard/names/types.ts';
-import { t, why } from '../hoard/say.ts';
-import { sayingWhenSlow } from '../hoard/slow.ts';
+import { t } from '../hoard/say.ts';
 import { withKeys } from './commands.ts';
 import { all, BOOK, listed, used, type All, type Book, type Item, type Shelf } from './go-list.ts';
 import { keepWords, type Kept } from './kept-words.ts';
 import { plain } from './keys.ts';
+import { asked, telling, type Asked } from './listing.ts';
 import { make } from './make.ts';
 import { failed, hush, openOver, toast, type Frame, type Opener } from './over.ts';
 import { MAC } from './sources.ts';
@@ -92,36 +92,9 @@ function went(id: string) {
 }
 
 // ---- the notes and the books, kept from one time to the next ----------------------------------
-interface Asked<T> {
-  /** What was read last, whatever has come of a later read. */
-  had: T | null;
-  state: 'reading' | 'slow' | 'failed' | 'known';
-  why: string;
-  read(): Promise<void>;
-}
 /** An open dialog, told that there is something new. */
 let changed = () => {};
-function asked<T>(what: string, ask: (had: T | null) => Promise<T>): Asked<T> {
-  let turn = 0;
-  const now: Asked<T> = {
-    had: null, state: 'reading', why: '',
-    async read() {
-      const mine = ++turn; // one that is out may never answer
-      now.state = 'reading';
-      try {
-        const got = await sayingWhenSlow(ask(now.had), () => { if (mine === turn) { now.state = 'slow'; changed(); } });
-        if (mine !== turn) return;
-        [now.had, now.state] = [got, 'known'];
-      } catch (err) {
-        if (mine !== turn) return;
-        [now.state, now.why] = ['failed', why(err)];
-        app.neo.logError?.(`go to: the ${what} did not load: ${err instanceof Error ? err.stack : String(err)}`);
-      }
-      changed();
-    },
-  };
-  return now;
-}
+const read = <T>(what: string, ask: (had: T | null) => Promise<T>): Asked<T> => asked('go to', what, () => changed(), ask);
 
 let hand: (notes: Notes) => void;
 const handed = new Promise<Notes>((resolve) => { hand = resolve; });
@@ -129,11 +102,11 @@ let source: Notes | null = null;
 /** Whether there are notes at all: the hoard is here, though it may be starting still. */
 const noted = () => !!source || !!app.neo.plugins?.some(({ id }) => id === 'hoard');
 
-const notes = asked<{ revision: number; rows: readonly NameRow[] }>('notes', async (had) => {
+const notes = read<{ revision: number; rows: readonly NameRow[] }>('notes', async (had) => {
   const { revision, rows = had?.rows ?? [] } = await (await handed).names(had?.revision);
   return { revision, rows };
 });
-const books = asked<Book[]>('books', async () => {
+const books = read<Book[]>('books', async () => {
   const got = await app.neo.listBooks();
   // NEO logs a library that can't be read, and answers with no books
   if (!got.length && shelves().some(({ bookIds }) => bookIds?.length)) throw new Error(t('the library could not be read'));
@@ -213,11 +186,8 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
   let kept = keepWords();
   let looksAgain: ReturnType<typeof setTimeout> | undefined;
 
-  const tell = make('div', 'go-tell');
-  const told = make('p', '', '', { role: 'status' });
-  const again = make('button', '', t('Try again'), { type: 'button' });
-  tell.append(told, again);
-  list.before(tell);
+  const told = telling(list, field);
+  const { again } = told;
 
   const parts = () => (noted() ? [notes, books] : [books]);
   const fresh = () => parts().every(({ state }) => state === 'known');
@@ -227,12 +197,7 @@ function goList({ field, list, chosen, choose, hint, say, readLater, close }: Fr
     const wrong = trouble();
     const some = ready() && items.some(({ kind }) => kind !== 'make');
     const text = wrong || (some ? '' : fresh() ? none(!!field.value.trim()) : t('Reading the notes and books…'));
-    if (again.matches(':focus') && !wrong) field.focus({ preventScroll: true }); // the button goes
-    again.hidden = !wrong;
-    tell.hidden = !text;
-    if (told.textContent === text) return;
-    told.setAttribute('role', parts().some(({ state }) => state === 'failed') ? 'alert' : 'status');
-    told.textContent = text;
+    told.say(text, { wrong: !!wrong, failed: parts().some(({ state }) => state === 'failed') });
   }
 
   /** `stay`: nothing was typed, so the same row stays chosen, and a list that is the same is left alone. */

@@ -16,7 +16,7 @@ import { isHtmlNote, noteProperties } from '../../src/librarian/html-note.ts';
 import { checkNote } from '../../src/librarian/lint.ts';
 import { ManifestError, parseManifest } from '../../src/librarian/manifest.ts';
 import { type Scheme, schemeFrom } from '../../src/librarian/scheme.ts';
-import { PageRefused, parseId, titleOf, TREES, type Tree } from '../../src/hoard/pages/identity.ts';
+import { isUnread, PageRefused, parseId, READ_TREES, titleOf, TREES, type Tree } from '../../src/hoard/pages/identity.ts';
 import { titleIndex, type Titled } from '../../src/hoard/pages/titles.ts';
 import { SCHEME_FILE } from '../../src/hoard/scheme-file.ts';
 import { linkOn } from './links.ts';
@@ -70,9 +70,9 @@ const CITABLE = /^[A-Za-z0-9-]+$/;
 // a sidecar whose page path is made up here.
 const FRONTMATTER_RULE = /^(?:FM|PR)\d+ /;
 
-/** A page file of the library: a safe page id of one of its trees. */
+/** A note's file, which the gate judges and a citation can name: a safe page id of a tree of notes, so no blank. */
 function isPageFile(rel: string): boolean {
-  if (!(TREES as readonly string[]).includes(rel.slice(0, rel.indexOf('/')))) return false;
+  if (!(TREES as readonly string[]).includes(rel.slice(0, rel.indexOf('/'))) || isUnread(rel)) return false;
   try {
     parseId(rel);
     return true;
@@ -371,7 +371,7 @@ export class Gate {
   }
 }
 
-/** Every page of every tree, listed from disk; a folder that will not list is logged and left out. */
+/** Every page of the trees of notes, listed from disk; a folder that will not list is logged and left out. */
 function listPages(library: string, warn: (message: string, data?: unknown) => void): Titled[] {
   const pages: Titled[] = [];
   const walk = (tree: Tree, rel: string) => {
@@ -390,7 +390,7 @@ function listPages(library: string, warn: (message: string, data?: unknown) => v
       else if (d.isFile() && d.name.endsWith('.html')) pages.push({ id: `${tree}/${at}`, tree, title: titleOf(at) });
     }
   };
-  for (const tree of TREES) walk(tree, '');
+  for (const tree of READ_TREES) walk(tree, '');
   return pages;
 }
 

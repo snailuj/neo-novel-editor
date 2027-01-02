@@ -3,6 +3,7 @@
 // against each other.
 import { match, type Match } from '../hoard/names/match.ts';
 import type { NameRow } from '../hoard/names/types.ts';
+import { isUnread } from '../hoard/pages/identity.ts';
 import { t } from '../hoard/say.ts';
 
 /** A book as NEO lists them. One with a `kind` is a page of a bound book, a cover say, and not one to write in. */
@@ -36,8 +37,9 @@ const KEPT = 50;
 
 export const used = (ids: readonly string[], id: string): string[] => [id, ...ids.filter((other) => other !== id)].slice(0, KEPT);
 
-/** Everything there is to go to; `key` is what makes two names one to the notes. */
-export function all(notes: readonly NameRow[] | null, books: readonly Book[] | null, shelves: readonly Shelf[], key: (name: string) => string): All {
+/** Everything there is to go to; `key` is what makes two names one to the notes. A blank is no note: it has no row and owns no name. */
+export function all(listedNotes: readonly NameRow[] | null, books: readonly Book[] | null, shelves: readonly Shelf[], key: (name: string) => string): All {
+  const notes = listedNotes && listedNotes.filter(({ id }) => !isUnread(id));
   const shelfOf = new Map(shelves.flatMap(({ name, bookIds = [] }) => bookIds.map((id): [string, string] => [id, name])));
   const asRow = ({ id, title, modified = '' }: Book): NameRow => ({ id: BOOK + id, title, folder: shelfOf.get(id) ?? '', aliases: [], words: null, mtime: Date.parse(modified) || 0 });
   const booksIn = (books ?? []).filter(({ kind }) => !kind).map(asRow);

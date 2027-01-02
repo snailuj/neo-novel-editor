@@ -32,7 +32,7 @@ export interface Around {
 }
 
 /** What the page gives the keyboard to when nothing has a use for it (app/startup.js). */
-const isNowhere = (el: Element | null) => !el || el === document.body || el.matches('[tabindex="-1"]');
+export const isNowhere = (el: Element | null) => !el || el === document.body || el.matches('[tabindex="-1"]');
 
 /** The field that has letters coming, if one does. */
 let up: HTMLElement | null = null;

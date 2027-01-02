@@ -37,7 +37,7 @@ export class Library {
   way: Way = 'through';
   /** Calls that fail by themselves, and those with no answer until they are let go. */
   broken = new Set<string>();
-  private held = new Map<string, Promise<void>>();
+  private held = new Map<string, { until: Promise<void>; id?: string }>();
   /** Folders the server does not share. */
   unshared = new Set<string>();
   /** Each change asked for, in order, whether it was made, and the note that went by the file's name then, besides its title. */
@@ -85,15 +85,16 @@ export class Library {
     'review.owners': () => ({ librarian: [] }),
   };
 
-  /** No answer to a call from now until what this gives is run. */
-  hold(channel: string): () => Promise<void> {
+  /** No answer to a call from now, or to one for `id` alone, until what this gives is run. */
+  hold(channel: string, id?: string): () => Promise<void> {
     let go = () => {};
-    this.held.set(channel, new Promise((resolve) => { go = resolve; }));
+    this.held.set(channel, { until: new Promise((resolve) => { go = resolve; }), id });
     return async () => { this.held.delete(channel); go(); await turns(); };
   }
 
   async answer(channel: string, ask: never): Promise<unknown> {
-    await this.held.get(channel);
+    const held = this.held.get(channel);
+    if (held && (!held.id || held.id === (ask as { id?: string } | undefined)?.id)) await held.until;
     const { way } = this;
     if (way === 'away' || this.broken.has(channel)) throw new Error('the server does not answer');
     const got = structuredClone(this.answers[channel]!(ask ?? {} as never));

@@ -71,7 +71,7 @@ If the page answers `foreign_host`, the address you opened uses a name the serve
 If the repository is a notes vault with folders of its own, name those folders in place of one library folder. Quick note then saves into the vault's own `inbox`. Add this to the command, with your own names:
 
 ```
---folders "inbox,lore,projects,sources,writing,INDEX.html"
+--folders "inbox,lore,projects,sources,writing,templates,INDEX.html"
 ```
 
 - Keep the quotes: PowerShell gives a comma a meaning of its own.

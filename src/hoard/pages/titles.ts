@@ -2,7 +2,7 @@
 // grammar folds it (case, a folder path and .md set aside). The trees are
 // looked in as TREES orders them, so a wiki page wins over a source of the same title. Pure.
 import { key } from '../../librarian/links.ts';
-import { TREES, type Tree } from './identity.ts';
+import { isUnread, TREES, type Tree } from './identity.ts';
 
 export interface Titled {
   id: string;
@@ -89,4 +89,20 @@ export class Titles<P extends Titled> implements TitleIndex<P> {
 
 export function titleIndex<P extends Titled>(pages: readonly P[]): Titles<P> {
   return new Titles(pages);
+}
+
+/** The pages' other names by their link key: the one page that goes by each, or null where two do. A note's come before a template's. */
+export function otherNames(pages: readonly { id: string; aliases: readonly string[] }[]): Map<string, { id: string; alias: string } | null> {
+  const byKey = new Map<string, { id: string; alias: string } | null>();
+  for (const blanks of [false, true]) {
+    const taken = new Set(blanks ? byKey.keys() : []);
+    for (const { id, aliases } of pages) {
+      for (const alias of isUnread(id) === blanks ? aliases : []) {
+        const at = key(alias);
+        const held = byKey.get(at);
+        if (held?.id !== id && !taken.has(at)) byKey.set(at, held === undefined ? { id, alias } : null);
+      }
+    }
+  }
+  return byKey;
 }

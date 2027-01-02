@@ -12,7 +12,7 @@ import { isLink, nextUnit, openAt, outsideLink, prevUnit, runAt, snap } from './
 import { isBareWiki } from './wiki.ts';
 
 /** How far before the end of some markup the cursor goes: inside its last tags. */
-const tail = (html: string): number => /(?:\s*<\/[^>]+>)*$/.exec(html)![0].length;
+export const tail = (html: string): number => /(?:\s*<\/[^>]+>)*$/.exec(html)![0].length;
 
 const edit = (patch: Patch, pos: number, offset: number): Edit => ({ changes: patch.changes(), cursor: patch.map(pos, -1) + offset });
 
@@ -48,7 +48,7 @@ function parts(blocks: Block[]): Parts {
 }
 
 /** The close tags, then the open tags, that split a block at `pos`. */
-function splitter(model: Model, run: Run, pos: number): { at: number; close: string; open: string } {
+export function splitter(model: Model, run: Run, pos: number): { at: number; close: string; open: string } {
   const at = splitPoint(model, run, pos);
   const around = openAt(run, at);
   return {
@@ -71,36 +71,40 @@ function intoList(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
   return edit(patch, cut.at, body.length - tail(body));
 }
 
-function intoBlock(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
+/** What goes in where a paragraph or heading is split, written out. `head` and `last` are words that join the text either side; `above` is all but `last`, `below` all but `head`. */
+export interface Splice { all: string; above: string; middle: string; below: string; head: string; last: string }
+
+function splice(blocks: Block[], nl: string): Splice {
+  const written = (list: Block[]) => list.map(write).join(nl);
+  const { head, middle, last } = parts(blocks);
+  return { all: written(blocks), above: written(last ? middle : blocks), middle: written(middle), below: written(head ? blocks.slice(1) : blocks), head, last };
+}
+
+export function intoBlock(model: Model, run: Run, pos: number, { all, above, middle, below, head, last }: Splice): Edit {
   const b = run.block;
   const patch = new Patch(model.source);
   const nl = lineBreak(model, b);
   const atStart = !prevUnit(model, run, pos);
   const atEnd = !nextUnit(model, run, pos);
-  const written = (list: Block[]) => list.map(write).join(nl);
   if (atStart && atEnd && b.tag === "p") {
-    const html = written(blocks);
     // the line breaks round it part what comes in its place
     patch.delete(b.from, b.to);
-    patch.insert(b.from, html);
-    return edit(patch, b.from, html.length - tail(html));
+    patch.insert(b.from, all);
+    return edit(patch, b.from, all.length - tail(all));
   }
   if (!b.closed) patch.insert(b.closeFrom, `</${b.tag}>`);
-  const { head, middle, last } = parts(blocks);
   if (!head && atStart) {
-    const above = written(last ? middle : blocks);
     patch.insert(b.from, above + nl);
     patch.insert(pos, last);
     return last ? edit(patch, pos, last.length) : edit(patch, b.from, above.length - tail(above));
   }
   if (!last && atEnd) {
-    const below = nl + written(head ? blocks.slice(1) : blocks);
     patch.insert(pos, head);
-    patch.insert(b.to, below);
-    return edit(patch, b.to, below.length - tail(below));
+    patch.insert(b.to, nl + below);
+    return edit(patch, b.to, nl.length + below.length - tail(below));
   }
   const cut = splitter(model, run, pos);
-  const upTo = `${cut.close}${head}</${b.tag}>${nl}${middle.length ? written(middle) + nl : ""}${openWithoutId(model, b)}${last}`;
+  const upTo = `${cut.close}${head}</${b.tag}>${nl}${middle ? middle + nl : ""}${openWithoutId(model, b)}${last}`;
   patch.insert(cut.at, upTo + cut.open);
   // After pasted words, or else back inside whatever formatting was split.
   return edit(patch, cut.at, upTo.length + (last ? 0 : cut.open.length));
@@ -117,7 +121,7 @@ function place(model: Model, aimed: number, blocks: Block[]): Edit {
   if (run?.block.tag === "figcaption" || isCell(model)) return inline(lines(blocks));
   if (blocks.length === 1 && blocks[0]!.tag === "p") return inline(blocks[0]!.html);
   if (run && run.block.tag === "li") return intoList(model, run, pos, blocks);
-  if (run && !isBare(run.block)) return intoBlock(model, run, pos, blocks);
+  if (run && !isBare(run.block)) return intoBlock(model, run, pos, splice(blocks, lineBreak(model, run.block)));
   const patch = new Patch(model.source);
   const inList = ["ul", "ol"].includes(containerAt(model, pos).tag);
   const html = inList ? itemsOf(blocks).map((item) => `<li>${item}</li>`).join("\n") : blocks.map(write).join("\n");
