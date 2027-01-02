@@ -6,12 +6,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { appDevice } from '../support/sign-in.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.CAPTURE_SHOTS;
 
 let temp; let browser; let server; let url;
+/** What this file's phones and its own requests sign in as. */
+let app;
 const inbox = () => path.join(temp, 'repo', 'library', 'inbox');
 const files = () => (fs.existsSync(inbox()) ? fs.readdirSync(inbox()).sort() : []);
 const file = (name) => fs.readFileSync(path.join(inbox(), name), 'utf8');
@@ -39,6 +42,7 @@ test.beforeAll(async () => {
   execFileSync('git', ['init', '-q', path.join(temp, 'repo')]);
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
   server = await startServer();
+  app = await appDevice(path.join(temp, 'state'));
   url = `http://${server.host}:${server.port}/capture`;
   browser = await chromium.launch();
 });
@@ -53,14 +57,14 @@ test.afterAll(async () => {
 test.beforeEach(async () => {
   for (const name of files()) {
     const at = `http://${server.host}:${server.port}/v1/files/inbox/${encodeURIComponent(name)}`;
-    const { headers } = await fetch(at);
-    expect((await fetch(at, { method: 'DELETE', headers: { 'If-Match': headers.get('etag') } })).status).toBe(200);
+    const { headers } = await app.fetch(at);
+    expect((await app.fetch(at, { method: 'DELETE', headers: { 'If-Match': headers.get('etag') } })).status).toBe(200);
   }
 });
 
 /** A phone with its own storage. Anything the page's policy blocks, or that throws, fails the test. */
 async function phone(options = {}) {
-  const context = await browser.newContext({ ...devices['Pixel 7'], ...options });
+  const context = await browser.newContext({ ...devices['Pixel 7'], extraHTTPHeaders: app.headers, ...options });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -267,7 +271,7 @@ test('a page the server cannot give says so, and does not say that it is opening
   const git = (args, input) => execFileSync('git', ['-C', path.join(temp, 'repo'), ...args], { input }).toString();
   const own = git(['hash-object', '--no-filters', '--stdin'], before).trim();
   fs.writeFileSync(path.join(inbox(), 'Torn.html'), 'changed behind the back of the server');
-  const other = await browser.newContext({ ...devices['Pixel 7'] });
+  const other = await browser.newContext({ ...devices['Pixel 7'], extraHTTPHeaders: app.headers });
   const fresh = await other.newPage();
   const address = '**/v1/files/inbox/Torn.html';
   await fresh.route(address, (route) => route.fulfill({ status: 500, body: '{}' }));
@@ -473,9 +477,9 @@ test('no row moves under a finger that is down, and the tap lands on the words i
   await expect(status).toHaveText('Saved "Shopping".');
   const elsewhere = async (name, change) => {
     const at = `http://${server.host}:${server.port}/v1/files/inbox/${encodeURIComponent(name)}`;
-    const old = await fetch(at);
+    const old = await app.fetch(at);
     const headers = old.ok ? { 'If-Match': old.headers.get('etag') } : { 'If-None-Match': '*' };
-    expect((await fetch(at, { method: 'PUT', body: change(await old.text()), headers })).status).toBe(200);
+    expect((await app.fetch(at, { method: 'PUT', body: change(await old.text()), headers })).status).toBe(200);
   };
   const cdp = await context.newCDPSession(page);
   const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });

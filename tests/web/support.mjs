@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { appDevice } from '../support/sign-in.ts';
 import { withoutHooks } from '../support/without-hooks.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -48,6 +49,8 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     child.stderr.on('data', read);
     child.on('exit', (code) => reject(new Error(`the server stopped (${code}): ${said}`)));
   });
+  // the phone signs in as an app does, so no spec of the notes themselves has a check to pass
+  const app = await appDevice(path.join(temp, 'state'));
   const browser = await chromium.launch();
   return {
     git, repo,
@@ -56,7 +59,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     remove: (name) => fs.rmSync(path.join(repo, name)),
     /** A phone with its own storage; what its page throws or logs as an error is in `errors`. */
     async phone({ context, device = 'Pixel 7' } = {}) {
-      const own = context ?? await browser.newContext({ ...devices[device] });
+      const own = context ?? await browser.newContext({ ...devices[device], extraHTTPHeaders: app.headers });
       const page = await own.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e)));
