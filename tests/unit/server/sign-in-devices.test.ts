@@ -446,3 +446,25 @@ test('the passkey\'s counter is stored after a check for a removal', async (t) =
   assert.equal((await check(one.b, one.key, { counter: 7 })).status, 403);
   assert.equal((await check(one.b, one.key, { counter: 8 })).status, 200);
 });
+
+test('no secret is in an answer or a log line, and a refused request is logged by its route', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('Zorblat');
+  const app = await appDevice(s.h.state, 'Quixwol');
+  const code: string = (await makeCode(one)).json.code;
+  const two = await s.phone('Vellum', code);
+  const kept = [one.id, two.id, app.id].map(s.kept).flatMap((d) => [d.tokenHash, d.credentialId, d.publicKey].filter(Boolean));
+  const secrets = [...one.b.jar.values(), ...two.b.jar.values(), ...kept, app.headers.Authorization.split(' ')[1]!, code, code.replace('-', '')];
+  const answers = [await list(one.b), await remove(one, app.id), await remove(one, two.id)].map((r) => r.body.toString()).join('');
+  const nobody = browser(s.client);
+  for (const [method, url, json] of ROUTES) await nobody.call(method, url, { json });
+  await nobody.call('GET', `${DEVICES_URL}/Marrow`);
+  await nobody.call('POST', `${DEVICES_URL}/code/Marrow`);
+
+  const log = JSON.stringify(s.lines);
+  assert.ok(secrets.length > 10);
+  for (const secret of secrets) assert.equal((log + answers).includes(secret), false, secret);
+  for (const name of ['Zorblat', 'Quixwol', 'Vellum', 'Marrow']) assert.equal(log.includes(name), false, name);
+  const refused = s.lines.filter((l) => l.msg === 'request' && l.status === 401).map((l) => l.path);
+  assert.deepEqual(refused, [...ROUTES.map(([, url]) => url), DEVICES_URL, `${DEVICES_URL}/code`]);
+});

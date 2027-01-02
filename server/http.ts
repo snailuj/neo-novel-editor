@@ -248,7 +248,7 @@ async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<
 }
 
 /** What is refused is logged by the route alone: the rest of its path may be the name of a note. */
-const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|log)(?![^/]))/;
+const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/devices(?:\/(?:code|remove)(?:\/options)?)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|log)(?![^/]))/;
 const routeName = (pathname: string) => ROUTE_NAME.exec(pathname)?.[0] ?? '/v1';
 /** Outside `/v1`, a path that names no file of the page may be a note's under a mistyped address. */
 const pageName = (web: Web | undefined, pathname: string) => (web?.has(pathname) ? pathname : '(not a page)');
