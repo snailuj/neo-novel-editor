@@ -96,7 +96,7 @@ const checkboxAt = (model: Model, pos: number): Elem | undefined =>
 
 function checkbox({ ticks, source }: Build, input: Elem): Decoration {
   const end = source.indexOf("\n", input.to);
-  const task = `${input.from}:${source.slice(input.to, end < 0 ? source.length : end)}`;
+  const task = source.slice(input.to, end < 0 ? source.length : end);
   return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, ticks, task, checkboxAt, (v) => v.state.field(modelField)) });
 }
 

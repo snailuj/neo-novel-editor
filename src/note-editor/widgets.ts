@@ -155,7 +155,7 @@ function taskName(line: Element | null): string {
 export class CheckboxWidget extends WidgetType {
   readonly checked: boolean;
   readonly ticks: boolean;
-  /** Where its task stands and what its line says, by which one box is told from another: drawn for the wrong one, it would keep that one's name. */
+  /** What its line says, by which one box is told from another: drawn for the wrong one, it would keep that one's name. Not where it stands, which a widget moved along by typing no longer knows. */
   readonly task: string;
   readonly find: (model: Model, pos: number) => Elem | undefined;
   readonly modelOf: (view: EditorView) => Model;
