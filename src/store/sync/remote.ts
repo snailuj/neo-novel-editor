@@ -224,17 +224,18 @@ export function createRemote({ url, device, token, timeoutMs = 30_000, fetch: fe
   };
 }
 
-export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' };
+export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' | 'not_added' };
 
-/** Whether a hoard API server answers at this address; the address to keep is its origin. */
-export async function checkServer(url: unknown, device: string, timeoutMs = 5000): Promise<ServerCheck> {
+/** Whether a hoard API server answers at this address and lets this device in; the address to keep is its origin. */
+export async function checkServer(url: unknown, device: string, { timeoutMs = 5000, token = null }: { timeoutMs?: number; token?: string | null } = {}): Promise<ServerCheck> {
   let parsed: URL;
   try { parsed = new URL(String(url)); } catch { return { ok: false, reason: 'bad_address' }; }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
   try {
-    const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
+    const state = await createRemote({ url: parsed.origin, device, token, timeoutMs }).state();
     if (!state.epoch) return { ok: false, reason: 'not_hoard' };
   } catch (err) {
+    if (err instanceof SyncOffline && SIGNED_OUT.some((code) => code === err.code)) return { ok: false, reason: 'not_added' };
     return { ok: false, reason: err instanceof SyncOffline && (err.message.endsWith(NOT_A_STATE) || /unreadable JSON|: [1-4]\d\d$/.test(err.message)) ? 'not_hoard' : 'unreachable' };
   }
   return { ok: true, server: parsed.origin };
