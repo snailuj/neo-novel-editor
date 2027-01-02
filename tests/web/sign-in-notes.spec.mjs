@@ -149,6 +149,54 @@ test('a check that falls due in an open list hides it, and after it the half typ
   expect(errors).toEqual([]);
 });
 
+test('while it is locked the address names no note, and after the check it names the one that was open', async () => {
+  const address = '/capture#inbox%2FShopping.html';
+  const { page, errors } = await v.added({ at: 'capture' });
+  const at = () => page.evaluate(() => location.href.slice(location.origin.length));
+  const title = page.locator('#title');
+  await unlock(page);
+  await recent(page).filter({ hasText: 'Shopping' }).tap();
+  await expect(title).toHaveText('Shopping');
+  expect(await at()).toBe(address);
+  const steps = await page.evaluate(() => history.length);
+
+  await runOut(page);
+  await lookedAt(page);
+  await expect(card(page)).toBeVisible();
+  expect(await at()).not.toMatch(KEPT);
+  await page.reload();
+  await expect(unlockButton(page)).toBeVisible();
+  expect(await at()).not.toMatch(KEPT);
+  await unlock(page);
+  await expect(title).toHaveText('Shopping');
+  expect([await at(), await page.evaluate(() => history.length)]).toEqual([address, steps]);
+
+  // Back goes to the list from under the lock, and Forward to the note once it is open
+  await runOut(page);
+  await lookedAt(page);
+  await expect(card(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).tap();
+  await expect(box(page)).toBeVisible();
+  expect(await at()).toBe('/capture');
+  await unlock(page);
+  await expect(recent(page).filter({ hasText: 'Shopping' })).toBeVisible();
+  await page.goForward();
+  await expect(title).toHaveText('Shopping');
+  expect(await at()).toBe(address);
+  await page.close();
+
+  // come to by its address, on a phone that is locked
+  const other = await v.added({ at: address.slice(1) });
+  await expect(unlockButton(other.page)).toBeVisible();
+  expect(await other.page.evaluate(() => location.href)).not.toMatch(KEPT);
+  await unlock(other.page);
+  await expect(other.page.locator('#title')).toHaveText('Shopping');
+  await other.page.getByRole('button', { name: 'Back' }).tap();
+  await expect(box(other.page)).toBeVisible();
+  await expect(other.page.locator('#reading')).toBeHidden();
+  expect([...errors, ...other.errors]).toEqual([]);
+});
+
 test('with no connection the phone\'s own lock shows what it keeps, and the server asks for its own check once it is back', async () => {
   const { page, context, finger } = await v.added({ at: 'capture' });
   await unlock(page);

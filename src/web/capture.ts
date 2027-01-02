@@ -293,11 +293,28 @@ function readingText(view: View | null): string {
   return desk.reached() === false ? 'This page is not kept on this phone. It opens when the server answers.' : 'Opening\u2026';
 }
 
+/** In place of the name of a page behind the panel. Not nothing, for Back from there to the box to be heard of. */
+const LOCKED = 'locked';
+/** What the address said, and its state, kept where a reload and Back find them and nobody reads them. */
+interface Behind { behind: string; state: unknown }
+function behind(): Behind | null {
+  const was = history.state as Behind | null;
+  return location.hash === `#${LOCKED}` && typeof was?.behind === 'string' ? was : null;
+}
+
 /** The page the address asks for, or null for the box. */
 function openKey(): string | null {
   const hash = location.hash.slice(1);
+  if (hash === LOCKED) return behind()?.behind ?? null;
   if (hash === '') return null;
   try { return decodeURIComponent(hash); } catch (err) { log(`bad address: ${String(err)}`); return null; }
+}
+
+/** Keeps the name of a page that is behind the panel out of the address, and puts it back after. */
+function address(key: string | null, shut: boolean): void {
+  const was = behind();
+  if (shut && !was) history.replaceState({ behind: key, state: history.state }, '', `#${LOCKED}`);
+  if (!shut && was) history.replaceState(was.state, '', `#${encodeURIComponent(was.behind)}`);
 }
 
 /** The title of the open page, kept for when the page itself is gone. */
@@ -358,6 +375,7 @@ function lifted(): void {
 function render(): void {
   const key = openKey();
   const shut = isShut(key);
+  address(key, shut);
   $('writing').hidden = key !== null;
   $('name').hidden = key !== null;
   $('dock-writing').hidden = key !== null;
@@ -540,7 +558,7 @@ function askFor(key: string): void {
 }
 
 function goBack(): void {
-  if (history.state === 'opened here') { history.back(); return; }
+  if ((behind()?.state ?? history.state) === 'opened here') { history.back(); return; }
   history.replaceState(null, '', location.pathname);
   moved();
 }
