@@ -3,7 +3,6 @@
 // colours, as CodeMirror's own do (src/note-editor/selection.ts); in a full vault that was 0.2 s a press.
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
-import { chromium, devices } from 'playwright';
 import { note, vault } from './support.mjs';
 
 const HARBOUR = 'lore/Lamp Harbour.html';
@@ -13,18 +12,12 @@ const VAULT = { [HARBOUR]: note('Lamp Harbour', `<p>First <em>words</em>.</p>\n$
 for (let i = 0; i < 150; i++) VAULT[`lore/Islander ${i}.html`] = note(`Islander ${i}`, '<p>Of <a href="Lamp%20Harbour.html">the harbour</a>.</p>');
 
 let v;
-let browser;
-test.beforeEach(async () => {
-  v = await vault(VAULT);
-  browser = await chromium.launch();
-});
-test.afterEach(async () => {
-  await browser?.close();
-  await v?.close();
-});
+test.beforeEach(async () => { v = await vault(VAULT); });
+test.afterEach(async () => { await v?.close(); });
 
 async function opened() {
-  const { page } = await v.phone({ context: await browser.newContext({ viewport: { width: 1600, height: 950 } }) });
+  const { page } = await v.phone({ device: 'Desktop Chrome' });
+  await page.setViewportSize({ width: 1600, height: 950 });
   const row = (key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
   await row('lore').click();
   await row(HARBOUR).click();
@@ -37,10 +30,10 @@ async function opened() {
 async function restyled(page, file, act) {
   const settled = () => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50))); }));
   await settled();
-  await browser.startTracing(page, { path: file, categories: ['devtools.timeline'] });
+  await v.browser.startTracing(page, { path: file, categories: ['devtools.timeline'] });
   await act();
   await settled();
-  await browser.stopTracing();
+  await v.browser.stopTracing();
   return JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.filter((e) => e.name === 'UpdateLayoutTree').reduce((sum, e) => sum + (e.args.elementCount ?? 0), 0);
 }
 
@@ -93,10 +86,10 @@ test('chosen words are marked once: by the editor in its text and cells, by the 
 });
 
 test('on an iPhone the browser marks chosen words, as the editor leaves them to it', async () => {
-  const context = await browser.newContext({ ...devices['iPhone 15'] });
-  // CodeMirror knows one by both
-  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Apple Computer, Inc.' }); });
-  const { page } = await v.phone({ context });
+  const { page } = await v.phone({ device: 'iPhone 15' });
+  // CodeMirror goes by this as well as by the name the browser gives itself
+  await page.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Apple Computer, Inc.' }); });
+  await page.reload();
   for (const key of ['lore', HARBOUR]) await page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`).tap();
   await expect(page.locator('.hne-table')).toBeVisible();
   expect(await chosen(page, '.cm-line')).not.toBe(HIDDEN);
