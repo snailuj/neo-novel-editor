@@ -97,6 +97,8 @@ test('a heading or paragraph that ends with the tag, or holds it alone, gives th
 test('a tag that does not head a list stands for its own line, and one alone with no list for nothing', () => {
   assert.deepEqual(tasks(page('<p>Errands #todo</p>', '<p>and more</p>', ...LIST)), ['Errands']);
   assert.deepEqual(tasks(page('<ul>', '<li>Errands #todo</li>', '</ul>', ...LIST)), ['Errands']);
+  // an item with words of its own is a task, whatever hangs under it
+  assert.deepEqual(tasks(page('<ul>', '<li>Rake #todo', '<ul>', '<li>sweep</li>', '</ul></li>', '</ul>')), ['Rake']);
   assert.deepEqual(found(page('<p>#todo</p>', '<p>Gate</p>')), { groups: [], bare: 1 });
 });
 
