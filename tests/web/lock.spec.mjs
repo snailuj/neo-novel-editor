@@ -165,7 +165,7 @@ test('locked with no connection it stays locked as the connection comes back, en
   expect(others(errors)).toEqual([]);
 });
 
-test('on a computer Lock is a press beside the note, and leaves the caret in it', async () => {
+test('on a computer Lock is a press beside the note, or a key of the writer\'s own, and leaves the caret in the note', async () => {
   const { page } = await v.added({ viewport: { width: 1280, height: 800 } });
   await unlock(page);
   await openNote(page);
@@ -179,4 +179,10 @@ test('on a computer Lock is a press beside the note, and leaves the caret in it'
   expect(await standing(page)).toEqual(before);
   await page.keyboard.type(' Still.', { delay: 10 });
   await expect.poll(() => times(v.read(HARBOUR), 'Line 3 about the shingle. Lit. Still.')).toBe(1);
+
+  await page.keyboard.press('Control+Alt+l');
+  await expect(cover(page)).toHaveCount(0); // not a key of Lock's till it is given one
+  await page.evaluate(() => { library.ownKeys = { 'web/lock': 'CmdOrCtrl+Alt+L' }; window.NeoPalette.readKeys(); });
+  await page.keyboard.press('Control+Alt+l');
+  await expect(cover(page)).toBeVisible();
 });

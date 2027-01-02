@@ -15,12 +15,12 @@ function wrongWords(t: Say, { at, problem }: Now): string {
   const words: Partial<Record<Problem, () => string>> = {
     stopped: () => (adding ? t('Not added. Your code still works, so you can try again.') : t('Still locked. Press Unlock to try again.')),
     refused: () => (adding ? t('This device was not added. Press the button to try again.') : t('That did not unlock it. Press Unlock to try again.')),
-    'bad-code': () => t('That code did not work. Check it, or run the command again for a new one.'),
+    'bad-code': () => t('That code did not work. Check it, or make a new one.'),
     'no-answer': () => UNREACHED(t),
     fault: () => t('Something went wrong on the server. Wait a moment, then try again.'),
     back: () => t('You are connected again. Unlock to see your latest notes and send your changes.'),
     'no-lock': () => t('This device has no screen lock to check. Set one up in its settings, then try again.'),
-    known: () => t('This device was added before. On the computer, remove it from the list of devices, then try again.'),
+    known: () => t('This device was added before. Remove it on another device or on the computer, then try again.'),
   };
   return (problem && words[problem]?.()) ?? '';
 }
@@ -40,7 +40,8 @@ const addWords = (t: Say, now: Now, kind: Kind): Words => ({
   heading: t('Add this device'),
   lines: [
     ...(kind === 'notes' ? [t('Until you do, the notes you save wait on this phone.')] : []),
-    t('On the computer with your library, open a terminal in the Neohoard folder and run this command. It shows a code that works for 10 minutes.'),
+    t('You need a code, which works for 10 minutes. On a device that already opens Neohoard, press Devices, then Add a device.'),
+    t('With no such device, open a terminal in the Neohoard folder on the computer with your library, and run this command.'),
   ],
   wrong: wrongWords(t, now),
   button: now.at === 'adding' ? t('Adding this device…') : t('Add this device'),

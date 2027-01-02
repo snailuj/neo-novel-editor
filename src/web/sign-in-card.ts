@@ -78,7 +78,7 @@ export function createCard({ t, kind, add, check }: CardOptions): Card {
     if (now.at !== 'not-added') return;
     if (code.value.trim()) add(code.value, name.value.trim() || guess(t));
     else {
-      write(wrong, t('Type the code from the computer first.'));
+      write(wrong, t('Type the code first.'));
       code.setAttribute('aria-invalid', 'true');
       code.focus();
     }

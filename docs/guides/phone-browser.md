@@ -118,9 +118,9 @@ What nobody has run yet:
 
 ## Add your devices
 
-A device can read nothing until you add it. You add it with a one-time code that only the computer can make. A phone or a browser then keeps a passkey, and checks it with your fingerprint, face or screen lock.
+A device can read nothing until you add it. You add it with a one-time code. The computer makes the code for your first device, and any phone or browser you have added can make the next ones. A phone or a browser then keeps a passkey, and checks it with your fingerprint, face or screen lock.
 
-To add a phone or a browser:
+### Your first phone or browser
 
 1. Leave the server running. Open a second PowerShell window in the folder that holds Neohoard's code.
 2. Make a code:
@@ -135,16 +135,32 @@ The code has ten characters. It works for 10 minutes and adds one device. Making
 
 Give `--state` the same folder that you give the server. The environment variable `NEO_SERVER_STATE` works in place of `--state`.
 
-To add the desktop app, add `--app` to the command. Type the code in the app when it asks. The app then signs in on its own and is never asked for a passkey check.
+### The next ones, from a device you have added
 
-To see the devices, or to remove one:
+1. In Neohoard, press **Devices**. It is beside **+ Shelf** over your books, and under the list of your notes. In the list of commands (Ctrl+P) it is `Devices`.
+2. Press **Add a device** and pass the check.
+3. On the new device, open the address it shows, type the code and do the passkey check. The device that shows the code says when the new one is added.
+
+If a device is added somewhere else, Neohoard tells you at the top of the page, with the device's name and the one it was added from, until you dismiss it. If you do not know the new device, press **See devices** and remove it, and the one it was added from.
+
+To add the desktop app, use the command on the computer, with `--app` after `add`. Type the code in the app when it asks. The app then signs in on its own and is never asked for a passkey check. It has no Devices or Lock button.
+
+### Remove a device
+
+Press **Devices**, then **Remove** beside the device, and pass the check. It is signed out at once. Remove a phone as soon as you lose it, from any other device.
+
+You can also remove the device you are on. What you wrote there is sent to the computer first, and if something cannot be sent, the device stays and Neohoard names what waits. Then the browser deletes what Neohoard kept in it, and locks.
+
+The command on the computer does the same, also when you have no other device left:
 
 ```
 npm run devices -- list --state "$env:LOCALAPPDATA\neohoard-server"
 npm run devices -- remove "Pixel" --state "$env:LOCALAPPDATA\neohoard-server"
 ```
 
-A removed device is signed out at once. Remove a phone as soon as you lose it. If two devices have the same name, the command shows their ids: remove one by its id.
+If two devices have the same name, the command shows their ids: remove one by its id.
+
+Removing a device you do not have in your hand does not delete anything on it. The server gives it nothing more, but the copies of lists and notes that Quick note keeps stay in its browser, as does anything it had not sent. Someone who can unlock that phone could still read them. Your phone maker's "find my phone" service can erase the phone.
 
 A passkey works only at the address where you added it. Add each phone at the https address. An IP address has no passkeys, and over plain `http://` only `localhost`, on the computer itself, can sign in. If you rename the computer or your tailnet, add each phone and browser again. Add a device again, too, after you clear the site's data, or after 400 days without a check.
 
@@ -156,6 +172,10 @@ A passkey check ends 30 minutes after you last touched the page, and 12 hours af
 - `--check-every-hours`, from 1 to 720. `NEO_SERVER_CHECK_EVERY_HOURS` does the same.
 
 An added phone can send a new quick note without a check, so you can write a thought down at once. Reading your notes, and changing one that is there, need the check. Without the check a note can be up to 1 MB, and a phone can send 200 new notes in an hour. Quick note keeps anything more until you unlock it, or until the hour has passed.
+
+### Lock it yourself
+
+Press **Lock**, beside **Devices**, to end the check at once, for example before you hand someone your phone. In the list of commands it is `Lock Neohoard`, and you can give it a key there. Every Neohoard page in that browser locks, and stays locked until you pass the check again, also after a reload or with no connection. What you typed is kept, and goes to the computer as usual. The device stays added.
 
 ## Put both pages on the phone's home screen
 
@@ -203,6 +223,7 @@ Your library opens only on a device you have added. Every other device on your t
 
 - A phone or browser needs the cookie it got when you added it, and a passkey check. So a passkey that your phone's maker copies to another phone opens nothing there.
 - The desktop app needs only the token it got when you added it.
+- A phone or browser you have added can add others and remove any, each time after a passkey check. It cannot add a desktop app. So whoever can unlock one of your phones can let another device in: the line at the top of the page tells you of it on your other devices.
 - Anyone who can write in the `--state` folder can add a device, so keep that folder to yourself.
 - The check does not protect a phone that someone else controls while you are signed in.
 

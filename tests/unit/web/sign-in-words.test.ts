@@ -38,3 +38,20 @@ test('a failed check has the button it had before, and a passkey is named once, 
   const named = states.filter((now) => /passkey/i.test(JSON.stringify(cardWords(t, now, 'page'))));
   assert.deepEqual([...new Set(named.map((now) => now.at))], ['not-added', 'adding']);
 });
+
+test('a device not added yet is told of both places that make a code: a device with its screen, and the computer', () => {
+  for (const kind of ['page', 'notes'] as Kind[]) {
+    for (const now of states.filter(({ at }) => at === 'not-added' || at === 'adding')) {
+      const { lines } = cardWords(t, now, kind);
+      assert.equal(lines.filter((line) => /already opens Neohoard.*Devices.*Add a device/.test(line)).length, 1, `${kind} ${now.problem}`);
+      // the command stands right under the last line
+      assert.match(lines.at(-1)!, /computer.*run this command/, `${kind} ${now.problem}`);
+    }
+    for (const now of states.filter(({ at }) => at === 'covered')) assert.doesNotMatch(cardWords(t, now, kind).lines.join(' '), /Add a device|run this command/);
+  }
+  // and what goes wrong sends nobody to the computer alone
+  for (const problem of ['bad-code', 'known'] as Problem[]) {
+    const { wrong } = cardWords(t, { at: 'not-added', problem, alone: false }, 'page');
+    assert.ok(!/the command/.test(wrong) && (!/computer/.test(wrong) || /another device/.test(wrong)), wrong);
+  }
+});

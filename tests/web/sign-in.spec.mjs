@@ -397,7 +397,7 @@ test('a phone is added with the code from the computer, once', async () => {
   const add = cover(page).getByRole('button', { name: 'Add this device' });
   await expect(cover(page).getByRole('heading')).toHaveText('Add this device');
   await add.tap();
-  await expect(cover(page).getByRole('alert')).toHaveText('Type the code from the computer first.');
+  await expect(cover(page).getByRole('alert')).toHaveText('Type the code first.');
   await expect(page.getByLabel('Code')).toBeFocused();
   await page.keyboard.type('zzzzzzzzzz');
   await page.keyboard.press('Enter');
