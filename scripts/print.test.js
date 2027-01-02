@@ -1,27 +1,14 @@
 'use strict';
 
-// Paperback for KDP: the rules main.js holds (KDP's margins and spine, the
+// Paperback for KDP: the rules src/print holds (KDP's margins and spine, the
 // hyphenation, the exact page size). The layout itself runs in Electron.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const vm = require('node:vm');
-const { createRequire } = require('node:module');
 const { describe, test } = require('node:test');
+const { exactPageBox } = require('../src/print/layout.ts');
+const kdp = require('../src/print/kdp.ts');
 
-const root = path.join(__dirname, '..');
-const localRequire = createRequire(path.join(root, 'main.js'));
-const electron = {
-  app: { commandLine: { appendSwitch() {} }, getPath: () => os.tmpdir(), getLocale: () => 'en', getLocaleCountryCode: () => 'US', requestSingleInstanceLock: () => true, whenReady: () => ({ then() {} }), on() {} },
-  ipcMain: { on() {}, handle() {} },
-  BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
-  Menu: { buildFromTemplate: (items) => items, setApplicationMenu() {} },
-  dialog: {}, utilityProcess: { fork: () => ({ on() {}, postMessage() {} }) }, screen: {}
-};
-const ctx = vm.createContext({ require: (n) => n === 'electron' ? electron : localRequire(n), __dirname: root, process: { platform: process.platform, on() {} }, console, Buffer });
-vm.runInContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), ctx, { filename: path.join(root, 'main.js') });
+const ctx = { ...kdp, exactPageBox, kdpCoverHtml: (spec) => kdp.kdpCoverHtml(spec, require('../i18n.js').t) };
 const SHY = '­';
 
 describe('paperback', () => {
