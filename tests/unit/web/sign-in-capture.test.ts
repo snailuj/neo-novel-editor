@@ -3,6 +3,7 @@
 // and is then there once. What the server keeps to itself is not asked for.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
 import { readCapture } from '../../../src/web/capture-read.ts';
 import { phone, shop, tap, type Phone } from './capture-support.ts';
 
@@ -44,11 +45,17 @@ test('a note whose answer was lost is known for its own by its version, with no 
   await p.desk.send();
   assert.equal(p.desk.waits(id), false);
   assert.deepEqual(at.inbox(), ['A thought.html']);
-  // the server forgot the save's key as it started again, and says of the file only that it is these very bytes
-  const again = p.save('Kept twice');
-  await at.client.put('inbox/Kept twice.html', written(p, again), { 'If-None-Match': '*' });
+});
+
+test('told only that the name is taken by these very bytes, a note is in, and is not sent on to a second name', async (t) => {
+  const at = await shop(t);
+  let version = '';
+  const p: Phone = phone(at.url, t, { answer: (method) => (method === 'PUT' && p.asked.length === 1 ? Response.json({ code: 'stale', message: 'taken', version }, { status: 412 }) : null) });
+  p.locked = true;
+  const id = p.save('A thought');
+  version = blobId(new TextEncoder().encode(written(p, id)));
   await p.desk.send();
-  assert.deepEqual([p.desk.waits(again), at.inbox()], [false, ['A thought.html', 'Kept twice.html']]);
+  assert.deepEqual([p.desk.waits(id), p.asked], [false, ['PUT /v1/files/inbox/A thought.html']]);
 });
 
 test('a name another note has is passed over for the next, and the other note is left alone', async (t) => {
