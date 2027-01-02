@@ -211,6 +211,8 @@
     "@electron/asar": "3.4.1",
     "@lezer/highlight": "^1.2.5",
     "@playwright/test": "1.63.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "24.13.3",
     "ajv": "8.20.0",
