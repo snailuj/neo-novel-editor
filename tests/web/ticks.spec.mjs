@@ -236,9 +236,10 @@ test('a box takes a finger\'s tap in 44 pixels, its neighbour\'s line stays its 
   expect(reach.wide).toBeGreaterThanOrEqual(44);
   expect(reach.tall).toBeGreaterThanOrEqual(44);
   expect(reach.overWords).toBe(0);
-  expect(await hits('Sweep the stair', [[0, -12], [0, 0], [0, 12]])).toEqual(['Sweep the stair', 'Sweep the stair', 'Sweep the stair']);
-  expect(await hits('Trim the wicks', [[0, 12]])).toEqual(['Trim the wicks']);
-  expect(await hits('Order whale oil', [[0, -12]])).toEqual(['Order whale oil']);
+  // a line is under 25 pixels, and its box has all of it
+  expect(await hits('Sweep the stair', [[0, -11], [0, 0], [0, 11]])).toEqual(['Sweep the stair', 'Sweep the stair', 'Sweep the stair']);
+  expect(await hits('Trim the wicks', [[0, 11]])).toEqual(['Trim the wicks']);
+  expect(await hits('Order whale oil', [[0, -11]])).toEqual(['Order whale oil']);
   const places = () => page.locator('.hoard-note-editor .cm-line').evaluateAll((lines) => lines.map((l) => {
     const range = document.createRange();
     range.selectNodeContents(l);

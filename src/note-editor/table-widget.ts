@@ -16,6 +16,7 @@ import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField, revealed } from './state.ts';
 import { buttonIn, CHOOSING, drawChoice, statusCells } from './status-cell.ts';
 import { showSource } from './widgets.ts';
+import { keepRoom } from './table-room.ts';
 import { WIKI } from './wiki.ts';
 
 /** The cell with the caret in it, by the box of its table, the way into its editor, and where in the note the words in that begin. */
@@ -216,6 +217,7 @@ export class TableWidget extends WidgetType {
     this.markLocks(box, view);
     openMore(box, false);
     showActs(box, null);
+    keepRoom(view, box);
     frame.addEventListener("mousedown", (event) => press(view, box, event));
     for (const type of ["click", "auxclick"] as const) frame.addEventListener(type, (event) => follow(view, box, event));
     return box;

@@ -84,6 +84,10 @@ button { font: inherit; cursor: pointer; }
 :root { --places-line: #3a3a3a; --places-ink: #aaa; --places-ink-hi: #eee; }
 body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c1a17; }
 
+/* How tall a row, a field or a button is: a finger needs more to press than a mouse does. */
+:root { --press: 32px; }
+@media (pointer: coarse) { :root { --press: 44px; } }
+
 /* ========================= NOTES ========================= */
 
 /* The notes with no book open (notes-screen.js): the list on the panes' colour, the note on paper,
@@ -94,36 +98,36 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
   background: var(--paper);
 }
 #notes-left {
-  /* where NEO's name and all under it start: 60px, less in a list a large Interface size leaves narrow */
-  --notes-indent: clamp(26px, var(--notes-list, 344px) - 240px, 60px);
+  /* where NEO's name and all under it start: nearer the edge than the shelf's 60px, so the switch moves along, and not up or down, between the two */
+  --notes-indent: 24px;
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   padding-top: 28px; background: var(--pane); border-inline-end: 1px solid var(--notes-line);
 }
 #notes-top {
-  display: flex; flex-wrap: wrap; row-gap: 14px; align-items: baseline; flex: none; min-height: 72px;
-  padding-block: 20px 8px; padding-inline: var(--notes-indent) 8px;
+  display: flex; flex-wrap: wrap; row-gap: 12px; align-items: center; flex: none; min-height: 64px;
+  padding-block: 16px 8px; padding-inline: var(--notes-indent) 8px;
 }
-#notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
+#notes-top #places { margin-block: 0; } /* level with NEO's name, or on a line of its own */
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
 #notes-list { flex: 1; min-height: 0; overflow-y: auto; } /* it scrolls only where its own rows have no room, as at a large Interface size */
 /* a plugin's section, in the list's place while the bar at the foot has it chosen (src/hoard/notes-sections.ts) */
 :is(#notes-list, #notes-section, #notes-tabs)[hidden] { display: none; }
-#notes-section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 20px; }
+#notes-section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block-end: 24px; }
 /* the status line with the sync mark at its end */
 #notes-foot { display: flex; flex: none; align-items: center; }
-#notes-status { flex: 1 1 auto; min-inline-size: 0; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
+#notes-status { flex: 1 1 auto; min-inline-size: 0; padding-inline: 24px 16px; font-size: 12px; color: var(--places-ink); }
 #notes-status .plugin-status { padding-block: 8px; }
 /* what is over the foot: the notes or a section. The words start under NEO's name, and the last button
    stops short of the 11px the edge lies over. The buttons share the room their words leave, down to
    44px each. The first word is at its button's start, 4px in at the least, so how wide it is moves nothing. Two rows where the letters are too large for one. */
 #notes-tabs {
   display: flex; flex: none; flex-wrap: wrap; border-block-start: 1px solid var(--notes-line);
-  --tab-pad: clamp(2px, (var(--notes-list, 344px) - var(--notes-indent) - 174px) / 7, 14px);
+  --tab-pad: clamp(2px, (var(--notes-list, 344px) - var(--notes-indent) - 174px) / 7, 16px);
   padding-inline: calc(var(--notes-indent) - max(var(--tab-pad), 4px)) 11px;
 }
 #notes-tabs :where(button:first-child) { --tab-start: max(var(--tab-pad), 4px); text-align: start; }
 #notes-tabs button {
-  position: relative; min-block-size: 44px; min-inline-size: 44px; padding-block: 0; padding-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); background: none; border: 0;
+  position: relative; min-block-size: var(--press); min-inline-size: 44px; padding-block: 0; padding-inline: var(--tab-start, var(--tab-pad)) var(--tab-pad); background: none; border: 0;
   color: var(--places-ink); font: inherit; font-size: 13px;
 }
 #notes-tabs button:hover { color: var(--places-ink-hi); }
@@ -1658,6 +1662,7 @@ body.light .nav-tab:hover, body.light .nav-tab[aria-selected="true"] { color: #1
   background: none; border: none; color: #ddd; text-align: left; font: inherit;
   padding: 5px 14px 5px 26px; border-radius: 5px; position: relative; white-space: nowrap;
 }
+@media (pointer: coarse) { .pop-menu button { min-height: var(--press); } }
 .pop-menu button:focus { background: #353535; outline: none; }
 .pop-menu button.on::before { content: '✓'; position: absolute; left: 9px; color: var(--accent); }
 .pop-menu button:disabled { color: #5d5d5d; cursor: default; }

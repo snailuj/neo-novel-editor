@@ -62,8 +62,8 @@
 #bookshelf-view { padding: 20px 18px 60px; }
 #shelf-header h1 { font-size: 22px; letter-spacing: 6px; margin-left: 56px; }
 
-/* generous tap targets */
-button, .b-refresh, #nav-add, #back-to-shelf { min-height: 40px; }
+/* generous tap targets; a desktop's browser has this sheet too (tools/web-www.mjs), and a mouse */
+@media (pointer: coarse) { button, .b-refresh, #nav-add, #back-to-shelf { min-height: 40px; } }
 
 /* the chrome is not text: no selection handles or Copy/Look Up bubbles on a
    long press anywhere but inside the writing */
