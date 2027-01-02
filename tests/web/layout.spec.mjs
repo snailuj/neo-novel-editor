@@ -4,6 +4,8 @@
 import { expect, test } from '@playwright/test';
 import { note, vault } from './support.mjs';
 
+/** A press held for longer than anything that waits for it to end. */
+const HELD = 1_000;
 const SPACES = [4, 8, 12, 16, 24, 32];
 const para = (n) => `<p>The keeper of the lamps writes the hour in the book, and the ferry waits for the bell. Nobody on the quay will say which of the two came first, so entry ${n} gives both of them in the same hand.</p>`;
 const meta = (html, all) => html.replace('</head>', `${all.map(([n, c]) => `<meta name="${n}" content="${c}">`).join('\n')}\n</head>`);
@@ -29,7 +31,10 @@ const VAULT = {
 <li><input type="checkbox"> Order more oil</li>
 <li><input type="checkbox" checked> Mend the ninth lamp</li>
 </ul>
-${[2, 3, 4, 5, 6, 7].map(para).join('\n')}`), [['setting', 'harbour'], ['tags', 'lamps'], ['tags', 'night-watch'], ['aliases', 'The Harbour'], ['draft_status', 'revising']]),
+<table>
+<tr><td>Ferry</td><td>Dawn</td></tr>
+</table>
+${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(para).join('\n')}`), [['setting', 'harbour'], ['tags', 'lamps'], ['tags', 'night-watch'], ['aliases', 'The Harbour'], ['draft_status', 'revising']]),
 };
 for (let i = 1; i <= 30; i++) VAULT[`lore/Islander ${String(i).padStart(2, '0')}.html`] = meta(note(`Islander ${i}`, `<p>Lights a lamp at <a href="Lamp%20Harbour.html">Lamp Harbour</a>.</p>`), [['tags', 'islanders']]);
 
@@ -57,8 +62,9 @@ async function open(device) {
 }
 /** Where the words in an element stand. */
 const inked = (at) => at.evaluate((el) => {
+  // the words themselves: a range round an element inside gives that element's box
   const range = document.createRange();
-  range.selectNodeContents(el);
+  range.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode());
   const { left, right, top, bottom } = range.getClientRects()[0];
   return { left, right, top, bottom, middle: (top + bottom) / 2 };
 });
@@ -215,7 +221,7 @@ test('in a note, a quote stands clear of a list, and tables and tick boxes start
 
 test('the room under a table is 16px until the table is typed in, and opening or closing it moves nothing under a press', async () => {
   const { page, close } = await open('Desktop Chrome');
-  const table = page.locator('.hne-table');
+  const table = page.locator('.hne-table').first();
   const under = words(page, 'Under the table');
   await words(page, 'Mend the ninth').scrollIntoViewIfNeeded();
   const room = async () => Math.round((await under.boundingBox()).y - await table.locator('table').evaluate((el) => el.getBoundingClientRect().bottom));
@@ -230,14 +236,44 @@ test('the room under a table is 16px until the table is typed in, and opening or
   const at = await under.boundingBox();
   await page.mouse.move(at.x + 60, at.y + at.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(300);
+  // longer than the room waits once a press is over (table-room.ts)
+  await page.waitForTimeout(HELD);
   expect((await under.boundingBox()).y).toBe(at.y);
+  await page.mouse.move(at.x + 120, at.y + at.height / 2, { steps: 4 });
+  const chosen = await page.evaluate(() => getSelection().toString());
+  expect(chosen.length).toBeGreaterThan(3);
+  expect('Under the table stands one more line.').toContain(chosen);
   await page.mouse.up();
   await expect.poll(room).toBe(16);
-  expect(await page.evaluate(() => getSelection().toString())).toBe('');
   await page.keyboard.press('Home');
   await page.keyboard.type('Here. ');
   await expect(under).toHaveText('Here. Under the table stands one more line.');
+  // nor does a cell of the next table, pressed and held
+  await cell.click();
+  await expect.poll(room).toBeGreaterThan(16);
+  const next = page.locator('.hne-table').nth(1).locator('tbody td').first();
+  const there = await next.boundingBox();
+  await page.mouse.move(there.x + 10, there.y + there.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(HELD);
+  expect((await next.boundingBox()).y).toBe(there.y);
+  await page.mouse.up();
+  await expect.poll(room).toBe(16);
+  await close();
+});
+
+test('the room under a table that is out of sight above shuts with no move of what is read', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const table = page.locator('.hne-table').first();
+  await table.locator('tbody td').first().click();
+  await expect(table).toHaveClass(/hne-table-open/);
+  const line = words(page, 'so entry 7');
+  await scroller(page).evaluate((el) => { el.scrollTop += 800; });
+  expect((await table.boundingBox()).y + (await table.boundingBox()).height).toBeLessThan(0);
+  await line.click();
+  const { y } = await line.boundingBox();
+  await expect(table).not.toHaveClass(/hne-table-open/);
+  expect(Math.abs((await line.boundingBox()).y - y)).toBeLessThanOrEqual(1);
   await close();
 });
 
@@ -256,6 +292,20 @@ test('on a phone the two comment buttons share a row under their heading, and th
   const items = page.locator('.pop-menu button');
   expect(await items.count()).toBeGreaterThan(2);
   for (const item of await items.all()) expect((await size(item))[1], 'menu').toBeGreaterThanOrEqual(44);
+  await close();
+});
+
+test('a tag can be hit within 24px by a mouse, and has no press of the field it is in', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const tags = page.locator('.hoard-prop-tag');
+  for (const tag of await tags.all()) {
+    const hit = await tag.evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+      return [-11.5, 0, 11.5].map((by) => el.contains(document.elementFromPoint(x, y + by)));
+    });
+    expect(hit).toEqual([true, true, true]);
+  }
   await close();
 });
 

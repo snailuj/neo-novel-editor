@@ -19,7 +19,9 @@ export function keepRoom(view: EditorView, box: HTMLElement): void {
   const shut = (): void => {
     timer = undefined;
     if (pressed || box.contains(box.ownerDocument.activeElement)) return;
+    const { bottom } = box.getBoundingClientRect();
     box.classList.remove(OPEN);
+    keepStill(box, bottom);
     window.removeEventListener("pointerdown", down, true);
     for (const end of ENDS) window.removeEventListener(end, up, true);
     view.requestMeasure();
@@ -33,7 +35,9 @@ export function keepRoom(view: EditorView, box: HTMLElement): void {
     window.clearTimeout(timer);
     timer = undefined;
   };
-  const up = (): void => {
+  const up = (event: Event): void => {
+    // the window's own, and not that of the cell a press takes the keyboard from
+    if (event.type === "blur" && event.target !== window) return;
     pressed = false;
     shutIn(AGAIN_MS);
   };
@@ -48,6 +52,14 @@ export function keepRoom(view: EditorView, box: HTMLElement): void {
     // `up` shuts it after a press
     if (!pressed && timer === undefined) shutIn(0);
   });
+}
+
+/** What is read below a table that is out of sight is scrolled back to where it was. `bottom`: where the table ended. */
+function keepStill(box: HTMLElement, bottom: number): void {
+  let at = box.parentElement;
+  while (at && !/auto|scroll/.test(getComputedStyle(at).overflowY)) at = at.parentElement;
+  const shut = box.getBoundingClientRect().bottom;
+  if (at && bottom <= at.getBoundingClientRect().top) at.scrollTop -= (bottom - shut) / (box.currentCSSZoom ?? 1);
 }
 
 const ENDS = ["pointerup", "pointercancel", "blur"] as const;

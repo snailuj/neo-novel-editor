@@ -389,7 +389,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-section :is(.hoard-search-property, .hoard-search-hint) { min-block-size: 44px; }
 #notes-section :is(.hoard-search-scope, .hoard-tags-sort) { padding-inline: 8px; background: var(--pane); }
 #notes-section .hoard-search .hoard-status { margin-block: 10px; }
-#notes-section .hoard-ripple-head button { padding-inline: 14px; }
+#notes-section .hoard-ripple-head button { padding-inline: 12px; }
 #notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
 #notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
 #notes-section .hoard-ripple-card .s-actions { display: flex; gap: 8px; margin-inline: -8px; }
@@ -472,7 +472,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-block-end: 12px; padding-inline-start: 12px;
   border-inline-start: 3px solid var(--accent); font-size: 13px;
 }
-.hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 6px; overflow-wrap: anywhere; }
+.hoard-unmade-note p { flex: 1 1 12em; min-inline-size: 0; margin: 0; padding-block: 8px; overflow-wrap: anywhere; }
 .hoard-unmade-open { min-block-size: var(--press); min-inline-size: 44px; padding-inline: 8px; background: none; border: 0; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #notes-left .hoard-unmade { flex: none; max-block-size: 40%; overflow-y: auto; }
 #notes-left .hoard-unmade-note { color: #eee; margin-inline: var(--notes-indent) 8px; margin-block-start: 12px; }
@@ -588,6 +588,8 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 .hoard-prop-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; overflow-wrap: anywhere; }
 .hoard-prop-value:empty { display: none; }
 .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { position: relative; z-index: 1; }
+/* a mouse has 24px to hit, which take no room in the line */
+.hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag)::after { content: ''; position: absolute; inset-inline: 0; inset-block: -3px; }
 .hoard-props .hoard-prop-value :is(.hoard-wiki-link, .hoard-prop-tag) { color: var(--pc-accent); text-align: start; overflow-wrap: anywhere; }
 .hoard-props .hoard-prop-value .hoard-wiki-missing { color: var(--pc-muted); }
 .hoard-prop-odd { font-size: 12px; font-style: italic; white-space: nowrap; color: var(--pc-muted); }
