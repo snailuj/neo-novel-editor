@@ -1,12 +1,15 @@
 // The vault on disk, read the way hoard's vault.py reads it, for the command line. Every
 // check is pure over what this returns, and every file a command writes is written here,
 // so that none lands outside the library.
+import { createHash } from 'node:crypto';
 import {
-  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
-  writeFileSync,
+  appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync,
+  statSync, writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noteMarkdown } from './html-note.ts';
+import { getLogger } from './log.ts';
 import { type Layout } from './scheme.ts';
 import { type Note, byPathParts, includeAttachment, includeNote } from './vault.ts';
 
@@ -106,14 +109,159 @@ export function discardWrite(root: string, rel: string, name: string): boolean {
   return found;
 }
 
-/** Writes a file of the library whole or not at all: a run that is cut short leaves the old one. */
+/**
+ * Writes a file of the library whole or not at all: a run that is cut short leaves the old one.
+ * Under holdingVault it first looks that the file is still as the command read it.
+ */
 export function writeAtomic(root: string, rel: string, text: string, name?: string): void {
   const pending = prepareWrite(root, rel, text, rel, name);
   try {
+    // the last look: nothing but the rename stands between it and the file
+    stillAsRead(root, rel);
     pending.commit();
   } catch (err) {
     pending.discard();
     throw err;
+  }
+  seen?.set(inVault(root, rel), Buffer.from(text));
+}
+
+// ---- a command that writes over nothing it has not read -------------------------------------
+
+const log = getLogger('librarian.vault');
+
+/** A file that is no longer as the running command read it: someone saved it since. */
+export class ChangedMeanwhile extends Error {
+  override name = 'ChangedMeanwhile';
+  readonly rel: string;
+
+  constructor(rel: string) {
+    super(`${rel} changed since it was read`);
+    this.rel = rel;
+  }
+}
+
+/** Another command has the library and has not let go of it. */
+export class VaultBusy extends Error {
+  override name = 'VaultBusy';
+}
+
+/** What the running command has read, by where each file really is: its bytes, or null for no file. */
+let seen: Map<string, Buffer | null> | null = null;
+
+function bytesAt(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/** A file of the library as readExact gives it, or null for none; remembered for a write over it. */
+export function readHeld(root: string, rel: string): string | null {
+  const file = inVault(root, rel);
+  const bytes = bytesAt(file);
+  seen?.set(file, bytes);
+  return bytes && UTF8.decode(bytes);
+}
+
+/** Throws ChangedMeanwhile where a file is not as it was read; one never read must not be there. */
+function stillAsRead(root: string, rel: string): void {
+  if (!seen) return;
+  const file = inVault(root, rel);
+  const [was, now] = [seen.get(file) ?? null, bytesAt(file)];
+  if (was === null || now === null ? was !== now : !now.equals(was)) throw new ChangedMeanwhile(rel);
+}
+
+/** The lock of the library at `root`: in the temp folder, by the library's real path, so never among its notes. */
+export const lockFileOf = (root: string): string =>
+  path.join(tmpdir(), `neo-librarian-${createHash('sha256').update(realOf(path.resolve(root))).digest('hex').slice(0, 24)}.lock`);
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Whether a lock's holder is gone. No process finds a lock it holds, so its own number is a leftover too. */
+function abandoned(lock: string): boolean {
+  const text = bytesAt(lock);
+  if (text === null) return false;
+  const pid = Number(text.toString());
+  return !(pid > 0 && pid !== process.pid && running(pid));
+}
+
+/** Makes the lock, whole at once and with this process's number in it; false where there is one. */
+function take(lock: string): boolean {
+  const mine = `${lock}.${process.pid}`;
+  writeFileSync(mine, String(process.pid));
+  try {
+    linkSync(mine, lock);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  } finally {
+    rmSync(mine, { force: true });
+  }
+}
+
+/** Clears a dead holder's lock, one process at a time, so that a lock just taken is never cleared. */
+function clearDead(lock: string): void {
+  const breaking = `${lock}.break`;
+  if (!take(breaking)) {
+    if (abandoned(breaking)) rmSync(breaking, { force: true });
+    return;
+  }
+  try {
+    if (abandoned(lock)) rmSync(lock, { force: true });
+  } finally {
+    rmSync(breaking, { force: true });
+  }
+}
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Takes the library, waiting up to `wait` ms for another command; returns what lets it go. */
+function lockVault(root: string, wait: number): () => void {
+  const lock = lockFileOf(root);
+  const until = performance.now() + wait;
+  while (!take(lock)) {
+    if (abandoned(lock)) clearDead(lock);
+    if (performance.now() > until) {
+      throw new VaultBusy(`Another command holds this library and has not let go in ${wait / 1000}s; if none is running, delete ${lock}`);
+    }
+    pause(15);
+  }
+  return () => rmSync(lock, { force: true });
+}
+
+export const TRIES = 5;
+
+/**
+ * Runs `work` with the library held against other commands. What it reads with readHeld is
+ * looked at again before writeAtomic replaces it, and a file saved meanwhile runs the work
+ * again from the start, TRIES times at most.
+ */
+export function holdingVault<T>(root: string, work: () => T, wait = 60_000): T {
+  const release = lockVault(root, wait);
+  try {
+    for (let n = 1; ; n++) {
+      seen = new Map();
+      try {
+        return work();
+      } catch (err) {
+        if (!(err instanceof ChangedMeanwhile) || n === TRIES) throw err;
+        log.info(`${err.message}: reading again (try ${n + 1} of ${TRIES})`);
+      }
+    }
+  } finally {
+    seen = null;
+    release();
   }
 }
 

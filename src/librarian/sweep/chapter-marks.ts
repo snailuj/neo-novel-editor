@@ -1,14 +1,13 @@
 // The cards of a book's chapter: comment cards of the deletion kind, signed by the librarian,
 // in the chapter's marks file at .neo/<bookId>/chapters/<chId>.json beside the book's folder,
 // as the app keeps them (hoard/marks/store.ts). A file that does not read is left alone.
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardMarksV1, Mark } from '../../generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import type { Anchor } from '../../hoard/marks/anchor.ts';
 import { newMark } from '../../hoard/marks/model.ts';
 import { randomId, sidecarPath } from '../../hoard/marks/store.ts';
-import { readExact } from '../vault-fs.ts';
+import { readHeld } from '../vault-fs.ts';
 
 /** The marks file of a chapter of the book at `book`, as a path in the library at `root`. */
 export function marksFile(root: string, book: string, chapter: string): string {
@@ -18,9 +17,9 @@ export function marksFile(root: string, book: string, chapter: string): string {
 
 /** The marks the file holds; throws for one that does not read as marks. */
 export function readMarks(root: string, rel: string): HoardMarksV1 {
-  const file = path.join(root, rel);
-  if (!existsSync(file)) return { version: 1, marks: [] };
-  const data: unknown = JSON.parse(readExact(file));
+  const text = readHeld(root, rel);
+  if (text === null) return { version: 1, marks: [] };
+  const data: unknown = JSON.parse(text);
   if (!validateHoardMarksV1(data)) throw new Error(`${rel} cannot be read as marks`);
   return data;
 }

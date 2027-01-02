@@ -3,7 +3,7 @@
 // first, the cards after them, so a run cut short is finished by the next one.
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { type Loaded, command, ready, save, taskDeps, today } from './cli-tasks.ts';
+import { type Loaded, command, notePaths, ready, save, taskDeps, today } from './cli-tasks.ts';
 import { within } from './cli-props.ts';
 import type { Command, Context } from './command.ts';
 import { isHtmlNote } from './html-note.ts';
@@ -18,7 +18,7 @@ import { Refusal, sectionNamed } from './tasks/ops.ts';
 import { walk as items } from './tasks/parse.ts';
 import { entriesOf } from './tasks/query.ts';
 import { type Draft, assignIds, bareTail, newId, rejoinTails, usedIds } from './tasks/tidy.ts';
-import { inVault, readExact, walk } from './vault-fs.ts';
+import { readHeld, walk } from './vault-fs.ts';
 
 const log = getLogger('librarian.sweep');
 const NOTES = ['tasks', 'done'] as const;
@@ -35,8 +35,9 @@ interface Swept {
 }
 
 const readIn = (root: string, rel: string): string => {
-  inVault(root, rel);
-  return readExact(path.join(root, rel));
+  const text = readHeld(root, rel);
+  if (text === null) throw new Error(`${rel} is gone`);
+  return text;
 };
 
 /** The name a file's tasks are from: a note's own, or its book's title. */
@@ -116,21 +117,27 @@ function groupsOf(rel: string, text: string): Group[] {
   return groups;
 }
 
-function sweepFile(context: Context, source: Source, ledger: Ledger, date: string): Swept {
+/** A file with its tags as it was read, and how it takes cards. */
+interface Tagged { rel: string; from: string; groups: Group[]; cards: Cards }
+
+function readSource(context: Context, source: Source, date: string): Tagged {
   const html = readIn(context.root, source.rel);
   const groups = groupsOf(source.rel, html);
   const cards = source.rel.endsWith('.md') ? noCards('not a web page') : cardsFor(context, source, html, groups, date);
-  const from = fromOf(context.root, source);
+  return { rel: source.rel, from: fromOf(context.root, source), groups, cards };
+}
+
+function planned({ rel, from, groups, cards }: Tagged, ledger: Ledger): Swept {
   const plan = planOf(groups, from, ledger, cards.refuse);
-  return { rel: source.rel, from, plan, card: (ctx) => !plan.cards.length || cards.write(ctx, plan.cards) };
+  return { rel, from, plan, card: (context) => !plan.cards.length || cards.write(context, plan.cards) };
 }
 
 // ---- all the files --------------------------------------------------------------------------
 
 /** The files asked for: all of them, or those at and under `--only`. */
-function wanted(context: Context, { rel }: Loaded): Source[] {
+function wanted(context: Context): Source[] {
   const { root, layout, args } = context;
-  const notes = new Set<string>(Object.values(rel));
+  const notes = new Set<string | null>(notePaths(context));
   const all = sourcesOf(walk(root), layout).filter((s) => !notes.has(s.rel));
   const given = args.values.get('--only');
   if (given === undefined) return all;
@@ -152,15 +159,14 @@ function ledgerOf(draft: Draft): Ledger {
   return ledger;
 }
 
-/** Each file swept, and how many could not be. */
-function sweepAll(context: Context, loaded: Loaded, date: string): { swept: Swept[]; unread: number } {
+/** Each file read, and how many could not be. */
+function readAll(context: Context, date: string): { tagged: Tagged[]; unread: number } {
   const start = performance.now();
-  const ledger = ledgerOf(loaded.draft);
-  const swept: Swept[] = [];
+  const tagged: Tagged[] = [];
   let unread = 0;
-  for (const source of wanted(context, loaded)) {
+  for (const source of wanted(context)) {
     try {
-      swept.push(sweepFile(context, source, ledger, date));
+      tagged.push(readSource(context, source, date));
     } catch (err) {
       // one file never stops the rest
       unread++;
@@ -168,8 +174,8 @@ function sweepAll(context: Context, loaded: Loaded, date: string): { swept: Swep
     }
   }
   // not at info: a run with nothing new says nothing
-  log.debug(`swept ${swept.length} file(s), ${unread} not read, in ${Math.round(performance.now() - start)}ms`);
-  return { swept, unread };
+  log.debug(`read ${tagged.length} file(s) for tags, ${unread} not read, in ${Math.round(performance.now() - start)}ms`);
+  return { tagged, unread };
 }
 
 // ---- the tasks ------------------------------------------------------------------------------
@@ -213,7 +219,8 @@ function settle(draft: Draft, froms: ReadonlySet<string>): void {
 
 // ---- the command ----------------------------------------------------------------------------
 
-interface Told { made: Made[]; unread: number; given: number }
+/** What a sweep has to tell, over every try it takes; `say` once it has anything to. */
+interface Told { made: Made[]; unread: number; given: number; say: boolean }
 
 function tell({ args, print }: Context, { made, unread, given }: Told): void {
   if (args.flags.has('--json')) {
@@ -227,8 +234,14 @@ function tell({ args, print }: Context, { made, unread, given }: Told): void {
   if (given) print(`Gave ${given} ${given === 1 ? 'task' : 'tasks'} an ID.`);
 }
 
-/** Writes the tasks, tells of them, writes the cards, then takes the marks off. */
-function carryOut(context: Context, loaded: Loaded, swept: readonly Swept[], unread: number, date: string): void {
+const note = (told: Told, made: readonly Made[], given = 0): void => {
+  told.made.push(...made);
+  told.given += given;
+  told.say = true;
+};
+
+/** Writes the tasks, notes them to be told, writes the cards, then takes the marks off. */
+function carryOut(context: Context, loaded: Loaded, swept: readonly Swept[], told: Told, date: string): void {
   const { draft } = loaded;
   const adding = swept.some((file) => file.plan.adds.length);
   const given = adding ? assignIds(draft) : 0;
@@ -237,26 +250,42 @@ function carryOut(context: Context, loaded: Loaded, swept: readonly Swept[], unr
   const made = addTasks(draft, swept, date, (words, from) => newId(`${words}\0${from}\0${seed}`, used));
   const tasksWritten = draft.writes.length;
   save(context, loaded, draft.writes);
-  tell(context, { made, unread, given });
+  note(told, made, given);
   const left = new Set(swept.filter((file) => !file.card(context)).map((file) => file.from));
   settle(draft, new Set(swept.map((file) => file.from).filter((from) => !left.has(from))));
   save(context, loaded, draft.writes.slice(tasksWritten));
 }
 
-function sweepTasks(context: Context): number {
+function sweepTasks(context: Context, told: Told): number {
+  const date = today(context);
+  const { tagged, unread } = readAll(context, date);
+  // the task notes are read after the walk, which takes long enough for a save to land in it
   const loaded = ready(context);
   const { draft } = loaded;
   rejoinTails(draft);
-  const date = today(context);
-  const { swept, unread } = sweepAll(context, loaded, date);
+  const ledger = ledgerOf(draft);
+  const swept = tagged.map((file) => planned(file, ledger));
+  told.unread = unread;
   const froms = new Set(swept.map((file) => file.from));
   const work = swept.some((file) => file.plan.adds.length || file.plan.cards.length) || owes(draft, froms).some(([, marked]) => marked.length);
-  if (context.args.flags.has('--dry-run')) tell(context, { made: addTasks(draft, swept, date, () => null), unread, given: 0 });
-  else if (work) carryOut(context, loaded, swept, unread, date);
-  else if (context.args.flags.has('--json')) tell(context, { made: [], unread, given: 0 });
+  if (context.args.flags.has('--dry-run')) note(told, addTasks(draft, swept, date, () => null));
+  else if (work) carryOut(context, loaded, swept, told, date);
+  else if (context.args.flags.has('--json')) note(told, []);
   return 0;
 }
 
+const SWEEP = { values: ['--only'], flags: ['--dry-run'] };
+
+/** Tells once what every try added, whether or not the last one could finish. */
+function runSweep(context: Context): number {
+  const told: Told = { made: [], unread: 0, given: 0, say: false };
+  try {
+    return command(SWEEP, (each) => sweepTasks(each, told)).run(context);
+  } finally {
+    if (told.say) tell(context, told);
+  }
+}
+
 export const sweepCommands: Record<string, Command> = {
-  'tasks sweep': command({ values: ['--only'], flags: ['--dry-run'] }, sweepTasks),
+  'tasks sweep': { ...command(SWEEP, () => 0), run: runSweep },
 };

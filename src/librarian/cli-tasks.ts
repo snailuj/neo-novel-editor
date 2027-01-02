@@ -14,18 +14,20 @@ import { Refusal, type Result, type Settings, add, done, file, retire, returnStr
 import { type Tail, tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
 import { Draft, type Notes, type Write, assignIds, finishMoves, rejoinTails } from './tasks/tidy.ts';
-import { inVault, readExact, writeAtomic } from './vault-fs.ts';
+import { ChangedMeanwhile, TRIES, VaultBusy, holdingVault, readHeld, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.tasks');
 
 interface Deps {
   now(): Date;
   write(root: string, rel: string, text: string): void;
+  /** How long a command waits for another that holds the library, in ms. */
+  wait: number;
 }
 
-let deps: Deps = { now: () => new Date(), write: writeAtomic };
+let deps: Deps = { now: () => new Date(), write: writeAtomic, wait: 60_000 };
 
-/** Swaps the clock or the writer, for a test; returns what was there. */
+/** Swaps the clock, the writer or the wait, for a test; returns what was there. */
 export function setTaskDeps(next: Partial<Deps>): Deps {
   const before = deps;
   deps = { ...before, ...next };
@@ -49,8 +51,7 @@ function load(root: string, given: string): [rel: string, text: string] {
   if (!existsSync(path.join(root, rel))) throw new Refusal(`${rel} is missing.`);
   let text: string;
   try {
-    inVault(root, rel);
-    text = readExact(path.join(root, rel));
+    text = readHeld(root, rel)!;
   } catch (err) {
     throw new Refusal(`${rel} cannot be read: ${(err as Error).message}`);
   }
@@ -59,6 +60,10 @@ function load(root: string, given: string): [rel: string, text: string] {
 }
 
 export interface Loaded { draft: Draft; rel: Record<Which, string> }
+
+/** The two notes a command works on, as paths in the library; null for one that is outside it. */
+export const notePaths = ({ args, root }: Context): (string | null)[] =>
+  Object.values(DEFAULTS).map(([option, rel]) => within(root, args.values.get(option) ?? rel));
 
 function open({ args, root, scheme }: Context): Loaded {
   const one = (which: Which) => load(root, args.values.get(DEFAULTS[which][0]) ?? DEFAULTS[which][1]);
@@ -316,14 +321,24 @@ function listTasks(context: Context): number {
 /** What every task command takes. */
 const SHARED = { values: ['--tasks', '--tasks-done', '--zone'], flags: ['--json'] };
 
+/** Why a command stopped with nothing more written, for exit 3. */
+function givingUp(context: Context, why: string): number {
+  refuse(context, new Refusal(why));
+  return 3;
+}
+
 export function command(spec: Spec, work: (context: Context) => number): Command {
   return {
     spec: { ...spec, values: [...SHARED.values, ...(spec.values ?? [])], flags: [...SHARED.flags, ...(spec.flags ?? [])] },
     run: (context) => {
       try {
-        return work(context);
+        return holdingVault(context.root, () => work(context), deps.wait);
       } catch (err) {
         if (err instanceof Refusal) return refuse(context, err);
+        if (err instanceof VaultBusy) return givingUp(context, `${err.message}.`);
+        if (err instanceof ChangedMeanwhile) {
+          return givingUp(context, `${err.rel} was saved while this command read it, ${TRIES} times over; nothing more was written. Run it again once it is still.`);
+        }
         if (!(err instanceof UsageError)) throw err;
         context.io.stderr(`librarian ${context.args.cmd}: error: ${err.message}\n`);
         return 2;

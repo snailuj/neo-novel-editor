@@ -52,6 +52,8 @@ Two web-page notes hold the tasks: `projects/Task Backlog.html` (open) and `proj
 
 A date `D` is `YYYY-MM-DD`, `today` or `yesterday`. The day is New Zealand's unless `--zone` names another. `--json` gives every answer for a program to read.
 
+One task command works on a library at a time, and another waits up to a minute for it. A command never writes over a save it has not read: where a file changed under it, it reads again and starts over. After five tries, or a minute's wait, it says why and exits 3.
+
 A task typed with no ID gets one from the first command that changes anything; a listing already shows it. A copied line gets an ID of its own. A command that cannot read the lines near what it must change writes nothing. A move between the two notes that stops part way is finished by the next command. A task unticked in Tasks Done is open again: a listing shows it, and the next command that writes puts it back under New. One with a retired date, or under one, stays.
 
 A `<code>` word of five letters or digits at the end of a line reads as a tail. Write such a word elsewhere in the line.
