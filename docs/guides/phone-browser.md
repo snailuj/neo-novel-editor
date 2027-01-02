@@ -131,7 +131,7 @@ To add a phone or a browser:
 
 3. On the new device, open `https://<machine>.<tailnet>.ts.net/`. Type the code and a name for the device, then do the passkey check.
 
-The code has ten characters. It works for 10 minutes, adds one device, and ends after five wrong tries. Making a new code ends the one before.
+The code has ten characters. It works for 10 minutes and adds one device. Making a new code ends the one before.
 
 Give `--state` the same folder that you give the server. The environment variable `NEO_SERVER_STATE` works in place of `--state`.
 

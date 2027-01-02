@@ -83,7 +83,7 @@ test('a code and a passkey add a phone: it is asked for a verified passkey of th
   assert.deepEqual([device.name, device.kind, device.rpId, device.credentialId, device.publicKey, device.transports], ['My phone', 'passkey', NAME, key.id, key.publicKey, ['internal']]);
 });
 
-test('a wrong, used, expired and wrong-kind code are answered alike, and a bad name costs no try', async (t) => {
+test('a wrong, used, expired and wrong-kind code are answered alike, and a bad name as a bad request', async (t) => {
   const s = await served(t);
   const b = browser(s.client);
   const said: string[] = [];
@@ -112,7 +112,7 @@ test('a wrong, used, expired and wrong-kind code are answered alike, and a bad n
     }
   }
   for (const body of [null, 'x', { name: 'A' }, { code: 7, name: 'A' }]) assert.equal((await b.post('/v1/sign-in/add/options', body)).status, 400, JSON.stringify(body));
-  assert.equal((await addOptions(b, code)).status, 200, 'none of those was a try');
+  assert.equal((await addOptions(b, code)).status, 200, 'and the code is still good');
   assert.equal((await b.call('POST', '/v1/sign-in/add/options', { body: 'x'.repeat(70_000) })).status, 413);
 });
 

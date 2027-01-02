@@ -1,5 +1,6 @@
 // Rule One-Code-Adds-One-Device: a code adds at most one device of the kind it was made for, only
-// while it lasts, and after five wrong tries it adds none. Only its hash is kept.
+// while it lasts. Wrong tries do not end it: whoever reaches the server could end it for the person
+// at the computer. Only its hash is kept.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -46,7 +47,7 @@ test('a right code adds once, typed in any case with or without its dash, and on
   const code = await c.make('passkey');
   assert.equal(stored(state).includes(code), false);
   assert.equal(stored(state).includes(code.replace('-', '')), false);
-  assert.deepEqual(Object.keys(JSON.parse(stored(state))).sort(), ['expiresAt', 'hash', 'kind', 'tries']);
+  assert.deepEqual(Object.keys(JSON.parse(stored(state))).sort(), ['expiresAt', 'hash', 'kind']);
   assert.equal(await adds(c, ` ${code.toLowerCase().replace('-', ' ')} `, 'passkey'), true);
   assert.equal(await adds(c, code, 'passkey'), false, 'spent');
 });
@@ -61,26 +62,30 @@ test('two tries at the same moment with the right code: one of them adds', async
   assert.deepEqual((await Promise.all([c.spend(hash), c.spend(hash)])).sort(), [false, true]);
 });
 
-test('five wrong tries end a code, sent one after another or all at once; four do not', async (t) => {
-  const { codes: c } = await codes(t);
-  for (const [tries, together, left] of [[4, false, true], [5, false, false], [4, true, true], [5, true, false]] as const) {
-    const code = await c.make('passkey');
-    const guess = () => c.match(wrong(code), 'passkey');
-    if (together) await Promise.all(Array.from({ length: tries }, guess));
-    else for (let i = 0; i < tries; i += 1) await guess();
-    assert.equal(await adds(c, code, 'passkey'), left, `${tries} wrong${together ? ' at once' : ''}`);
-  }
+test('a wrong or late try writes nothing, and no number of wrong tries ends a code', async (t) => {
+  const { state, clock, codes: c } = await codes(t);
+  const code = await c.make('passkey');
+  const file = path.join(state, 'sign-in', 'code.json');
+  const kept = () => [stored(state), statSync(file).ino];
+  const before = kept();
+  for (let i = 0; i < 30; i += 1) assert.equal(await c.match(wrong(code), 'passkey'), null);
+  await Promise.all(Array.from({ length: 30 }, () => c.match(wrong(code), 'passkey')));
+  assert.deepEqual(kept(), before);
+  assert.equal(await adds(c, code, 'passkey'), true);
+
+  const late = await c.make('passkey');
+  const asKept = kept();
+  clock.at += 11 * 60_000;
+  assert.equal(await c.match(late, 'passkey'), null);
+  assert.deepEqual(kept(), asKept, 'a code that is over is left for the computer to write over');
 });
 
-test('a code of one kind adds no device of the other, and asking with it is a wrong try', async (t) => {
+test('a code of one kind adds no device of the other', async (t) => {
   const { codes: c } = await codes(t);
   for (const [made, asked] of [['passkey', 'app'], ['app', 'passkey']] as const) {
     const code = await c.make(made);
     assert.equal(await adds(c, code, asked), false, `${made} as ${asked}`);
     assert.equal(await adds(c, code, made), true, 'the twin');
-    const again = await c.make(made);
-    for (let i = 0; i < 5; i += 1) await c.match(again, asked);
-    assert.equal(await adds(c, again, made), false);
   }
 });
 
@@ -109,7 +114,7 @@ test('a code file that cannot be read adds nothing', async (t) => {
   const code = await c.make('passkey');
   const file = path.join(state, 'sign-in', 'code.json');
   const right = readFileSync(file, 'utf8');
-  for (const text of ['{', 'null', '{"hash":1}', JSON.stringify({ ...JSON.parse(right), expiresAt: 'never' }), JSON.stringify({ ...JSON.parse(right), tries: null })]) {
+  for (const text of ['{', 'null', '{"hash":1}', JSON.stringify({ ...JSON.parse(right), expiresAt: 'never' }), JSON.stringify({ ...JSON.parse(right), kind: 'admin' })]) {
     writeFileSync(file, text);
     assert.equal(await adds(c, code, 'passkey'), false, text);
   }
@@ -196,21 +201,4 @@ test('the command says what it needs, and a file it cannot read is listed and ca
   assert.match(listed.out, /broken.*cannot be read/);
   assert.equal((await devices(['remove', 'broken', '--state', state])).code, 0);
   assert.equal(readdirSync(dir).includes('broken.json'), false);
-});
-
-test('the count of a wrong try never writes over a code the computer has made meanwhile', async (t) => {
-  const { clock, files, codes: computer } = await codes(t);
-  const first = await computer.make('passkey');
-  let next = '';
-  // the server's own look at the code, with the computer making a new one just before the count lands
-  const server = openCodes({
-    ...files,
-    writeCode: async (code, lookAgain) => {
-      next = await computer.make('passkey');
-      await files.writeCode(code, lookAgain);
-    },
-  }, () => clock.at);
-  assert.equal(await server.match(wrong(first), 'passkey'), null);
-  assert.equal(await adds(computer, first, 'passkey'), false, 'replaced');
-  assert.equal(await adds(computer, next, 'passkey'), true);
 });
