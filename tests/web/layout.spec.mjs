@@ -2,7 +2,8 @@
 // whatever is on the screen: space comes from one short set of sizes, text from one set of line
 // heights, a row is as tall as what presses it needs, and what reads as a line or an edge is one.
 import { expect, test } from '@playwright/test';
-import { searchFor } from '../support/panel-ends.mjs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { endFaults, everyEnd, searchFor } from '../support/panel-ends.mjs';
 import { note, vault } from './support.mjs';
 
 /** A press held for longer than anything that waits for it to end. */
@@ -281,6 +282,68 @@ test('a field has the letters of the words beside it for a mouse, and for a fing
     }
     await close();
   }
+});
+
+for (const [device, dir, size] of [['Desktop Chrome', 'ltr', 1], ['Desktop Chrome', 'rtl', 1], ['Desktop Chrome', 'ltr', 1.5], ['iPad Pro 11 landscape', 'ltr', 1], ['Pixel 7', 'ltr', 1], ['iPhone SE', 'ltr', 1]]) {
+  test(`${device}, ${dir}, Interface size ${size}: the switch ends where the fields under it do at every width of the panel, and results change the width of none`, async () => {
+    const { page, press, close } = await open(device);
+    const mouse = device === 'Desktop Chrome';
+    await page.evaluate(([dir, size]) => { document.documentElement.dir = dir; document.documentElement.style.setProperty('--ui-zoom', size); }, [dir, size]);
+    if (mouse) await page.setViewportSize({ width: 1440, height: 900 });
+    if (await page.locator('#notes-all').isVisible()) await press(page.locator('#notes-all'));
+    const got = await everyEnd(page, press);
+    expect(endFaults(got)).toEqual([]);
+    if (await page.locator('#notes-edge').isVisible()) expect(got.results.map((at) => at.width)).toEqual(expect.arrayContaining([300, 316, 380, 444, 480]));
+    // a mouse has a scrollbar to take hold of, which takes room
+    if (mouse) expect(got.results[0].bar).toBeGreaterThanOrEqual(10);
+    await close();
+  });
+}
+
+test('the switch keeps clear of NEO\'s name with the longest words that any language has for it', async () => {
+  const folder = new URL('../../locales/', import.meta.url);
+  const words = readdirSync(folder).map((file) => JSON.parse(readFileSync(new URL(file, folder), 'utf8'))).flatMap((all) => [all.Books, all.Notes]).filter(Boolean);
+  const [longest] = words.toSorted((a, b) => b.length - a.length);
+  expect(longest.length).toBeGreaterThan('Books'.length);
+  const { page, press, close } = await open('Desktop Chrome');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#places button').evaluateAll((all, longest) => { for (const button of all) button.textContent = longest; }, longest);
+  const got = await everyEnd(page, press);
+  expect(endFaults(got)).toEqual([]);
+  // some widths have a line for both, and some do not
+  expect(new Set(got.list.map((at) => at.lines))).toEqual(new Set([1, 2]));
+  await close();
+});
+
+test('a double press on the switch goes where its first press does, and the rest of it nowhere, though the switch moves', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const button = (place) => page.locator(`#places [data-place=${place}]`);
+  await page.evaluate(() => { globalThis.second = 0; document.addEventListener('click', (e) => { if (e.detail > 1) globalThis.second++; }, true); });
+  const second = () => page.evaluate(() => globalThis.second);
+  let crossed = 0;
+  // as wide as a desktop's window, and as a phone's, where the shelf's own buttons come near
+  for (const width of [1280, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (await page.locator('#notes-all').isVisible()) await page.locator('#notes-all').click();
+    for (const along of [0.1, 0.5, 0.9]) {
+      for (const place of ['books', 'notes']) {
+        const at = `${place}, ${along} along it, ${width} wide`;
+        const { x, y, width: wide, height } = await button(place).boundingBox();
+        const spot = [x + wide * along, y + height / 2];
+        await page.mouse.dblclick(...spot);
+        expect(await button(place).getAttribute('aria-current'), at).toBe('page');
+        crossed += await page.evaluate(([[x, y], place]) => { const now = document.elementFromPoint(x, y).closest('button'); return Number(!!now && now.dataset.place !== place); }, [spot, place]);
+        // the next press is one of its own
+        await page.mouse.move(5, 400);
+      }
+    }
+  }
+  expect(crossed, 'times that another button came under the pointer').toBeGreaterThan(3);
+  expect(await second()).toBe(0);
+  // and a double press elsewhere is left whole
+  await page.locator('#notes-list .hoard-tree-filter-input').dblclick();
+  expect(await second()).toBe(1);
+  await close();
 });
 
 test('however far the list is scrolled, no name shows over the heading of its folder', async () => {

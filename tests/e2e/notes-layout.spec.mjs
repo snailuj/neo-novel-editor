@@ -2,7 +2,8 @@ import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { EDITOR, LINES, LONG, PAGE, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+import { endFaults, everyEnd } from '../support/panel-ends.mjs';
+import { EDITOR, LINES, LONG, PAGE, VAULT, answers, editAt, launchVault, note, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
 // pointer and by key, within its limits, and is where it was left when NEO is next opened; each side
@@ -202,6 +203,12 @@ test('NEO, the filter, the button and the folders start on one line, the counts 
         .filter((el) => el.checkVisibility()).map((el) => Math.round(el.getBoundingClientRect().right)));
       expect(ends.length, at).toBeGreaterThan(6);
       expect(Math.max(...ends) - Math.min(...ends), at).toBeLessThanOrEqual(1);
+      // the switch stands over the list, so it is clear of the scrollbar that the whole list has where its rows have no room
+      const [last, bar] = await page.evaluate(() => {
+        const list = document.getElementById('notes-list');
+        return [document.getElementById('places').getBoundingClientRect().right, (list.offsetWidth - list.clientWidth) * list.currentCSSZoom];
+      });
+      expect(Math.abs(last - bar - ends[0]), `the switch, ${at}`).toBeLessThanOrEqual(1);
       const over = await page.evaluate(() => {
         const parts = ['#notes-top h1', '#places', '#notes-list .hoard-tree-filter-input', '#notes-list .hoard-tree-new', '#notes-list .hoard-tree-body']
           .map((q) => [q, document.querySelector(q).getBoundingClientRect()]);
@@ -211,6 +218,17 @@ test('NEO, the filter, the button and the folders start on one line, the counts 
       expect(over, at).toEqual([]);
     }
   });
+});
+
+test('the switch ends where the fields under it do at every width of the list, and results change the width of none', async () => {
+  // a tag in each, for the list of them
+  const notes = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`lore/Lamp ${i + 1}.html`, note(`Lamp ${i + 1}`, '<p>A lamp at the quay.</p>').replace('<body>', '<meta name="tags" content="lamps">\n<body>')]));
+  await onVault(async ({ page }) => {
+    const got = await everyEnd(page, (at) => at.click());
+    expect(endFaults(got)).toEqual([]);
+    expect(got.results.map((at) => at.width)).toEqual(expect.arrayContaining([300, 316, 380, 444, 480]));
+    expect(got.results[0].bar).toBe(11);
+  }, { notes });
 });
 
 test('nothing runs off the side at any width NEO opens at, at any Interface size', async () => {
