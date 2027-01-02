@@ -239,3 +239,20 @@ test('a run with nothing new says nothing on either stream', (t) => {
   v.sweep();
   assert.deepEqual(v.sweep(), { code: 0, out: '', err: '' });
 });
+
+test('a typed link and the same link made are the same words, whichever side holds which', (t) => {
+  const typed = page('<p>water the [[Fern|green fern]] #todo</p>', '<p>feed [[Moss#Damp]] #todo</p>');
+  const made = page('<p>water the <a href="../lore/Fern.html">green fern</a> #todo</p>', '<p>feed <a href="../lore/Moss.html#Damp">Moss#Damp</a> #todo</p>');
+  const v = sweepVault(t, { [SHED]: typed });
+  v.sweep();
+  // the cards declined and the note's links made since
+  v.put(SHED, made);
+  assert.deepEqual([v.sweep().out, v.read(SHED)], ['', made]);
+
+  const other = sweepVault(t, { [SHED]: made });
+  other.sweep();
+  const tasks = other.read(BACKLOG).replace('green fern', '[[Fern|green fern]]').replace('Moss#Damp', '[[Moss#Damp]]');
+  other.put(BACKLOG, tasks);
+  other.put(SHED, made);
+  assert.deepEqual([other.sweep().out, other.read(SHED), other.read(BACKLOG)], ['', made, tasks]);
+});

@@ -67,7 +67,7 @@ Type a bare `#todo` in a note or a book while you write. `tasks sweep` makes a t
 
 Each swept tag then gets a card that takes it out: a typed suggestion in a web-page note, a comment card in a chapter. Accept it to remove the tag, or decline it to keep the tag. A tag that fills its paragraph takes the paragraph with it. A Markdown note, a book's notes and outline, and a tag that a card would cut out of formatting or a link get no card: the task is made and the line says why.
 
-Run it as often as you like. A task is known by its `from:` and its words, so the same tag is not added again, done or retired. Change the words and it is a new task. A task says `card:owed` between its writing and its card's; a run that stopped there is finished by the next one.
+Run it as often as you like. A task is known by its `from:` and its words, so the same tag is not added again, done or retired. Change the words and it is a new task; a typed `[[link]]` that the librarian has since made is the same words. A task says `card:owed` between its writing and its card's; a run that stopped there is finished by the next one.
 
 ## Checks
 

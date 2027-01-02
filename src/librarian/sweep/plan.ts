@@ -2,6 +2,7 @@
 // it. A task is known by its `from:` and words, in either note, as many times over as one tag
 // asks for it. A tag with a task that was made and seen to is left alone, so a card the
 // writer declined does not come back. Pure, but for the record it is handed and adds to.
+import { WIKILINK } from '../links.ts';
 import { foldWords } from '../tasks/query.ts';
 import type { Cut, Group, Node } from './find.ts';
 
@@ -11,7 +12,14 @@ export const OWED = 'card:owed';
 /** For each `from:` and words, its tasks: true for one that is seen to. */
 export type Ledger = Map<string, boolean[]>;
 
-export const keyOf = (from: string, words: string): string => `${from}\0${foldWords(words)}`;
+/** Words as they read once their typed links are made: what follows the pipe, else the name. */
+const asMade = (words: string): string => words.replace(WIKILINK, (...match) => {
+  const { embed, target, anchor = '', display = '' } = match.at(-1) as Record<string, string | undefined>;
+  return embed ? match[0] : display.replace(/^\\?\|/, '').trim() || `${target}${anchor}`;
+});
+
+// the librarian making a link is not the writer changing the words
+export const keyOf = (from: string, words: string): string => `${from}\0${foldWords(asMade(words))}`;
 
 /** A task to add, and those to add under it; `why` says why its tag gets no card. */
 export interface Add { words: string; why: string | null; owed: boolean; subs: Add[] }
