@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ConfigError, parseConfig } from '../../../server/config.ts';
 import { tempHoard } from './hoard.ts';
+import { launch } from './support.ts';
 
 test('the idle time and the longest time of a sign-in come from flags or the environment, within their bounds', async (t) => {
   const h = tempHoard(t);
@@ -20,4 +21,12 @@ test('the idle time and the longest time of a sign-in come from flags or the env
   for (const [flag, text] of [['--check-after-minutes', '0'], ['--check-after-minutes', '1441'], ['--check-after-minutes', '2.5'], ['--check-after-minutes', ''], ['--check-every-hours', '0'], ['--check-every-hours', '721'], ['--check-every-hours', 'never']] as const) {
     await assert.rejects(limits([flag, text]), (e) => e instanceof ConfigError && e.message.includes(flag), `${flag} ${text}`);
   }
+});
+
+test('the server as started refuses whoever has signed in nowhere, and holds a sign-in as long as it was told to', async (t) => {
+  const h = tempHoard(t);
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--check-after-minutes', '7', '--check-every-hours', '3']);
+  const ask = (url: string) => fetch(`http://127.0.0.1:${port}${url}`);
+  assert.equal((await ask('/v1/state')).status, 401);
+  assert.equal(((await (await ask('/v1/sign-in')).json()) as { idleLimitMs: number }).idleLimitMs, 7 * 60_000);
 });
