@@ -8,6 +8,7 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
+import { TASK_NOTES } from './tasks/notes.ts';
 import { Refusal, type Result, type Settings, add, done, file, retire, returnStrays, sectionNamed, set, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
@@ -31,8 +32,8 @@ export function setTaskDeps(next: Partial<Deps>): Deps {
 }
 
 const DEFAULTS: Record<Which, [option: string, rel: string]> = {
-  tasks: ['--tasks', 'projects/Task Backlog.html'],
-  done: ['--tasks-done', 'projects/Tasks Done.html'],
+  tasks: ['--tasks', TASK_NOTES.tasks],
+  done: ['--tasks-done', TASK_NOTES.done],
 };
 
 // ---- the two notes on disk ------------------------------------------------------------------
