@@ -10,6 +10,7 @@ import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
+import type { Printing } from './printing.ts';
 import { TurnedAway, type SignIn } from './sign-in.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
@@ -22,6 +23,8 @@ export interface HttpOptions {
   log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
   /** The waiting tray; absent without a scribe store. */
   waiting?: Waiting;
+  /** Makes PDFs with the computer's own browser. */
+  printing?: Printing;
   /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
   gate?: Pick<Gate, 'saved'>;
   /** Runs each save of a device, so it knows when an edit the device told of is on the page. */
@@ -213,6 +216,7 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
 }
 
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
+const isPrint = (pathname: string) => pathname === '/v1/print' || pathname.startsWith('/v1/print/');
 const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.startsWith('/v1/waiting/');
 
 /** The library as the tray may use it: it reads a file, and makes a new one as `device`. */
@@ -238,6 +242,11 @@ async function waitingRoute(tree: Tree, options: HttpOptions, rest: string, req:
   });
 }
 
+async function printRoute({ printing }: HttpOptions, rest: string, req: IncomingMessage, limit: number): Promise<Reply> {
+  if (!printing) throw new ApiError('tool_unavailable', 503, 'this server makes no PDFs');
+  return printing.handle(req.method ?? 'GET', rest, () => readJson(req, limit));
+}
+
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
 async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<Reply> {
   if (method !== 'POST') throw methodNotAllowed();
@@ -248,7 +257,7 @@ async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<
 }
 
 /** What is refused is logged by the route alone: the rest of its path may be the name of a note. */
-const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|log)(?![^/]))/;
+const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|print|log)(?![^/]))/;
 const routeName = (pathname: string) => ROUTE_NAME.exec(pathname)?.[0] ?? '/v1';
 /** Outside `/v1`, a path that names no file of the page may be a note's under a mistyped address. */
 const pageName = (web: Web | undefined, pathname: string) => (web?.has(pathname) ? pathname : '(not a page)');
@@ -261,6 +270,7 @@ const TURNED_AWAY = new Set(['foreign_host', 'foreign_origin', 'sign_in', 'not_a
 function serveApi(tree: Tree, options: HttpOptions, pathname: string, req: IncomingMessage, limit: number): Promise<Reply> {
   if (pathname === '/v1/log') return pageLog(options.log, req, req.method ?? 'GET');
   if (isWaiting(pathname)) return waitingRoute(tree, options, pathname.slice('/v1/waiting'.length), req, limit);
+  if (isPrint(pathname)) return printRoute(options, pathname.slice('/v1/print'.length), req, limit);
   return route(tree, options, req, limit);
 }
 

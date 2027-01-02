@@ -23,6 +23,7 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { openTree, type TreeOptions } from '../../../server/tree.ts';
+import { openPrinting } from '../../../server/printing.ts';
 import { openWaiting } from '../../../server/waiting.ts';
 import { openStore } from '../../../src/scribe/store.ts';
 import { fakeClock } from './clock.ts';
@@ -218,9 +219,11 @@ function starter(mode: Mode, { repo, state, log, uv, scribe }: { repo: string; s
     const real = realpathSync(repo);
     const hoard = await openHoardTools({ repo: real, state, log, serves: (name) => servesFile(library.history.repo, path.join(real, name)), uv });
     const waiting = await openWaiting({ store: scribe, state, log });
-    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting, signIn: 'open-for-tests' });
+    // a browser that only waits: what a page may reach from a real one is in print-browser.test.ts
+    const printing = await openPrinting({ state, log, find: async () => ({ name: 'Stand-in', path: process.execPath }), before: ['-e', 'setInterval(() => {}, 1000)', '--'] });
+    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting, printing, signIn: 'open-for-tests' });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
+    const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await printing.close(); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
     return { library, ops, client: clientFor(server, 'tablet'), stop };
   };
 }
@@ -419,6 +422,22 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
     for (const p of aims) assert.equal((await call('GET', `/v1/ops/jobs/${encodeURIComponent(p)}`)).status, 404);
     const started = await call('POST', '/v1/ops/ripple.run', { json: {} });
     assert.equal((await call('GET', `/v1/ops/jobs/${started.json.job.id}`)).status, 200);
+  },
+  // A print job names no file: what it is made of comes with it, and its PDFs go by names of ours.
+  async '/v1/print'({ call, aims }) {
+    for (const p of aims) {
+      for (const json of [{ kind: p, html: 'x' }, { kind: 'reading', html: 'x', paper: p }, { kind: 'paperback', html: 'x', trim: p, paper: 'cream' }]) assert.equal((await call('POST', '/v1/print', { json })).status, 400, JSON.stringify(json));
+    }
+    assert.deepEqual((await call('GET', '/v1/print')).json, { browser: 'Stand-in' });
+  },
+  async '/v1/print/'({ call, aims }) {
+    const { status, json: { job } } = await call('POST', '/v1/print', { json: { kind: 'reading', html: 'x', paper: 'A4' } });
+    assert.equal(status, 202);
+    for (const p of aims.map(encodeURIComponent)) {
+      for (const url of [`/v1/print/${p}`, `/v1/print/${p}/book`, `/v1/print/${job.id}/${p}`]) assert.equal((await call('GET', url)).status, 404, url);
+    }
+    assert.equal((await call('GET', `/v1/print/${job.id}`)).json.state, 'running');
+    assert.equal((await call('DELETE', `/v1/print/${job.id}`)).json.state, 'cancelled');
   },
   // The page's own errors, written in the server's log: a path in one is words, and names no file.
   async '/v1/log'({ call, aims, lines }) {
