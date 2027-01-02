@@ -9,10 +9,10 @@
 // no blocks, on a Mac) is never read, since a read can wait on iCloud for ever; it is
 // counted, as is a book.json that does not read.
 //
-// Pages (the HTML files of every tree, listed by the page store) are kept the same way,
-// one stamp each, so a search reads only the pages that changed. Pages keep their folded
-// text in memory as chapters do; a library of a hundred thousand words of pages costs
-// about what a book of that length does.
+// Pages (the HTML files under the trees, listed by the page store; not the blanks of
+// UNREAD_TREES) are kept the same way, one stamp each, so a search reads only the pages
+// that changed. Pages keep their folded text in memory as chapters do; a library of a
+// hundred thousand words of pages costs about what a book of that length does.
 //
 // A page's properties are read from its head with its words, and folded then (query.ts).
 // A broken head gives the properties it can (note-values.ts); should reading them fail,
@@ -26,7 +26,7 @@ import path from 'node:path';
 import { noteValues } from '../../librarian/note-values.ts';
 import { paragraphTexts } from '../html.ts';
 import { PageStore, type PageEntry } from '../pages/store.ts';
-import { TREES, type Tree } from '../pages/identity.ts';
+import { TREES, type Tree, UNREAD_TREES } from '../pages/identity.ts';
 import { fold, type Folded } from './fold.ts';
 import { bind, foldProperties, holds, parseQuery, type Bound, type Property } from './query.ts';
 import { listPages, searchChapters, type BookHit, type ChapterText, type PageHit, type PageText } from './scan.ts';
@@ -107,7 +107,7 @@ interface Book {
 }
 
 const TREE_TITLES: Record<Tree, string> = {
-  wiki: 'Wiki', lore: 'Lore', projects: 'Projects', sources: 'Sources', writing: 'Writing', inbox: 'Inbox',
+  wiki: 'Wiki', lore: 'Lore', projects: 'Projects', sources: 'Sources', writing: 'Writing', inbox: 'Inbox', templates: 'Templates',
 };
 const ONE_NAME = /^[^/\\\0]+$/;
 const oneName = (name: unknown): name is string => typeof name === 'string' && ONE_NAME.test(name) && name !== '.' && name !== '..';
@@ -263,6 +263,7 @@ export class LibraryIndex {
   async #lookAtPages(): Promise<void> {
     const listed = new Set<string>();
     for await (const entry of this.#store.entries()) {
+      if (UNREAD_TREES.has(entry.tree)) continue;
       listed.add(entry.id);
       await this.#lookAtPage(entry);
     }

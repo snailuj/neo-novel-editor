@@ -16,7 +16,7 @@
 //
 // What each does with a key, a link, Back or a closed window is in note-edit.ts, beside the rest
 // of what a note does with them.
-import { escapeAttr, escapeHtml, newNote, textOf } from '../../librarian/html-note.ts';
+import { escapeAttr, escapeHtml, markup, newNote, unitsOf } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { noteValues } from '../../librarian/note-values.ts';
 import { WRITTEN } from '../names/types.ts';
@@ -48,9 +48,20 @@ export function startOf({ title: asked = '', folder = 'inbox', type }: StartAsk,
   return { id: `${folder}/${title}.html`, title, html: newNote(name, [...(type ? [['type', type] as const] : []), ['created', isoDay(now)], ...old], ['<p></p>']), unmade: { name } as Unmade };
 }
 
+/** The first heading of a note, as it shows, so none in a comment; '' with no words in it. */
+export function headingOf(html: string): string {
+  let from: number | null = null;
+  for (const { tag, closes, at, end } of markup(html)) {
+    if (tag !== 'h1') continue;
+    if (!closes) from ??= end;
+    else if (from !== null) return unitsOf(html.slice(from, at)).text.replace(/\s+/g, ' ').trim();
+  }
+  return '';
+}
+
 /** What a note with no name yet is to be called, by the heading typed in it since, and its text with that in the head. */
 export function namedBy(html: string, taken: Taken, now = new Date()): { title: string; html: string } {
-  const name = textOf(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+  const name = headingOf(html);
   const title = free(linkedName(name) || datedName(now), taken);
   // a name another note has is not this one's as well
   const old = !name || reached(title, name) || taken(name) ? '' : `\n<meta name="aliases" content="${escapeAttr(name)}">`;

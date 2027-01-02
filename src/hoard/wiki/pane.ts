@@ -37,7 +37,7 @@
 import { isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { paragraphHtml } from '../html.ts';
 import { key } from '../../librarian/links.ts';
-import { titleOf } from '../pages/identity.ts';
+import { rivalsOf, titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { keysFree } from '../stayed.ts';
@@ -462,6 +462,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   // the list last read
   let library: readonly Listed[] = [];
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
+  // a name may be a blank's, but an address that no page has is not the blank of its name
+  const listedAt = (target: string) => resolverOf(target.endsWith('.html') ? rivalsOf(library, target) : library).get(target);
   // A link found when it is followed, against the list read again, so a page made, moved or
   // removed outside the tree since the page was drawn is reached or said gone. Dropped if
   // the writer has gone to another page meanwhile.
@@ -472,12 +474,12 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
       library = await readList();
     } catch (err) {
       // a note can be started with no answer, from the list last read
-      if (mine === moves && (!library.length || resolverOf(library).get(target))) throw err;
+      if (mine === moves && (!library.length || listedAt(target))) throw err;
       console.warn('hoard: page column: the list for a link did not read', err);
     }
     if (mine !== moves) return 'dropped';
     listedFor = mine;
-    const id = resolverOf(library).get(target);
+    const id = listedAt(target);
     if (!id) return 'missing';
     await open(id);
     return 'opened';
@@ -744,8 +746,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
     await showCurrent(wanted);
     if (wanted && !wanted() && stored?.id !== id) letGoOf(id);
   };
-  /** Whether a note there is, or one begun, goes by this name. */
-  const isTaken = (title: string) => resolverOf(library).get(title) !== undefined || noteView!.isOtherName(title) || noteView!.starts().some((s) => key(titleOf(s.id)) === key(title));
+  /** Whether a note there is, or one begun, goes by this name, for one that goes to `to`. */
+  const isTaken = (title: string, to: string) => resolverOf(rivalsOf(library, to)).get(title) !== undefined || noteView!.isOtherName(title)
+    || rivalsOf(noteView!.starts(), to).some((s) => key(titleOf(s.id)) === key(title));
   /** The list read for a new note, and the note shown saved, for until then the writer may go back to it; false when they have. */
   const readyToStart = async (waiting: () => boolean): Promise<boolean> => {
     if (listedFor !== moves) {
@@ -760,12 +763,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void; vault?: s
   /** The note that goes by the name asked for, or one begun now. */
   const noteFor = (ask: StartAsk): string => {
     // by other names too: words kept for a note whose file has gone are that note's, and are shown as such
-    const starts = noteView?.starts() ?? [];
+    const to = `${ask.folder ?? ''}/`;
+    const starts = rivalsOf(noteView?.starts() ?? [], to);
     const name = ask.title?.trim() ?? '';
     const same = starts.find((s) => (name ? key(s.name || titleOf(s.id)) === key(name) : !s.name && !s.typed));
-    const there = (name && resolverOf(library).get(name)) || same?.id;
+    const there = (name && resolverOf(rivalsOf(library, to)).get(name)) || same?.id;
     if (there) return there;
-    starting = startOf(ask, isTaken);
+    starting = startOf(ask, (title) => isTaken(title, to));
     return starting.id;
   };
   /** A page asked for that the writer went from before it showed: it is no stop, and nothing is said of it. */

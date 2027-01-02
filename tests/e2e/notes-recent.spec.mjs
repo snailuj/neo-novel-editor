@@ -45,7 +45,9 @@ test('with nothing picked the ten notes changed most recently are listed, with w
     await expect(heading(page)).toHaveText('Recently changed');
     await expect.poll(() => titles(page)).toEqual(TEN);
     await expect(rows(page).nth(0)).toHaveAccessibleName('Tide tables Lore / Coast Yesterday');
-    await expect(rows(page).nth(3)).toHaveAccessibleName(/^Bell signals Lore \/ Coast, by the librarian \D*\d{1,2}\D*$/);
+    // a day of another year is told with its year, as it is early in January
+    const year = new Date(Date.now() - DATED[3][1] * 86_400_000).getFullYear();
+    await expect(rows(page).nth(3)).toHaveAccessibleName(new RegExp(`^Bell signals Lore / Coast, by the librarian \\D*\\d{1,2}\\D*${year === new Date().getFullYear() ? '' : year}$`));
     await expect(topRow(page)).toHaveAttribute('aria-current', 'page');
     await expect(page.locator(`${PAGE} .hoard-col-bar`)).toBeHidden();
     // a change by another program, and the day it was made
@@ -123,7 +125,7 @@ test('what is typed in a note, and a rename, are on it at once', async () => {
 test('drawn again it takes no focus, keeps the row that has it, and moves nothing while it is pressed', async () => {
   await onVault(async ({ page, library }) => {
     await expect.poll(() => titles(page)).toEqual(TEN);
-    const filter = page.getByLabel('Filter');
+    const filter = page.locator('#notes-list').getByLabel('Filter');
     await filter.click();
     await commitNote(library, 'inbox/One.html', minutesAgo(3));
     await comeBack(page);

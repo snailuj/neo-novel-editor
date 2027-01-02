@@ -238,6 +238,7 @@ test('the attribute lines carry the library prefix so a global attributes file m
     'library/sources/**/*.html diff=neochapter merge=neochapter -text',
     'library/writing/**/*.html diff=neochapter merge=neochapter -text',
     'library/inbox/**/*.html diff=neochapter merge=neochapter -text',
+    'library/templates/**/*.html diff=neochapter merge=neochapter -text',
   ]);
   assert.equal(attributeLines('')[0], 'book-*/chapters/*.html diff=neochapter merge=neochapter -text');
 });

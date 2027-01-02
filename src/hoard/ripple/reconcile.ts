@@ -1,6 +1,6 @@
 // Reconcile: which changes ripple has not yet taken a job for. It reads two things since
 // its cursor: the change log's new page-imported and page-updated lines, and the pages
-// the author's commits changed in git, in every tree but inbox/. Each becomes a hop-0
+// the author's commits changed in git, in every tree of notes but inbox/. Each becomes a hop-0
 // job for the page as it stands, unless its words are the same as a job's already in the
 // log (formatting aside), so running it twice makes nothing new. A newer job for a page
 // sets the page's older waiting ones aside. The librarian's own commits are not changes
@@ -11,7 +11,7 @@
 // The first run only sets the cursor, so a library that has pages already does not wake
 // to a job for every page. Pure, but for what it is handed.
 import { key } from '../../librarian/links.ts';
-import { titleOf, TREES } from '../pages/identity.ts';
+import { READ_TREES, titleOf } from '../pages/identity.ts';
 import { relink, retargeting, rewording } from '../pages/rewrite.ts';
 import { linkedTexts } from '../html.ts';
 import { plainText } from './contract.ts';
@@ -139,7 +139,7 @@ async function renamesIn(input: ReconcileInput, from: string, head: string): Pro
 
 const PAGE_EVENTS = new Set(['page-imported', 'page-updated']);
 // inbox/ is where a thought is put down before it is filed, so a change there is not one yet.
-const WATCHED = TREES.filter((tree) => tree !== 'inbox').map((tree) => `${tree}/`);
+const WATCHED = READ_TREES.filter((tree) => tree !== 'inbox').map((tree) => `${tree}/`);
 
 /** The page a change-log line says came in or was updated; null for any other line. */
 export function pageEvent(line: unknown): string | null {

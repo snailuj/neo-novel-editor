@@ -15,12 +15,13 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
 import { askedName, folderFor, namesFile } from '../pages/file-name.ts';
-import { TREES, UNLINKABLE, type Tree } from '../pages/identity.ts';
+import { isUnread, TREES, UNLINKABLE, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
-import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
+import { otherNames, titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
 import { slipsAmong } from './slips.ts';
-import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, Used, UsedValues } from './types.ts';
+import { countTags } from './tags.ts';
+import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, TagUse, Used, UsedValues } from './types.ts';
 
 export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange' | 'onStopped'>;
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
@@ -233,12 +234,12 @@ export class NoteIndex {
     return note ? { ...note, id, links: note.links.map((link) => ({ ...link, to: this.#to(link) })) } : null;
   }
 
-  /** The other notes that link to `id`, by title. */
+  /** The other notes that link to `id`, by title. A template's link is a blank's, and no mention. */
   async backlinks(id: string): Promise<Backlink[]> {
     await this.#current();
     const found: Backlink[] = [];
     for (const [from, { note }] of this.#notes) {
-      const here = from === id ? [] : note.links.filter((l) => this.#to(l) === id);
+      const here = from === id || isUnread(from) ? [] : note.links.filter((l) => this.#to(l) === id);
       if (!here.length) continue;
       const sentences = here.flatMap((l) => (l.sentence === null ? [] : [{ text: l.sentence, at: l.at! }]));
       found.push({ id: from, title: note.title, folder: note.folder, topic: here.some((l) => l.kind === 'topic'), sentences });
@@ -247,11 +248,12 @@ export class NoteIndex {
     return found.sort((a, b) => byText(a.title, b.title));
   }
 
-  /** The values notes hold, property by property; a note counts once for a value it repeats. */
+  /** The values notes hold, property by property; a note counts once for a value it repeats, and a template not at all. */
   async values(): Promise<UsedValues> {
     await this.#current();
     const found = new Map<string, Map<string, number>>();
-    for (const { note } of this.#notes.values()) {
+    for (const [id, { note }] of this.#notes) {
+      if (isUnread(id)) continue;
       for (const [property, values] of Object.entries(note.values)) {
         if (!values.length || OWN.has(property.split('.', 1)[0]!)) continue;
         let counts = found.get(property);
@@ -263,19 +265,23 @@ export class NoteIndex {
       [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || byText(a.value, b.value))]));
   }
 
-  /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */
-  #otherNames(): Set<string> {
-    const by = new Map<string, number>();
-    for (const { note } of this.#notes.values()) {
-      for (const at of new Set(note.aliases.map(key))) by.set(at, (by.get(at) ?? 0) + 1);
-    }
-    return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
+  /** The tags notes have, a template's left out, each with the number of notes a search for it finds. */
+  async tags(): Promise<TagUse[]> {
+    await this.#current();
+    return countTags([...this.#notes].flatMap(([id, { note }]) => (isUnread(id) ? [] : [note.values])));
   }
 
-  /** Every link that waits for a note, with the name it waits for and that name's key. */
+  /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */
+  #otherNames(): Set<string> {
+    const by = otherNames([...this.#notes].map(([id, { note }]) => ({ id, aliases: note.aliases })));
+    return new Set([...by].flatMap(([at, one]) => (one ? [at] : [])));
+  }
+
+  /** Every link that waits for a note, with the name it waits for and that name's key. A template's are a blank's, and wait for none. */
   *#deadLinks(): Generator<{ from: string; note: ReadNote; link: ReadLink; name: string; at: string }> {
     const others = this.#otherNames();
     for (const [from, { note }] of this.#notes) {
+      if (isUnread(from)) continue;
       for (const link of note.links) {
         const name = this.#to(link) === null ? awaited(link) : null;
         // an address can miss a note whose name is there: the address is wrong, the name is not dead
@@ -324,7 +330,7 @@ export class NoteIndex {
       if (folder) dead.start = { title: name, folder };
     }
     // a link is pointed at a note by its title, which has to reach it
-    const reached = [...this.#notes].filter(([id, { note }]) => !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
+    const reached = [...this.#notes].filter(([id, { note }]) => !isUnread(id) && !UNLINKABLE.test(note.title) && this.#named(note.title) === id);
     const near = slipsAmong(reached.map(([id, { note }]) => ({ id, title: note.title, aliases: note.aliases })));
     for (const dead of found.values()) if (!dead.file) dead.near = near(dead.name.slice(dead.name.lastIndexOf('/') + 1));
     return [...found].sort(([a, x], [b, y]) => y.notes.length - x.notes.length || y.count - x.count || byText(a, b)).map(([, dead]) => dead);

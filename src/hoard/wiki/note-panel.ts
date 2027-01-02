@@ -434,6 +434,7 @@ function startBacklinks(neo: NeoApiV7, pane: Pane, o: { open(id: string): void; 
 
   return {
     ...named,
+    line,
     countButton,
     shown(page: ShownPage | null) {
       line.hidden = !page;
@@ -624,6 +625,8 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
 
   return {
     saved: links.saved,
+    /** The line under the title. It has nothing in it for a note with no file, and keeps its room. */
+    line: links.line,
     /** Puts away the panel that lies over the page; false when none does. */
     close(): boolean {
       if (!over || !shows()) return false;

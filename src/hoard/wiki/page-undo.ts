@@ -61,10 +61,10 @@ export const asksUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.alt
 
 /** A note's own undo or redo, which a note that is only read makes too when it is asked for beside its text. */
 export function noteHistory(editor: HtmlEditor, command: 'undo' | 'redo') {
-  const { readOnly } = editor.view.state;
-  if (readOnly) editor.setReadOnly(false);
+  const reading = editor.isReading();
+  if (reading) editor.setReading(false);
   editor.run(command);
-  if (readOnly) editor.setReadOnly(true);
+  if (reading) editor.setReading(true);
 }
 
 /** Taken out of the document and put back as it stood, which drops what the engine could undo in it. */

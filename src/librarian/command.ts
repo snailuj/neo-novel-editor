@@ -14,7 +14,7 @@ export interface Io {
 export class UsageError extends Error {}
 
 export interface Spec {
-  /** The arguments given by place, in order; each is required. */
+  /** The arguments given by place, in order; each is required. A last one ending in `...` takes all the rest. */
   positional?: string[];
   values?: string[];
   repeated?: string[];
@@ -72,6 +72,10 @@ function parts(arg: string): [name: string, inline: string | undefined] {
   return eq > 0 ? [arg.slice(0, eq), arg.slice(eq + 1)] : [arg, undefined];
 }
 
+/** Whether the command takes another argument by place, `given` of them being in. */
+const takesPlace = ({ positional = [] }: Spec, given: number): boolean =>
+  given < positional.length || !!positional.at(-1)?.endsWith('...');
+
 /** The arguments of one command, read by its spec. Throws UsageError for any it does not take. */
 export function parseArgs(cmd: string, spec: Spec, rest: readonly string[]): Args {
   const args: Args = { cmd, positional: [], values: new Map(), repeated: new Map(), flags: new Set() };
@@ -89,7 +93,7 @@ export function parseArgs(cmd: string, spec: Spec, rest: readonly string[]): Arg
       const value = inline ?? rest[++i];
       if (value === undefined) throw new UsageError(`argument ${name}: expected one argument`);
       put(name, value);
-    } else if (!name.startsWith('--') && args.positional.length < (spec.positional?.length ?? 0)) args.positional.push(rest[i]!);
+    } else if (!name.startsWith('--') && takesPlace(spec, args.positional.length)) args.positional.push(rest[i]!);
     else throw new UsageError(`unrecognized arguments: ${rest[i]!}`);
   }
   check(args, spec);

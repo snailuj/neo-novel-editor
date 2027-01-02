@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { commitNote, titleOf } from '../support/dated-vault.mjs';
 import { contrast, small } from '../support/looks.mjs';
-import { note, vault } from './support.mjs';
+import { finger, note, vault } from './support.mjs';
 
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
@@ -64,6 +64,44 @@ test('four notes changed lately are over the folders, all ten when asked for, ea
   await expect(front(page)).toBeHidden();
   await page.locator('#notes-list .hoard-tree-filter-input').fill('');
   await expect(rows(page)).toHaveCount(4);
+  expect(errors).toEqual([]);
+});
+
+test('the note a finger lifts from is the one it came down on, though one changed since came over it', async () => {
+  const { page, errors } = await dated();
+  await expect.poll(() => titles(page)).toEqual(TEN.slice(0, 4));
+  const hand = await finger(page);
+  // the answer that has the new note waits until the finger is down, however long the read took: a finger
+  // held for that read would become a long press, which opens nothing
+  let held;
+  await page.route(LATELY_OP, async (route) => {
+    const { name, read, down } = held;
+    const response = await route.fetch();
+    if ((await response.text()).includes(name)) {
+      read.resolve();
+      await down.promise;
+    }
+    await route.fulfill({ response });
+  });
+  for (const [n, name] of ['One', 'Two', 'Three'].entries()) {
+    const pressed = (await titles(page))[0];
+    held = { name, read: Promise.withResolvers(), down: Promise.withResolvers() };
+    await commitNote(v.repo, `inbox/${name}.html`, Date.now() - (3 - n) * 1_000, 'writer', '<p>New.</p>');
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await held.read.promise;
+    expect((await titles(page))[0]).toBe(pressed);
+    await hand.down(rows(page).nth(0));
+    const told = page.waitForResponse(LATELY_OP);
+    held.down.resolve();
+    await (await told).finished();
+    await page.waitForTimeout(100);
+    expect((await titles(page))[0]).toBe(pressed);
+    await hand.up();
+    await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText(pressed);
+    await button(page, 'All notes').tap();
+    await expect.poll(async () => (await titles(page))[0]).toBe(name);
+  }
+  await page.unrouteAll({ behavior: 'wait' });
   expect(errors).toEqual([]);
 });
 

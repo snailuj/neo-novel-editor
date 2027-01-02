@@ -238,13 +238,19 @@ const noteNamed = (host: NoteHost, name: string): Row | null => {
   return note && { kind: "note", note };
 };
 
+/** As noteNamed, for the list: it offers no unlisted page, by its whole name either. */
+const offeredNamed = (host: NoteHost, name: string): Row | null => {
+  const row = noteNamed(host, name);
+  return row?.kind === "note" && row.note.unlisted ? null : row;
+};
+
 /** The row for exactly what was typed: the note of that name, or none yet. */
 export const rowNamed = (state: EditorState, name: string): Row => noteNamed(state.facet(noteHost), name) ?? { kind: "none", name };
 
 /** A row chosen a while ago: its note may have gone since, or come. */
 function now(host: NoteHost, row: Row): Row {
   if (row.kind === "note") return host.noteAt(row.note.href) ? row : { kind: "none", name: row.note.title };
-  return (row.kind === "none" && noteNamed(host, row.name)) || row;
+  return (row.kind === "none" && offeredNamed(host, row.name)) || row;
 }
 
 function listFor(host: NoteHost, { draft, name }: Reading): Row[] {
@@ -252,7 +258,7 @@ function listFor(host: NoteHost, { draft, name }: Reading): Row[] {
   const typed = (draft.marker === 2 ? name.replace(/\]$/, "") : name).trim();
   const notes = host.suggestNotes(typed).map((note): Row => ({ kind: "note", note }));
   if (!typed) return [...(draft.origin.kind === "link" ? [{ kind: "unlink" } as const] : []), ...notes.slice(0, RECENT)];
-  const named = noteNamed(host, typed);
+  const named = offeredNamed(host, typed);
   const address = addressOf(typed);
   const chosen = draft.chosen && now(host, draft.chosen.row);
   // the first of each: what the name was completed from, a web page, the note of exactly that name

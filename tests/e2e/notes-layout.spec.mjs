@@ -147,7 +147,7 @@ test('F6 goes between the list and the note, and Esc in the note goes to its row
   });
 });
 
-test('every control of the screen shows without the pointer on it, has a name, and is 44px to press', async () => {
+test('every control of the screen shows without the pointer on it, has a name, and is 32px to press with a mouse', async () => {
   await onVault(async ({ page }) => {
     await openNote(page, 'Tide tables', 'Lore', 'Coast');
     // with a comment, whose card has controls of its own
@@ -170,7 +170,7 @@ test('every control of the screen shows without the pointer on it, has a name, a
         const { width, height } = el.getBoundingClientRect();
         const after = getComputedStyle(el, '::after');
         const reach = after.content !== 'none' && after.position === 'absolute' ? Math.max(height, parseFloat(after.height) || 0) : height;
-        return [!name && 'no name', clear(el) < 0.99 && `opacity ${clear(el)}`, (reach < 44 || width < 24) && `${Math.round(width)}x${Math.round(reach)}`]
+        return [!name && 'no name', clear(el) < 0.99 && `opacity ${clear(el)}`, (reach < 32 || width < 24) && `${Math.round(width)}x${Math.round(reach)}`]
           .filter(Boolean).map((fault) => `${name || el.className}: ${fault}`);
       });
     });

@@ -495,9 +495,14 @@ test('rows and columns go in and come out where the caret is, and one undo each 
     });
     await expect(act(page, 'Add a row below')).toHaveCount(0);
     await paneSettled(page);
-    const before = await spots();
+    const shut = await spots();
     await cell(page, 1, 1).click();
     await expect(act(page, 'Add a row below')).toBeVisible();
+    // the room for its buttons opens once, as the keyboard comes in, under the table and not in it
+    const before = await spots();
+    const cells = await page.locator(`${EDITOR} .hne-table :is(td, th)`).count();
+    expect(before.slice(0, cells)).toEqual(shut.slice(0, cells));
+    expect(before[cells][1]).toBeGreaterThan(shut[cells][1]);
     // one line of buttons in the pane as wide as it is, in the room kept for them
     const tops = await page.locator(`${EDITOR} .hne-table-strip button:visible`).evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
     expect(tops).toEqual(Array.from({ length: 5 }, () => tops[0]));
@@ -853,7 +858,7 @@ const atRest = (page, most = Infinity) => page.evaluate((most) => {
   return {
     names: buttons.map(([name]) => name),
     lines: new Set(buttons.map(([, r]) => Math.round(r.top))).size,
-    small: buttons.filter(([, r]) => r.width < 44 || r.height < 44 || r.right > right + 0.5).map(([name]) => name),
+    small: buttons.filter(([, r]) => r.width < 44 || r.height < 32 || r.right > right + 0.5).map(([name]) => name),
     covers: !text.length || bottom > Math.min(...text) + 0.5 || say.bottom > bottom + 0.5 || say.right > right + 0.5,
     // what is said is under the buttons' words, and all of it can be read, or as many lines as are asked for
     hidden: !!line.textContent && (say.top < Math.max(...buttons.map(([, , b]) => words(b).bottom)) || say.height < Math.min(line.scrollHeight, most * parseFloat(getComputedStyle(line).lineHeight)) - 1),

@@ -66,6 +66,14 @@ test('spaces, empty lines and emptied blocks are nothing typed, and any letter, 
   assert.ok(typedOver(html, html.replace('<h1>Night Ferry</h1>', '<h1></h1>')), 'a heading taken out is a change');
 });
 
+test('a property put in the head is something put in the note, and one that was there all along is not', () => {
+  const { html } = startOf({ title: 'Night Ferry' }, none, NOW);
+  const tagged = html.replace('<body>', '<meta name="tags" content="travel">\n<body>');
+  assert.ok(typedOver(html, tagged));
+  assert.ok(typedOver(html, html.replace('<body>', '<link rel="topic" href="../lore/Harbour.html">\n<body>')));
+  assert.ok(!typedOver(tagged, tagged.replace('<p></p>', '<p> </p>')));
+});
+
 test('a property set on a note with no file is something to save; one taken off again leaves nothing but the day', () => {
   const { html } = startOf({ title: 'Night Ferry' }, () => false);
   const options = { today: '2026-12-29', vocabulary: ['tags'], path: 'inbox/Night Ferry.html' };

@@ -75,7 +75,8 @@ import { isWritten, readNote, wordsIn } from '../names/facts.ts';
 import { match } from '../names/match.ts';
 import { isStarted, type KnownProperties, type NameRow, type NamesAnswer } from '../names/types.ts';
 import { folderFor, namesFile } from '../pages/file-name.ts';
-import { parseId, titleOf } from '../pages/identity.ts';
+import { isUnread, parseId, rivalsOf, titleOf } from '../pages/identity.ts';
+import { otherNames } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
 import { doneInTime, sayingWhenSlow } from '../slow.ts';
 import { keysFree } from '../stayed.ts';
@@ -149,6 +150,8 @@ interface Pane {
 export interface NoteEditOptions {
   /** The library's name, which words are kept under (vault.ts); `server` in a phone's browser. */
   vault: string;
+  /** A tag pressed among the note's properties. */
+  openTag?: ((tag: string) => void) | undefined;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
   /** Whether the note shown was drawn before whose it is was known. */
@@ -351,18 +354,6 @@ function onceFor<List, Made>(make: (list: List) => Made): (list: List) => Made {
   return (list) => (last?.list === list ? last : (last = { list, made: make(list) })).made;
 }
 
-/** The other names that only one note goes by, by their link key. */
-function aliasIndex(names: readonly NameRow[]): Map<string, { id: string; alias: string } | null> {
-  const byKey = new Map<string, { id: string; alias: string } | null>();
-  for (const { id, aliases } of names) {
-    for (const alias of aliases) {
-      const held = byKey.get(key(alias));
-      if (held?.id !== id) byKey.set(key(alias), held === undefined ? { id, alias } : null);
-    }
-  }
-  return byKey;
-}
-
 /** The notes by their titles alone, for as long as their other names are not read nor their words counted. */
 export const byTitle = (pages: readonly Listed[]): NameRow[] => pages.map(({ id, title }) => ({ id, title, folder: '', aliases: [], words: null, mtime: 0 }));
 
@@ -382,7 +373,7 @@ export function noteLinks(o: {
 }): NoteLinks {
   const titlesOf = onceFor((pages: readonly Listed[]) => resolverOf(pages));
   const idsOf = onceFor((pages: readonly Listed[]) => new Set(pages.map(({ id }) => id)));
-  const aliasesOf = onceFor(aliasIndex);
+  const aliasesOf = onceFor(otherNames);
   const startedOf = onceFor((names: readonly NameRow[]) => new Set(names.filter(isStarted).map(({ id }) => id)));
   const named = (name: string): { id: string; alias?: string } | null => {
     const id = titlesOf(o.pages()).get(name);
@@ -391,6 +382,7 @@ export function noteLinks(o: {
   const refTo = (id: string): NoteRef => ({
     title: titleOf(id), href: hrefTo(o.from() ?? '', id), detail: id.split('/').slice(0, -1).join(' / '),
     ...(startedOf(o.names()).has(id) && { started: true }),
+    ...(isUnread(id) && { unlisted: true }),
   });
   // no address is followed or checked until the editor has its note
   const pageAt = (href: string): string | null => {
@@ -425,7 +417,7 @@ export function noteLinks(o: {
       else o.missing({ name });
     },
     suggestNotes: (query) => {
-      const rows = o.names().filter((row) => row.id !== o.from());
+      const rows = o.names().filter((row) => row.id !== o.from() && !isUnread(row.id));
       return match(rows, query, { recent: o.recent() })
         .map(({ row, alias, ranges }) => ({ ...refTo(row.id), ...(alias !== null && { alias }), ...(ranges.length > 0 && { ranges }) }));
     },
@@ -513,7 +505,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   const toggle = button('hoard-col-button hoard-note-toggle', '');
   toggle.hidden = true;
   pane.head(toggle);
-  const card = startSaveCard({ box, bar: toggle, isOpen: () => !!session, typedIn: () => onPhone.matches && !!session?.typing });
+  const card = startSaveCard({ box, bar: toggle, isOpen: () => !!session, typedIn: () => onPhone.matches && !!session?.typing, read: () => !!session && readsOnly(session) });
   card.fill([problem, unkept], [mine, theirs, saveAgain, saveNew]);
   pane.body.before(mode, heard, card.card, aside);
   const readsOnly = (at: Session) => onPhone.matches && !at.typing && at.editor.getMode() === 'live';
@@ -524,9 +516,9 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     reword(toggle, session?.typing ? t('Done') : t('Edit'));
   }
 
-  /** The editor locked or opened as the note now stands, and the page drawn by it. */
+  /** The editor turned to reading or to typing as the note now stands, and the page drawn by it. */
   function lock() {
-    if (session) session.editor.setReadOnly(readsOnly(session));
+    if (session) session.editor.setReading(readsOnly(session));
     refresh();
   }
 
@@ -851,7 +843,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   }
 
   function startBy(name: string, title: string, free: () => boolean) {
-    const other = aliasIndex(names).get(key(name));
+    const other = otherNames(names).get(key(name));
     const id = resolverOf(pages).get(name) ?? other?.id;
     if (id) openNote(id, free);
     else if (other === null) o.tell(shared());
@@ -860,8 +852,8 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
 
   function startAt(id: string, title: string, free: () => boolean) {
     const folder = folderFor(id);
-    const twin = resolverOf(pages).get(title);
-    const other = aliasIndex(names).get(key(title));
+    const twin = resolverOf(rivalsOf(pages, id)).get(title);
+    const other = otherNames(rivalsOf(names, id)).get(key(title));
     if (twin) o.tell(t('There is no note at that link. A note with that name is in {folder}.', { folder: twin.split('/').slice(0, -1).join(' / ') }));
     else if (other) o.tell(t('There is no note at that link. {title}, in {folder}, goes by that name.', { title: titleOf(other.id), folder: other.id.split('/').slice(0, -1).join(' / ') }));
     else if (other === null) o.tell(shared());
@@ -891,6 +883,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
 
   const properties = noteProperties({
     note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
+    openTag: o.openTag,
     known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
     host, folded: () => onPhone.matches, tell: o.tell,
     book: (id) => {
@@ -1163,7 +1156,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     drawState();
   }
 
-  const isOtherName = (name: string, but?: string) => names.some(({ id, aliases }) => id !== but && aliases.some((alias) => key(alias) === key(name)));
+  const isOtherName = (name: string, but?: string) => names.some(({ id, aliases }) => id !== but && !isUnread(id) && aliases.some((alias) => key(alias) === key(name)));
 
   /** Whether another note has taken its name since, or is this one moved: its title, among the same notes, where no file is then ever made by it; or as another name, unless its file was made and the answer lost. */
   function isBeaten(at: Session, fresh: boolean): boolean {
@@ -1178,7 +1171,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
    */
   function settleName(at: Session, now: boolean, fresh = false): boolean {
     const taken = (title: string) => isOtherName(title, at.id)
-      || [...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].some((id) => key(titleOf(id)) === key(title));
+      || rivalsOf([...pages.map((p) => p.id), ...kept.ids().filter((id) => id !== at.id)].map((id) => ({ id })), at.id).some(({ id }) => key(titleOf(id)) === key(title));
     const { name } = at.unmade!;
     if (!isBeaten(at, fresh) && (name || at.sent !== undefined)) return true;
     const settled = at.editor.getSettled();
@@ -1476,7 +1469,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   function start(page: ShownPage, typed = page.html, base = page.html) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
-      doc: base || typed, host, mode, label: `Text of ${page.title}`, readOnly: mode === 'live' && onPhone.matches && !page.unmade,
+      doc: base || typed, host, mode, label: `Text of ${page.title}`, reading: mode === 'live' && onPhone.matches && !page.unmade,
       extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, properties.extension, statuses.extension, clearOfCard, card.margins, letGoTyping],
       onChange: () => {
         if (session?.unmade) typedUnmade(session);

@@ -19,6 +19,7 @@
 // cards are drawn again only when what they say has changed (note-signs.ts draws the words).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { settleInLater, settleTyped, typedMarks, typedWords, type ReadText, type Settled, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
+import { bringBack } from '../keep-place.ts';
 import { noteAfter, type TypedNote } from '../pages/typed.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Place } from '../wiki/places.ts';
@@ -258,7 +259,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   const drawInPlace = (top: number) => {
     draw();
     const scroller = pane.root.closest('.hoard-col-scroll');
-    if (scroller && !element.hidden) scroller.scrollTop += list.getBoundingClientRect().top - top;
+    if (scroller && !element.hidden) bringBack(scroller, list.getBoundingClientRect().top, top);
   };
 
   const focusOn = (target: HTMLElement | undefined) => {

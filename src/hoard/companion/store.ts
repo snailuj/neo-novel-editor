@@ -1,7 +1,7 @@
 // The librarian's watcher on the main side: hoard's companion, driven by the chapters the
 // writer leaves instead of by polling files. The window hands over a chapter's HTML as it
 // was when the writer came to it and as last saved; the paragraphs that are new are
-// searched for the pages of every tree (as the page store lists them) by
+// searched for the pages of every tree of notes (as the page store lists them) by
 // bare name (mentions.ts), and each page the chapter has not been told about yet gets
 // one librarian comment on its first mention. The chapter's own findings are the record
 // of what it has been told (finding.ts), so a page is flagged once per chapter, however
@@ -25,7 +25,7 @@ import { paragraphTexts } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
 import { MarkFileError, type MarkStore, pageSidecarPath, sidecarPath } from '../marks/store.ts';
-import { byPreference, parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
+import { byPreference, isUnread, parseId, READ_TREES, titleOf, type Tree } from '../pages/identity.ts';
 import { newParagraphs } from './delta.ts';
 import { findingWords, reported } from './finding.ts';
 import { mentionsIn, type WikiPage } from './mentions.ts';
@@ -129,6 +129,8 @@ export class Companion {
     let name: string;
     if (req.page !== undefined) {
       parseId(req.page);
+      // a blank is no prose of the writer's to read
+      if (isUnread(req.page)) return { added: 0 };
       name = req.page;
     } else {
       oneName(req.bookId, 'bookId');
@@ -291,7 +293,7 @@ export class Companion {
     const kept = this.#listing;
     if (kept && kept.folders && now() - kept.at < LISTING_TTL_MS && this.#sameFolders(kept.folders)) return kept.pages;
     const at = now();
-    const pages = await this.#o.pages.list();
+    const pages = (await this.#o.pages.list()).filter(({ id }) => !isUnread(id));
     const folders = this.#folders(pages);
     const recent = [...folders.values()].some((stamp) => Number(stamp) > Date.now() - RACY_MS);
     this.#listing = { pages, at, folders: recent ? null : folders };
@@ -299,7 +301,7 @@ export class Companion {
   }
 
   #folders(pages: Listed[]): Map<string, string> {
-    const names = new Set<string>(TREES);
+    const names = new Set<string>(READ_TREES);
     for (const { id } of pages) {
       for (let slash = id.indexOf('/', id.indexOf('/') + 1); slash >= 0; slash = id.indexOf('/', slash + 1)) names.add(id.slice(0, slash));
     }
