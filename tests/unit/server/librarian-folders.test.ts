@@ -54,7 +54,7 @@ async function served(t: T, { at = '', extra = () => {}, before = () => {}, sync
   const fake = fakeUv(t);
   const lib = await openWithHistory(t, { ...h, library: at }, { uv: fake.uv, syncSeconds, ...(at === '' ? { folders: listFolders(LIST) } : {}) });
   const ops = await openOps(lib, { log: () => {}, state: h.state });
-  const server = createServer(lib.tree, { log: () => {}, ops, gate: lib.history.gate });
+  const server = createServer(lib.tree, { log: () => {}, ops, gate: lib.history.gate, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections();

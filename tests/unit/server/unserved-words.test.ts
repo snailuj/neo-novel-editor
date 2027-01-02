@@ -38,7 +38,7 @@ async function serving(t: T, h: Hoard, list: string[], options: Partial<OpsOptio
   const library = await openLibrary({ repo: h.repo, library: '', folders: listFolders(list), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   opened(library);
   const ops = await openOps(library, { log, state: h.state, ...options });
-  const server = createServer(library.tree, { log, ops, gate: library.history.gate, history: library.history });
+  const server = createServer(library.tree, { log, ops, gate: library.history.gate, history: library.history, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   let stopped: Promise<void> | undefined;
   const stop = () => (stopped ??= (async () => {

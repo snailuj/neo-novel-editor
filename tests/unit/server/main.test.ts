@@ -10,13 +10,14 @@ import { pathToFileURL } from 'node:url';
 import { git, LIBRARIAN } from './history-support.ts';
 import { tempHoard, type Hoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
-import { clientAt, launch } from './support.ts';
+import { addedTo, clientAt, launch } from './support.ts';
 import { LIST, vault } from './vault.ts';
 
 const SERVER = path.resolve(import.meta.dirname, '../../../server');
 
 /** Starts main.ts with `preload` loaded before it, and gives its port once it listens; the test's end stops it. */
 async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, preload: string, extra: string[] = [], said: string[] = []): Promise<number> {
+  const listening = await addedTo(['--state', h.state]);
   const child = spawn(process.execPath, [
     '--import', pathToFileURL(preload).href, path.join(SERVER, 'main.ts'),
     '--repo', h.repo, '--state', h.state, '--port', '0', '--idle-seconds', '3600', '--sync-seconds', '0',
@@ -29,7 +30,7 @@ async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, pr
     const read = (chunk: Buffer) => {
       out += chunk.toString();
       const port = /"msg":"listening".*?"port":(\d+)/.exec(out)?.[1];
-      if (port) { said.push(out); resolve(Number(port)); }
+      if (port) { said.push(out); resolve(listening(Number(port))); }
     };
     child.stdout.on('data', read);
     child.stderr.on('data', read);

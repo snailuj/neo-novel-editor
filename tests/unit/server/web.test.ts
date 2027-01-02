@@ -172,7 +172,7 @@ test('a page error is one warning line with the device and the message, and noth
   const h = tempHoard(t);
   const { tree } = await openTestTree(h);
   const written: string[] = [];
-  const server = createServer(tree, { log: createLogger((line) => { written.push(line); }) });
+  const server = createServer(tree, { log: createLogger((line) => { written.push(line); }), signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); server.close(); await tree.close(); });
   const client = clientFor(server, 'phone');

@@ -62,7 +62,7 @@ async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<ty
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
-  const server = createServer(library.tree, { log, ops, gate: library.history.gate });
+  const server = createServer(library.tree, { log, ops, gate: library.history.gate, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   let stopped = false;
   const stop = async () => {

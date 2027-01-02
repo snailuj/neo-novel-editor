@@ -48,7 +48,7 @@ test('a quick note saved, read, changed, refused and deleted leaves no word of i
   const h = tempHoard(t);
   const { log, lines } = logged();
   const { tree } = await openTestTree(h, { log: (level, msg, data) => { log(level as Level, msg, data); }, lines: [] });
-  const server = createServer(tree, { log });
+  const server = createServer(tree, { log, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
   const client = clientFor(server);

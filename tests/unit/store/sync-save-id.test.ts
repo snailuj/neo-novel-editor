@@ -27,7 +27,7 @@ type Fault = 'drop' | 'lost' | { landed: boolean; status: number; body: string }
 async function server(t: Cleanup, options: { ids: boolean }) {
   let { ids } = options;
   const { tree } = await openTestTree(tempHoard(t));
-  const files = createServer(tree, { log: () => {} });
+  const files = createServer(tree, { log: () => {}, signIn: 'open-for-tests' });
   const known = new Map<string, { base: string | null; sent: string }>();
   const puts: Put[] = [];
   const faults: Fault[] = [];
