@@ -36,6 +36,21 @@ test('the tail holds what was given, in the order of the format', (t) => {
   assert.match(v.tasks(), new RegExp(`> Book the hall <code>family maker #yard/shed #fete added:2027-03-01 from:duet planned:2027-03-09 due:2027-04-01 ${got.out.trim()}</code>`));
 });
 
+test('a role or a from that the vault\'s gate could not read in a tail is refused', (t) => {
+  const v = tasksVault(t);
+  const was = v.tasks();
+  for (const [option, value] of [
+    ['--role', '2fast'], ['--role', '_own'], ['--role', 'étude'],
+    ['--from', 'Duet'], ['--from', 'shed_jobs'], ['--from', 'café'], ['--from', 'shed/jobs'],
+  ] as const) {
+    const got = v.run('add', 'Buy twine', option, value);
+    assert.deepEqual([got.code, v.tasks()], [2, was], `${option} ${value}: ${got.out}`);
+    assert.match(got.err, new RegExp(option));
+  }
+  assert.equal(v.run('add', 'Buy twine', '--role', 'dz_2-a', '--from', 'shed-jobs-2').code, 0);
+  assert.match(v.tasks(), /<code>dz_2-a added:2027-03-05 from:shed-jobs-2 [a-z0-9]{5}<\/code>/);
+});
+
 test('words are written so that they are read back as typed', (t) => {
   const v = tasksVault(t);
   assert.equal(v.run('add', 'Sand & <varnish>\nthe  "sill"').code, 0);

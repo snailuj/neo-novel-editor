@@ -46,6 +46,6 @@ export function sourcesOf(files: readonly string[], layout: Layout): Source[] {
   return kept.toSorted().flatMap((rel) => sourceIn(rel, books, layout) ?? []);
 }
 
-/** A name as `from:` holds it: one word, in the letters of the name. */
+/** A name as `from:` holds it: one word of a-z and 0-9, accents dropped, as the vault's gate reads it. */
 export const slugOf = (name: string): string =>
-  name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'note';
+  name.toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'note';

@@ -153,6 +153,14 @@ test('the sweep looks where notes are, and passes by what is not one', (t) => {
   assert.deepEqual(found, ['inbox', 'index', 'lore', 'markdown', 'projects', 'sources', 'writing']);
 });
 
+test('a note is named in from: with plain letters, which the vault\'s gate can read', (t) => {
+  const v = sweepVault(t, {
+    'inbox/Café Ünder_2.html': page('<p>#todo oil</p>'), 'inbox/Ærø.html': page('<p>#todo wax</p>'), 'inbox/日記.html': page('<p>#todo ink</p>'),
+  });
+  v.sweep();
+  assert.deepEqual(v.tasks().match(/from:\S+/g)?.sort(), ['from:cafe-under-2', 'from:note', 'from:r']);
+});
+
 test('the task notes are never swept, also when the command keeps its tasks elsewhere', (t) => {
   const asks = (id: string, word: string) => li(`buy ${word} #todo`, id);
   const v = sweepVault(t, {

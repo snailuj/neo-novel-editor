@@ -42,7 +42,7 @@ A filing that is cut short is finished by running the same command again.
 
 Two web-page notes hold the tasks: `projects/Task Backlog.html` (open) and `projects/Tasks Done.html` (done and retired). `--tasks` and `--tasks-done` name others. A task is one line, a checkbox, its words and a tail in `<code>`: roles, `#tags`, dates and an ID of five characters.
 
-- `tasks add WORDS [--role R] [--tag T] [--due D] [--planned D] [--from SLUG] [--on D]` writes a line under New and prints its ID. An open task of the same words is not added twice.
+- `tasks add WORDS [--role R] [--tag T] [--due D] [--planned D] [--from SLUG] [--on D]` writes a line under New and prints its ID. An open task of the same words is not added twice. A role starts with a letter, and a `--from` slug is a-z, 0-9 and `-`.
 - `tasks done WHICH... [--on D]` ticks and dates. `WHICH` is an ID, or words that one open task holds all of; a quoted phrase is one name. Words that are the whole of a task's mean that task only, even when it is done already. `--all` also ticks the open sub-tasks of a parent.
 - `tasks undo ID` opens a task again, and brings a filed or retired one back under New.
 - `tasks set ID... [--due D|none] [--planned D|none] [--role R|none] [--heading H]` changes the tail, or moves the task and all under it.

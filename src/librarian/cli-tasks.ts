@@ -99,15 +99,17 @@ function dateValue(context: Context, name: string): string | undefined {
   return date;
 }
 
-function shaped(name: string, value: string, shape: RegExp): string {
-  if (!shape.test(value)) throw new UsageError(`${name}: '${value}' is not one plain word`);
+function shaped(name: string, value: string, shape: RegExp, want = 'one plain word'): string {
+  if (!shape.test(value)) throw new UsageError(`${name}: '${value}' is not ${want}`);
   return value;
 }
 
-const ROLE = /^[\p{L}\p{N}_-]+$/u;
+// a role and a from: are held to what the vault's commit gate reads in a tail
+const ROLE = /^[A-Za-z][\p{L}\p{N}_-]*$/u;
+const FROM = /^[a-z0-9-]+$/;
 const SLUG = /^[\p{L}\p{N}_./-]+$/u;
 
-const rolesOf = (args: Args): string[] => (args.repeated.get('--role') ?? []).map((r) => shaped('--role', r, ROLE));
+const rolesOf = (args: Args): string[] => (args.repeated.get('--role') ?? []).map((r) => shaped('--role', r, ROLE, 'one word that starts with a letter'));
 const tagsOf = (args: Args): string[] => (args.repeated.get('--tag') ?? []).map((t) => `#${shaped('--tag', t.replace(/^#/, ''), SLUG)}`);
 
 function countValue({ args }: Context, name: string): number | undefined {
@@ -176,7 +178,7 @@ function addTask(context: Context): number {
   const task = {
     words, roles: rolesOf(args), tags: tagsOf(args),
     added: dateValue(context, '--on') ?? today(context),
-    from: args.values.has('--from') ? shaped('--from', args.values.get('--from')!, SLUG) : null,
+    from: args.values.has('--from') ? shaped('--from', args.values.get('--from')!, FROM, 'a short slug of a-z, 0-9 and -') : null,
     planned: dateValue(context, '--planned'), due: dateValue(context, '--due'),
     seed: deps.now().toISOString(),
   };
