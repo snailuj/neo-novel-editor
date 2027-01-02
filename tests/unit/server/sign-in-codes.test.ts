@@ -197,3 +197,20 @@ test('the command says what it needs, and a file it cannot read is listed and ca
   assert.equal((await devices(['remove', 'broken', '--state', state])).code, 0);
   assert.equal(readdirSync(dir).includes('broken.json'), false);
 });
+
+test('the count of a wrong try never writes over a code the computer has made meanwhile', async (t) => {
+  const { clock, files, codes: computer } = await codes(t);
+  const first = await computer.make('passkey');
+  let next = '';
+  // the server's own look at the code, with the computer making a new one just before the count lands
+  const server = openCodes({
+    ...files,
+    writeCode: async (code, lookAgain) => {
+      next = await computer.make('passkey');
+      await files.writeCode(code, lookAgain);
+    },
+  }, () => clock.at);
+  assert.equal(await server.match(wrong(first), 'passkey'), null);
+  assert.equal(await adds(computer, first, 'passkey'), false, 'replaced');
+  assert.equal(await adds(computer, next, 'passkey'), true);
+});

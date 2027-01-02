@@ -11,7 +11,12 @@ import { authenticator, type Authenticator } from './passkey.ts';
 export async function appDevice(state: string, name = 'Test app') {
   const { device, token } = newDevice('app', name, new Date());
   await (await openFiles(state, () => {})).addDevice(device);
-  return { id: device.id, headers: { Authorization: `Bearer ${token}` } };
+  const headers = { Authorization: `Bearer ${token}` };
+  return {
+    id: device.id, headers,
+    /** `fetch` as this app, for what a test asks of the server itself. */
+    fetch: (url: string, init: RequestInit = {}) => globalThis.fetch(url, { ...init, headers: { ...headers, ...init.headers as Record<string, string> | undefined } }),
+  };
 }
 
 /**
