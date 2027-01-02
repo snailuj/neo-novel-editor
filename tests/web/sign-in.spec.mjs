@@ -154,6 +154,53 @@ for (const [what, { start, held, finish = () => {}, saved }] of Object.entries(P
   });
 }
 
+/** Names, each in a field that is done with once the writer leaves it. */
+const shelf = (page) => page.locator('.shelf-label').first();
+async function shelves(page) {
+  await newChapter(page);
+  await page.locator('#back-to-shelf').tap();
+  await expect(shelf(page)).toBeVisible();
+  await page.waitForTimeout(500); // the shelves are drawn once more when their books are read
+}
+const kept = () => JSON.parse(v.read(v.git('ls-files', '--others', '--cached', '--', '*library.json').split('\n')[0]));
+const NAMES = {
+  'a shelf': { start: shelves, field: shelf, saved: () => kept().shelves[0].name },
+  'a shelf bound as one book': {
+    async start(page) {
+      await shelves(page);
+      await page.evaluate(() => bindShelf(library.shelves[0]));
+      await expect(page.locator('.shelf.bound .shelf-label')).toBeVisible();
+      await page.waitForTimeout(500);
+    },
+    field: shelf, saved: () => kept().shelves[0].name,
+    also: (page) => expect(page.locator('.shelf.bound')).toContainText('Old tales'),
+  },
+  'a book': { start: newChapter, field: (page) => page.locator('#tp-title'), saved: () => JSON.parse(v.read(v.git('ls-files', '--others', '--cached', '--', '*/book.json').split('\n')[0])).title },
+};
+for (const [what, { start, field, saved, also = () => {} }] of Object.entries(NAMES)) {
+  test(`the name of ${what} half typed as a check falls due is typed on after it, and saved once it is done`, async () => {
+    const { page, errors } = await v.added();
+    await unlock(page);
+    await start(page);
+    await field(page).tap();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Old ', { delay: 20 });
+    await runOut(page);
+    await hears(page);
+    await expect(cover(page)).toBeVisible();
+    await unlock(page);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type('tales', { delay: 20 });
+    expect((await field(page).evaluate((el) => el.textContent)).replace(/\u00a0/g, ' ')).toBe('Old tales');
+    await page.keyboard.press('Enter');
+    await expect(field(page)).not.toBeFocused();
+    await expect.poll(saved).toBe('Old tales');
+    await expect(field(page)).toHaveText('Old tales');
+    await also(page);
+    expect(others(errors)).toEqual([]);
+  });
+}
+
 for (const what of ['a chapter', 'a note']) {
   test(`fifteen seconds of typing with no pause in ${what}, across the end of the session, are on the page and in the file letter for letter`, async () => {
     test.setTimeout(90_000);
