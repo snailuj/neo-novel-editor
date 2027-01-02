@@ -22,7 +22,9 @@ contextBridge.exposeInMainWorld('neo', {
   syncKeptCopy: (id) => ipcRenderer.invoke('sync:kept-copy', id),
   syncStaying: (id) => ipcRenderer.invoke('sync:staying', id),
   syncUpload: (id) => ipcRenderer.invoke('sync:upload', id),
-  syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
+  syncConnect: (url, code) => ipcRenderer.invoke('sync:connect', url, code),
+  // whether the server set lets this computer in: null with none set, else as syncConnect answers
+  syncCheck: () => ipcRenderer.invoke('sync:check'),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),

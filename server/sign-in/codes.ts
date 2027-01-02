@@ -1,0 +1,46 @@
+// The one-time codes that add a device: one live at a time, for one kind, ten minutes. The computer
+// makes them; the server looks and spends. A wrong try changes nothing, or any machine that reaches
+// the server could end a code under the person typing it; 50 random bits are not guessed in the time.
+import { randomInt } from 'node:crypto';
+import { sameHash, sha256, type Code, type Files, type Kind } from './files.ts';
+
+/** No I, L, O, 0 or 1. */
+const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const LENGTH = 10;
+export const CODE_MINUTES = 10;
+
+export interface Codes {
+  /** A new code as it is shown, `XXXXX-XXXXX`; it ends the one before. */
+  make(kind: Kind): Promise<string>;
+  /** The hash to spend when `given` is the live code of this kind, else null. */
+  match(given: string, kind: Kind): Promise<string | null>;
+  /** Whether this call used the code up: true once, and only while it is still the live one. */
+  spend(hash: string): Promise<boolean>;
+}
+
+/** As a person may type it: any case, with or without the dash or spaces. */
+const typed = (given: string) => given.replace(/[\s-]/g, '').toUpperCase();
+
+export function openCodes(files: Files, now: () => number = Date.now): Codes {
+  /** The live code; one that cannot be read or is over is none. */
+  async function live(): Promise<Code | null> {
+    const code = await files.code().catch(() => null);
+    return code !== null && now() < code.expiresAt ? code : null;
+  }
+
+  return {
+    async make(kind) {
+      const letters = Array.from({ length: LENGTH }, () => LETTERS[randomInt(LETTERS.length)]).join('');
+      await files.writeCode({ hash: sha256(letters), kind, expiresAt: now() + CODE_MINUTES * 60_000 });
+      return `${letters.slice(0, LENGTH / 2)}-${letters.slice(LENGTH / 2)}`;
+    },
+    async match(given, kind) {
+      const code = await live();
+      return code !== null && code.kind === kind && sameHash(code.hash, sha256(typed(given))) ? code.hash : null;
+    },
+    async spend(hash) {
+      const code = await live();
+      return code !== null && sameHash(code.hash, hash) && files.dropCode();
+    },
+  };
+}

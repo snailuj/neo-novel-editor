@@ -26,7 +26,7 @@ async function startServer(dir) {
   execFileSync('git', ['init', '-q', repo]);
   const log = () => {};
   const tree = await openTree({ repo, library: 'library', state: path.join(dir, 'state'), log });
-  const server = createServer(tree, { log });
+  const server = createServer(tree, { log, signIn: 'open-for-tests' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return { url: `http://127.0.0.1:${server.address().port}`, library: path.join(repo, 'library'), async close() { server.closeAllConnections(); server.close(); await tree.close(); } };
 }

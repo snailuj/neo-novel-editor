@@ -14,7 +14,7 @@ test('an address that is not http or https, or not an address, is refused before
 });
 
 test('an address with nothing answering is unreachable', async () => {
-  assert.deepEqual(await checkServer('http://127.0.0.1:9', 'd', 2000), { ok: false, reason: 'unreachable' });
+  assert.deepEqual(await checkServer('http://127.0.0.1:9', 'd', { timeoutMs: 2000 }), { ok: false, reason: 'unreachable' });
 });
 
 test('a web server that is not a hoard API server is not_hoard', async (t) => {

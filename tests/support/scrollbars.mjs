@@ -8,11 +8,15 @@
 /**
  * What is wrong, as sentences: a scrollbar that something lies over, and each `expected` selector
  * with no scrollbar to look at, so a screen that did not get there cannot pass.
+ *
+ * `ends` is what a case knows of and excuses at an end of a scrollbar: `{ scroller, by, first }`
+ * or `{ scroller, by, last }`, where `by` lies over that many pixels at the start or the end of the
+ * scrollbar of `scroller`, and no more.
  */
-export const scrollbarFaults = (page, expected = []) => page.evaluate(scan, expected);
+export const scrollbarFaults = (page, expected = [], ends = []) => page.evaluate(scan, { expected, ends });
 
 // Runs in the page, so it may use nothing from outside itself.
-function scan(expected) {
+function scan({ expected, ends }) {
   const name = (el) => (el.id ? `#${el.id}` : [el.localName, ...[...el.classList].filter((c) => c !== 'show-scrollbar')].join('.'));
   const modalOf = (el) => el?.closest('dialog:modal, [aria-modal="true"], .modal-backdrop');
   /** What of the window the scrollers and clippers around it leave it to be seen in. */
@@ -29,10 +33,12 @@ function scan(expected) {
     }
     return box;
   };
+  // Only pixels wholly between the two: the hit test of a pixel that is partly outside a scrollbar
+  // can find what only touches it, which covers none of it.
   /** The whole pixels from one place to another, every `step`th and the last. */
   const pixels = (from, to, step = 1) => {
-    const first = Math.ceil(from - 0.25);
-    const last = Math.floor(to + 0.25) - 1;
+    const first = Math.ceil(from - 0.01);
+    const last = Math.floor(to + 0.01) - 1;
     const all = [];
     for (let p = first; p < last; p += step) all.push(p);
     if (last >= first) all.push(last);
@@ -53,20 +59,29 @@ function scan(expected) {
     const r = el.getBoundingClientRect();
     // on the left where the scroller reads right to left
     const onLeft = el.clientLeft - border('Left') >= 2;
-    const found = [];
     // under 2px is the rounding of the sizes, not a scrollbar
-    if (y && wide >= 2) {
-      const left = onLeft ? r.left + border('Left') * zoom : r.right - (border('Right') + wide) * zoom;
-      const top = r.top + border('Top') * zoom;
-      found.push({ side: onLeft ? 'left' : 'right', across: pixels(left, left + wide * zoom), along: pixels(top, top + el.clientHeight * zoom, 4), point: (a, l) => [a, l] });
+    const beside = wide >= 2 ? wide : 0;
+    const under = tall >= 2 ? tall : 0;
+    // the ends of each track come from the box, since clientWidth and clientHeight are rounded
+    const inner = (side, bar = 0) => (border(side) + bar) * zoom;
+    const found = [];
+    if (y && beside) {
+      const left = onLeft ? r.left + inner('Left') : r.right - inner('Right', beside);
+      const end = r.bottom - inner('Bottom', under);
+      const start = r.top + inner('Top');
+      found.push({ side: onLeft ? 'left' : 'right', start, end, across: pixels(left, left + beside * zoom), along: pixels(start, end, 4), point: (a, l) => [a, l] });
     }
-    if (x && tall >= 2) {
-      const top = r.bottom - (border('Bottom') + tall) * zoom;
-      const left = r.left + (border('Left') + (onLeft ? Math.max(0, wide) : 0)) * zoom;
-      found.push({ side: 'bottom', across: pixels(top, top + tall * zoom), along: pixels(left, left + el.clientWidth * zoom, 4), point: (a, l) => [l, a] });
+    if (x && under) {
+      const top = r.bottom - inner('Bottom', under);
+      const end = r.right - inner('Right', onLeft ? 0 : beside);
+      const start = r.left + inner('Left', onLeft ? beside : 0);
+      found.push({ side: 'bottom', start, end, across: pixels(top, top + under * zoom), along: pixels(start, end, 4), point: (a, l) => [l, a] });
     }
     return found;
   };
+
+  /** Whether a case excuses what lies at a pixel `into` the track, `short` of its end. */
+  const excused = (el, { hit, into, short }) => ends.some((end) => el.matches(end.scroller) && hit?.closest(end.by) && (into < end.first || short <= end.last + 1));
 
   const faults = [];
   const seen = [];
@@ -75,14 +90,14 @@ function scan(expected) {
     const bars = tracks(el);
     if (!bars.length) continue;
     const box = inSight(el);
-    for (const { side, across, along, point } of bars) {
-      const hits = across.flatMap((a) => along.map((l) => point(a, l)))
-        .filter(([x, y]) => x >= box.left && x < box.right && y >= box.top && y < box.bottom)
-        .map(([x, y]) => document.elementFromPoint(x, y));
-      const behind = (hit) => modalOf(hit) && !modalOf(hit).contains(el);
+    for (const { side, start, end, across, along, point } of bars) {
+      const hits = across.flatMap((a) => along.map((l) => ({ at: point(a, l), into: l - start, short: end - l })))
+        .filter(({ at: [x, y] }) => x >= box.left && x < box.right && y >= box.top && y < box.bottom)
+        .map(({ at: [x, y], into, short }) => ({ hit: document.elementFromPoint(x, y), into, short }));
+      const behind = ({ hit }) => modalOf(hit) && !modalOf(hit).contains(el);
       if (!hits.length || hits.every(behind)) continue;
       seen.push(el);
-      const over = new Set(hits.filter((hit) => hit !== el).map((hit) => (hit ? name(hit) : 'nothing')));
+      const over = new Set(hits.filter((found) => found.hit !== el && !excused(el, found)).map(({ hit }) => (hit ? name(hit) : 'nothing')));
       for (const by of over) faults.push(`${name(el)}: the ${side} scrollbar is covered by ${by}`);
     }
   }

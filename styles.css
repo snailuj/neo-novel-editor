@@ -676,6 +676,11 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 /* the server address, asked at launch until one is set (app/startup.js showServerSetup) */
 .server-setup label { margin-bottom: 0; }
 .server-setup .ss-hint { font-size: 13px; color: var(--muted, inherit); margin: 6px 0 12px; }
+.server-setup .ss-code { margin-block: 16px 12px; }
+.server-setup .ss-code[hidden] { display: none; }
+.server-setup .ss-code p { font-size: 13px; margin-block: 0 10px; }
+.server-setup .ss-code code { display: block; padding: 10px 12px; border-radius: 6px; background: var(--bg); user-select: all; }
+.server-setup #ss-code { text-transform: uppercase; letter-spacing: 0.08em; }
 .server-setup .ss-error { font-size: 14px; margin: 0 0 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--red); }
 .server-setup .ss-error::before { content: '\26A0\FE0E  '; }
 .server-setup .ss-status { font-size: 13px; margin: 0 0 12px; min-height: 1.2em; }
@@ -1335,6 +1340,9 @@ body.light #editor-view.board-on #outline-views button.on { color: #2b2926; }
 
 /* the board takes the whole window, in the room rather than on a page */
 #editor-view.board-on #paper-scroll { left: var(--dock-left); right: var(--dock-right); width: auto; transform: none; }
+/* the divider reaches 12px in front of a docked page column (#split-divider), so the board stops short
+   of that, or its scrollbar would lie under the divider */
+#editor-view.board-on.split-open:not(.split-overlay) #paper-scroll { right: calc(var(--dock-right) + 12px * var(--ui-zoom)); }
 #editor-view.board-on #aux-paper {
   width: auto; max-width: none; background: none; box-shadow: none; border: none;
   margin: 0; padding: 30px clamp(18px, 3vw, 44px) 90px; min-height: 0; color: var(--muted);

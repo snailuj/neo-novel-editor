@@ -94,7 +94,7 @@ The same server opens your books and notes in your phone's browser. A note opens
 
 Your books and notes need a connection to open. If it drops while you write, your words wait in the browser and go up when it is back.
 
-[The phone guide](docs/guides/phone-browser.md) sets up the server on Windows 11, step by step. The server has no password, so the guide keeps it inside your own private network. These pages have been tested in a browser set up like a phone, not yet on a real one.
+[The phone guide](docs/guides/phone-browser.md) sets up the server on Windows 11, step by step. The server lets in only the devices you add, asks your phone for a fingerprint, face or screen lock after a break, and stays inside your own private network. These pages have been tested in a browser set up like a phone, not yet on a real one.
 
 ### Talk or scribble, and get the text
 

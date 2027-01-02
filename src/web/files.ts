@@ -1,7 +1,7 @@
 // The server's files as the page knows them: an index of path to version from /v1/changes, and
 // recent bodies by version. Unreachable throws SyncOffline; it is never an empty file.
 import { blobId } from '../store/sync/blob.ts';
-import { createRemote, SyncOffline, type PutResult, type Refused, type RemoveResult } from '../store/sync/remote.ts';
+import { createRemote, SyncOffline, unlessSignedOut, type PutResult, type Refused, type RemoveResult } from '../store/sync/remote.ts';
 
 export { SyncOffline };
 
@@ -257,6 +257,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
     } catch (err) {
       throw new SyncOffline(`POST /v1/moves: ${(err as Error).message}`, { cause: err });
     }
+    await unlessSignedOut(res, 'POST');
     if (res.status >= 500 || res.status === 429) throw new SyncOffline(`POST /v1/moves: ${res.status}`);
     const body = await res.json().catch((err) => { throw new SyncOffline('POST /v1/moves: unreadable answer', { cause: err }); });
     if (!res.ok) return { ok: false, status: res.status, code: String(body.code ?? 'unknown') };

@@ -1,12 +1,13 @@
 // The server address is asked for at launch until one is set. Rule: only an address where a
 // hoard server answers is kept; a refused one says what happened and what to do, keeps what
 // was typed, and leaves the keys in the dialog; once connected, the library's files reach the
-// server with no further step.
+// server with no further step. A server that lets in only devices it knows is given a code, once:
+// its key is kept in the system's encryption or not at all.
 // Run with `xvfb-run -a electron --no-sandbox scripts/server-setup.e2e.js`.
 
 'use strict';
 
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, safeStorage } = require('electron');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('fs');
@@ -39,17 +40,36 @@ require('../main.js');
 
 const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// a hoard server on a loopback port, over a throwaway repo
-async function startHoard() {
-  const repo = path.join(tmp, 'hoard');
+// the container these run in has no keyring, so the system's encryption is stood in for
+const system = { backend: 'gnome_libsecret', encrypts: true };
+const turned = (bytes) => Buffer.from(bytes).map((b) => b ^ 0x5a);
+Object.assign(safeStorage, {
+  isEncryptionAvailable: () => system.encrypts, getSelectedStorageBackend: () => system.backend,
+  encryptString: (text) => turned(text), decryptString: (bytes) => turned(bytes).toString('utf8')
+});
+
+// what a file holds; null for one the running app has locked, as Windows does for some of Chromium's own
+function held(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
+    if (!['EBUSY', 'EPERM', 'EACCES'].includes(err.code)) throw err;
+    console.log(`     not read, the app has it locked: ${path.relative(tmp, file)}`);
+    return null;
+  }
+}
+
+// a hoard server on a loopback port, over a throwaway repo; `asks`: only devices it knows get in
+async function startHoard(name, asks) {
+  const repo = path.join(tmp, name);
+  const state = path.join(tmp, `${name}-state`);
   execFileSync('git', ['init', '-q', repo]);
   const { openTree } = require('../server/tree.ts');
   const { createServer } = require('../server/http.ts');
+  const { openSignIn } = require('../server/sign-in.ts');
   const log = () => {};
-  const tree = await openTree({ repo, library: 'library', state: path.join(tmp, 'server-state'), log });
-  const server = createServer(tree, { log });
+  const tree = await openTree({ repo, library: 'library', state, log });
+  const server = createServer(tree, { log, signIn: asks ? await openSignIn({ state, log, checkAfterMinutes: 30, checkEveryHours: 12 }) : 'open-for-tests' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { tree, server, url: `http://127.0.0.1:${server.address().port}` };
+  return { tree, server, state, url: `http://127.0.0.1:${server.address().port}` };
 }
 
 async function main() {
@@ -57,8 +77,10 @@ async function main() {
   let failed = 0;
   let passed = 0;
   let hoard = null;
+  let locked = null;
   try {
-    hoard = await startHoard();
+    hoard = await startHoard('hoard', false);
+    locked = await startHoard('locked', true);
     let win;
     while (!(win = BrowserWindow.getAllWindows()[0])) await tick(50);
     const wc = win.webContents;
@@ -67,8 +89,8 @@ async function main() {
     const check = async (name, fn) => {
       try { await fn(); passed++; console.log('ok   ' + name); } catch (err) { failed++; console.log('FAIL ' + name + '\n     ' + (err && err.message || err)); }
     };
-    const submit = async (value) => {
-      await js(`(() => { const i = document.getElementById('ss-url'); i.value = ${JSON.stringify(value)}; document.querySelector('.server-setup form').requestSubmit(); })()`);
+    const submit = async (value, code = '') => {
+      await js(`(() => { const i = document.getElementById('ss-url'); i.value = ${JSON.stringify(value)}; document.getElementById('ss-code').value = ${JSON.stringify(code)}; document.querySelector('.server-setup form').requestSubmit(); })()`);
       while (await js(`document.querySelector('.ss-connect') && document.querySelector('.ss-connect').disabled`)) await tick(50);
     };
     const shown = () => js(`JSON.stringify({ open: !!document.querySelector('.server-setup'), error: document.getElementById('ss-error') && !document.getElementById('ss-error').hidden ? document.getElementById('ss-error').textContent : null, invalid: document.getElementById('ss-url') && document.getElementById('ss-url').getAttribute('aria-invalid'), described: document.getElementById('ss-url') && document.getElementById('ss-url').getAttribute('aria-describedby'), value: document.getElementById('ss-url') && document.getElementById('ss-url').value, focus: document.activeElement && document.activeElement.id })`).then(JSON.parse);
@@ -136,13 +158,75 @@ async function main() {
       await js(`document.querySelector('.ss-later').click()`);
       assert.equal((await shown()).open, false);
     });
+    const KEY = path.join(tmp, 'app', 'server-key.json');
+    const { codeFor } = require('../tests/support/sign-in-browser.ts');
+    const { openFiles } = require('../server/sign-in/files.ts');
+    const known = async () => (await (await openFiles(locked.state, () => {})).devices()).devices;
+    const codePart = () => js(`JSON.stringify({ shown: !!document.getElementById('ss-code') && document.getElementById('ss-code').checkVisibility(), invalid: document.getElementById('ss-code').getAttribute('aria-invalid'), value: document.getElementById('ss-code').value, url: document.getElementById('ss-url').value })`).then(JSON.parse);
+    await check('a server that lets in only devices it knows has its code asked for, and a wrong one is said to be', async () => {
+      await js('showServerSetup()');
+      assert.equal((await codePart()).shown, false);
+      await submit(locked.url);
+      let s = await shown();
+      assert.deepEqual([s.open, s.error, s.focus], [true, null, 'ss-code']);
+      assert.equal((await codePart()).shown, true);
+      await submit(locked.url, 'zzzzz zzzzz');
+      s = await shown();
+      assert.match(s.error, /That code did not work/);
+      assert.deepEqual([s.invalid, s.focus], [null, 'ss-code']);
+      assert.deepEqual(await codePart(), { shown: true, invalid: 'true', value: 'zzzzz zzzzz', url: locked.url });
+      assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'app', 'settings.json'), 'utf8')).server, hoard.url);
+      assert.equal(fs.existsSync(KEY), false);
+    });
+    await check('with the right code it is connected, its key is kept encrypted, and the library goes up', async () => {
+      await submit(locked.url, await codeFor(locked.state, 'app'));
+      assert.equal((await shown()).open, false);
+      assert.match(await js(`document.getElementById('hint').textContent`), /Your library is syncing/);
+      assert.deepEqual((await known()).map((d) => d.kind), ['app']);
+      const { value } = JSON.parse(fs.readFileSync(KEY, 'utf8'));
+      const { server, token } = JSON.parse(turned(Buffer.from(value, 'base64')).toString('utf8'));
+      assert.equal(server, locked.url);
+      assert.ok(token.length >= 32);
+      const written = new Map(fs.readdirSync(path.join(tmp, 'app'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).map((file) => [file, held(file)]));
+      assert.ok(written.get(KEY) && written.get(path.join(tmp, 'app', 'settings.json')), 'the app\'s own files are read');
+      assert.deepEqual([...written].filter(([, text]) => text?.includes(token)).map(([file]) => file), [], 'the key is written as it is');
+      let listed = [];
+      for (let i = 0; i < 100 && !listed.includes('library.json'); i++) { await tick(100); listed = locked.tree.changes(0, 5000).changes.map((c) => c.path); }
+      assert.ok(listed.includes('library.json'), listed.join(', '));
+    });
+    await check('at launch nothing is asked of a computer the server knows, and one it does not is asked for a code', async () => {
+      await js('askForServer()');
+      assert.equal((await shown()).open, false);
+      const files = await openFiles(locked.state, () => {});
+      for (const { id } of await known()) await files.removeDevice(id);
+      await js('askForServer()');
+      const s = await shown();
+      assert.deepEqual([s.open, s.error, s.focus, s.value], [true, null, 'ss-code', locked.url]);
+    });
+    await check('where the system encrypts nothing the key is not written, and the writer is told', async () => {
+      const before = fs.readFileSync(KEY, 'utf8');
+      // Linux also says that it encrypts when it would only scramble
+      const nothing = [{ encrypts: false }, ...(process.platform === 'linux' ? [{ encrypts: true, backend: 'basic_text' }] : [])];
+      for (const way of nothing) {
+        Object.assign(system, way);
+        if (!(await shown()).open) await js('askForServer()');
+        await submit(locked.url, await codeFor(locked.state, 'app'));
+        assert.equal((await shown()).open, false);
+        assert.match(await js(`document.getElementById('hint').textContent`), /asks for a new code the next time it starts/);
+        assert.equal(fs.readFileSync(KEY, 'utf8'), before);
+        await js('askForServer()');
+        assert.equal((await shown()).open, false);
+        const files = await openFiles(locked.state, () => {});
+        for (const { id } of await known()) await files.removeDevice(id);
+      }
+    });
     await check('no uncaught error on the way', async () => assert.deepEqual(errors, []));
   } catch (err) {
     failed++;
     console.error(err);
   } finally {
     console.log(`\n${passed} passed, ${failed} failed`);
-    if (hoard) { hoard.server.closeAllConnections(); hoard.server.close(); }
+    for (const one of [hoard, locked]) if (one) { one.server.closeAllConnections(); one.server.close(); }
     app.exit(failed ? 1 : 0);
   }
 }

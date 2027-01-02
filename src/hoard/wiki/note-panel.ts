@@ -577,19 +577,19 @@ export function startNotePanel(neo: NeoApiV7, pane: Pane, { editor }: { editor: 
   toggle.addEventListener('click', () => { flip(toggle); });
   closeButton.addEventListener('click', hide);
 
-  /** The command palette is as another window over both: a press on it is none on the page. */
-  const PALETTE = '#command-palette';
-  const isOutside = (at: EventTarget | null) => at instanceof Element && ![panel, toggle, links.countButton].some((own) => own.contains(at)) && !at.closest(PALETTE);
+  /** The command palette, and the cover while a check is due, are as another window over both: a press on them is none on the page. */
+  const WINDOWS = '#command-palette, #sign-in';
+  const isOutside = (at: EventTarget | null) => at instanceof Element && ![panel, toggle, links.countButton].some((own) => own.contains(at)) && !at.closest(WINDOWS);
   // Closed, it puts back the caret that the page had under the panel, and the focus goes along: in
   // the same task, so what it did to the document is still to be told of here.
   const windows = new MutationObserver(() => {});
   windows.observe(document.body, { childList: true });
-  const byPalette = () => windows.takeRecords().some(({ removedNodes }) => [...removedNodes].some((node) => node instanceof Element && node.matches(PALETTE)));
+  const byWindow = () => windows.takeRecords().some(({ removedNodes }) => [...removedNodes].some((node) => node instanceof Element && node.matches(WINDOWS)));
   document.addEventListener('pointerdown', (e) => { if (over && isOutside(e.target)) hide(); }, true);
   // what the panel lies over is not to have the focus unseen
   scroller.addEventListener('focusin', ({ target, relatedTarget: from }) => {
     if (!over || !isOutside(target)) return;
-    if (byPalette()) (from instanceof HTMLElement && !isOutside(from) ? from : panel).focus({ preventScroll: true });
+    if (byWindow()) (from instanceof HTMLElement && !isOutside(from) ? from : panel).focus({ preventScroll: true });
     else hide();
   });
   // before the page's own Esc, which goes back to the book or the list

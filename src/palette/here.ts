@@ -2,7 +2,13 @@
 import type { Here as KeyPlace } from './keys.ts';
 import type { Spot } from './sources.ts';
 
-const app = window as unknown as { NeoSplit?: { contains(node: Node | null): boolean } };
+const app = window as unknown as { NeoSplit?: { contains(node: Node | null): boolean }; popMenu?: { close?: (() => void) | null } };
+
+/** The menus at the caret go, as for a press elsewhere. What had the keyboard before has it again. */
+export function closeMenus() {
+  app.popMenu?.close?.();
+  document.querySelector('.spell-menu')?.remove();
+}
 
 /** What has the keyboard, whatever the page is told of it. */
 export const focused = () => Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get!.call(document) as Element | null;

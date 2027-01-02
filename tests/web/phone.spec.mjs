@@ -6,12 +6,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { appDevice } from '../support/sign-in.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 /** Set to a folder to keep a picture of each state. */
 const SHOTS = process.env.PHONE_SHOTS;
 
 let temp; let browser; let server; let url;
+/** What this file's phones and its own requests sign in as. */
+let app;
 
 function startServer() {
   const host = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
@@ -35,6 +38,7 @@ test.beforeAll(async () => {
   execFileSync('git', ['init', '-q', path.join(temp, 'repo')]);
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
   server = await startServer();
+  app = await appDevice(path.join(temp, 'state'));
   url = `http://${server.host}:${server.port}/`;
   browser = await chromium.launch();
 });
@@ -59,8 +63,8 @@ const chaptersWith = (words) => Object.entries(library()).filter(([name, text]) 
 
 /** A phone with its own storage. Anything that throws, or that the page's policy blocks, fails the test. */
 async function phone({ context, blocked } = {}) {
-  const own = context ?? await browser.newContext({ ...devices['Pixel 7'] });
-  if (blocked) await own.route('**/v1/**', (route) => route.abort('connectionrefused'));
+  const own = context ?? await browser.newContext({ ...devices['Pixel 7'], extraHTTPHeaders: app.headers });
+  if (blocked) await own.route(blocked, (route) => route.abort('connectionrefused'));
   const page = await own.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -222,13 +226,36 @@ test('words typed with the connection down are said to be waiting, and reach the
   expect([...errors, ...again.errors].filter((e) => !/^save:? refused/.test(e))).toEqual([]);
 });
 
-test('with the server unreachable at load the page says so, and Try again brings up the library', async () => {
+test('with the server unreachable at load the page says so, and its button brings up the library', async () => {
   const before = await phone();
   const id = await newBook(before.page);
   await expect.poll(() => library()['library.json'] ?? '').toContain(id);
   await before.context.close();
 
-  const { context, page } = await phone({ blocked: true });
+  const everything = '**/v1/**';
+  const { context, page } = await phone({ blocked: everything });
+  const cover = page.locator('#sign-in');
+  const unreached = cover.getByRole('alert').filter({ hasText: 'Neohoard cannot reach your server.' });
+  await expect(unreached).toBeVisible();
+  await shot(page, 'unreached');
+  const again = cover.getByRole('button', { name: 'Unlock' });
+  await again.tap();
+  await expect(unreached).toBeVisible();
+  await context.unroute(everything);
+  await again.tap();
+  await expect(cover).toHaveCount(0);
+  await shelf(page);
+  await expect(page.locator(`.book[data-book-id="${id}"]`)).toBeVisible();
+});
+
+test('with the library unreadable at load the page says so, and Try again brings it up', async () => {
+  const before = await phone();
+  const id = await newBook(before.page);
+  await expect.poll(() => library()['library.json'] ?? '').toContain(id);
+  await before.context.close();
+
+  const allButSignIn = (at) => at.pathname.startsWith('/v1/') && !at.pathname.startsWith('/v1/sign-in');
+  const { context, page } = await phone({ blocked: allButSignIn });
   const down = page.locator('#web-down');
   await expect(down).toHaveAttribute('role', 'alert');
   await expect(down).toBeVisible();
@@ -237,7 +264,7 @@ test('with the server unreachable at load the page says so, and Try again brings
   await again.tap();
   await expect(down).toBeVisible();
   await expect(again).toBeEnabled();
-  await context.unroute('**/v1/**');
+  await context.unroute(allButSignIn);
   await again.tap();
   await expect(down).toHaveCount(0);
   await shelf(page);
@@ -336,14 +363,14 @@ test('Chromium reads each page\'s manifest without complaint, under the page\'s 
 /** Another device's own calls on the server. */
 const api = {
   file: (name) => `${url}v1/files/${name.split('/').map(encodeURIComponent).join('/')}`,
-  async etag(name) { return (await fetch(this.file(name))).headers.get('etag'); },
+  async etag(name) { return (await app.fetch(this.file(name))).headers.get('etag'); },
   async put(name, text) {
-    const res = await fetch(this.file(name), { method: 'PUT', body: text, headers: { 'If-Match': await this.etag(name) } });
+    const res = await app.fetch(this.file(name), { method: 'PUT', body: text, headers: { 'If-Match': await this.etag(name) } });
     expect(res.status).toBe(200);
   },
-  async remove(name) { expect((await fetch(this.file(name), { method: 'DELETE', headers: { 'If-Match': await this.etag(name) } })).status).toBe(200); },
+  async remove(name) { expect((await app.fetch(this.file(name), { method: 'DELETE', headers: { 'If-Match': await this.etag(name) } })).status).toBe(200); },
   async move(from, to) {
-    const res = await fetch(`${url}v1/moves`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to, ifMatch: (await this.etag(from)).replaceAll('"', '') }) });
+    const res = await app.fetch(`${url}v1/moves`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to, ifMatch: (await this.etag(from)).replaceAll('"', '') }) });
     expect(res.status).toBe(200);
   },
 };
@@ -391,7 +418,7 @@ for (const where of ['here, before a reload', 'on another device while the book 
     const list = () => JSON.parse(library()[`${id}/book.json`]);
     await expect.poll(() => list().chapterOrder).toContain(chId);
     // a second chapter, so there is a book left
-    const res = await fetch(api.file(`${id}/chapters/ch-stays.html`), { method: 'PUT', body: '<p>This one stays.</p>', headers: { 'If-None-Match': '*' } });
+    const res = await app.fetch(api.file(`${id}/chapters/ch-stays.html`), { method: 'PUT', body: '<p>This one stays.</p>', headers: { 'If-None-Match': '*' } });
     expect(res.ok).toBe(true);
     await api.put(`${id}/book.json`, JSON.stringify({ ...list(), chapterOrder: [chId, 'ch-stays'] }));
     await page.reload();
