@@ -5,7 +5,7 @@ import { html } from '@codemirror/lang-html';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
-import { drawSelection, EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
 import { cellEditors, editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
 import { chooser } from './chooser.ts';
@@ -25,6 +25,7 @@ import { live } from './live.ts';
 import { PHONE, shownIn } from './phone.ts';
 import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
+import { drawnSelection } from './selection.ts';
 import { modelField, ticksOnly, trusted } from './state.ts';
 import { theme } from './theme.ts';
 import { snap } from './units.ts';
@@ -154,7 +155,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         // Only "\n" splits lines, so a "\r" stays in the text and every byte survives.
         EditorState.lineSeparator.of("\n"),
         history(),
-        drawSelection(),
+        drawnSelection(),
         enterNow,
         EditorView.lineWrapping,
         noteHost.of(options.host),
