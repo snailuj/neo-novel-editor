@@ -148,8 +148,8 @@ test('a command that writes a file twice does not take its own write for a save'
   setTaskDeps({ write: (root, rel, text) => { wrote.push(rel); writeAtomic(root, rel, text); } });
   assert.equal(v.run('sweep').code, 0);
   setTaskDeps({ write: writeAtomic });
-  // the tasks, a card in each of the two files, then the marks of the cards owed taken off
-  assert.deepEqual(wrote.sort(), [MARKS, NOTE, BACKLOG, BACKLOG].sort());
+  // an ID for the line typed without one, the new tasks, a card in each file, the owed marks off
+  assert.deepEqual(wrote.sort(), [MARKS, NOTE, BACKLOG, BACKLOG, BACKLOG].sort());
 });
 
 test('a sweep that has to read again still tells of every task it added', (t) => {
