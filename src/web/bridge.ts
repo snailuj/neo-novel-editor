@@ -17,6 +17,7 @@ import { createWrites } from './writes.ts';
 declare const JSZip: new () => Zip;
 declare const flushAllSaves: () => void;
 declare const keepUnsavedWords: () => unknown;
+declare const stopReadAloud: (leaveCaret: boolean) => void;
 
 const RETRY_MS = 15_000;
 const LOOK_MS = 3_000;
@@ -210,6 +211,7 @@ function followTheme(): void {
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
+signIn.onLeave(() => { if (appHeld()?.book) stopReadAloud(false); });
 signIn.onLeave(() => { leaving(); saveNote(); win.hoard?.paneMarks.stored(true); });
 // a chapter's save that was turned away would else wait for the app's next round of saving, up to 20 seconds off
 signIn.onOpen(() => { openedAt = Date.now(); send(); if (appHeld()) flushAllSaves(); });

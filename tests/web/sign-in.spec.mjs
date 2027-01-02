@@ -491,6 +491,58 @@ for (const what of ['a chapter', 'a note']) {
   });
 }
 
+test('a chapter being read aloud, or about to be, is not heard once the page is covered', async () => {
+  const { page, errors } = await v.added();
+  // Chromium here has no voice: this one says a sentence in 200 ms, and is found as the test says
+  await page.addInitScript(() => {
+    window.said = [];
+    window.voices = [];
+    let speaking = 0;
+    Object.defineProperty(window, 'speechSynthesis', { value: {
+      getVoices: () => window.voices, addEventListener() {},
+      cancel() { clearTimeout(speaking); },
+      speak(one) { window.said.push([one.text, window.neoSignIn.now.at]); speaking = setTimeout(() => one.onend(), 200); },
+    } });
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  });
+  await page.reload();
+  await unlock(page);
+  await newChapter(page);
+  await page.keyboard.type(Array.from({ length: 40 }, (_, i) => `Wave ${i}.`).join(' '));
+  await page.keyboard.press('Control+Home');
+  // the page in a browser has no key for it, as Pocket has none (app/core.js, `readAloud`): this is what the key would call
+  const readAloud = () => page.evaluate(() => { toggleReadAloud(); });
+  const voice = () => page.evaluate(() => { window.voices = [{ name: 'Reader', lang: 'en-GB', default: true, localService: true }]; });
+  const said = () => page.evaluate(() => window.said);
+
+  await readAloud(); // no voice yet
+  await runOut(page);
+  await hears(page);
+  await expect(cover(page)).toBeVisible();
+  await voice();
+  await page.waitForTimeout(1000);
+  expect(await said()).toEqual([]);
+  await unlock(page);
+  await page.waitForTimeout(500);
+  expect(await said()).toEqual([]);
+
+  await readAloud();
+  await expect.poll(async () => (await said()).length).toBeGreaterThan(2);
+  const before = await standing(page);
+  await runOut(page);
+  await hears(page);
+  await expect(cover(page)).toBeVisible();
+  const heard = (await said()).length;
+  await page.waitForTimeout(1000);
+  expect((await said()).length).toBe(heard);
+  expect((await said()).filter(([, at]) => at !== 'open')).toEqual([]);
+  await unlock(page);
+  expect((await standing(page)).chosen).toEqual(before.chosen);
+  await readAloud();
+  await expect.poll(async () => (await said()).length).toBeGreaterThan(heard);
+  expect(others(errors)).toEqual([]);
+});
+
 test('the list of commands is up again after the check, with what was typed in it', async () => {
   const { page, errors } = await v.added();
   await unlock(page);
