@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile, quit } from '../support/launch.mjs';
 import { caretAt, keptWords, LINES, PAGE, pageBeside, pageFile, paneAlert, VELL } from '../support/pane-page.mjs';
 
 // Rule: words typed in a wiki page that a save could not write stay with the page until the
@@ -215,9 +215,7 @@ const typeTwins = async (page) => {
 };
 const words = (page) => page.locator(keptWords).evaluate((el) => el.textContent.split('\n').filter(Boolean));
 const quitNow = async (fixture) => {
-  const gone = fixture.app.waitForEvent('close');
-  await fixture.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
-  await gone;
+  await quit(fixture.app);
 };
 const TOLD = {
   'on the page': async ({ page }) => { await expect(page.locator(paneAlert)).toContainText('was not saved'); return page; },

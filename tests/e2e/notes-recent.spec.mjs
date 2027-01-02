@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATED, commitNote, datedProfile, titleOf } from '../support/dated-vault.mjs';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook } from '../support/launch.mjs';
 import { contrast, small } from '../support/looks.mjs';
 import { EDITOR, LINES, PAGE, answers, editAt, holding, launchVault, onDisk, placeButton, release, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
 

@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { resize, seedBook, sendMenu } from '../support/launch.mjs';
 import { contrast, small } from '../support/looks.mjs';
 import { EDITOR, LINES, PAGE, VAULT, answers, editAt, launchVault, note, onDisk, openNote, placeButton, showing } from '../support/notes-vault.mjs';
 import { run } from '../support/palette.mjs';
@@ -30,9 +30,7 @@ const title = (page) => page.locator(`${PAGE} .hoard-wiki-title`);
 const said = (page) => page.locator('.hoard-ripple .hoard-status').first();
 /** The sections in the pane beside a book, in their order there. */
 const inPane = (page) => page.locator('#side-pane .plugin-side').evaluateAll((all) => all.map((el) => el.dataset.pane));
-const menu = (app, command) => app.evaluate(({ BrowserWindow }, command) => {
-  BrowserWindow.getAllWindows()[0].webContents.send('menu', { type: 'plugin-command', plugin: 'hoard', command });
-}, command);
+const menu = (app, command) => sendMenu(app, { type: 'plugin-command', plugin: 'hoard', command });
 /** What the system's own message boxes said since. */
 const boxes = (app) => app.evaluate(({ dialog }) => {
   globalThis.__boxes = [];
@@ -335,8 +333,7 @@ for (const [name, { library, list, size = [1280, 800], rtl }] of Object.entries(
   test(`the bar and both sections can be read and hit, and line up under NEO's name: ${name}`, async () => {
     await withVault(async (vault) => {
       const { app, page } = vault;
-      await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, size);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size[0]);
+      await resize(app, page, ...size);
       if (rtl) await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
       if (list) {
         await page.locator('#notes-edge').focus();

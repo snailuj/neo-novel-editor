@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile, resize } from '../support/launch.mjs';
 import { EDITOR, LINES, launchVault } from '../support/notes-vault.mjs';
 import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 
@@ -514,8 +514,7 @@ test('each row and button is 44px and all words stand out from what is behind th
     for (const theme of ['night', 'light']) {
       await page.evaluate((theme) => document.body.classList.toggle('light', theme === 'light'), theme);
       for (const width of [1440, 480]) {
-        await app.evaluate(({ BrowserWindow }, width) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(width, 800); }, width);
-        await page.waitForFunction((width) => innerWidth === width, width);
+        await resize(app, page, width, 800);
         await openPalette(page);
         const measure = () => page.evaluate(() => {
           const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });

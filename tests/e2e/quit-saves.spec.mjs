@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { quit } from '../support/launch.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -40,9 +41,7 @@ const SLOW = {
 /** The window gone as `end` says, and NEO's Notes screen on the same library after. */
 const ENDS = {
   'NEO quits': async (vault) => {
-    const gone = vault.app.waitForEvent('close');
-    await vault.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
-    await gone;
+    await quit(vault.app);
     return launchVault({ profile: vault.profile });
   },
   'the window loads again': async (vault, there) => {

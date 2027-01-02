@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { EDITOR, PAGE, placeButton } from '../support/notes-vault.mjs';
@@ -21,7 +22,7 @@ async function hold(page, key, times = 6) {
   await page.keyboard.up(key);
 }
 const width = async ({ app, page }, wide, zoom = 1) => {
-  await app.evaluate(({ BrowserWindow }, wide) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(...wide); }, wide);
+  await resize(app, page, ...wide);
   await page.waitForFunction((wide) => innerWidth === wide[0] && innerHeight === wide[1], wide);
   await page.evaluate((zoom) => document.documentElement.style.setProperty('--ui-zoom', String(zoom)), zoom);
 };

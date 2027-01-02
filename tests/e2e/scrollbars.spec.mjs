@@ -2,6 +2,7 @@
 // over one, the edge that drags the list wider among them, so a thumb taken hold of scrolls.
 // (The phone's page in a desktop browser: tests/web/scrollbars.)
 import { expect, test } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { VAULT, launchVault, note, unfold } from '../support/notes-vault.mjs';
 import { NOTES_SCREENS, mouseOnEdge, rightly, scrollbarFaults, showNotesScreen } from '../support/scrollbars.mjs';
 
@@ -21,8 +22,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await vault?.fixture.close(); });
 
 async function size(width, height) {
-  await vault.app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, [width, height]);
-  await expect.poll(() => vault.page.evaluate(() => innerWidth)).toBe(width);
+  await resize(vault.app, vault.page, width, height);
 }
 const reading = (dir) => vault.page.evaluate((dir) => { document.documentElement.dir = dir; }, dir);
 

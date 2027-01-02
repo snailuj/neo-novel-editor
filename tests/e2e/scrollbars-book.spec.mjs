@@ -2,7 +2,7 @@
 // over the book's scrollbar, with the book showing its outline as a list or as cards.
 // (The served page: tests/web/scrollbars.)
 import { expect, test } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile, resize } from '../support/launch.mjs';
 import { caretInBook, columnSettled, followLink, libraryProfile } from '../support/library-pages.mjs';
 import { interfaceSize } from '../support/notes-vault.mjs';
 import { scrollbarFaults } from '../support/scrollbars.mjs';
@@ -40,7 +40,7 @@ async function beside() {
 }
 
 async function size(app, page, width, height) {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, [width, height]);
+  await resize(app, page, width, height);
   await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
 }
 

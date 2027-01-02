@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 import { launchVault, note, showing, unfold, VAULT, vaultProfile } from '../support/notes-vault.mjs';
 
 // The sync mark (app/sync-mark.js; port-plan/plans/sync-state-design.md). A test run's
@@ -314,8 +314,7 @@ test('on the Notes screen the mark says what the bar\u2019s does, opens the popo
 
     // at both sizes: a 44px target inside the list's column, and a popover that stays in the window
     for (const [width, zoom] of [[1440, 1], [700, 1.5]]) {
-      await app.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0].setContentSize(w, 900); }, width);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await resize(app, page, width, 900);
       await page.evaluate((zoom) => {
         document.documentElement.style.setProperty('--ui-zoom', String(zoom));
         document.documentElement.classList.toggle('ui-zoomed', zoom > 1);

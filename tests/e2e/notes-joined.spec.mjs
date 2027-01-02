@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook } from '../support/launch.mjs';
 import { ADA, LINES, PAGE, VAULT, answers, editAt, launchVault, note, onDisk, openNote, placeButton, row, showing } from '../support/notes-vault.mjs';
 
 // The page on the Notes screen keeps the page column's rules, with no book open and another

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 import {
   SEED, IDS, words, bookDir, readChapterWords, onDisk, seed, errorLog, pageIds, listedIds, flush, paragraph, split, merge, remove, restore, lock, refused, unlock, holdReplies, held, release,
 } from '../support/undo-words.mjs';

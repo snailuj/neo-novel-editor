@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, seedBook } from '../support/launch.mjs';
 
 // The milestone Comment-Survives-Reopen. Rules: a comment on a passage is kept in the
 // library's .neo/ folder, drawn on the words it quotes, and committed with the chapter

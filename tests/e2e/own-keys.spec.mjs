@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook, writeClipboard } from '../support/launch.mjs';
 import { EDITOR, launchVault, placeButton, row } from '../support/notes-vault.mjs';
 import { choose, launch, openPalette, rows, run } from '../support/palette.mjs';
 
@@ -438,7 +438,7 @@ test('straight after NEO has put typing right, a command is what the next undo t
     const html = () => page.locator('#chapters .chapter-body p').first().innerHTML();
     await page.evaluate(() => { delete library.markdownOff; });
     await give(page, { pasteAndMatchStyle: 'Alt+V' });
-    await app.evaluate(({ clipboard }) => { clipboard.writeText(' ropes'); });
+    await writeClipboard(app, { text: ' ropes' });
     for (const [way, act] of [['its own key', () => page.keyboard.press('Alt+v')], ['the palette', () => run(page, 'Paste and Match Style')]]) {
       await choose(page, '#chapters .chapter-body p', 31);
       // with nothing in between, the next undo is of the italic

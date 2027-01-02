@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 // Step 5, Wiki-Moves-Into-Neo, as page files. Rules: Markdown pages picked in the file
 // picker come into wiki/, each page a file named for its source, its words as written and

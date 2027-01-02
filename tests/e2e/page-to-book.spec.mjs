@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { resize, seedBook, sendMenu } from '../support/launch.mjs';
 import { columnSettled } from '../support/library-pages.mjs';
 import { ADA, EDITOR, PAGE, VAULT, answers, editAt, holding, launchVault, note, onDisk, openNote, placeButton, release, row, showing } from '../support/notes-vault.mjs';
 
@@ -63,9 +63,7 @@ async function openWindow(page, { level = '' } = {}) {
 }
 /** A press where a control is, whether or not it answers one. */
 const press = (locator) => locator.click({ force: true });
-const command = (app, name = 'turn-into-book') => app.evaluate(({ BrowserWindow }, name) => {
-  BrowserWindow.getAllWindows()[0].webContents.send('menu', { type: 'plugin-command', plugin: 'hoard', command: name });
-}, name);
+const command = (app, name = 'turn-into-book') => sendMenu(app, { type: 'plugin-command', plugin: 'hoard', command: name });
 
 /** The books on disk that were made from a page, each with its chapters as they are in their files. */
 const madeBooks = (library) => readdirSync(library).filter((name) => existsSync(path.join(library, name, 'book.json'))).map((folder) => {
@@ -268,7 +266,7 @@ test('while the window is up no command of the menu is taken, its own among them
     await openWindow(page);
     await dialog(page).getByLabel('Book title').fill('Kept');
     await command(app);
-    for (const type of ['settings', 'help', 'new-book']) await app.evaluate(({ BrowserWindow }, type) => { BrowserWindow.getAllWindows()[0].webContents.send('menu', { type }); }, type);
+    for (const type of ['settings', 'help', 'new-book']) await sendMenu(app, { type });
     await page.waitForTimeout(300);
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await expect(dialog(page).getByLabel('Book title')).toHaveValue('Kept');
@@ -899,7 +897,7 @@ test('in a window 700 wide, and in the smallest at the largest interface size, a
   await onRoad(async ({ app, page }) => {
     await openWindow(page, { level: '3' });
     for (const [width, height, zoom] of [[1440, 900, 1], [700, 800, 1], [700, 600, 1], [700, 600, 1.5], [700, 600, 3]]) {
-      await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, [width, height]);
+      await resize(app, page, width, height);
       await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
       await page.evaluate((zoom) => { library.uiZoom = zoom; applyFonts(); }, zoom);
       const at = await dialog(page).evaluate((node) => {

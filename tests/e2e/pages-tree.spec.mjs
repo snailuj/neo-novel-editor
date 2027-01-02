@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, seedBook } from '../support/launch.mjs';
 import {
   caretInBook, columnSettled, fileOf as readPage, followLink, inManuscript, libraryProfile as library, pagesTab, rowMenu, rowNames, rowOf,
 } from '../support/library-pages.mjs';

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { answers, EDITOR, editAt, holding, launchVault, note, onDisk, openNote, PAGE, release } from '../support/notes-vault.mjs';
@@ -39,7 +40,7 @@ const file = (library, id) => expect.poll(() => read(library, id), { timeout: 10
 
 async function launch(options = {}) {
   const vault = await launchVault({ notes: NOTES, ...options });
-  await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
+  await resize(vault.app, vault.page, 1440, 900);
   return vault;
 }
 /** The note open with the caret in its last empty line. */

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 // Book-only keys and actions. Rule for all of them: a key or action that acts on the book does
 // nothing to the book while the caret is in the page column (split-view.md, Book-Shortcuts). Each

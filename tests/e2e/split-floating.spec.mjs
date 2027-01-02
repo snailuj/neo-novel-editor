@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 
 // Pinned panes that float when the page column needs the room (split-view-design.md, "When there
 // is not room for everything", steps 3 and 4; split-column.js). The pins are pressed in the
@@ -9,8 +9,7 @@ const TIP = 'Kept open where there is room. Floating now: the page column needs 
 const LONG = Array.from({ length: 60 }, (_, i) => `<p>Line ${i}. The tide came in at dusk.</p>`).join('');
 
 async function setWindow(app, page, width) {
-  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 800), width);
-  await page.waitForFunction((w) => innerWidth === w, width);
+  await resize(app, page, width, 800);
 }
 
 async function start() {

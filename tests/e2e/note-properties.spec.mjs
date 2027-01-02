@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWindow, resize } from '../support/launch.mjs';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GO, openGo } from '../support/go-to.mjs';
@@ -53,7 +54,7 @@ const says = (page, words) => expect(page.locator(PAGE)).toContainText(words);
 async function onNote(use, open = ['Tide tables', 'Lore', 'Coast'], first = async () => {}, notes = VAULT) {
   const vault = await launchVault({ notes });
   try {
-    await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
+    await resize(vault.app, vault.page, 1440, 900);
     await first(vault);
     await openNote(vault.page, ...open);
     await expect(block(vault.page)).toBeVisible();
@@ -225,13 +226,7 @@ const WAYS = {
     await block(page).getByRole('link', { name: 'Harbour' }).click();
     await expect(title(page)).toHaveText('Harbour');
   },
-  'closes the window': ({ app }) => {
-    const closed = app.waitForEvent('close');
-    return app.evaluate(({ app, BrowserWindow }) => {
-      app.once('window-all-closed', () => app.quit());
-      setImmediate(() => BrowserWindow.getAllWindows()[0].close());
-    }).then(() => closed);
-  },
+  'closes the window': ({ app }) => closeWindow(app, app.windows()[0]),
 };
 for (const [way, go] of Object.entries(WAYS)) {
   test(`a value typed as the writer ${way} is in the note it was typed in, and in no other`, async () => {
@@ -585,8 +580,7 @@ for (const width of [1440, 700]) {
     test(`${comes}, ${width} wide, moves no property and covers none, and a press on its way to a value makes no other change`, async () => {
       await onNote(async (vault) => {
         const { app, page } = vault;
-        await app.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0].setContentSize(w, 900); }, width);
-        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+        await resize(app, page, width, 900);
         await answers(app, { 'pages.edit': theirs ? 'hold' : 'fail late' });
         if (theirs) {
           await field(page, 'draft status').click();
@@ -632,8 +626,7 @@ for (const width of [1440, 700]) {
 test('in a narrow window, a press that meets a choice of texts the moment it comes chooses nothing; one after that does, and a key does at once', async () => {
   await onNote(async (vault) => {
     const { app, page } = vault;
-    await app.evaluate(({ BrowserWindow }) => { const [w] = BrowserWindow.getAllWindows(); w.setMinimumSize(300, 300); w.setContentSize(420, 800); });
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(420);
+    await resize(app, page, 420, 800);
     const card = page.locator(`${PAGE} .hoard-note-card`);
     const theirs = card.getByRole('button', { name: 'Use the file\'s text' });
     /** The choice comes while a property's list is open. */

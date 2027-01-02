@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 
 // Rule: the manuscript's centre sits midway between the inner edges of the docked panes, in every
 // pin state. The inner edges are read from the panes' own boxes, not from the widths the
@@ -29,8 +29,7 @@ const CASES = [
 ];
 
 async function setUp(app, page, { width, zoom, nav, side, wide, darlings, board, column }) {
-  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 800), width);
-  await page.waitForFunction((w) => innerWidth === w, width);
+  await resize(app, page, width, 800);
   await page.evaluate(({ zoom, nav, side, wide, darlings, board, column }) => {
     document.documentElement.style.setProperty('--ui-zoom', String(zoom));
     pinPane('nav', nav);

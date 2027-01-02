@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 import fsFunctions from '../support/fs-functions.cjs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

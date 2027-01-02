@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, seedBook } from '../support/launch.mjs';
 
 // The left pane's tab strip (index.html #nav-tabs, app.js, and addPane's nav option in
 // plugins.js, API 7). Chapters, or the view's own list, is the built-in first tab; a plugin's

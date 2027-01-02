@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook, sendMenu } from '../support/launch.mjs';
 import { ADA, EDITOR, PAGE, TIDES, VAULT, editAt, launchVault, onDisk, openNote, placeButton, row, showing, vaultOnDisk } from '../support/notes-vault.mjs';
 
 // Rule: with the Notes screen showing, what acts on a book does nothing, however it is asked for:
@@ -84,7 +84,7 @@ test('a book\'s menu command does nothing on the Notes screen, wherever the keyb
   expect(BOOKS.length).toBeGreaterThan(20);
   await onNote(async (vault) => {
     const { app, page } = vault;
-    const send = (msg) => app.evaluate(({ BrowserWindow }, msg) => { BrowserWindow.getAllWindows()[0].webContents.send('menu', msg); }, msg);
+    const send = (msg) => sendMenu(app, msg);
     for (const [spot, go] of Object.entries(SPOTS)) {
       await go(page);
       await changesNothing(vault, `every message, ${spot}`, async () => {
@@ -110,9 +110,7 @@ const NEEDS = {
 test('a plugin\'s command about a book does nothing on the Notes screen but say at the foot of the list what it needs', async () => {
   await onNote(async (vault) => {
     const { app, page } = vault;
-    const run = (command) => app.evaluate(({ BrowserWindow }, command) => {
-      BrowserWindow.getAllWindows()[0].webContents.send('menu', { type: 'plugin-command', plugin: 'hoard', command });
-    }, command);
+    const run = (command) => sendMenu(app, { type: 'plugin-command', plugin: 'hoard', command });
     await SPOTS['in the note\'s editor'](page);
     const said = page.locator('#notes-status .plugin-status');
     for (const [command, words] of Object.entries(NEEDS)) {

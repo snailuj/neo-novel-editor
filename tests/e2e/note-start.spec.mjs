@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -327,8 +328,7 @@ for (const side of ['Notes', 'Search', 'Ripple']) {
 
 test('an offer leaves the bar at the foot of the Notes screen in reach at twice the size', async () => {
   await IN_BOTH['on the Notes screen'](async ({ page, fixture }) => {
-    await fixture.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1000, 800); });
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1000);
+    await resize(fixture.app, page, 1000, 800);
     await answers(fixture.app, { 'pages.create': 'fail' });
     await WAYS['a click in the text'](page);
     await expect(line(page)).toHaveText(EMPTY);

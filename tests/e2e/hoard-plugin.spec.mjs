@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 // hoard's two halves, as `npm run build` puts them in plugins/hoard. The window half pings
 // the main half through neo.invoke when it activates, and only once the answer comes back

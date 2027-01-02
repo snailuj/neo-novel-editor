@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readClipboard, writeClipboard } from '../support/launch.mjs';
 import { EDITOR, launchVault, note, onDisk, openNote, PAGE, row } from '../support/notes-vault.mjs';
 import { clickOn, dragOver, marked, readMarks } from '../support/pane-page.mjs';
 
@@ -26,8 +27,8 @@ const using = async (title, run) => {
     await run({
       ...vault, id,
       file: () => onDisk(library, id),
-      copyIn: (data) => app.evaluate(({ clipboard }, data) => clipboard.write(data), data),
-      copied: () => app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML().replace(/^<meta[^>]*>/, '') })),
+      copyIn: (data) => writeClipboard(app, data),
+      copied: () => readClipboard(app).then(({ text, html }) => ({ text, html: html.replace(/^<meta[^>]*>/, '') })),
     });
   } finally {
     await vault.fixture.close();

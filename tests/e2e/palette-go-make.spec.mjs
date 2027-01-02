@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { GO, GO_CHOSEN, GO_FIELD, goClosed, goRows, launchGo, openGo } from '../support/go-to.mjs';
@@ -189,7 +190,7 @@ test('a second quick Shift+Enter does nothing, on the row that makes a note and 
       if (name === title) expect((await lines(page, BESIDE)).filter((line) => !line).length, `${name}: ${first}, ${second}`).toBeLessThan(2);
     }
     // on Close, which a touch screen has, and a small window, too
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(620, 700); });
+    await resize(app, page, 620, 700);
     await choose(page, FIRST, 4, 11);
     await openGo(page, 'Ebb');
     await page.keyboard.press('Shift+Tab');

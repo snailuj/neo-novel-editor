@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 // Step 7, Librarian-Watches-Edits: "the librarian flags a forgotten reference in a
 // chapter". Rules: a wiki page named in new writing gets one librarian comment on the

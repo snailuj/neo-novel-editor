@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, seedBook } from '../support/launch.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';

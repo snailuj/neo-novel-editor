@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { closeWindow, launchProfile, quit, resize } from '../support/launch.mjs';
 import { NOTE_LINES, PAGE, caretAt, pageBeside, pageFile, columnSettled } from '../support/pane-page.mjs';
 import { pressOnCard } from '../support/save-card.mjs';
 
@@ -24,12 +24,8 @@ const VELL_HTML = '<p data-block="b1">A page of NEO\'s own.</p>';
 const TYPED = ' It leans.';
 
 const WAYS = {
-  'NEO quits': (app) => app.evaluate(({ app }) => { setImmediate(() => app.quit()); }),
-  'the window is closed': (app) => app.evaluate(({ app, BrowserWindow }) => {
-    // on a Mac NEO stays open with no window; the test ends it either way
-    app.once('window-all-closed', () => app.quit());
-    setImmediate(() => BrowserWindow.getAllWindows()[0].close());
-  }),
+  'NEO quits': (app) => quit(app),
+  'the window is closed': (app) => closeWindow(app, app.windows()[0]),
 };
 
 /** NEO closed one of WAYS, and gone. */
@@ -246,8 +242,7 @@ for (const [size, { width, height, zoom, lines }] of Object.entries({
       await page.evaluate(([id, words]) => localStorage.setItem('hoard-note-beside', JSON.stringify({ [id]: words })), [NOTE, words]);
       await page.reload();
       await page.waitForFunction(() => !!window.hoard);
-      await fixture.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height]);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await resize(fixture.app, page, width, height);
       await page.evaluate(async (zoom) => {
         document.documentElement.style.setProperty('--ui-zoom', zoom);
         await openBook((await neo.readLibrary()).shelves[0].bookIds[0]);

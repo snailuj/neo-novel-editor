@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { editCommand, writeClipboard } from '../support/launch.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { GO, goClosed, launchGo, NOTES, openGo } from '../support/go-to.mjs';
@@ -39,7 +40,7 @@ async function awaited({ page, app }, name, during) {
   await release(app);
 }
 
-const menu = ({ app }, does) => app.evaluate(({ BrowserWindow }, does) => { BrowserWindow.getAllWindows()[0].webContents[does](); }, does);
+const menu = ({ app }, does) => editCommand(app, does);
 const UNDO = { 'Ctrl+Z': ({ page }) => page.keyboard.press('Control+z'), 'the menu\'s Undo': (vault) => menu(vault, 'undo') };
 const REDO = { 'Ctrl+Y': ({ page }) => page.keyboard.press('Control+y'), 'Ctrl+Shift+Z': ({ page }) => page.keyboard.press('Control+Shift+z'), 'the menu\'s Redo': (vault) => menu(vault, 'redo') };
 
@@ -147,7 +148,7 @@ test('a change of the book\'s chapters that was undone is not put back by a key 
 });
 
 const PASTED = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of what was pasted, some seventy letters long as real words are`).join('\r\n');
-const copy = ({ app }, what) => app.evaluate(({ clipboard }, what) => { clipboard.clear(); clipboard.write(what); }, what);
+const copy = ({ app }, what) => writeClipboard(app, what);
 /** How long the words took to go into the note shown last, in milliseconds. */
 const took = (page) => page.evaluate(() => performance.getEntriesByName('new-note.typed-on').at(-1).duration);
 

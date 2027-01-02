@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { writeClipboard } from '../support/launch.mjs';
 import { caretAt, LINES, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
 // Rule, one sentence for every path: typing in a paragraph of a page in the pane changes
@@ -393,7 +394,7 @@ test('words cut or copied across breaks keep the breaks where they are pasted, i
 
 test('a break\'s tag from another program\'s clipboard comes in as a plain break', async () => {
   await withPane(async ({ fixture, page, file, caret }) => {
-    await fixture.app.evaluate(({ clipboard }) => clipboard.write({ text: 'x', html: 'one<br data-hoard-source="&lt;script&gt;window.__ran=1&lt;/script&gt;">two<br data-hoard-source="&lt;br onclick=&quot;x&quot;&gt;">three' }));
+    await writeClipboard(fixture.app, { text: 'x', html: 'one<br data-hoard-source="&lt;script&gt;window.__ran=1&lt;/script&gt;">two<br data-hoard-source="&lt;br onclick=&quot;x&quot;&gt;">three' });
     await caret('post one', 'end');
     await page.keyboard.press('Control+v');
     await expect.poll(() => file()).toBe(between('aa').replace('post one', 'post oneone<br>two<br>three'));

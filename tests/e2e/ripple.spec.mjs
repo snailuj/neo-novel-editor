@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 // Step 10, Ripple-Runs-In-App, on pages as files: "a change to a page ripples to the pages
 // it touches, and the rulings log records each ruling". Rules: Run Ripple starts watching

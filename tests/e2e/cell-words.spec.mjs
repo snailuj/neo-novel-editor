@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readClipboard } from '../support/launch.mjs';
 import { EDITOR, launchVault, note, onDisk, openNote } from '../support/notes-vault.mjs';
 import { NOTE_LINES, clickOn, dragOver, marked, readMarks } from '../support/pane-page.mjs';
 
@@ -247,7 +248,7 @@ test('an arrow goes on out of a cell that ends in a suggestion, and out of a lin
 
 test('words copied from a cell are the words shown, with no half of a sign', async () => {
   await withStones(async ({ app, page, library }) => {
-    const held = async () => { await page.keyboard.press('Control+c'); return app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML() })); };
+    const held = async () => { await page.keyboard.press('Control+c'); return readClipboard(app); };
     await seen(page, 'By boat');
     for (const text of ['the north', 'shore quarry', 'stone here By']) {
       await dragOver(page, text);

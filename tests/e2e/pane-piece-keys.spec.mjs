@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readClipboard } from '../support/launch.mjs';
 import { LINES, pageBeside, pageFile } from '../support/pane-page.mjs';
 
 // Rule, one sentence for every path: a locked piece (a link, an image) is one letter to the
@@ -226,7 +227,7 @@ test('words selected in a link to a missing page are copied as selected, and the
     const box = await link.boundingBox();
     await page.mouse.dblclick(box.x + 6, box.y + box.height / 2);
     await page.keyboard.press('Control+c');
-    expect(await fixture.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('the');
+    expect((await readClipboard(fixture.app)).text).toBe('the');
     expect(pageFile(library)).toBe(html);
   } finally {
     await fixture.close();

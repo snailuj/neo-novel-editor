@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
-import { seedBook } from '../support/electron-profile.mjs';
+import { resize, seedBook } from '../support/launch.mjs';
 import { ADA, EDITOR, PAGE, answers, editAt, holding, launchVault, note, openNote, placeButton, release, row, showing } from '../support/notes-vault.mjs';
 import { FIELD, PALETTE, openPalette, rows as commands, run } from '../support/palette.mjs';
 
@@ -47,10 +47,7 @@ async function onVault(run, options = {}) {
   }
 }
 async function size({ app, page }, width, height = 900) {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height])
-    // on a busy machine Electron can lose the answer to a call it has carried out; the width is asked for next
-    .catch((err) => { if (!/promise was garbage collected/.test(err.message)) throw err; });
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+  await resize(app, page, width, height);
   // drawn at that width
   await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
 }

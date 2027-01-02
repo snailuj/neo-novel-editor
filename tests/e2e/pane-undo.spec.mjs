@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { editCommand } from '../support/launch.mjs';
 import { rm } from 'node:fs/promises';
 import { caretAt, chaptersDrawn, LINES, PAGE, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
@@ -45,7 +46,7 @@ async function closePane(page) {
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 }
 
-const byMenu = (fixture, what) => fixture.app.evaluate(({ BrowserWindow }, name) => { BrowserWindow.getAllWindows()[0].webContents[name](); }, what);
+const byMenu = (fixture, what) => editCommand(fixture.app, what);
 
 for (const by of ['key', 'menu']) {
   test(`an undo in the book, by ${by}, leaves the words saved in the page and takes back the book's own`, async () => {

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { editCommand } from '../support/launch.mjs';
 import { rm } from 'node:fs/promises';
 import { chaptersDrawn, LINES, pageBeside, pageFile, VELL } from '../support/pane-page.mjs';
 import { pagesTab, rowOf } from '../support/library-pages.mjs';
@@ -73,7 +74,7 @@ async function leave(page) {
   await page.mouse.move(640, 400);
 }
 
-const byMenu = (what) => ({ app }) => app.evaluate(({ BrowserWindow }, name) => { BrowserWindow.getAllWindows()[0].webContents[name](); }, what);
+const byMenu = (what) => ({ app }) => editCommand(app, what);
 const byKey = (key) => ({ page }) => page.keyboard.press(key);
 const ASKS = {
   undo: { 'Ctrl+Z': byKey('Control+z'), 'the Edit menu\'s Undo': byMenu('undo') },

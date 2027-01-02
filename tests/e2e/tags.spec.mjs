@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { resize, seedBook } from '../support/launch.mjs';
 import { contrast, small } from '../support/looks.mjs';
 import { PAGE, answers, holding, interfaceSize, launchVault, onDisk, openNote, placeButton, release } from '../support/notes-vault.mjs';
 
@@ -413,7 +413,7 @@ for (const [name, { library, list, size }] of Object.entries({
 })) {
   test(`the list can be read and pressed, and nothing sticks out: ${name}`, async () => {
     await withTags(async ({ app, page }) => {
-      if (size) await app.evaluate(({ BrowserWindow }, size) => { BrowserWindow.getAllWindows()[0].setContentSize(...size); }, size);
+      if (size) await resize(app, page, ...size);
       if (list) {
         await page.evaluate((width) => { localStorage.setItem('neo.notesWidth', String(width)); }, list);
         await page.reload();

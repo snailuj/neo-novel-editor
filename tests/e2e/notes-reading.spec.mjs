@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook } from '../support/launch.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
 import { EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 

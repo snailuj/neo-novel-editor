@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { clearClipboard, readClipboard } from '../support/launch.mjs';
 import { ADA, VAULT, launchVault, openNote } from '../support/notes-vault.mjs';
 import { LINES, PAGE, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
@@ -18,8 +19,8 @@ const GUARDS = `${LINES} .hoard-wiki-guard:not([hidden])`;
 
 async function withPage(page1, run, { extra = {}, librarian = false } = {}) {
   const { fixture, page, library } = await pageBeside(page1, { extra: { ...EXTRA, ...extra }, librarian, tracked: false });
-  const clip = () => fixture.app.evaluate(({ clipboard }) => ({ html: clipboard.readHTML(), text: clipboard.readText() }));
-  const clear = () => fixture.app.evaluate(({ clipboard }) => clipboard.clear());
+  const clip = () => readClipboard(fixture.app);
+  const clear = () => clearClipboard(fixture.app);
   const open = async (id) => {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
     await expect(page.locator('.hoard-wiki-title')).toHaveText(id.split('/').pop().replace('.html', ''));
@@ -172,10 +173,10 @@ test('a copy on the Notes screen, with no book open, carries no guard', async ()
     await openNote(page, 'Ada Vell', 'Wiki');
     await expect(page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
     expect(await page.locator(GUARDS).count()).toBe(1);
-    await app.evaluate(({ clipboard }) => clipboard.clear());
+    await clearClipboard(app);
     await selectLines(page, 1);
     await page.keyboard.press('Control+c');
-    const got = await app.evaluate(({ clipboard }) => ({ html: clipboard.readHTML(), text: clipboard.readText() }));
+    const got = await readClipboard(app);
     expect(got.text).toBe('words here the web');
     expect(bare(got)).toEqual(NONE);
     expect(got.html).toContain('the web');

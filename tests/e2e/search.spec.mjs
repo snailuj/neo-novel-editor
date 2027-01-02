@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 import { contrast, small } from '../support/looks.mjs';
 import { answers, holding, launchVault, note, PAGE, placeButton, release } from '../support/notes-vault.mjs';
 
@@ -601,8 +601,7 @@ for (const [name, { library, size = [1280, 800], rtl }] of Object.entries(LOOKS)
   test(`what is offered can be read and hit, and is all there: ${name}`, async () => {
     await withShelf(async (vault) => {
       const { app, page } = vault;
-      await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, size);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size[0]);
+      await resize(app, page, ...size);
       if (rtl) await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
       const cdp = shots && await page.context().newCDPSession(page);
       if (shots) {

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 import { caretInBook, columnSettled, fileOf, followLink, inManuscript, libraryProfile, pagesTab, rowOf } from '../support/library-pages.mjs';
 
 // The stored page in the host's page column (split-view-design.md, "The page column"), and the
@@ -171,8 +171,7 @@ test('renaming the open page from F2, the page menu or the tree updates the colu
 });
 
 const sized = async (app, page, width) => {
-  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 800), width);
-  await page.waitForFunction((width) => innerWidth === width, width);
+  await resize(app, page, width, 800);
 };
 
 // Waits until the column, the book and the panes have stopped sliding.

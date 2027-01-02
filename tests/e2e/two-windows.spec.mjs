@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 import { placeButton } from '../support/notes-vault.mjs';
 import { CHOSEN, FIELD, openPalette } from '../support/palette.mjs';
 import { execFileSync } from 'node:child_process';

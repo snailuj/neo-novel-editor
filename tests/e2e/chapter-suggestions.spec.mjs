@@ -6,7 +6,7 @@ import { anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { newMark } from '../../src/hoard/marks/model.ts';
 import { mergeHtml } from '../../server/merge/html.ts';
 import { addSuggestions } from '../../server/merge/marks.ts';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, seedBook } from '../support/launch.mjs';
 
 // The suggestions a clash leaves in a chapter, made by the server's own merge (server/merge)
 // and written under the open book as they reach a device, by something other than the

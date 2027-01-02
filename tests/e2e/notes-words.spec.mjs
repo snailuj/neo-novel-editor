@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { cp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { closeWindow, quit, seedBook } from '../support/launch.mjs';
 import { ADA, EDITOR, LINES, PAGE, TIDES, VAULT, answers, editAt, holding, launchVault, onDisk, openNote, placeButton, release, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
 
 // Rule: whatever takes the writer off a note on the Notes screen, however soon after the last key,
@@ -55,11 +55,8 @@ const WAYS = {
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('First pages');
   },
-  'closes the window': ({ app }) => gone(app, () => app.evaluate(({ app, BrowserWindow }) => {
-    app.once('window-all-closed', () => app.quit());
-    setImmediate(() => BrowserWindow.getAllWindows()[0].close());
-  })),
-  'quits NEO': ({ app }) => gone(app, () => app.evaluate(({ app }) => { setImmediate(() => app.quit()); })),
+  'closes the window': ({ app }) => gone(app, () => closeWindow(app, app.windows()[0])),
+  'quits NEO': ({ app }) => gone(app, () => quit(app)),
 };
 const CLOSES = ['closes the window', 'quits NEO'];
 
@@ -416,7 +413,7 @@ test('words kept in one vault are not in another with the same pages, and are th
     const two = path.join(profile, 'documents', 'Second Vault');
     const settings = path.join(profile, 'userData', 'settings.json');
     const inVault = async (dir) => {
-      await gone(vault.app, () => vault.app.evaluate(({ app }) => { setImmediate(() => app.quit()); }));
+      await quit(vault.app);
       await writeFile(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, 'utf8')), libraryDir: dir }));
       page = await vault.again();
       if (await showing(page) !== 'notes') await placeButton(page, 'notes').click();

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { resize } from '../support/launch.mjs';
 import { GO, GO_CHOSEN, GO_FIELD, goClosed, goRows, launchGo, openGo } from '../support/go-to.mjs';
 import { contrast } from '../support/looks.mjs';
 import { note, PAGE } from '../support/notes-vault.mjs';
@@ -91,7 +92,7 @@ test('all of it can be read, reached and hit, by day and by night, in a wide win
     for (const theme of ['night', 'light']) {
       await page.evaluate((theme) => document.body.classList.toggle('light', theme === 'light'), theme);
       for (const [width, height, zoom] of [[1440, 900, 1], [690, 800, 1], [480, 800, 1], [1440, 900, 2], [480, 800, 2]]) {
-        await app.evaluate(({ BrowserWindow }, size) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(300, 300); w.setContentSize(...size); }, [width, height]);
+        await resize(app, page, width, height);
         await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
         await page.evaluate((zoom) => document.documentElement.style.setProperty('--ui-zoom', String(zoom)), zoom);
         for (const typed of ['', 'lo wa', 'zzz']) {

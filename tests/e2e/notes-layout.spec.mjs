@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
-import { seedBook } from '../support/electron-profile.mjs';
+import { resize, seedBook } from '../support/launch.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
 import { endFaults, everyEnd, ringFaults } from '../support/panel-ends.mjs';
 import { EDITOR, LINES, LONG, PAGE, VAULT, answers, editAt, launchVault, note, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
@@ -24,8 +24,7 @@ async function onVault(run, options = {}) {
   }
 }
 async function size({ app, page }, width, height) {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, [width, height]);
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+  await resize(app, page, width, height);
 }
 const boxOf = (page, selector) => page.locator(selector).evaluate((el) => {
   const { left, right, width } = el.getBoundingClientRect();

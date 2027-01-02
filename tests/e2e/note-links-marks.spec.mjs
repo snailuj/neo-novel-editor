@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile, quit } from '../support/launch.mjs';
 import { note } from '../support/notes-vault.mjs';
 import { clickOn, dragOver, marked, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
 
@@ -141,9 +141,7 @@ for (const place of ['beside a suggestion', 'in a table\'s cell']) {
       await openNote(beside.page, id);
       await expect(beside.page.locator('.hoard-typed-card').last()).toBeVisible();
       await halfTyped(beside.page, PLACES[place]);
-      const gone = fixture.app.waitForEvent('close');
-      await fixture.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
-      await gone;
+      await quit(fixture.app);
       const linked = noteOf('a save', PLACES[place].body.replace('^', LINK));
       expect(pageFile(beside.library, id)).toBe(linked);
       await fixture.close({ remove: false }).catch(() => {});

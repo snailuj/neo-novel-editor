@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { editCommand, writeClipboard } from '../support/launch.mjs';
 import {
   blocksOf, caretAt, LINES, pageBeside, pageFile, selectIn, shownBlocks,
 } from '../support/pane-page.mjs';
@@ -199,8 +200,8 @@ test('undo and redo work after the id fix has touched the DOM', async () => {
     expect(new Set(ids).size).toBe(ids.length);
     await expect.poll(() => blocksOf(file()).length).toBe(5);
     // the menu role's undo (webContents.undo) steps back the same way
-    await fixture.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.undo());
-    await fixture.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.undo());
+    await editCommand(fixture.app, 'undo');
+    await editCommand(fixture.app, 'undo');
     expect((await shown()).map((b) => b.join('|'))).toEqual(original);
   });
 });
@@ -272,7 +273,7 @@ test('pasted rich text goes through cleanPasteHtml and keeps only allowed tags',
       window.cleanPasteHtml = (...a) => { window.__clean++; return real(...a); };
     });
     const html = '<meta charset="utf-8"><div><p>One <b>bold</b> and <i>it</i></p><p>Two <script>x()</script><span style="font-style:italic">three</span> <a href="http://example.com">link</a><img src="x.png"> four</p></div>';
-    await fixture.app.evaluate(({ clipboard }, html) => clipboard.write({ text: 'One bold and it\nTwo three link four', html }), html);
+    await writeClipboard(fixture.app, { text: 'One bold and it\nTwo three link four', html });
     await caret('more.', 'end');
     await page.keyboard.press('Control+v');
     expect(await page.evaluate(() => window.__clean)).toBeGreaterThan(0);

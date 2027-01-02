@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { editCommand, seedBook } from '../support/launch.mjs';
 import { ADA, EDITOR, LINES, PAGE, VAULT, editAt, launchVault, note, onDisk, openNote, placeButton, row } from '../support/notes-vault.mjs';
 
 // Rule (wiki/page-undo.ts), on the Notes screen as beside a book (undo-places.spec.mjs): from the
@@ -51,7 +51,7 @@ const PLACES = {
   'the switch': { go: (page) => placeButton(page, 'notes').click(), holder: '#places button', says: SAYS.list },
   'the page menu': { go: async (page) => { await page.locator(`${PAGE} .hoard-col-actions`).click(); await expect(menu(page)).toBeVisible(); await page.keyboard.press('ArrowDown'); }, holder: '.pop-menu button', says: SAYS.page },
 };
-const byMenu = (what) => ({ app }) => app.evaluate(({ BrowserWindow }, name) => { BrowserWindow.getAllWindows()[0].webContents[name](); }, what);
+const byMenu = (what) => ({ app }) => editCommand(app, what);
 const byKey = (key) => ({ page }) => page.keyboard.press(key);
 const ASKS = {
   undo: { 'Ctrl+Z': byKey('Control+z'), 'the Edit menu\'s Undo': byMenu('undo') },

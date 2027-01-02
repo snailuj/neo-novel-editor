@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { writeClipboard } from '../support/launch.mjs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu, rowOf } from '../support/library-pages.mjs';
@@ -274,7 +275,7 @@ test('the pane edits a page in full: paragraphs made and joined, formatting, pas
 
     // a paste of two lines makes a paragraph of the second
     await caretAt(page, 'dawn.');
-    await fixture.app.evaluate(({ clipboard }) => clipboard.write({ text: ' And dusk.\nThe lamp is lit.' }));
+    await writeClipboard(fixture.app, { text: ' And dusk.\nThe lamp is lit.' });
     await page.keyboard.press('Control+v');
     await expect(lines).toHaveCount(3);
     await expect(lines.nth(2)).toHaveText('The lamp is lit.');
@@ -306,7 +307,7 @@ test('typing on the librarian\'s page suggests, until the writer edits it direct
     await expect(page.locator('#hoard-pane-suggest-text')).toBeHidden();
     // so does a paste
     await selectIn(page, 'keeper');
-    await fixture.app.evaluate(({ clipboard }) => clipboard.writeText('warden'));
+    await writeClipboard(fixture.app, { text: 'warden' });
     await page.keyboard.press('Control+v');
     await expect(page.locator('#hoard-pane-suggest-text')).toHaveValue('warden');
     await page.keyboard.press('Escape');

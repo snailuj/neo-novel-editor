@@ -4,7 +4,7 @@ import path from 'node:path';
 import { GO, openGo } from '../support/go-to.mjs';
 import { answers, EDITOR, editAt, holding, launchVault, note, onDisk, openNote, PAGE, release, VAULT } from '../support/notes-vault.mjs';
 import { openPalette, FIELD } from '../support/palette.mjs';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook } from '../support/launch.mjs';
 
 // Rules for what is typed while a new note is on its way (src/hoard/wiki/new-note.ts), with real keys
 // at a writer's pace and nothing waited for:

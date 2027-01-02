@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import path from 'node:path';
-import { launchProfile } from '../support/electron-profile.mjs';
+import { launchProfile } from '../support/launch.mjs';
 
 let fixture;
 test.beforeAll(async () => {

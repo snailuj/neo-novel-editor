@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { seedBook } from '../support/electron-profile.mjs';
+import { seedBook } from '../support/launch.mjs';
 import { pageBeside, pageFile, paneAlert, selectIn } from '../support/pane-page.mjs';
 import { choose, FIELD, launch, openPalette, PALETTE } from '../support/palette.mjs';
 

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchProfile, resize, seedBook } from '../support/launch.mjs';
 
 // The page column the host offers a plugin (split-column.js, #split-column in index.html). These
 // specs open it through window.NeoSplit, as plugins.js does for a plugin's open(); what a plugin
@@ -14,8 +14,7 @@ const COLUMN_MIN = 400;
 const BOOK_MIN = 560;
 
 async function setWindow(app, page, width) {
-  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 800), width);
-  await page.waitForFunction((w) => innerWidth === w, width);
+  await resize(app, page, width, 800);
 }
 
 async function pin(page, { nav = false, side = false, zoom = 1 } = {}) {
