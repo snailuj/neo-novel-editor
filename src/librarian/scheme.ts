@@ -24,6 +24,8 @@ export interface Scheme {
   librarianSpeaker: string;
   /** The speaker recorded when no rung of the ladder found one (CS1, CS2). */
   unattributed: string;
+  /** IDs tasks had before today's: a code at the end of a task that holds one is its tail, digit or not. */
+  oldTaskIds: string[];
 }
 
 /** A neutral scheme for a library that brings none. */
@@ -40,6 +42,7 @@ export const DEFAULT_SCHEME: Scheme = Object.freeze({
   authorSpeaker: 'author',
   librarianSpeaker: 'librarian',
   unattributed: 'Unattributed',
+  oldTaskIds: [],
 }) as Scheme;
 
 /**

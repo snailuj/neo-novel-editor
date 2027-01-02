@@ -5,7 +5,8 @@
 // Packets and answers are scratch and stay out of the history (.neo/ripple/.gitignore);
 // the brief, the rulings and every change ripple makes are kept.
 //
-// Ripple reads the page store (pages/store.ts) and so every tree.
+// Ripple reads the page store (pages/store.ts) and so every tree; it leaves the two task
+// notes alone.
 // Nothing a judge proposes changes the library until the author applies it, one proposal
 // at a time. A change to a librarian-owned wiki page, and a new wiki page, run as a
 // librarian edit (GitLayer.around) over the page's own file, so blame credits it, and
@@ -25,6 +26,7 @@ import { PageRefused, titleOf } from '../pages/identity.ts';
 import { asLibrarian, type EditLayer } from '../review/edit.ts';
 import type { PageStore } from '../pages/store.ts';
 import { newNote } from '../../librarian/html-note.ts';
+import { isTaskNote } from '../../librarian/tasks/notes.ts';
 import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { inline } from '../wiki/inline.ts';
 import { noteInline, plan, type Plan } from './apply.ts';
@@ -142,6 +144,8 @@ Each proposal waits for the writer, who applies it, rejects it or sets it aside.
 `;
 
 const GITIGNORE = 'packets/\ninbox/\n';
+
+const TASK_NOTES_LEFT = 'Ripple leaves the task notes alone.';
 
 export class Ripple {
   readonly #o: RippleOptions;
@@ -314,9 +318,11 @@ export class Ripple {
     let n = 0;
     for (const job of open) {
       const { problem: _problem, ...rest } = job;
-      const html = await this.#html(job.source.page);
+      // a job taken before Ripple left the task notes alone is set aside
+      const taskNote = isTaskNote(job.source.page);
+      const html = taskNote ? null : await this.#html(job.source.page);
       if (html === null) {
-        records.push({ ...rest, at: this.#now(), state: 'skipped', problem: 'The page is no longer in the library.' });
+        records.push({ ...rest, at: this.#now(), state: 'skipped', problem: taskNote ? TASK_NOTES_LEFT : 'The page is no longer in the library.' });
         continue;
       }
       const packet = await packetOf({ library: this.#lib, job, html, corpus, byPath, embed, shown: this.#o.shown });
@@ -380,6 +386,7 @@ export class Ripple {
   /** A job for a page of any tree, Ripple This Page; then its packet. */
   ask(source: { page: string }): Promise<{ job: string; made: boolean; packet: string | null }> {
     return this.#queued(async () => {
+      if (isTaskNote(source.page)) throw new Error(TASK_NOTES_LEFT);
       const library = await this.#library();
       await this.#setUp();
       const html = await this.#html(source.page);

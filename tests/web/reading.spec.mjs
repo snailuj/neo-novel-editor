@@ -78,10 +78,9 @@ test('a note opens to read, a tap follows its link, and each note after it opens
   await page.keyboard.press('End');
   await page.keyboard.type(' Not typed.');
   await reads(page, 'after a tap on its words');
-  // nothing to edit a piece of it with, and a box is not ticked
+  // nothing to edit a piece of it with; its boxes do tick (ticks.spec.mjs)
   await expect(page.getByRole('button', { name: 'Edit HTML' })).toHaveCount(0);
   await expect(page.locator('.hoard-note-editor .hne-table-strip')).toBeHidden();
-  await page.locator('.hoard-note-editor .hne-task').tap();
   await shot(page, 'read-phone');
   await page.locator('.hoard-note-editor .hne-link', { hasText: 'the ferry' }).tap();
   await expect(title(page)).toHaveText('Wren');

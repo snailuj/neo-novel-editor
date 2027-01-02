@@ -25,7 +25,7 @@ import { live } from './live.ts';
 import { PHONE, shownIn } from './phone.ts';
 import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
-import { modelField, trusted } from './state.ts';
+import { modelField, ticksOnly, trusted } from './state.ts';
 import { theme } from './theme.ts';
 import { snap } from './units.ts';
 
@@ -42,7 +42,10 @@ export interface EditorOptions {
   doc: string;
   host: NoteHost;
   mode?: Mode;
+  /** Nothing in the note may change. */
   readOnly?: boolean;
+  /** The note is read: nothing is typed in it, but its task boxes tick. */
+  reading?: boolean;
   /** The text box's name for assistive technology. */
   label?: string;
   /** The text has changed, or what the file is to have of it. */
@@ -74,6 +77,8 @@ export interface HtmlEditor {
   getMode(): Mode;
   setMode(mode: Mode): void;
   setReadOnly(on: boolean): void;
+  setReading(on: boolean): void;
+  isReading(): boolean;
   run(command: CommandName): boolean;
   /** Commands that apply at the cursor now, for toolbar state. */
   active(): Set<CommandName>;
@@ -107,7 +112,11 @@ const source: Extension = [
   EditorView.editorAttributes.of({ class: "hne-editor hne-source" }),
 ];
 
-const locked = (on: boolean): Extension => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
+const locked = (readOnly: boolean, reading: boolean): Extension => [
+  EditorState.readOnly.of(readOnly || reading),
+  EditorView.editable.of(!(readOnly || reading)),
+  ticksOnly.of(reading && !readOnly),
+];
 
 /** Where a note opens: at the start of its first text. */
 function firstText(state: EditorState): number {
@@ -133,6 +142,7 @@ function withDraft(state: EditorState, doc: string): Caret | null {
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
+  let reading = options.reading ?? false;
   const shown: { view: EditorView | null } = { view: null };
   const modes = new Compartment();
   const locks = new Compartment();
@@ -155,7 +165,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         // in HTML view too, where an undo reaches the same edits
         cellGuard,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
-        locks.of(locked(readOnly)),
+        locks.of(locked(readOnly, reading)),
         modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
@@ -182,6 +192,14 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     const focused = view.dom.contains(view.dom.ownerDocument.activeElement);
     swap();
     if (focused) editorAtCaret(view).focus();
+  };
+
+  const lock = (mayNot: boolean, read: boolean): void => {
+    // it ends a link being typed, so it does nothing where nothing is to change
+    if (mayNot === readOnly && read === reading) return;
+    [readOnly, reading] = [mayNot, read];
+    leaveDraft(view);
+    view.dispatch({ effects: locks.reconfigure(locked(readOnly, reading)) });
   };
 
   return {
@@ -220,13 +238,9 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         view.dispatch({ selection: EditorSelection.single(snap(model, anchor, 1), snap(model, head, 1)) });
       });
     },
-    setReadOnly(on) {
-      // it ends a link being typed, so it does nothing where nothing is to change
-      if (on === readOnly) return;
-      readOnly = on;
-      leaveDraft(view);
-      view.dispatch({ effects: locks.reconfigure(locked(on)) });
-    },
+    setReadOnly: (on) => { lock(on, reading); },
+    setReading: (on) => { lock(readOnly, on); },
+    isReading: () => reading,
     run(command) {
       // undo and redo are the note's, whatever has the caret
       const at = command === "undo" || command === "redo" ? view : formatted();

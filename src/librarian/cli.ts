@@ -18,7 +18,9 @@ import { loadManifest, manifestCommands } from './cli-manifest.ts';
 import { blameOwnership } from './cli-owners.ts';
 import { propertyCommands } from './cli-props.ts';
 import { relinkCommands } from './cli-relink.ts';
+import { sweepCommands } from './cli-sweep.ts';
 import { tableCommands } from './cli-tables.ts';
+import { taskCommands } from './cli-tasks.ts';
 import { type Args, type Command, type Context, type Io, type Spec, UsageError, parseArgs } from './command.ts';
 import * as dangling from './dangling.ts';
 import * as lint from './lint.ts';
@@ -56,6 +58,7 @@ const SPECS: Record<string, Spec> = {
 /** The commands that have a file of their own, by name; one with two words is two arguments. */
 const COMMANDS: Record<string, Command> = {
   ...propertyCommands, ...tableCommands, ...manifestCommands, ...inboxCommands, ...relinkCommands,
+  ...taskCommands, ...sweepCommands,
 };
 
 const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;

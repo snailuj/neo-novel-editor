@@ -172,6 +172,9 @@ const linking = {
   ".hne-strip-button[hidden]": { display: "none" },
 };
 
+/** Lines whose words stand clear of their edges. */
+const PADDED = ":is(.hne-p, .hne-h1, .hne-h2, .hne-h3)";
+
 export const theme = EditorView.baseTheme({
   ...table,
   ...linking,
@@ -213,7 +216,18 @@ export const theme = EditorView.baseTheme({
   },
   ".hne-line.hne-bullet::before": { content: '"\\2022"' },
   ".hne-line.hne-number::before": { content: 'attr(data-number) "."' },
-  ".hne-task": { marginLeft: "-1.5em", marginRight: "0.45em", verticalAlign: "middle", cursor: "pointer" },
+  ".hne-task": { marginLeft: "-1.5em", marginRight: "0.45em", verticalAlign: "middle", cursor: "pointer", touchAction: "manipulation" },
+  ".hne-task:disabled": { cursor: "default" },
+  // room for a finger round a box, which takes none in the line: it ends where the words begin
+  "@media (pointer: coarse)": {
+    // the key is the table's too, and the later of two alike replaces the earlier
+    ...table["@media (pointer: coarse)"],
+    ".hne-task": { position: "relative" },
+    // a task's own box only, which has an empty indent before it: one in running text has words there
+    ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", top: "50%", insetInlineEnd: "-0.45em", width: "44px", height: "26px", zIndex: "1", transform: "translateY(-50%)" },
+    // between paragraphs and headings, whose padding parts their words from it, it takes the height a finger wants
+    [`${PADDED} + .hne-gap + .hne-task-item:not(:has(+ .hne-gap + :not(${PADDED}))) > .hne-task:first-of-type:enabled::before`]: { height: "44px" },
+  },
   ".hne-line.hne-pre, .hne-line.hne-source-block": { fontFamily: mono, backgroundColor: codeBg, fontSize: "0.9em" },
   ".hne-line.hne-caption": { color: muted, fontSize: "0.9em", textAlign: "center" },
   ".hne-strong": { fontWeight: "700" },
