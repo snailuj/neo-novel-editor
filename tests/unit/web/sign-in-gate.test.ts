@@ -444,3 +444,22 @@ test('a device taken off the list is asked for a code, on its next request or it
     assert.equal(b.held.get('neo-sign-in-key'), 'null', 'and the phone\'s own word opens nothing any more');
   }
 });
+
+test('a device that took itself off is asked for a code at once, its words stored first, whatever the server was asked before', async () => {
+  for (const covered of [false, true]) {
+    const b = browser();
+    const { gate, log } = await opened(b);
+    const other = await opened(b);
+    if (covered) { gate.lock(); await settled(); }
+    log.length = 0;
+    gate.used(true);
+    const looked = gate.look();
+    gate.gone();
+    assert.deepEqual([gate.now.at, log], ['not-added', covered ? ['not-added'] : ['leaving', 'covered', 'not-added']]);
+    await looked;
+    await settled();
+    assert.equal(gate.now.at, 'not-added', 'an answer from before says nothing of now');
+    await b.clock.pass(2 * 1000);
+    assert.equal(other.gate.now.at, 'covered', 'and the other tabs are covered');
+  }
+});

@@ -88,7 +88,7 @@ const wait = (act: () => void, ms: number) => {
   return () => clearTimeout(timer);
 };
 const WHY: Record<string, Problem> = { NotAllowedError: 'stopped', AbortError: 'stopped', InvalidStateError: 'known', ConstraintError: 'no-lock', NotSupportedError: 'no-lock', SecurityError: 'address' };
-const why = (err: unknown): Problem => WHY[(err as Error).name] ?? 'fault';
+export const why = (err: unknown): Problem => WHY[(err as Error).name] ?? 'fault';
 
 /** As the computer shows it: XXXXX-XXXXX. */
 const asShown = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(.{5})(?=.)/, '$1-');
@@ -328,6 +328,13 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       coverNow();
       write(SESSION_KEY, null);
       end(sending());
+    },
+
+    /** The server took this device off at its own word. */
+    gone(): void {
+      if (now.at === 'open') coverNow();
+      else turn++;
+      notAdded();
     },
 
     /** A press of the button under the code. */
