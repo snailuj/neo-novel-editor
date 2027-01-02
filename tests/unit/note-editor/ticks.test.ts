@@ -137,12 +137,16 @@ describe('a box\'s name', () => {
     expect(await named('Alert bracelet <code>family due:2026-08-07 4kgk8</code>')).toBe('Alert bracelet');
     expect(await named('Alert bracelet <code>4kgk8</code>')).toBe('Alert bracelet');
     expect(await named('Alert bracelet')).toBe('Alert bracelet');
+    // an older id has a letter more
+    expect(await named('Alert bracelet <code>family 4kgk8q</code>')).toBe('Alert bracelet');
   });
 
   it('keeps code that is words of the task', async () => {
     expect(await named('Run <code>npm ci</code>')).toBe('Run npm ci');
     expect(await named('Read <code>note 4kgk8</code> again')).toBe('Read note 4kgk8 again');
     expect(await named('Call <code>Brook</code>')).toBe('Call Brook');
+    expect(await named('Call <code>4kgk</code>')).toBe('Call 4kgk');
+    expect(await named('Call <code>4kgk8qz</code>')).toBe('Call 4kgk8qz');
   });
 });
 

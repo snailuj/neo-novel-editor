@@ -164,8 +164,8 @@ function writingUnder(view: EditorView, box: Element, x: number, y: number): Nod
   return null;
 }
 
-/** The tail a task is filed by: code that ends in an id of five letters or figures. */
-const TAIL = /(^|\s)[a-z0-9]{5}$/;
+/** The tail a task is filed by: code that ends in an id of five letters or figures, or of six in older ones. */
+const TAIL = /(^|\s)[a-z0-9]{5,6}$/;
 
 /** A task's words, which name its box: its line without the tail that may stand at the end. */
 function taskName(line: Element | null): string {
