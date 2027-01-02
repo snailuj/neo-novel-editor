@@ -284,3 +284,212 @@ test('a box of a note that may not change stays as it is under a finger, and say
   await expect(locked).not.toBeChecked();
   expect(await page.evaluate(() => window.alone.getDoc())).not.toContain('checked');
 });
+
+// Rule: a tap whose point lies on words or a link never ticks the box of another line, nor a box that
+// words stand before, and a tap on a link opens it; whatever the browser moved the tap to.
+const NEST = `${filler('Log of the lamps, day', 12)}
+<p><a href="Other.html">Kelp</a> stands right above the list.</p>
+<ul>
+<li><a href="Other.html">Linked</a> plain bullet
+<ul>
+<li><input type="checkbox"> Child B</li>
+</ul></li>
+<li><input type="checkbox"> <a href="Other.html">Other</a> <code>v5k7q</code>
+<ul>
+<li><input type="checkbox"> Child</li>
+</ul></li>
+<li><a href="Other.html">After</a> plain bullet after nested</li>
+<li>Strategy
+<ul>
+<li><input type="checkbox"> Third</li>
+</ul></li>
+</ul>
+<p>Inline yes <input type="checkbox"> here.</p>
+${filler('Older entry', 20)}`;
+const LINKS = ['Kelp', 'Linked', 'Other', 'After'];
+
+/** Where the letters of some words of the note are on the screen. */
+const letters = (page, words) => page.locator('.hoard-note-editor .cm-content').first().evaluate((content, wanted) => {
+  const walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  let node = walk.nextNode();
+  while (!node.textContent.includes(wanted)) node = walk.nextNode();
+  const range = document.createRange();
+  range.setStart(node, node.textContent.indexOf(wanted));
+  range.setEnd(node, node.textContent.indexOf(wanted) + wanted.length);
+  const { left, top, width, height } = range.getBoundingClientRect();
+  return { left, top, width, height };
+}, words);
+const ticked = () => v.read(JOBS).split('\n').filter((line) => line.includes('checkbox')).map((line) => (line.includes(' checked') ? 'x' : '-')).join('');
+
+for (const view of ['reading', 'editing']) {
+  test(`in ${view} view a finger on a link or on words of a nested list ticks no other box`, async () => {
+    test.setTimeout(120000);
+    v.write(JOBS, note('Lamp jobs', NEST, 'project'));
+    v.write('projects/Other.html', note('Other', '<p>Other here.</p>', 'project'));
+    const { page, errors } = await v.phone();
+    await expect(row(page, 'projects')).toBeVisible();
+    if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+    await row(page, JOBS).tap();
+    await expect(text(page)).toContainText('Log of the lamps');
+    if (view === 'editing') await edit(page).tap();
+    await page.getByText('plain bullet after nested').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    // the link is noted and not followed, so that every tap is on the same page
+    await page.locator('.hoard-note-editor .cm-content').first().evaluate((content) => {
+      window.followed = [];
+      content.addEventListener('click', (e) => {
+        const link = e.target.closest?.('[data-href], [data-name]');
+        if (!link) return;
+        window.followed.push(link.textContent);
+        e.preventDefault();
+        e.stopPropagation();
+      }, true);
+    });
+    const tap = async (x, y) => {
+      await page.evaluate(() => { window.followed = []; });
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(80);
+      return page.evaluate(() => window.followed);
+    };
+    const wrong = [];
+    for (const name of [...LINKS, 'plain bullet after', 'Strategy', 'Inline yes']) {
+      for (const along of [0.15, 0.5]) {
+        for (const down of [0.15, 0.5, 0.85]) {
+          const at = await letters(page, name);
+          const followed = await tap(at.left + at.width * along, at.top + at.height * down);
+          if (LINKS.includes(name) && followed.join() !== name) wrong.push(`${name} ${along},${down}: followed [${followed}]`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    // long enough for a tick to have been saved
+    await page.waitForTimeout(1500);
+    expect(ticked()).toBe('-----');
+    // each box still answers a finger on it, and in the empty room before it
+    const boxes = page.locator('.hoard-note-editor input.hne-task');
+    const middle = (n) => boxes.nth(n).evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left + width / 2, top + height / 2]; });
+    await page.touchscreen.tap(...await middle(0));
+    await expect.poll(ticked).toBe('x----');
+    const [x, y] = await middle(2);
+    await page.touchscreen.tap(x - 14, y);
+    await expect.poll(ticked).toBe('x-x--');
+    await page.touchscreen.tap(...await middle(4));
+    await expect.poll(ticked).toBe('x-x-x');
+    // a key's tick is for the box it is on, wherever a finger last came down on it. Where the note is typed in,
+    // the keyboard can go back to the text at a save, and a space would be typed there
+    if (view === 'reading') {
+      const word = await letters(page, 'Strategy');
+      await boxes.nth(3).dispatchEvent('pointerdown', { clientX: word.left + 5, clientY: word.top + word.height / 2 });
+      await boxes.nth(3).focus();
+      await page.keyboard.press('Space');
+      await expect.poll(ticked).toBe('x-xxx');
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a finger on a link that the browser hands to a box opens the link', async () => {
+  v.write(JOBS, note('Lamp jobs', NEST, 'project'));
+  v.write('projects/Other.html', note('Other', '<p>Other here.</p>', 'project'));
+  const { page, errors } = await v.phone();
+  await expect(row(page, 'projects')).toBeVisible();
+  if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+  await row(page, JOBS).tap();
+  await expect(text(page)).toContainText('Log of the lamps');
+  await page.getByText('plain bullet after nested').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.evaluate(() => { window.hitBox = false; window.addEventListener('click', (e) => { if (e.isTrusted && e.target.matches('input.hne-task')) window.hitBox = true; }, true); });
+  const at = await letters(page, 'Linked');
+  // low on the link, just above the box of the line below
+  await page.touchscreen.tap(at.left + 12, at.top + at.height - 1);
+  await expect(text(page)).toContainText('Other here.');
+  expect(await page.evaluate(() => window.hitBox)).toBe(true);
+  expect(ticked()).toBe('-----');
+  expect(errors).toEqual([]);
+});
+
+// Rule: a change from elsewhere that a save merges in, above the line last tapped, leaves that line where
+// it is, so the next tap of a run lands on the task it was aimed at.
+const CHANGES = {
+  'far above, out of sight': (html) => html.replace('<p>Log of the lamps, day 2.</p>\n<p>Log of the lamps, day 3.</p>\n<p>Log of the lamps, day 4.</p>\n', ''),
+  'in sight, above the tasks': (html) => html.replace('<p>Done before the ferry.</p>', '<p>Done before the ferry.</p>\n<p>Check the weather.</p>\n<p>Wind the clock.</p>'),
+};
+for (const [where_, change] of Object.entries(CHANGES)) {
+  test(`a change merged in ${where_} moves no task under the finger`, async () => {
+    const { page, errors } = await opened();
+    const at = (name) => box(page, name).evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left + width / 2, top + height / 2]; });
+    const [sweep, order] = [await at('Sweep the stair'), await at('Order whale oil')];
+    const elsewhere = change(v.read(JOBS));
+    expect(elsewhere).not.toBe(v.read(JOBS));
+    v.write(JOBS, elsewhere);
+    await page.touchscreen.tap(...sweep);
+    await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair'));
+    // the merged text is in the note
+    const merged = where_.startsWith('far') ? text(page).getByText('Log of the lamps, day 3.', { exact: true }) : text(page).getByText('Wind the clock.');
+    await expect(merged).toHaveCount(where_.startsWith('far') ? 0 : 1);
+    await expect.poll(async () => Math.abs((await at('Order whale oil'))[1] - order[1])).toBeLessThan(1);
+    await page.touchscreen.tap(...order);
+    await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair', 'Order whale oil'));
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a change merged in at the top of a short note moves no task under the finger', async () => {
+  const short = '<p>Jobs today.</p>\n<ul>\n<li><input type="checkbox"> Sweep the stair</li>\n<li><input type="checkbox"> Order whale oil</li>\n</ul>';
+  v.write(JOBS, note('Lamp jobs', short, 'project'));
+  const { page, errors } = await v.phone();
+  await expect(row(page, 'projects')).toBeVisible();
+  if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+  await row(page, JOBS).tap();
+  const at = (name) => box(page, name).evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left + width / 2, top + height / 2]; });
+  const [sweep, order] = [await at('Sweep the stair'), await at('Order whale oil')];
+  const elsewhere = v.read(JOBS).replace('<p>Jobs today.</p>', '<p>Jobs today.</p>\n<p>Wind the clock.</p>\n<p>Check the weather.</p>');
+  v.write(JOBS, elsewhere);
+  await page.touchscreen.tap(...sweep);
+  await expect(text(page).getByText('Wind the clock.')).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await at('Order whale oil'))[1] - order[1])).toBeLessThan(1);
+  await page.touchscreen.tap(...order);
+  await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair', 'Order whale oil'));
+  expect(errors).toEqual([]);
+});
+
+test('a change merged into a note read part way down, with nothing pressed, moves no line in sight', async () => {
+  const { page, errors } = await opened();
+  const top = await where(page);
+  const elsewhere = v.read(JOBS).replace('<p>Log of the lamps, day 2.</p>\n<p>Log of the lamps, day 3.</p>\n', '');
+  v.write(JOBS, elsewhere);
+  await box(page, 'Order whale oil').focus();
+  await page.keyboard.press('Space');
+  await expect(text(page).getByText('Log of the lamps, day 3.', { exact: true })).toHaveCount(0);
+  await expect.poll(async () => Math.abs(await where(page) - top)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});
+
+test('the room round a box lies over no words of a nested list', async () => {
+  v.write(JOBS, note('Lamp jobs', NEST, 'project'));
+  const { page } = await v.phone();
+  await expect(row(page, 'projects')).toBeVisible();
+  if (!await row(page, JOBS).isVisible()) await row(page, 'projects').tap();
+  await row(page, JOBS).tap();
+  await expect(text(page)).toContainText('Log of the lamps');
+  await page.getByText('plain bullet after nested').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const covered = await page.locator('.hoard-note-editor .cm-content').first().evaluate((content) => {
+    const walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    const over = new Set();
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const range = document.createRange();
+      range.setStart(node, node.textContent.length - node.textContent.trimStart().length);
+      range.setEnd(node, node.textContent.trimEnd().length);
+      for (const { left, right, top, height } of range.getClientRects()) {
+        for (let x = left + 1; x < right; x += 3) {
+          for (const down of [0.1, 0.5, 0.9]) {
+            const y = top + height * down;
+            const hit = document.elementFromPoint(x, y);
+            const own = hit?.matches('input.hne-task') && hit.getBoundingClientRect();
+            if (own && !(x >= own.left - 1 && x <= own.right + 1 && y >= own.top - 1 && y <= own.bottom + 1)) over.add(node.textContent.trim());
+          }
+        }
+      }
+    }
+    return [...over];
+  });
+  expect(covered).toEqual([]);
+});

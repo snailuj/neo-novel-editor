@@ -10,7 +10,9 @@
 // ends it goes into the column, above the text, where scrolling brings all there is into sight.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
 // column cannot be scrolled so far, until another note is shown. So is what comes while a phone's
-// note is read part way down, where a box can be ticked: the card in the column sticks under the toolbar.
+// note is read, where a box can be ticked, once it is part way down or a line of it has been pressed:
+// the card in the column sticks under the toolbar. There the line last pressed stands still, or else the
+// first in sight, as what a save merges in above it would move it under the next tap.
 import { EditorView } from '@codemirror/view';
 import { t } from '../say.ts';
 import { SAME_WORDS, shownAs, type LostLine, type SaveState } from './save-line.ts';
@@ -55,8 +57,16 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   /** What the window's zoom makes of a pixel here. */
   const zoom = () => box.currentCSSZoom ?? 1;
   const isOver = () => !card.hidden && card.classList.contains('over');
-  /** Read part way down: what is above the text is out of sight, and must not move what is in it. */
-  const readingOn = () => at.read() && box.getBoundingClientRect().top < (scroller()?.getBoundingClientRect().top ?? 0) + BAR;
+  let pressed: Element | null = null;
+  box.addEventListener('pointerdown', (e) => { pressed = (e.target as Element).closest('.cm-line'); }, true);
+  /** Whether a line shows whole, below the toolbar. */
+  function inSight(line: Element): boolean {
+    const side = scroller()?.getBoundingClientRect();
+    const { top, bottom } = line.getBoundingClientRect();
+    return !!side && line.isConnected && top >= side.top + BAR && bottom <= side.bottom;
+  }
+  /** Read part way down, what is above the text is out of sight; and a finger may be on its way back to a line. */
+  const readingOn = () => at.read() && (box.getBoundingClientRect().top < (scroller()?.getBoundingClientRect().top ?? 0) + BAR || (!!pressed && inSight(pressed)));
   const holds = () => typing() || readingOn();
 
   let stoodAt = '';
@@ -75,7 +85,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   // ---- the word ---------------------------------------------------------------------------
   let words = '';
   let shorter = '';
-  let inSight = true;
+  let isLineSeen = true;
   let line: Element | null = null;
   let watch: IntersectionObserver | null = null;
   const isUp = () => word.nextSibling === bar;
@@ -88,7 +98,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
       // gone once none of it shows, and back once nearly all does: the word itself makes the line taller, and would send it to and fro
       watch = new IntersectionObserver((seen) => {
         const { isIntersecting, intersectionRatio } = seen.at(-1)!;
-        inSight = isIntersecting && (inSight || intersectionRatio >= BACK);
+        isLineSeen = isIntersecting && (isLineSeen || intersectionRatio >= BACK);
         place();
       }, { root: scroller(), rootMargin: `-${BAR}px 0px 0px 0px`, threshold: [0, BACK] });
       if (line) watch.observe(line);
@@ -96,7 +106,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   }
   function place() {
     findLine();
-    const up = !line || !inSight || at.typedIn() || (isOver() && !card.classList.contains('foot'));
+    const up = !line || !isLineSeen || at.typedIn() || (isOver() && !card.classList.contains('foot'));
     const says = up ? shorter : words;
     if (word.textContent !== says) word.textContent = says;
     // on a phone it has the room of Back and Forward, which it is to have only while it says something or the note is typed in
@@ -193,17 +203,33 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     const [line, side] = [caret(), scroller()?.getBoundingClientRect()];
     return line && side && line.top >= side.top && line.bottom <= side.bottom ? () => caret()?.top ?? boxTop() : boxTop;
   }
-  /** What changes in the text or above it, with what the keyboard is in left where it is. */
+  /** How far the note that is read has moved since this was asked: its line last pressed, or else its first in sight that is still drawn. */
+  function movedSince(): () => number {
+    const held = [...(pressed ? [pressed] : []), ...box.querySelectorAll('.cm-line')].filter(inSight)
+      .map((line) => ({ line, top: line.getBoundingClientRect().top }));
+    const from = boxTop();
+    return () => {
+      const one = held.find(({ line }) => line.isConnected);
+      return one ? one.line.getBoundingClientRect().top - one.top : boxTop() - from;
+    };
+  }
+  /** The same while the note is typed in, by where the keyboard is. */
+  function movedUnderKeys(): () => number {
+    const top = heldTop();
+    const was = top();
+    return () => top() - was;
+  }
+  /** What changes in the text or above it, with what the keyboard is in, or what is read, left where it is. */
   function hold(draw: () => void) {
     if (!holds()) {
       draw();
       return;
     }
-    const top = heldTop();
-    const was = top();
+    // the keyboard on a box of a note that is read is at no line being typed
+    const moved = at.read() && !inBlock() ? movedSince() : movedUnderKeys();
     draw();
     // again, as room put between two margins parts them
-    for (let n = 0; n < 2 && Math.abs(top() - was) >= 0.5; n++) bringBack((top() - was) / zoom());
+    for (let n = 0; n < 2 && Math.abs(moved()) >= 0.5; n++) bringBack(moved() / zoom());
   }
 
   const part = (name: string, lines: readonly LostLine[]) => {
