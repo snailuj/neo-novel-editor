@@ -157,7 +157,7 @@ test('the list names each device, oldest first, with who added it and which one 
   assert.deepEqual([r.status, r.json], [200, {
     devices: [
       { id: maker.id, name: 'Maker', kind: 'passkey', addedAt: '2027-01-02T10:01:00.000Z', this: false },
-      { id: added.id, name: 'Added', kind: 'passkey', addedAt: '2027-01-02T10:02:00.000Z', addedFrom: 'Maker', this: true },
+      { id: added.id, name: 'Added', kind: 'passkey', addedAt: '2027-01-02T10:02:00.000Z', addedFrom: 'Maker', addedFromId: maker.id, this: true },
       { id: app.id, name: 'Desk', kind: 'app', addedAt: day(app.id), this: false },
     ].sort((a, b) => a.addedAt.localeCompare(b.addedAt)),
     unreadable: 1,

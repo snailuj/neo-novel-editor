@@ -64,7 +64,7 @@ function addressFor(host: string | undefined, allowHosts: readonly string[]): st
 
 /** What the screen is told of a device: never a hash, a key or a passkey's id. */
 const shown = ({ id, name, kind, addedAt, addedBy }: Device, me: string) =>
-  ({ id, name, kind, addedAt, ...(addedBy ? { addedFrom: addedBy.name } : {}), this: id === me });
+  ({ id, name, kind, addedAt, ...(addedBy ? { addedFrom: addedBy.name, addedFromId: addedBy.id } : {}), this: id === me });
 
 const list: Route = async (c, { headers }) => {
   const me = await asker(c, headers);
