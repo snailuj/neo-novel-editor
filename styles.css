@@ -98,14 +98,14 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
   background: var(--paper);
 }
 #notes-left {
-  /* where NEO's name and all under it start */
+  /* where NEO's name and all under it start: nearer the edge than the shelf's 60px, so the switch moves along, and not up or down, between the two */
   --notes-indent: 24px;
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   padding-top: 28px; background: var(--pane); border-inline-end: 1px solid var(--notes-line);
 }
 #notes-top {
   display: flex; flex-wrap: wrap; row-gap: 12px; align-items: center; flex: none; min-height: 64px;
-  padding-block: 12px; padding-inline: var(--notes-indent) 8px;
+  padding-block: 16px 8px; padding-inline: var(--notes-indent) 8px;
 }
 #notes-top #places { margin-block: 0; } /* level with NEO's name, or on a line of its own */
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }

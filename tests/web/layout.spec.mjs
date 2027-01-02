@@ -69,7 +69,9 @@ const oddSpaces = (page, allowed) => page.evaluate((sizes) => {
   const WORKED_OUT = '#places, #places *, #notes-edge, #notes-edge *, #notes-tabs, #notes-tabs *, .cm-content, .cm-content *, svg, svg *, select, .hoard-search, .hoard-search *';
   const ends = { '.hoard-col-scroll': ['paddingRight'], '.hoard-tree-name, .hoard-tree-unwritten, .hoard-tree-status': ['paddingRight', 'paddingLeft'], '.plugin-side': ['paddingRight'], '.hoard-outline-row': ['paddingLeft'], '.hoard-prop-value': ['paddingRight'],
       // room for a button that lies over it
-      '.hoard-col-bar': ['paddingLeft'], '.hoard-panel-name, .hoard-prop': ['paddingRight'] };
+      '.hoard-col-bar': ['paddingLeft'], '.hoard-panel-name, .hoard-prop': ['paddingRight'],
+      // a finger's room round a tag, which takes none in its line
+      '.hoard-prop-tag': ['marginTop', 'marginBottom'] };
   const all = [...document.querySelectorAll('#notes-view *')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width > 1 && !el.matches(WORKED_OUT));
   const odd = new Set();
   for (const el of all) {
