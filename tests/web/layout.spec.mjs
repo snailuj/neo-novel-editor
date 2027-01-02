@@ -2,6 +2,8 @@
 // whatever is on the screen: space comes from one short set of sizes, text from one set of line
 // heights, a row is as tall as what presses it needs, and what reads as a line or an edge is one.
 import { expect, test } from '@playwright/test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { endFaults, everyEnd, searchFor } from '../support/panel-ends.mjs';
 import { note, vault } from './support.mjs';
 
 /** A press held for longer than anything that waits for it to end. */
@@ -11,6 +13,8 @@ const para = (n) => `<p>The keeper of the lamps writes the hour in the book, and
 const meta = (html, all) => html.replace('</head>', `${all.map(([n, c]) => `<meta name="${n}" content="${c}">`).join('\n')}\n</head>`);
 const HARBOUR = 'lore/Lamp Harbour.html';
 const VAULT = {
+  // no shelf yet, and its first questions answered, so that nothing lies over the switch
+  'library.json': JSON.stringify({ firstRunDone: true, authorName: 'Wren Ashby', penNames: [], pageTheme: 'night', hintShown: true, shelves: [] }),
   [HARBOUR]: meta(note('Lamp Harbour', `${para(1)}
 <h2>Lamps</h2>
 <ol>
@@ -39,7 +43,8 @@ ${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(para).join('\n')}`), [['setting', 'ha
 for (let i = 1; i <= 30; i++) VAULT[`lore/Islander ${String(i).padStart(2, '0')}.html`] = meta(note(`Islander ${i}`, `<p>Lights a lamp at <a href="Lamp%20Harbour.html">Lamp Harbour</a>.</p>`), [['tags', 'islanders']]);
 
 let v;
-test.beforeAll(async () => { v = await vault(VAULT); });
+// with the scrollbars that a headless browser hides unless it is told not to: they take room
+test.beforeAll(async () => { v = await vault(VAULT, undefined, { ignoreDefaultArgs: ['--hide-scrollbars'] }); });
 test.afterAll(async () => { await v?.close(); });
 
 const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
@@ -60,6 +65,36 @@ async function open(device) {
   await expect(page.locator('.hoard-prop-tag')).toHaveCount(2);
   return { page, press, close: () => context.close() };
 }
+const search = (page, part) => page.locator(`#notes-section .hoard-search-${part}`);
+/** From the note to what the bar at the foot puts over the list, past the button to the list where the note hides it. */
+async function toSection(page, press, name) {
+  const all = page.locator('#notes-all');
+  if (await all.isVisible()) await press(all);
+  await press(page.locator(`#notes-tabs [data-section="${name}"]`));
+}
+/** The first letters of a property's name, which Search offers to finish. */
+async function beginName(page) {
+  await search(page, 'field').fill('sett');
+  await expect(search(page, 'hint')).toHaveText('setting:');
+}
+/** The note, then what the left panel can show in the list's place, each told once it is there. */
+async function* screens(page, press) {
+  yield 'note';
+  await toSection(page, press, 'tags');
+  await expect(page.locator('.hoard-tags-row').first()).toBeVisible();
+  yield 'tags';
+  await toSection(page, press, 'search');
+  await expect(search(page, 'field')).toBeVisible();
+  yield 'search';
+  await press(search(page, 'property'));
+  await expect(search(page, 'offer').first()).toBeVisible();
+  yield 'search, names offered';
+  await page.keyboard.press('Escape');
+  await beginName(page);
+  yield 'search, a name begun';
+  await searchFor(page, 'lamp');
+  yield 'search, results';
+}
 /** Where the words in an element stand. */
 const inked = (at) => at.evaluate((el) => {
   // the words themselves: a range round an element inside gives that element's box
@@ -72,7 +107,7 @@ const inked = (at) => at.evaluate((el) => {
 /** Every space the styles ask for on the screen that is not one of `allowed`, a hair's (2px and under) aside. */
 const oddSpaces = (page, allowed) => page.evaluate((sizes) => {
   // the widths worked out from a scroll bar's 11px, the text's own indents, which go by its letters, and NEO's switch and name
-  const WORKED_OUT = '#places, #places *, #notes-edge, #notes-edge *, #notes-tabs, #notes-tabs *, .cm-content, .cm-content *, svg, svg *, select, .hoard-search, .hoard-search *';
+  const WORKED_OUT = '#places, #places *, #notes-edge, #notes-edge *, #notes-tabs, #notes-tabs *, .cm-content, .cm-content *, svg, svg *';
   const ends = { '.hoard-col-scroll': ['paddingRight'], '.hoard-tree-name, .hoard-tree-unwritten, .hoard-tree-status': ['paddingRight', 'paddingLeft'], '.plugin-side': ['paddingRight'], '.hoard-outline-row': ['paddingLeft'], '.hoard-prop-value': ['paddingRight'],
       // room for a button that lies over it
       '.hoard-col-bar': ['paddingLeft'], '.hoard-panel-name, .hoard-prop': ['paddingRight'],
@@ -94,24 +129,18 @@ const oddSpaces = (page, allowed) => page.evaluate((sizes) => {
 for (const device of ['Desktop Chrome', 'Pixel 7']) {
   test(`${device}: space on the screen comes from the set, and text from its line heights`, async () => {
     const { page, press, close } = await open(device);
-    const places = ['note', 'tags'];
-    for (const place of places) {
-      if (place === 'tags') {
-        if (device !== 'Desktop Chrome') await press(page.locator('#notes-all'));
-        await press(page.locator('#notes-tabs [data-section=tags]'));
-        await expect(page.locator('.hoard-tags-row').first()).toBeVisible();
-      }
+    for await (const screen of screens(page, press)) {
       const { odd, looked } = await oddSpaces(page, SPACES);
-      expect(looked, place).toBeGreaterThan(25);
-      expect(odd, place).toEqual([]);
+      expect(looked, screen).toBeGreaterThan(15);
+      expect.soft(odd, screen).toEqual([]);
     }
-    const heights = await page.evaluate(() => ['.hoard-note-editor .cm-line.hne-p', '.hoard-note-editor .hne-h2', '.hoard-outline-row', '.hoard-backlink'].map((at) => {
+    const heights = await page.evaluate(() => ['.hoard-note-editor .cm-line.hne-p', '.hoard-note-editor .hne-h2', '.hoard-outline-row', '.hoard-backlink', '.hoard-search-label', '.hoard-search-hit', '.hoard-search .hoard-status'].map((at) => {
       const el = document.querySelector(at);
       if (!el) return [at, null];
       const { lineHeight, fontSize } = getComputedStyle(el);
       return [at, Math.round(parseFloat(lineHeight) / parseFloat(fontSize) * 100) / 100];
     }));
-    const wanted = { '.hoard-note-editor .cm-line.hne-p': 1.45, '.hoard-note-editor .hne-h2': 1.3, '.hoard-outline-row': 1.3, '.hoard-backlink': 1.4 };
+    const wanted = { '.hoard-note-editor .cm-line.hne-p': 1.45, '.hoard-note-editor .hne-h2': 1.3, '.hoard-outline-row': 1.3, '.hoard-backlink': 1.4, '.hoard-search-label': 1.3, '.hoard-search-hit': 1.4, '.hoard-search .hoard-status': 1.4 };
     for (const [at, height] of heights) {
       // a phone's outline is made as it is asked for
       if (height !== null || device === 'Desktop Chrome') expect(height, at).toBe(wanted[at]);
@@ -134,11 +163,187 @@ test('a row, a field and a button are 32px tall for a mouse, and 44px for a fing
     await press(page.locator('#notes-tabs [data-section=tags]'));
     await expect(page.locator('.hoard-tags-row')).toHaveCount(3);
     got.tags = await tall(page.locator('.hoard-tags-row'));
+    await toSection(page, press, 'search');
+    got.search = await tall(page.locator('#notes-section :is(.hoard-search-field, .hoard-search-scope, .hoard-search-property)'));
+    await press(search(page, 'property'));
+    await expect(search(page, 'offer').first()).toBeVisible();
+    got.offers = await tall(search(page, 'offer'));
+    await page.keyboard.press('Escape');
+    await beginName(page);
+    got.hint = await tall(search(page, 'hint'));
+    // one found by its title has a line alone
+    await searchFor(page, 'islander');
+    got.results = await tall(search(page, 'hit').filter({ hasText: '(title)' }));
     least[device] = got;
     await close();
   }
-  expect(least['Desktop Chrome']).toEqual({ add: [32], comment: [32], outline: [32], names: [32], folders: [32], filter: [32], tags: [32] });
+  expect(least['Desktop Chrome']).toEqual({ add: [32], comment: [32], outline: [32], names: [32], folders: [32], filter: [32], tags: [32], search: [32], offers: [32], hint: [32], results: [32] });
   for (const [what, sizes] of Object.entries(least['Pixel 7'])) expect(Math.min(...sizes), what).toBeGreaterThanOrEqual(44);
+});
+
+/** In Search, wherever it stands: the space under each line of it, where the lines' words start, and how near anything comes to the ring round what has the focus. */
+async function searchLines(page, pane) {
+  const form = page.locator(`${pane} .hoard-search`);
+  const lines = await form.evaluate((root) => {
+    const side = root.closest('.plugin-side');
+    const rows = ['.plugin-side-title', '.hoard-search-label', '.hoard-search-field', '.hoard-search-hints', '.hoard-search-property', '.hoard-status']
+      .map((at) => [at, side.querySelector(at)]).filter(([, el]) => el.checkVisibility()).map(([at, el]) => [at, el.getBoundingClientRect()]);
+    return rows.slice(1).map(([at, { top }], i) => [at, Math.round((top - rows[i][1].bottom) * 10) / 10]);
+  });
+  const starts = {};
+  for (const at of ['.hoard-search-label', '.hoard-search-property', '.hoard-status']) starts[at] = Math.round((await inked(form.locator(at))).left * 2) / 2;
+  const rings = {};
+  await form.locator('.hoard-search-field').focus();
+  for (let more = true; more; await page.keyboard.press('Tab')) {
+    const ring = await form.evaluate(async (root) => {
+      for (let frames = 0; frames < 2; frames++) await new Promise(requestAnimationFrame); // it is drawn whole by then
+      const at = document.activeElement;
+      if (!root.querySelector('.hoard-search-form').contains(at)) return null;
+      const style = getComputedStyle(at);
+      const reach = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const own = at.getBoundingClientRect();
+      const others = [...root.closest('.plugin-side').querySelectorAll('.plugin-side-title, .hoard-search-form :is(label, input, button, select), .hoard-status')].filter((el) => el !== at && el.checkVisibility());
+      const gaps = others.map((el) => { const r = el.getBoundingClientRect(); return Math.max(r.left - own.right, own.left - r.right, r.top - own.bottom, own.top - r.bottom); });
+      return { name: at.className, reach, clear: Math.min(...gaps) - reach };
+    });
+    more = !!ring;
+    if (ring) rings[ring.name] = { reach: ring.reach, clear: ring.clear };
+  }
+  return { lines, starts, rings };
+}
+/** What searchLines is to find: under the heading 12px, or beside a book the 8 of every heading there, 8 under each line, one start, and 4px clear round a ring of 4. */
+function expectEven({ lines, starts, rings }, { hints = false, heading = 12, where }) {
+  const under = [['.hoard-search-label', heading], ['.hoard-search-field', 8], ...(hints ? [['.hoard-search-hints', 8]] : []), ['.hoard-search-property', 8], ['.hoard-status', 8]];
+  expect.soft(lines, where).toEqual(under);
+  expect.soft(new Set(Object.values(starts)).size, `${where}: ${JSON.stringify(starts)}`).toBe(1);
+  expect(Object.keys(rings), where).toEqual(['hoard-search-field', ...(hints ? ['hoard-search-hint'] : []), 'hoard-search-property', 'hoard-search-scope']);
+  for (const [name, { reach, clear }] of Object.entries(rings)) {
+    expect(reach, `${where}: ${name} has a ring`).toBe(4);
+    expect.soft(clear, `${where}: round ${name}`).toBeGreaterThanOrEqual(4);
+  }
+}
+
+test('in Search one space parts each line from the next, its words start level, and a ring round one thing keeps clear of the others', async () => {
+  for (const device of ['Desktop Chrome', 'Pixel 7']) {
+    const { page, press, close } = await open(device);
+    await toSection(page, press, 'search');
+    expectEven(await searchLines(page, '#notes-section'), { where: device });
+    await beginName(page);
+    expectEven(await searchLines(page, '#notes-section'), { hints: true, where: `${device}, a name begun` });
+    await close();
+  }
+});
+
+test('Search beside a book is as even, in the narrower pane there', async () => {
+  const withBook = await vault({
+    [HARBOUR]: VAULT[HARBOUR],
+    'library.json': JSON.stringify({ ...JSON.parse(VAULT['library.json']), shelves: [{ id: 'shelf-1', name: 'Shelf', bookIds: ['book-tide-1'] }] }),
+    'book-tide-1/book.json': JSON.stringify({ id: 'book-tide-1', title: 'The Tide', chapterOrder: ['c1'], chapterTitles: { c1: 'Landing' }, wordCount: 5, created: 1, modified: 1 }),
+    'book-tide-1/chapters/c1.html': '<p>They came into the harbour.</p>',
+  });
+  try {
+    const { page } = await withBook.phone({ device: 'Desktop Chrome' });
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // the pane would be measured as it slides in
+    await page.locator('#places [data-place=books]').click();
+    await page.locator('.book').click();
+    await expect(page.locator('#chapters .chapter-body p').first()).toContainText('harbour');
+    await page.evaluate(() => NeoPlugins.runCommand('hoard', 'search-library'));
+    const field = page.locator('#side-pane .hoard-search-field');
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    expectEven(await searchLines(page, '#side-pane'), { heading: 8, where: 'beside a book' });
+    await field.fill('sett');
+    await expect(page.locator('#side-pane .hoard-search-hint')).toBeVisible();
+    expectEven(await searchLines(page, '#side-pane'), { heading: 8, hints: true, where: 'beside a book, a name begun' });
+  } finally {
+    await withBook.close();
+  }
+});
+
+test('a field has the letters of the words beside it for a mouse, and for a finger the 16px that keep Safari from zooming in on it', async () => {
+  for (const [device, width] of [['Desktop Chrome', 1280], ['Desktop Chrome', 600], ['iPad Pro 11 landscape'], ['Pixel 7']]) {
+    const { page, press, close } = await open(device);
+    if (width) await page.setViewportSize({ width, height: 800 });
+    const finger = device !== 'Desktop Chrome';
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(finger);
+    const letters = (selector) => page.locator(`#notes-left ${selector}`).evaluate((el) => (el.checkVisibility() ? parseFloat(getComputedStyle(el).fontSize) : null));
+    for (const [name, pairs] of [
+      ['', [['.hoard-tree-filter-input', '.hoard-tree-filter']]],
+      ['tags', [['.hoard-tags-field', '.hoard-tags-filter > span'], ['.hoard-tags-sort', '.hoard-tags-order > span']]],
+      ['search', [['.hoard-search-field', '.hoard-search-property'], ['.hoard-search-scope', '.hoard-search-property'], ['.hoard-search-field', '.hoard-search .hoard-status']]],
+    ]) {
+      await toSection(page, press, name);
+      for (const [field, words] of pairs) {
+        const [own, beside] = [await letters(field), await letters(words)];
+        expect(beside, `${device}: ${words}`).toBeGreaterThanOrEqual(12);
+        if (finger) expect.soft(own, `${device}: ${field}`).toBeGreaterThanOrEqual(16);
+        else expect.soft(own, `${device}, ${width} wide: ${field}`).toBe(beside);
+      }
+    }
+    await close();
+  }
+});
+
+for (const [device, dir, size] of [['Desktop Chrome', 'ltr', 1], ['Desktop Chrome', 'rtl', 1], ['Desktop Chrome', 'ltr', 1.5], ['iPad Pro 11 landscape', 'ltr', 1], ['Pixel 7', 'ltr', 1], ['iPhone SE', 'ltr', 1]]) {
+  test(`${device}, ${dir}, Interface size ${size}: the switch ends where the fields under it do at every width of the panel, and results change the width of none`, async () => {
+    const { page, press, close } = await open(device);
+    const mouse = device === 'Desktop Chrome';
+    await page.evaluate(([dir, size]) => { document.documentElement.dir = dir; document.documentElement.style.setProperty('--ui-zoom', size); }, [dir, size]);
+    if (mouse) await page.setViewportSize({ width: 1440, height: 900 });
+    if (await page.locator('#notes-all').isVisible()) await press(page.locator('#notes-all'));
+    const got = await everyEnd(page, press);
+    expect(endFaults(got)).toEqual([]);
+    if (await page.locator('#notes-edge').isVisible()) expect(got.results.map((at) => at.width)).toEqual(expect.arrayContaining([300, 316, 380, 444, 480]));
+    // a mouse has a scrollbar to take hold of, which takes room
+    if (mouse) expect(got.results[0].bar).toBeGreaterThanOrEqual(10);
+    await close();
+  });
+}
+
+test('the switch keeps clear of NEO\'s name with the longest words that any language has for it', async () => {
+  const folder = new URL('../../locales/', import.meta.url);
+  const words = readdirSync(folder).map((file) => JSON.parse(readFileSync(new URL(file, folder), 'utf8'))).flatMap((all) => [all.Books, all.Notes]).filter(Boolean);
+  const [longest] = words.toSorted((a, b) => b.length - a.length);
+  expect(longest.length).toBeGreaterThan('Books'.length);
+  const { page, press, close } = await open('Desktop Chrome');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#places button').evaluateAll((all, longest) => { for (const button of all) button.textContent = longest; }, longest);
+  const got = await everyEnd(page, press);
+  expect(endFaults(got)).toEqual([]);
+  // some widths have a line for both, and some do not
+  expect(new Set(got.list.map((at) => at.lines))).toEqual(new Set([1, 2]));
+  await close();
+});
+
+test('a double press on the switch goes where its first press does, and the rest of it nowhere, though the switch moves', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const button = (place) => page.locator(`#places [data-place=${place}]`);
+  await page.evaluate(() => { globalThis.second = 0; document.addEventListener('click', (e) => { if (e.detail > 1) globalThis.second++; }, true); });
+  const second = () => page.evaluate(() => globalThis.second);
+  let crossed = 0;
+  // as wide as a desktop's window, and as a phone's, where the shelf's own buttons come near
+  for (const width of [1280, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (await page.locator('#notes-all').isVisible()) await page.locator('#notes-all').click();
+    for (const along of [0.1, 0.5, 0.9]) {
+      for (const place of ['books', 'notes']) {
+        const at = `${place}, ${along} along it, ${width} wide`;
+        const { x, y, width: wide, height } = await button(place).boundingBox();
+        const spot = [x + wide * along, y + height / 2];
+        await page.mouse.dblclick(...spot);
+        expect(await button(place).getAttribute('aria-current'), at).toBe('page');
+        crossed += await page.evaluate(([[x, y], place]) => { const now = document.elementFromPoint(x, y).closest('button'); return Number(!!now && now.dataset.place !== place); }, [spot, place]);
+        // the next press is one of its own
+        await page.mouse.move(5, 400);
+      }
+    }
+  }
+  expect(crossed, 'times that another button came under the pointer').toBeGreaterThan(3);
+  expect(await second()).toBe(0);
+  // and a double press elsewhere is left whole
+  await page.locator('#notes-list .hoard-tree-filter-input').dblclick();
+  expect(await second()).toBe(1);
+  await close();
 });
 
 test('however far the list is scrolled, no name shows over the heading of its folder', async () => {
