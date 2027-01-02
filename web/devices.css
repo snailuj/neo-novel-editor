@@ -17,7 +17,7 @@
 .devices-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-block: 12px; border-block-start: 1px solid var(--notes-line); }
 .devices-list li > div { flex: 1 1 130px; min-inline-size: 0; }
 .devices-waits { gap: 12px; }
-.devices a { display: inline-block; min-block-size: 44px; line-height: 44px; color: var(--accent); }
+.devices a { display: flex; align-items: center; inline-size: fit-content; min-block-size: 44px; color: var(--accent); } /* on a line of its own, so the words above keep theirs close */
 
 .devices .devices-address { font-weight: 600; user-select: all; }
 /* to be read across a room and typed by a thumb */

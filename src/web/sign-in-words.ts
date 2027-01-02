@@ -40,8 +40,8 @@ const addWords = (t: Say, now: Now, kind: Kind): Words => ({
   heading: t('Add this device'),
   lines: [
     ...(kind === 'notes' ? [t('Until you do, the notes you save wait on this phone.')] : []),
-    t('You need a code, which works for 10 minutes. On a device that already opens Neohoard, press Devices, then Add a device.'),
-    t('With no such device, open a terminal in the Neohoard folder on the computer with your library, and run this command.'),
+    t('Get a code from a device that already opens Neohoard: press Devices there, then Add a device.'),
+    t('Or open a terminal in the Neohoard folder on the computer with your library, and run this command.'),
   ],
   wrong: wrongWords(t, now),
   button: now.at === 'adding' ? t('Adding this device…') : t('Add this device'),
