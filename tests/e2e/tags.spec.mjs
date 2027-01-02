@@ -263,7 +263,7 @@ for (const size of [1, 1.1, 1.5, 2]) {
       await expect(rows(page)).toHaveCount(69);
       await expect(row).toBeFocused();
       // a row can be a fraction of a pixel tall here, and a list is scrolled by whole ones
-      expect(Math.abs(await top(row) - was)).toBeLessThanOrEqual(1);
+      expect(Math.abs(await top(row) - was)).toBeLessThanOrEqual(size === 1 ? 0 : 1);
       const now = await top(row);
       // and go again while the pointer is down on it
       await row.hover();

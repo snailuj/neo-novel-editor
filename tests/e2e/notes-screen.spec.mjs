@@ -40,12 +40,12 @@ test('the switch goes between the books and the notes, stays at its height and k
   await onVault(async ({ page }) => {
     await expect.poll(() => showing(page)).toBe('notes');
     await openNote(page, 'Lamp keepers', 'Lore', 'Coast');
-    // the list starts nearer the edge than the shelf does, so only how far along it stands may change
-    const spot = async () => { const { y, width, height } = await placeButton(page, 'books').boundingBox(); return { y, width, height }; };
-    const was = await spot();
+    const was = await placeButton(page, 'books').boundingBox();
     await placeButton(page, 'books').click();
     expect(await showing(page)).toBe('books');
-    expect(await spot()).toEqual(was);
+    const now = await placeButton(page, 'books').boundingBox();
+    // the list starts 24px in and the shelf 60, and the switch stands by NEO's name on both
+    for (const [side, by] of [['x', 36], ['y', 0], ['width', 0], ['height', 0]]) expect(Math.abs(now[side] - was[side] - by), side).toBeLessThanOrEqual(1);
     await expect(placeButton(page, 'books')).toBeFocused();
     await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
     await expect(placeButton(page, 'notes')).not.toHaveAttribute('aria-current', 'page');
