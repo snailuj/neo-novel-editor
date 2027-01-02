@@ -4,6 +4,7 @@
 // done. It is one rule with refusal as the default, so a route added later is closed.
 import type { Reply } from './http.ts';
 import type { Log } from './log.ts';
+import { addedOnly } from './sign-in/added-only.ts';
 import { openCodes } from './sign-in/codes.ts';
 import { openFiles } from './sign-in/files.ts';
 import { openCeremonies, openSessions } from './sign-in/memory.ts';
@@ -42,6 +43,8 @@ export async function openSignIn({ state, log, checkAfterMinutes, checkEveryHour
       if (route) return route(context, asked);
       const { device, session } = await context.identify(asked.headers);
       if (session) return serve();
+      const letBy = device && addedOnly(asked.method, asked.pathname, asked.headers, serve);
+      if (letBy) return letBy;
       throw notSignedIn(device !== null);
     },
   };
