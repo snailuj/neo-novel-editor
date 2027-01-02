@@ -9,7 +9,8 @@
 // With room for neither, on a small phone, the line is scrolled clear of it, once. Once the typing
 // ends it goes into the column, above the text, where scrolling brings all there is into sight.
 // What else comes or goes above the text is made up for by scrolling, and by empty room where the
-// column cannot be scrolled so far, until another note is shown.
+// column cannot be scrolled so far, until another note is shown. So is what comes while a phone's
+// note is read part way down, where a box can be ticked: the card in the column sticks under the toolbar.
 import { EditorView } from '@codemirror/view';
 import { t } from '../say.ts';
 import { SAME_WORDS, shownAs, type LostLine, type SaveState } from './save-line.ts';
@@ -33,8 +34,8 @@ const WORDS: Partial<Record<SaveState, () => string>> = {
   choose: () => t('Not saved: choose which text to keep'),
 };
 
-/** `box`: the note's editor. `bar`: the control in the toolbar that the word goes before. `isOpen`: whether a note is shown. `typedIn`: whether a phone's note is typed in. */
-export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen(): boolean; typedIn(): boolean }) {
+/** `box`: the note's editor. `bar`: the control in the toolbar that the word goes before. `isOpen`: whether a note is shown. `typedIn`: whether a phone's note is typed in. `read`: whether it is only read, where a box can still be ticked. */
+export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen(): boolean; typedIn(): boolean; read(): boolean }) {
   const { box, bar } = at;
   const word = el('span', 'hoard-note-save');
   const remark = el('span', 'hoard-note-remark');
@@ -54,6 +55,9 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   /** What the window's zoom makes of a pixel here. */
   const zoom = () => box.currentCSSZoom ?? 1;
   const isOver = () => !card.hidden && card.classList.contains('over');
+  /** Read part way down: what is above the text is out of sight, and must not move what is in it. */
+  const readingOn = () => at.read() && box.getBoundingClientRect().top < (scroller()?.getBoundingClientRect().top ?? 0) + BAR;
+  const holds = () => typing() || readingOn();
 
   let stoodAt = '';
   let movedAt = 0;
@@ -191,7 +195,7 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
   }
   /** What changes in the text or above it, with what the keyboard is in left where it is. */
   function hold(draw: () => void) {
-    if (!typing()) {
+    if (!holds()) {
       draw();
       return;
     }

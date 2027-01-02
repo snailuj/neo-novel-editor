@@ -1,12 +1,18 @@
 // State shared by the drawing and the editing halves of live mode.
 
-import { Annotation, MapMode, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state';
+import { Annotation, Facet, MapMode, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state';
 import { extent } from './chain.ts';
 import { typedInCell, typedInPlace } from './incremental.ts';
 import { parseModel, type Model, type Range } from './model.ts';
 
 /** Marks a change the editor built itself, which the filter lets through. */
 export const trusted = Annotation.define<boolean>();
+
+/** On while nothing is typed in a note that may still change, so that its task boxes tick. */
+export const ticksOnly = Facet.define<boolean, boolean>({ combine: (values) => values.includes(true) });
+
+/** Whether a task box answers: where the note is typed in, and where it is only read. Not where it may not change. */
+export const mayTick = (state: EditorState): boolean => !state.readOnly || state.facet(ticksOnly);
 
 /** The note as it is read: a byte order mark would be words before the head, so it is a space there. The file keeps it. */
 export const readable = (state: EditorState): string => state.sliceDoc().replace(/^\uFEFF/, " ");
