@@ -44,7 +44,21 @@ function shared(): Pick<Storage, 'getItem' | 'setItem'> {
 }
 
 /** The writer's own, and never the code's, and whether it is typing. A scroll by hand is a wheel or a finger that moves. */
-const USES = { pointerdown: false, wheel: false, touchmove: false, keydown: true, input: true, compositionupdate: true } as const;
+const USES = {
+  pointerdown: false, wheel: false, touchmove: false,
+  keydown: true, beforeinput: true, input: true, compositionstart: true, compositionupdate: true, compositionend: true,
+} as const;
+
+/** On Android a note's letters come by an EditContext (src/note-editor/phone.ts), and the window hears of none of them. */
+function hearEditContexts(typed: (event: Event) => void): void {
+  // an editor may come by its context with the focus in it already, so the caret's moves tell of one too
+  for (const type of ['focusin', 'selectionchange']) {
+    window.addEventListener(type, () => {
+      const { editContext } = (document.activeElement ?? {}) as { editContext?: EventTarget | null };
+      for (const change of ['textupdate', 'compositionstart', 'compositionend']) editContext?.addEventListener(change, typed); // once, however often it is asked for
+    }, true);
+  }
+}
 
 export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   const leaves: (() => void)[] = [];
@@ -59,9 +73,9 @@ export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
     opened() { tellAll(opens); },
   });
   cover.draw(gate.now);
-  for (const [type, typed] of Object.entries(USES)) {
-    window.addEventListener(type, (event) => { if (event.isTrusted) gate.used(typed); }, { capture: true, passive: true });
-  }
+  const used = (typed: boolean) => (event: Event) => { if (event.isTrusted) gate.used(typed); };
+  for (const [type, typed] of Object.entries(USES)) window.addEventListener(type, used(typed), { capture: true, passive: true });
+  hearEditContexts(used(true));
   const woke = () => { if (document.visibilityState === 'visible') gate.woke(); };
   document.addEventListener('visibilitychange', () => { document.visibilityState === 'hidden' ? gate.left() : gate.woke(); }, true);
   window.addEventListener('pagehide', () => { gate.left(); });

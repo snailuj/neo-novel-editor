@@ -538,6 +538,32 @@ for (const what of ['a chapter', 'a note']) {
   });
 }
 
+for (const what of ['a chapter', 'a note']) {
+  test(`a word the on-screen keyboard goes on composing in ${what}, with no key told of, holds the cover back to its end`, async () => {
+    test.setTimeout(60_000);
+    const { page, errors } = await v.added();
+    await unlock(page);
+    const { start, held, saved } = PLACES[what];
+    await start(page);
+    const keys = await page.context().newCDPSession(page);
+    await page.keyboard.type('Aboard the ', { delay: 20 });
+    await runOut(page);
+    await hears(page);
+    const word = 'unterseebootbesatzung'; // three seconds of it, where the cover needs one
+    for (let n = 1; n <= word.length; n++) {
+      await keys.send('Input.imeSetComposition', { text: word.slice(0, n), selectionStart: n, selectionEnd: n });
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => window.neoSignIn.now.at), word.slice(0, n)).toBe('open');
+    }
+    await expect(cover(page)).toBeVisible();
+    await unlock(page);
+    expect(times(await held(page), `Aboard the ${word}`)).toBe(1);
+    await expect.poll(() => times(saved(), `Aboard the ${word}`)).toBe(1);
+    expect(times(await held(page), 'unter')).toBe(1);
+    expect(others(errors)).toEqual([]);
+  });
+}
+
 test('a chapter being read aloud, or about to be, is not heard once the page is covered', async () => {
   const { page, errors } = await v.added();
   // Chromium here has no voice: this one says a sentence in 200 ms, and is found as the test says
