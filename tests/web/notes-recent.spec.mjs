@@ -71,19 +71,29 @@ test('the note a finger lifts from is the one it came down on, though one change
   const { page, errors } = await dated();
   await expect.poll(() => titles(page)).toEqual(TEN.slice(0, 4));
   const hand = await finger(page);
+  // the answer that has the new note waits until the finger is down, however long the read took: a finger
+  // held for that read would become a long press, which opens nothing
+  let held;
+  await page.route(LATELY_OP, async (route) => {
+    const { name, read, down } = held;
+    const response = await route.fetch();
+    if ((await response.text()).includes(name)) {
+      read.resolve();
+      await down.promise;
+    }
+    await route.fulfill({ response });
+  });
   for (const [n, name] of ['One', 'Two', 'Three'].entries()) {
     const pressed = (await titles(page))[0];
+    held = { name, read: Promise.withResolvers(), down: Promise.withResolvers() };
     await commitNote(v.repo, `inbox/${name}.html`, Date.now() - (3 - n) * 1_000, 'writer', '<p>New.</p>');
-    // the first read is answered from memory; the finger is down for the second, a second later, and
-    // lifts before the phone takes it for a long press, which opens nothing
-    const first = page.waitForResponse(LATELY_OP);
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
-    await (await first).finished();
-    const second = page.waitForResponse(LATELY_OP);
-    await page.waitForTimeout(800);
+    await held.read.promise;
+    expect((await titles(page))[0]).toBe(pressed);
     await hand.down(rows(page).nth(0));
-    const answer = await second;
-    expect((await answer.text()).includes(name)).toBe(true);
+    const told = page.waitForResponse(LATELY_OP);
+    held.down.resolve();
+    await (await told).finished();
     await page.waitForTimeout(100);
     expect((await titles(page))[0]).toBe(pressed);
     await hand.up();
@@ -91,6 +101,7 @@ test('the note a finger lifts from is the one it came down on, though one change
     await button(page, 'All notes').tap();
     await expect.poll(async () => (await titles(page))[0]).toBe(name);
   }
+  await page.unrouteAll({ behavior: 'wait' });
   expect(errors).toEqual([]);
 });
 
