@@ -8,6 +8,13 @@
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
 #shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
 
+/* Beside a book the page column docks at one side, and Pocket's page, which is the whole width, would lie
+   under it with its scrollbar. So the book keeps to the room left, less what the divider takes of it,
+   12px, and the same again at the other side so that the page stays in the middle. */
+@media (min-width: 700px) {
+  #editor-view.split-open:not(.split-overlay, .board-on) #paper-scroll { width: calc(100% - var(--dock-left) - var(--dock-right) - 24px * var(--ui-zoom)); }
+}
+
 /* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
 #notes-view { bottom: var(--kb); }
 #notes-page { margin-block-end: var(--note-foot); }
