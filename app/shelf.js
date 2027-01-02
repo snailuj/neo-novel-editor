@@ -1256,22 +1256,7 @@ function bookTile(meta, opts = {}) {
     if (!e.dataTransfer.files || !e.dataTransfer.files.length) return;
     e.preventDefault();
     e.stopPropagation();
-    let p = null;
-    try { p = window.neo.pathForFile(e.dataTransfer.files[0]); } catch { /* no path */ }
-    if (!p) return;
-    if (/\.(png|jpe?g|webp)$/i.test(p) && !isScript(meta)) {
-      const fname = await window.neo.setCover(meta.id, p);
-      if (fname) {
-        meta.coverImage = fname;
-        meta.coverMode = 'image';
-        await writeBookMeta(meta.id, meta);
-        renderShelves();
-      }
-    } else if (/\.(docx|txt|md|fountain|fdx)$/i.test(p)) {
-      const homeShelf = library.shelves.find((s) => s.bookIds.includes(meta.id)) || library.shelves[0];
-      const results = await window.neo.importFiles([p]);
-      if (results.length) await addImportedBooks(results, homeShelf);
-    }
+    await dropOnBook(meta, [...e.dataTransfer.files]);
   });
 
   el.addEventListener('contextmenu', async (e) => {
@@ -1291,7 +1276,7 @@ function bookTile(meta, opts = {}) {
     const canCopy = !!window.neo.duplicateBook && !isPageMeta(meta) && featureOn('penNames');
     // the cover's own choices, gathered in one place
     const coverItems = script ? [] : [
-      ...(NO_HOVER ? [] : [{ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), value: 'cover' }]),
+      ...(canPickCover() ? [{ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), value: 'cover' }] : []),
       { label: t('New cover'), value: 'refresh' },
       ...(!window.Capacitor ? [{ label: t('Save cover as image…'), value: 'saveCover' }] : []),
       ...(meta.coverImage ? ['-', { label: t('Remove cover art'), value: 'uncover', danger: true }] : [])
@@ -1309,10 +1294,7 @@ function bookTile(meta, opts = {}) {
         : { label: t('Export…'), desc: script || featureOn('exports') || isPageMeta(meta) ? '' : t('PDF, Word, EPUB, or a paperback for KDP.'), value: 'export' });
       if (canCopy) options.push({ label: t('Duplicate'), desc: t('A copy of the whole book on this shelf, to keep as a backup or try another version.'), value: 'duplicate' });
       if (coverItems.length && featureOn('covers')) options.push({ label: t('Cover'), desc: t('A new cover, your own art, or a saved image.'), value: 'coverMenu' });
-      else if (coverItems.length) {
-        options.push({ label: t('New cover'), desc: t('A fresh abstract and a different title style.'), value: 'refresh' });
-        if (meta.coverImage) options.push({ label: t('Remove cover art'), desc: t('Deletes the image from the book folder. (To just hide it, use the ↻ on the book.)'), danger: true, value: 'uncover' });
-      }
+      else if (coverItems.length) options.push(...coverCards(meta));
       options.push(
         { label: t('Remove from bookshelf'), desc: t('Takes it off your shelves. The files stay safe in your NEO Library folder on disk.'), value: 'remove' },
         { label: trashLabel, desc: window.Capacitor ? t('Moves the book folder to Deleted Books in your NEO Library, where you can recover it.') : t('Sends the book folder to your system trash, where you can recover it.'), danger: true, value: 'trash' }
@@ -1362,14 +1344,7 @@ function bookTile(meta, opts = {}) {
       }
     } else if (choice === 'cover') {
       const src = await window.neo.pickCover();
-      if (!src) return;
-      const fname = await window.neo.setCover(meta.id, src);
-      if (fname) {
-        meta.coverImage = fname;
-        meta.coverMode = 'image';
-        await writeBookMeta(meta.id, meta);
-        renderShelves();
-      }
+      if (src) await coverFromFile(meta, src);
     } else if (choice === 'refresh') {
       await refreshCover(meta, el);
     } else if (choice === 'saveCover') {
@@ -1394,6 +1369,44 @@ function bookTile(meta, opts = {}) {
     }
   });
   return el;
+}
+
+// A browser on a computer, where the page has a file picker to offer (the desktop app has its
+// own menus and dialogs, and a phone has neither).
+const webComputer = () => window.Capacitor?.getPlatform?.() === 'web' && matchMedia('(hover: hover) and (pointer: fine)').matches;
+// A picture for a cover can be picked from a file where there is a mouse
+const canPickCover = () => !NO_HOVER || webComputer();
+
+// The cover's own cards, for a menu with no cover menu in it
+function coverCards(meta) {
+  const cards = [];
+  if (canPickCover()) cards.push({ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), desc: t('Pick an image (2:3 works best). Or drag one onto the book.'), value: 'cover' });
+  cards.push({ label: t('New cover'), desc: t('A fresh abstract and a different title style.'), value: 'refresh' });
+  if (meta.coverImage) cards.push({ label: t('Remove cover art'), desc: t('Deletes the image from the book folder. (To just hide it, use the ↻ on the book.)'), danger: true, value: 'uncover' });
+  return cards;
+}
+
+// Files let go over a book: a picture is its cover, and the rest come in on its shelf
+async function dropOnBook(meta, files) {
+  const paths = files
+    .map((f) => { try { return window.neo.pathForFile(f); } catch { return null; } })
+    .filter(Boolean);
+  const picture = isScript(meta) ? null : paths.find((p) => /\.(png|jpe?g|webp)$/i.test(p));
+  if (picture) await coverFromFile(meta, picture);
+  const rest = paths.filter((p) => p !== picture);
+  if (!rest.length) return;
+  const homeShelf = library.shelves.find((s) => s.bookIds.includes(meta.id)) || library.shelves[0];
+  const results = await window.neo.importFiles(rest);
+  if (results.length) await addImportedBooks(results, homeShelf);
+}
+
+async function coverFromFile(meta, path) {
+  const fname = await window.neo.setCover(meta.id, path);
+  if (!fname) return;
+  meta.coverImage = fname;
+  meta.coverMode = 'image';
+  await writeBookMeta(meta.id, meta);
+  renderShelves();
 }
 
 // A copy of the whole book beside it on the shelf, titled as a copy; the
