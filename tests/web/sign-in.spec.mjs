@@ -432,6 +432,16 @@ test('with no answer at load the page says so, and opens by itself once the serv
   await expect(row(page, 'lore')).toBeVisible();
 });
 
+test('a session that is found while the app is still coming in opens the page with nothing gone wrong', async () => {
+  const { page, context, errors } = await v.added();
+  await unlock(page);
+  await context.route('**/app/saving.js', async (route) => { await new Promise((resolve) => { setTimeout(resolve, 1500); }); await route.continue(); });
+  await page.reload();
+  await expect(row(page, 'lore')).toBeVisible();
+  await expect(cover(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('half an hour after the last touch the page covers itself, though nothing was asked of the server', async () => {
   const { page, context } = await v.added();
   await page.clock.install();

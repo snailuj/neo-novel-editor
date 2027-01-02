@@ -13,10 +13,12 @@ declare const auxDirty: boolean;
 declare const sidecarPending: AppHeld['sidecarPending'];
 declare const sidecarBase: AppHeld['sidecarBase'];
 declare const libraryWritesPending: number;
+/** In the last of the files that the page's own part asks anything of. */
+declare const flushAllSaves: unknown;
 
 /** Null until the app has loaded. */
 export function appHeld(): AppHeld | null {
-  if (typeof libraryWritesPending === 'undefined' || typeof sidecarPending === 'undefined' || typeof chapterUnloaded === 'undefined') return null;
+  if (typeof libraryWritesPending === 'undefined' || typeof sidecarPending === 'undefined' || typeof chapterUnloaded === 'undefined' || typeof flushAllSaves === 'undefined') return null;
   const notes = document.getElementById('aux-editor');
   const openAux = auxDirty && notes?.dataset.book && notes.dataset.kind ? `${notes.dataset.book}/${notes.dataset.kind}` : null;
   return { book, chapterHTML, savedHTML, writing, chapterUnloaded, auxPending, auxBase, openAux, sidecarPending, sidecarBase, libraryWritesPending };

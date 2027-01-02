@@ -55,6 +55,24 @@ for (const [what, { start, held, saved }] of Object.entries(PLACES)) {
   });
 }
 
+test('words that waited before the lock reach the library under it', async () => {
+  const { page, context } = await v.added();
+  await unlock(page);
+  await newChapter(page);
+  await expect.poll(() => chaptersOf(v)).not.toBe('');
+  const saves = (url) => url.pathname.startsWith('/v1/files');
+  const refuse = (route) => (route.request().method() === 'GET' ? route.continue() : route.abort('connectionrefused'));
+  await context.route(saves, refuse);
+  await page.keyboard.type('The ferry left.', { delay: 10 });
+  await expect(page.locator('#web-net .web-line')).toBeVisible(); // it has told that they wait
+  await context.unroute(saves, refuse);
+  expect(chaptersOf(v)).not.toContain('The ferry left.');
+  await lockByCommand(page);
+  await expect.poll(() => times(chaptersOf(v), 'The ferry left.'), { timeout: 5_000 }).toBe(1);
+  await expect(unlockButton(page)).toBeVisible();
+  await expect.poll(() => hasSession(page)).toBe(false);
+});
+
 test('a page that was locked opens by a check alone: not by a reload, another tab, or a server that still has the session', async () => {
   const one = await v.added();
   await unlock(one.page);
