@@ -187,6 +187,28 @@ for (const [name, kind] of Object.entries(PAGES)) {
   });
 }
 
+test('one undo takes back all that was typed on a wiki page, the page scrolled in the middle of it', async () => {
+  const kind = PAGES['a wiki page'];
+  await beside(async ({ page }) => {
+    await kind.begin(page);
+    const line = kind.line(page);
+    const scroll = (to) => page.evaluate(async (end) => {
+      const column = document.querySelector('.hoard-col-scroll');
+      column.scrollTop = end ? column.scrollHeight : 0;
+      await new Promise((done) => { setTimeout(done, 100); });
+      return column.scrollTop > 0;
+    }, to === 'end');
+    await typeIn(page, line, ' Twi');
+    expect(await scroll('start')).toBe(false);
+    await expect(line).not.toBeInViewport();
+    expect(await scroll('end')).toBe(true);
+    await page.keyboard.type('ce.');
+    await expect(line).toHaveText('Line 59 of the wall. Twice.');
+    await page.keyboard.press('Control+z');
+    await expect(line).toHaveText('Line 59 of the wall.');
+  }, { [kind.id]: kind.long });
+});
+
 test('letters typed in the filter are undone there, and the press after that changes nothing', async () => {
   await beside(async (at) => {
     const { page, library } = at;

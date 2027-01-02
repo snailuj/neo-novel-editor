@@ -105,12 +105,18 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     }
   }
   function place() {
+    // with no note shown it stays where it is: moving it, even hidden, would split the undo of what is being typed on a wiki page
+    if (!at.isOpen()) {
+      word.hidden = true;
+      if (word.textContent) word.textContent = '';
+      return;
+    }
     findLine();
     const up = !line || !isLineSeen || at.typedIn() || (isOver() && !card.classList.contains('foot'));
     const says = up ? shorter : words;
     if (word.textContent !== says) word.textContent = says;
     // on a phone it has the room of Back and Forward, which it is to have only while it says something or the note is typed in
-    word.hidden = !at.isOpen() || (up && !says && !at.typedIn());
+    word.hidden = up && !says && !at.typedIn();
     if (up && !isUp()) bar.before(word);
     else if (!up && word.parentElement !== line) line!.append(word);
   }
