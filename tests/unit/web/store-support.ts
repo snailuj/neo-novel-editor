@@ -1,5 +1,6 @@
 // Shared by the browser store's tests: the real server on a temp hoard, a network that can be
 // cut or lose answers after the server has acted, and a browser's storage held in memory.
+import { listFolders } from '../../../server/folders.ts';
 import { createServerFiles } from '../../../src/web/files.ts';
 import { createUnsent } from '../../../src/web/unsent.ts';
 import { createWrites, type Notice, type PageState } from '../../../src/web/writes.ts';
@@ -25,8 +26,10 @@ export interface TestServer {
 }
 
 /** `apart` runs the server in a process of its own, so a test of many requests has a second core. */
-export async function testServer(t: Cleanup, { apart = false, bodyLimit = undefined as number | undefined } = {}): Promise<TestServer> {
-  const client = apart ? await otherProcess(t) : (await startServer(t, tempHoard(t), { bodyLimit })).client;
+export async function testServer(t: Cleanup, { apart = false, bodyLimit = undefined as number | undefined, folders = undefined as string[] | undefined } = {}): Promise<TestServer> {
+  // `folders`: a vault, as --folders serves one, the library being the clone's top
+  const listed = folders && { folders: listFolders(folders) };
+  const client = apart ? await otherProcess(t) : (await startServer(t, tempHoard(t, listed ? '' : undefined), { bodyLimit, ...listed })).client;
   const version = async (p: string) => {
     const got = await client.get(p);
     return got.status === 200 ? String(got.headers.etag).replace(/"/g, '') : null;

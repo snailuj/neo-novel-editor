@@ -105,7 +105,7 @@ test('--folders or NEO_SERVER_FOLDERS names what of the clone\'s top is served, 
   const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
   const flag = await parseConfig(['--folders', ' inbox, lore/ ,INDEX.html'], { ...base, NEO_SERVER_FOLDERS: 'writing' });
   assert.equal(flag.library, '');
-  assert.deepEqual(flag.folders?.names(), ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/']);
+  assert.deepEqual(flag.folders?.names(), ['.neo/', 'Conflicts/', 'Deleted Books/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/']);
   const env = await parseConfig([], { ...base, NEO_SERVER_FOLDERS: 'writing' });
   assert.equal(env.folders?.serves('writing/a.html'), true);
   assert.equal(env.folders?.serves('inbox/a.html'), false);
@@ -125,11 +125,15 @@ test('a list that could not be served as written is refused with the entry named
     ['backups', /"backups"/], ['EXPORTS', /"EXPORTS"/], ['Node_Modules', /"Node_Modules"/],
     ['library.json', /"library\.json"/], ['Library.JSON', /"Library\.JSON"/], ['book-fox', /"book-fox"/], ['Book-1', /"Book-1"/], ['unsaved', /"unsaved"/], ['Unsaved/', /"Unsaved\/"/],
     ['Conflicts', /"Conflicts"/], ['conflicts/', /"conflicts\/"/],
+    ['deleted books', /"deleted books"/], ['DELETED BOOKS/', /"DELETED BOOKS\/"/],
   ];
   for (const [list, pattern] of cases) await refuses(parseConfig(['--folders', list], env), pattern);
   // The twin: names that only look like the refused ones are served.
   const ok = await parseConfig(['--folders', 'backups.html,my_notes,books,library,v1.2'], env);
   for (const p of ['backups.html', 'my_notes/a', 'books/a', 'library/a', 'v1.2']) assert.equal(ok.folders?.serves(p), true, p);
+  // a list written while deleting needed the folder to be named still starts the server
+  const named = await parseConfig(['--folders', 'lore,Deleted Books/'], env);
+  assert.deepEqual(named.folders?.names(), ['.neo/', 'Conflicts/', 'Deleted Books/', 'Unsaved/', 'book-*/', 'library.json', 'lore/']);
 });
 
 test('a list and a library folder together are refused, wherever each comes from', async (t) => {

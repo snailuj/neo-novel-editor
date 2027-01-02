@@ -2,12 +2,12 @@
 import { checkDraft, draftMeta } from '../store/book-draft.ts';
 import { StoreError, type BookDraft, type BookMeta } from '../store/types.ts';
 import { libName } from '../store/names.ts';
+import { DELETED_BOOKS } from '../store/own.ts';
 import { blobId } from '../store/sync/blob.ts';
 import { SyncOffline } from './files.ts';
 import { askTwice, type Shelf } from './shared.ts';
 import { encode, newBookId, toBase64 } from './text.ts';
 
-const BIN = 'Deleted Books';
 /** How often a delete starts over because another device is changing the book. */
 const DELETE_TRIES = 5;
 /** Kept copies and temp files are not part of a book. */
@@ -51,13 +51,13 @@ async function moveAside(shelf: Shelf, path: string, dest: string): Promise<void
     else if ((await files.fetch(to))?.version === version) { await remove(shelf, path, version); return; }
     else n += 1;
   }
-  throw new Error(`${path}: no name is free for it under ${BIN}`);
+  throw new Error(`${path}: no name is free for it under ${DELETED_BOOKS}`);
 }
 
 /** The folder a delete goes to: one with no book list is free, or is this delete cut short. */
 function binFolder(shelf: Shelf, bookId: string): string {
   for (let n = 1; ; n++) {
-    const folder = `${BIN}/${bookId}${n === 1 ? '' : `-${n}`}`;
+    const folder = `${DELETED_BOOKS}/${bookId}${n === 1 ? '' : `-${n}`}`;
     if (shelf.files.version(`${folder}/book.json`) === null) return folder;
   }
 }

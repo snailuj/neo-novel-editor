@@ -1,6 +1,7 @@
 // Words with nowhere to go: their book or chapter was deleted while they were typed, or another
 // device's words stand in their place. They are kept in Unsaved/ on the server, and a notice says so.
 import type { Json } from '../store/types.ts';
+import { DELETED_BOOKS, UNSAVED } from '../store/own.ts';
 import { blobId } from '../store/sync/blob.ts';
 import { Refusal, type FileData, type ServerFiles } from './files.ts';
 import { decode, encode, hasWords, stamp } from './text.ts';
@@ -16,7 +17,7 @@ export interface AsideOptions {
   notify(notice: Notice): void;
 }
 
-const BIN = 'Deleted Books/';
+const BIN = `${DELETED_BOOKS}/`;
 /** Changed by every save of a book list, and no loss: as in src/store/sync/lists.ts. */
 const VOLATILE = ['modified', 'lastPosition', 'wordCount', 'dailyCounts'];
 
@@ -85,7 +86,7 @@ export function createAside({ files, session, notify }: AsideOptions) {
 
   const park = (path: string, at: number, words: string): Promise<string> => {
     const ext = path.endsWith('.json') ? '.json' : '.html';
-    return createNew((n) => `Unsaved/${stemOf(path)}-${stamp(at)}${n === 1 ? '' : `-${n}`}${ext}`, words);
+    return createNew((n) => `${UNSAVED}/${stemOf(path)}-${stamp(at)}${n === 1 ? '' : `-${n}`}${ext}`, words);
   };
 
   /** Puts newer words over this page's last copy; false when that copy is no longer as it was left. */
@@ -141,7 +142,7 @@ export function createAside({ files, session, notify }: AsideOptions) {
   async function tell(entry: Entry, fate: Fate, file: string): Promise<void> {
     if (fate === 'unlisted') { notify({ kind: 'parked', path: entry.path, file }); return; }
     // one notice for a book, whatever of it is kept
-    const where = fate === 'book' ? `Unsaved/${bookOf(entry.path)}-` : file;
+    const where = fate === 'book' ? `${UNSAVED}/${bookOf(entry.path)}-` : file;
     if (told.has(where)) return;
     told.add(where);
     notify({ kind: fate === 'book' ? 'book-gone' : 'chapter-gone', path: entry.path, file: where, name: await titleOf(entry.path) });
