@@ -370,11 +370,22 @@ function setText(el, text) {
 
 // Platform-aware key labels: Macs read ⌘⇧X, everyone else reads Ctrl+Shift+X
 const IS_MAC = navigator.platform.toLowerCase().includes('mac');
-const IS_LINUX = !IS_MAC && /linux/i.test(navigator.platform) && !window.Capacitor;
-// a touch screen (Pocket): nothing to hover, no right button
-const NO_HOVER = !!(window.matchMedia && window.matchMedia('(hover: none)').matches) || !!window.Capacitor;
-// NEO Pocket (the Android and iOS shell)
+// ---- which page this is ----
+// NEO Pocket (the Android and iOS shell), or the page in a browser, which is Pocket's
+// with a stand-in for that shell (src/web/shell.ts)
 const IS_POCKET = !!window.Capacitor;
+const IN_BROWSER = IS_POCKET && !!window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'web';
+// A computer: the desktop app, or a browser whose main pointer is not a finger, which is the line
+// pocket.css and web.css draw too. The width has no say, for a phone on its side is as wide as a
+// small window, and a window drawn narrow is still a computer's: what there is no room for steps
+// aside by itself, at the 700px where the Notes screen turns to one side at a time (web.css).
+// Settled as the page opens, so that nothing comes or goes under a writer mid-sentence.
+const ON_COMPUTER = !IS_POCKET || (IN_BROWSER && !window.matchMedia('(pointer: coarse)').matches);
+// ---- end of which page this is ----
+if (IN_BROWSER) document.body.classList.toggle('on-computer', ON_COMPUTER);
+const IS_LINUX = !IS_MAC && /linux/i.test(navigator.platform) && ON_COMPUTER;
+// a touch screen: nothing to hover, no right button
+const NO_HOVER = !!(window.matchMedia && window.matchMedia('(hover: none)').matches) || !ON_COMPUTER;
 
 // NEO's features, each turned on or off in Options (library.features, kept
 // in library.json, so every device of the library follows the writer's
@@ -383,26 +394,29 @@ const IS_POCKET = !!window.Capacitor;
 // a poetry paragraph, a bound shelf, a painted cover open and export as
 // before. A new library starts with all of them off. FEATURES & OPTIONS in
 // app/options.js turns them on and off, and sets up a library from before.
-// `pocket`: whether NEO Pocket shows the feature too.
+// `pocket`: whether NEO Pocket shows the feature too. `browser`: whether the
+// page in a browser does on a computer, where a phone does not. What either
+// shows of a feature is less at times: `pocketDesc`, `browserLabel` and
+// `browserDesc` say what it is there.
 const FEATURES = [
   { key: 'cards', label: tk('Outline cards'), desc: tk('The outline as index cards, loose cards, and the cards beside the page.'), pocket: true },
   { key: 'notesPages', label: tk('Chapter notes pages'), desc: tk('A notes page for each chapter, beside the book’s own.'), pocket: true },
   { key: 'poetry', label: tk('Poetry paragraphs'), desc: tk('Lines set in from the margins, in italic.'), pocket: true },
   { key: 'footnotes', label: tk('Footnotes'), desc: tk('Numbered notes at the foot of the page.'), pocket: true },
-  { key: 'formatting', label: tk('Alignment and other fonts'), desc: tk('Center, right-align or justify paragraphs or the whole book, and use any font on your computer.'), pocket: false },
+  { key: 'formatting', label: tk('Alignment and other fonts'), desc: tk('Center, right-align or justify paragraphs or the whole book, and use any font on your computer.'), pocket: false, browser: true },
   { key: 'penNames', label: tk('Pen names and bound shelves'), desc: tk('Shelves under other names, a shelf bound into one book, anthologies, Duplicate and Reshelve.'), pocket: true },
   { key: 'covers', label: tk('Painted covers'), desc: tk('Covers painted from your story with your own OpenAI key.'), pocket: false },
-  { key: 'pages', label: tk('Page views'), desc: tk('See the book as printed pages, two side by side, and choose the page width.'), pocket: false },
-  { key: 'focus', label: tk('Focus mode'), desc: tk('Dim everything but the sentence or paragraph you’re writing.'), pocket: false },
-  { key: 'readAloud', label: tk('Read aloud and Look Up'), desc: tk('Hear your words in your computer’s voice; look up a selected word.'), pocket: false },
+  { key: 'pages', label: tk('Page views'), desc: tk('See the book as printed pages, two side by side, and choose the page width.'), pocket: false, browser: true },
+  { key: 'focus', label: tk('Focus mode'), desc: tk('Dim everything but the sentence or paragraph you’re writing.'), pocket: false, browser: true },
+  { key: 'readAloud', label: tk('Read aloud and Look Up'), desc: tk('Hear your words in your computer’s voice; look up a selected word.'), pocket: false, browser: true, browserLabel: tk('Read aloud'), browserDesc: tk('Hear your words in a voice on your computer.') },
   { key: 'vim', label: tk('Vim keys'), desc: tk('Move around the page with h j k l and friends, the vim way.'), pocket: true },
   { key: 'exports', label: tk('More exports'), desc: tk('Manuscript Format, plain text, Markdown and web page, and Import Chapters.'), pocket: true, pocketDesc: tk('Plain text, Markdown and web page, beside Word and EPUB.') }
 ];
+const featureHere = (f) => !IS_POCKET || f.pocket || (!!f.browser && ON_COMPUTER);
 const featureOn = (key) => {
   if (!library || !library.features || !library.features[key]) return false;
-  if (!IS_POCKET) return true;
   const f = FEATURES.find((x) => x.key === key);
-  return !!(f && f.pocket);
+  return !!f && featureHere(f);
 };
 // *italic* and **bold** typed as Markdown: a setting in Options
 const markdownOff = () => !!library && !!library.markdownOff;

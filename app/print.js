@@ -1693,7 +1693,7 @@ async function exportBoundBook(shelf) {
 // Right-click a bound book's cover: its art, and the book's own choices
 async function boundCoverMenu(shelf, meta, el) {
   const options = [];
-  if (!NO_HOVER) {
+  if (!NO_HOVER && !IS_POCKET) { // the page in a browser has no picture to pick yet
     options.push({ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), desc: t('Pick an image (2:3 works best). Or just drag one from Finder onto the book.'), value: 'cover' });
   }
   if (meta.coverImage) {
