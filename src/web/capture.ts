@@ -163,7 +163,8 @@ function wrongText(): string {
 function untilWhen(): string {
   const { at, alone, problem: why } = signIn.now;
   if (at === 'not-added' || at === 'adding') return 'once you add this device';
-  return locked() && !alone && why !== 'no-answer' && unsent().length === 0 ? 'once you unlock your notes' : 'when the server answers';
+  const needsCheck = unsent().length === 0 ? why !== 'no-answer' : desk.needsCheck();
+  return locked() && !alone && needsCheck ? 'once you unlock your notes' : 'when the server answers';
 }
 
 function saidText(): string {

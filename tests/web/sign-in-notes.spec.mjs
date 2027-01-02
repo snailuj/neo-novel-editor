@@ -100,6 +100,25 @@ test('with a check due a new note is saved at once and once, and nothing of the 
   expect(errors).toEqual([]);
 });
 
+test('a note the server takes only after the check is said to wait for the check', async () => {
+  const { page } = await v.added({ at: 'capture' });
+  for (const [status, code] of [[413, 'too_large'], [429, 'too_many']]) {
+    await expect(unlockButton(page)).toBeVisible();
+    const files = '**/v1/files/inbox/**';
+    await page.route(files, (route) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code, message: 'sign in first' }) }));
+    await box(page).fill(`The fog came in, ${code}`);
+    await save(page).tap();
+    await expect(said(page)).toHaveText('Kept on this phone. It will be sent once you unlock your notes. 1 waiting.');
+    await expect(page.locator('#wrong')).toHaveText('');
+    await page.unroute(files);
+    await unlock(page);
+    await expect.poll(() => withWords(code)).toHaveLength(1);
+    await expect(said(page)).toHaveText('Saved. Nothing is waiting.');
+    await runOut(page);
+    await lookedAt(page);
+  }
+});
+
 test('a note whose answer was lost with a check due is in the inbox once', async () => {
   const { page } = await v.added({ at: 'capture' });
   await page.route('**/v1/files/inbox/**', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });

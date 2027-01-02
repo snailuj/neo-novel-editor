@@ -85,3 +85,32 @@ test('a note that landed unanswered and was changed elsewhere waits for the chec
   await p.desk.sync();
   assert.deepEqual([p.desk.waiting(), at.inbox(), at.text('A thought.html')], [0, ['A thought.html', 'Later.html'], edited]);
 });
+
+test('a new note too long, or one too many, for the server to take before the check waits for the check, and is no refusal', async (t) => {
+  for (const [status, code] of [[413, 'too_large'], [429, 'too_many']] as const) {
+    const at = await shop(t);
+    const p: Phone = phone(at.url, t, { answer: (method) => (method === 'PUT' && p.locked ? Response.json({ code, message: 'sign in first' }, { status }) : null) });
+    p.locked = true;
+    p.save('A thought');
+    assert.equal(p.desk.needsCheck(), false, 'not asked yet');
+    await p.desk.sync();
+    assert.deepEqual([p.desk.needsCheck(), p.desk.refused(), p.desk.waiting(), at.inbox()], [true, [], 1, []], code);
+    p.line = 'down';
+    await p.desk.sync();
+    assert.equal(p.desk.needsCheck(), false, 'with no answer it is the server that is waited for');
+    p.line = 'up';
+    await p.desk.sync();
+    assert.equal(p.desk.needsCheck(), true);
+    p.locked = false;
+    await p.desk.sync();
+    assert.deepEqual([p.desk.needsCheck(), p.desk.waiting(), at.inbox()], [false, 0, ['A thought.html']], code);
+  }
+});
+
+test('one the server takes from nobody is refused with or without a check', async (t) => {
+  const at = await shop(t);
+  const p: Phone = phone(at.url, t, { answer: (method) => (method === 'PUT' ? Response.json({ code: 'too_large', message: 'too long' }, { status: 413 }) : null) });
+  p.save('A thought');
+  await p.desk.sync();
+  assert.deepEqual([p.desk.needsCheck(), p.desk.refused()], [false, [{ title: 'A thought', code: 'too_large' }]]);
+});
