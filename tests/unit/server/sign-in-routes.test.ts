@@ -83,7 +83,7 @@ test('a code and a passkey add a phone: it is asked for a verified passkey of th
   assert.deepEqual([device.name, device.kind, device.rpId, device.credentialId, device.publicKey, device.transports], ['My phone', 'passkey', NAME, key.id, key.publicKey, ['internal']]);
 });
 
-test('a wrong, used, expired and wrong-kind code are answered alike, and a bad name costs no try', async (t) => {
+test('a wrong, used, expired and wrong-kind code are answered alike, and a bad name as a bad request', async (t) => {
   const s = await served(t);
   const b = browser(s.client);
   const said: string[] = [];
@@ -112,7 +112,7 @@ test('a wrong, used, expired and wrong-kind code are answered alike, and a bad n
     }
   }
   for (const body of [null, 'x', { name: 'A' }, { code: 7, name: 'A' }]) assert.equal((await b.post('/v1/sign-in/add/options', body)).status, 400, JSON.stringify(body));
-  assert.equal((await addOptions(b, code)).status, 200, 'none of those was a try');
+  assert.equal((await addOptions(b, code)).status, 200, 'and the code is still good');
   assert.equal((await b.call('POST', '/v1/sign-in/add/options', { body: 'x'.repeat(70_000) })).status, 413);
 });
 
@@ -246,15 +246,33 @@ test('a ceremony is answered once, for its own purpose and its own device, withi
   assert.deepEqual([late.status, late.json.code], [403, 'check_failed']);
 });
 
-test('the number of ceremonies held is capped, the oldest going first', async (t) => {
+test('a device holds two checks under way, and no other device\'s asking or adding pushes one out', async (t) => {
   const s = await served(t);
-  const { b, key } = await s.phone();
-  const first = (await b.post('/v1/sign-in/check/options')).json;
-  let last = first;
-  for (let i = 0; i < 64; i += 1) last = (await b.post('/v1/sign-in/check/options')).json;
-  const answer = (c: { ceremony: string; options: any }) => b.post('/v1/sign-in/check', { ceremony: c.ceremony, response: key.assert(c.options, ORIGIN) }).then((r) => r.status);
-  assert.equal(await answer(first), 403);
-  assert.equal(await answer(last), 200);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  const options = async (b: Browser) => (await b.post('/v1/sign-in/check/options')).json;
+  const answer = (who: typeof one, c: { ceremony: string; options: any }) => who.b.post('/v1/sign-in/check', { ceremony: c.ceremony, response: who.key.assert(c.options, ORIGIN) }).then((r) => r.status);
+
+  const own = [await options(one.b), await options(one.b), await options(one.b)];
+  assert.deepEqual([await answer(one, own[0]), await answer(one, own[1]), await answer(one, own[2])], [403, 200, 200], 'its own oldest goes');
+
+  const held = await options(one.b);
+  for (let i = 0; i < 70; i += 1) await options(two.b);
+  const code = await s.code();
+  for (let i = 0; i < 70; i += 1) await addOptions(browser(s.client), code);
+  assert.equal(await answer(one, held), 200);
+});
+
+test('the adds under way are capped at 64, the oldest going first, and no check pushes one out', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const code = await s.code();
+  const add = (c: { ceremony: string; options: any }) => browser(s.client).post('/v1/sign-in/add', { ceremony: c.ceremony, response: authenticator().register(c.options, ORIGIN) }).then((r) => r.status);
+  const asked = [];
+  for (let i = 0; i < 65; i += 1) asked.push((await addOptions(browser(s.client), code)).json);
+  for (let i = 0; i < 5; i += 1) await one.b.post('/v1/sign-in/check/options');
+  assert.equal(await add(asked[0]), 403);
+  assert.equal(await add(asked[1]), 200);
 });
 
 test('an address has no passkeys; localhost has, over http with its port', async (t) => {
@@ -454,6 +472,40 @@ test('no token, code or note name of a refused request reaches the log', async (
   assert.ok(requests.some((l) => l.path === '/v1/files' && l.status === 401 && l.code === 'not_added'), all);
   assert.ok(requests.some((l) => l.path === '/v1/sign-in/add/options' && l.code === 'bad_code'));
   assert.ok(requests.some((l) => l.path === '/v1/sign-in/check' && l.code === 'check_failed'));
+});
+
+test('outside /v1 the log takes a path only where it names a file of the page', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  const www = path.join(h.root, 'www');
+  mkdirSync(www);
+  writeFileSync(path.join(www, 'index.html'), '<title>page</title>');
+  writeFileSync(path.join(www, 'main.js'), '1');
+  const written: string[] = [];
+  const log = createLogger((line) => { written.push(line); });
+  const signIn = await openSignIn({ state: h.state, log, checkAfterMinutes: 30, checkEveryHours: 12 });
+  const server = createServer(tree, { log, signIn, web: await openWeb(www, log), guard: { allowHosts: [NAME] } });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
+  const client = clientFor(server);
+
+  for (const url of ['/V1/files/lore/Zorblat.html', '//v1/files/lore/Quixwol.html', '/lore/Vellum.html', '/%76%31/files/lore/Brindle.html']) {
+    assert.equal((await client.call('GET', url)).status, 404, url);
+    assert.equal((await client.call('PUT', url, { body: 'x' })).status, 404, url);
+    assert.equal((await client.call('GET', url, { headers: { Host: 'evil.example' } })).status, 421, url);
+    assert.equal((await client.call('PUT', url, { body: 'x', headers: { Origin: 'https://evil.example' } })).status, 403, url);
+  }
+  // the twin: a file of the page is named, refused or not
+  assert.equal((await client.call('PUT', '/main.js', { body: 'x' })).status, 405);
+  assert.equal((await client.call('GET', '/', { headers: { Host: 'evil.example' } })).status, 421);
+  const all = written.join('');
+  for (const name of ['Zorblat', 'Quixwol', 'Vellum', 'Brindle']) assert.equal(all.includes(name), false, `the log holds ${name}: ${all}`);
+  const lines = written.map((l) => JSON.parse(l)).filter((l) => l.msg === 'request' || l.msg === 'request.refused');
+  assert.equal(lines.filter((l) => l.path === '(not a page)' && l.msg === 'request').length, 16);
+  assert.equal(lines.filter((l) => l.path === '(not a page)' && l.msg === 'request.refused').length, 8);
+  assert.deepEqual(lines.filter((l) => l.path !== '(not a page)').map((l) => [l.msg, l.path, l.status ?? l.code]), [
+    ['request', '/main.js', 405], ['request.refused', '/', 'foreign_host'], ['request', '/', 421],
+  ]);
 });
 
 test('every answer under /v1 says no-store: a page of it, an error, an empty one and a refusal of the guard; the page\'s files do not', async (t) => {

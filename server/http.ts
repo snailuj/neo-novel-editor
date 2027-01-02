@@ -10,7 +10,7 @@ import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
-import type { SignIn } from './sign-in.ts';
+import { TurnedAway, type SignIn } from './sign-in.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
 import type { TrayLibrary, Waiting } from './waiting.ts';
@@ -241,6 +241,10 @@ async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<
 /** What is refused is logged by the route alone: the rest of its path may be the name of a note. */
 const ROUTE_NAME = /^\/v1\/(?:sign-in(?:\/(?:add|check)(?:\/options)?|\/used|\/out|\/app)?(?![^/])|(?:files|moves|state|changes|ops|hoard|waiting|log)(?![^/]))/;
 const routeName = (pathname: string) => ROUTE_NAME.exec(pathname)?.[0] ?? '/v1';
+/** Outside `/v1`, a path that names no file of the page may be a note's under a mistyped address. */
+const pageName = (web: Web | undefined, pathname: string) => (web?.has(pathname) ? pathname : '(not a page)');
+/** What the log says of a path it is not to take whole. */
+const safeName = (web: Web | undefined, pathname: string) => (isApi(pathname) ? routeName(pathname) : pageName(web, pathname));
 /** The codes of the guard's refusals and of sign-in's. */
 const TURNED_AWAY = new Set(['foreign_host', 'foreign_origin', 'sign_in', 'not_added', 'bad_code', 'check_failed', 'needs_address']);
 
@@ -259,11 +263,11 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
   const toPage = !isApi(pathname);
   const refused = refusal(method, req.headers, { ...guard, toPage });
   if (refused) {
-    log('warn', 'request.refused', { code: refused.code, method, path: toPage ? pathname : routeName(pathname), host: req.headers.host ?? null, origin: req.headers.origin ?? null });
+    log('warn', 'request.refused', { code: refused.code, method, path: safeName(web, pathname), host: req.headers.host ?? null, origin: req.headers.origin ?? null });
     return Promise.reject(refused);
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
-  const serve = () => serveApi(tree, options, pathname, req, limit);
+  const serve = (mostBytes = limit) => serveApi(tree, options, pathname, req, Math.min(limit, mostBytes));
   // the page's files hold no notes
   if (toPage || signIn === 'open-for-tests') return serve();
   // ahead of any reading of the body, so that nothing is taken from whoever may not send it
@@ -300,8 +304,8 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
     let turnedAway: string | undefined;
     dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown): Reply => {
       if (e instanceof ApiError) {
-        if (TURNED_AWAY.has(e.code)) turnedAway = e.code;
-        return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
+        if (e instanceof TurnedAway || TURNED_AWAY.has(e.code)) turnedAway = e.code;
+        return { status: e.status, json: { code: e.code, message: e.message, ...e.extra }, headers: e instanceof TurnedAway ? e.headers : {} };
       }
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
@@ -311,7 +315,8 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
       send(res, log, isApi(pathname) ? { ...reply, headers: { ...reply.headers, 'Cache-Control': 'no-store' } } : reply);
       // a page load is dozens of files, and the logger writes every level it is given
       if (reply.status < 400 && !isApi(pathname)) return;
-      const who = turnedAway === undefined ? { path: pathname, device: deviceOf(req) ?? null } : { path: routeName(pathname), device: null, code: turnedAway };
+      const path = isApi(pathname) ? pathname : pageName(options.web, pathname);
+      const who = turnedAway === undefined ? { path, device: deviceOf(req) ?? null } : { path: safeName(options.web, pathname), device: null, code: turnedAway };
       log('info', 'request', { method: req.method, ...who, seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start) });
     }).catch((e: unknown) => {
       // The client went away mid-response; there is nobody left to tell.

@@ -131,7 +131,7 @@ To add a phone or a browser:
 
 3. On the new device, open `https://<machine>.<tailnet>.ts.net/`. Type the code and a name for the device, then do the passkey check.
 
-The code has ten characters. It works for 10 minutes, adds one device, and ends after five wrong tries. Making a new code ends the one before.
+The code has ten characters. It works for 10 minutes and adds one device. Making a new code ends the one before.
 
 Give `--state` the same folder that you give the server. The environment variable `NEO_SERVER_STATE` works in place of `--state`.
 
@@ -155,7 +155,7 @@ A passkey check ends 30 minutes after you last touched the page, and 12 hours af
 - `--check-after-minutes`, from 1 to 1440. `NEO_SERVER_CHECK_AFTER_MINUTES` does the same.
 - `--check-every-hours`, from 1 to 720. `NEO_SERVER_CHECK_EVERY_HOURS` does the same.
 
-An added phone can send a new quick note without a check, so you can write a thought down at once. Reading your notes, and changing one that is there, need the check.
+An added phone can send a new quick note without a check, so you can write a thought down at once. Reading your notes, and changing one that is there, need the check. Without the check a note can be up to 1 MB, and a phone can send 200 new notes in an hour. Quick note keeps anything more until you unlock it, or until the hour has passed.
 
 ## Put both pages on the phone's home screen
 

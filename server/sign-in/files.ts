@@ -5,7 +5,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { makeSyncDir, whileLocked, writeFileDurable, type RenameOptions } from '../durable.ts';
+import { makeSyncDir, whileLocked, writeFileDurable } from '../durable.ts';
 import type { Log } from '../log.ts';
 
 export type Kind = 'passkey' | 'app';
@@ -16,7 +16,7 @@ export interface Device {
   rpId?: string; credentialId?: string; publicKey?: string; transports?: string[];
 }
 export interface Used { counter: number; checkedAt: string }
-export interface Code { hash: string; kind: Kind; expiresAt: number; tries: number }
+export interface Code { hash: string; kind: Kind; expiresAt: number }
 
 export interface Files {
   /** The devices added, and the ids of files that cannot be read. It throws when the folder cannot be. */
@@ -28,8 +28,7 @@ export interface Files {
   writeUsed(id: string, used: Used): Promise<void>;
   /** The one live code, or null; it throws when the file cannot be read. */
   code(): Promise<Code | null>;
-  /** `lookAgain` throws to leave what is there, which another process may have written. */
-  writeCode(code: Code, lookAgain?: () => Promise<void>): Promise<void>;
+  writeCode(code: Code): Promise<void>;
   /** Whether this call took the code away: of two at once, one gets true. */
   dropCode(): Promise<boolean>;
 }
@@ -64,7 +63,7 @@ const isUsed = (x: unknown): x is Used => Number.isSafeInteger((x as Used | null
 function isCode(x: unknown): x is Code {
   const c = x as Partial<Code> | null;
   return c !== null && typeof c === 'object' && isText(c.hash) && (c.kind === 'passkey' || c.kind === 'app')
-    && Number.isFinite(c.expiresAt) && Number.isInteger(c.tries);
+    && Number.isFinite(c.expiresAt);
 }
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
@@ -108,8 +107,8 @@ export async function openFiles(state: string, log: Log): Promise<Files> {
   const deviceFile = (id: string) => path.join(devicesDir, `${id}.json`);
   const useFile = (id: string) => path.join(useDir, `${id}.json`);
   /** Durable, and the owner's alone: the folder keeps others out until the mode is set. */
-  const write = async (file: string, value: unknown, options?: RenameOptions) => {
-    await writeFileDurable(file, JSON.stringify(value), sync, options);
+  const write = async (file: string, value: unknown) => {
+    await writeFileDurable(file, JSON.stringify(value), sync);
     await chmod(file, 0o600);
   };
   /** Each is said once, not at every request. */
@@ -141,7 +140,7 @@ export async function openFiles(state: string, log: Log): Promise<Files> {
     used: (id) => readKept(useFile(id), isUsed),
     writeUsed: (id, used) => write(useFile(id), used),
     code: () => readKept(codeFile, isCode),
-    writeCode: (code, lookAgain) => write(codeFile, code, { lookAgain }),
+    writeCode: (code) => write(codeFile, code),
     dropCode: () => drop(codeFile),
   };
 }

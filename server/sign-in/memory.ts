@@ -45,14 +45,21 @@ export type Ceremony = { challenge: string } & (
   | { purpose: 'check'; deviceId: string });
 
 const CEREMONY_MS = 5 * 60_000;
-const MOST = 64;
+/** Checks under way are held apart for each device, which may ask with no finger: its own push out only its own. */
+const CHECKS_A_DEVICE = 2;
+/** Adds are held apart from checks; each took a live code. */
+const MOST_ADDS = 64;
+
+/** What a ceremony shares its room with. A device id is hex, so none is 'add'. */
+const among = (c: Ceremony) => (c.purpose === 'check' ? c.deviceId : 'add');
 
 export function openCeremonies(now: () => number) {
   const held = new Map<string, Ceremony & { until: number }>();
   return {
     open(ceremony: Ceremony): string {
       // a Map lists in the order of setting, so the first is the oldest
-      if (held.size >= MOST) held.delete(held.keys().next().value!);
+      const beside = [...held].filter(([, other]) => among(other) === among(ceremony));
+      if (beside.length >= (ceremony.purpose === 'check' ? CHECKS_A_DEVICE : MOST_ADDS)) held.delete(beside[0]![0]);
       const id = newToken();
       held.set(id, { ...ceremony, until: now() + CEREMONY_MS });
       return id;
