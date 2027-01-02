@@ -41,12 +41,21 @@ require('../main.js');
 const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // the container these run in has no keyring, so the system's encryption is stood in for
-const system = { backend: 'gnome_libsecret' };
+const system = { backend: 'gnome_libsecret', encrypts: true };
 const turned = (bytes) => Buffer.from(bytes).map((b) => b ^ 0x5a);
 Object.assign(safeStorage, {
-  isEncryptionAvailable: () => true, getSelectedStorageBackend: () => system.backend,
+  isEncryptionAvailable: () => system.encrypts, getSelectedStorageBackend: () => system.backend,
   encryptString: (text) => turned(text), decryptString: (bytes) => turned(bytes).toString('utf8')
 });
+
+// what a file holds; null for one the running app has locked, as Windows does for some of Chromium's own
+function held(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
+    if (!['EBUSY', 'EPERM', 'EACCES'].includes(err.code)) throw err;
+    console.log(`     not read, the app has it locked: ${path.relative(tmp, file)}`);
+    return null;
+  }
+}
 
 // a hoard server on a loopback port, over a throwaway repo; `asks`: only devices it knows get in
 async function startHoard(name, asks) {
@@ -178,9 +187,9 @@ async function main() {
       const { server, token } = JSON.parse(turned(Buffer.from(value, 'base64')).toString('utf8'));
       assert.equal(server, locked.url);
       assert.ok(token.length >= 32);
-      const written = fs.readdirSync(path.join(tmp, 'app'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
-      assert.ok(written.includes(KEY));
-      assert.deepEqual(written.filter((file) => fs.readFileSync(file, 'utf8').includes(token)), [], 'the key is written as it is');
+      const written = new Map(fs.readdirSync(path.join(tmp, 'app'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).map((file) => [file, held(file)]));
+      assert.ok(written.get(KEY) && written.get(path.join(tmp, 'app', 'settings.json')), 'the app\'s own files are read');
+      assert.deepEqual([...written].filter(([, text]) => text?.includes(token)).map(([file]) => file), [], 'the key is written as it is');
       let listed = [];
       for (let i = 0; i < 100 && !listed.includes('library.json'); i++) { await tick(100); listed = locked.tree.changes(0, 5000).changes.map((c) => c.path); }
       assert.ok(listed.includes('library.json'), listed.join(', '));
@@ -196,13 +205,20 @@ async function main() {
     });
     await check('where the system encrypts nothing the key is not written, and the writer is told', async () => {
       const before = fs.readFileSync(KEY, 'utf8');
-      system.backend = 'basic_text';
-      await submit(locked.url, await codeFor(locked.state, 'app'));
-      assert.equal((await shown()).open, false);
-      assert.match(await js(`document.getElementById('hint').textContent`), /asks for a new code the next time it starts/);
-      assert.equal(fs.readFileSync(KEY, 'utf8'), before);
-      await js('askForServer()');
-      assert.equal((await shown()).open, false);
+      // Linux also says that it encrypts when it would only scramble
+      const nothing = [{ encrypts: false }, ...(process.platform === 'linux' ? [{ encrypts: true, backend: 'basic_text' }] : [])];
+      for (const way of nothing) {
+        Object.assign(system, way);
+        if (!(await shown()).open) await js('askForServer()');
+        await submit(locked.url, await codeFor(locked.state, 'app'));
+        assert.equal((await shown()).open, false);
+        assert.match(await js(`document.getElementById('hint').textContent`), /asks for a new code the next time it starts/);
+        assert.equal(fs.readFileSync(KEY, 'utf8'), before);
+        await js('askForServer()');
+        assert.equal((await shown()).open, false);
+        const files = await openFiles(locked.state, () => {});
+        for (const { id } of await known()) await files.removeDevice(id);
+      }
     });
     await check('no uncaught error on the way', async () => assert.deepEqual(errors, []));
   } catch (err) {
