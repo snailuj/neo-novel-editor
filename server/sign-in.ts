@@ -23,6 +23,8 @@ export interface SignInOptions {
   checkAfterMinutes: number;
   /** and this long after the check, whatever is done. */
   checkEveryHours: number;
+  /** The names of --allow-host: where a new device is told to go when a code is made over localhost. */
+  allowHosts?: readonly string[];
   now?: () => number;
 }
 
@@ -31,13 +33,13 @@ export interface SignIn {
   handle(asked: Asked, serve: Serve): Promise<Reply>;
 }
 
-export async function openSignIn({ state, log, checkAfterMinutes, checkEveryHours, now = Date.now }: SignInOptions): Promise<SignIn> {
+export async function openSignIn({ state, log, checkAfterMinutes, checkEveryHours, allowHosts = [], now = Date.now }: SignInOptions): Promise<SignIn> {
   const files = await openFiles(state, log);
   const limits = { idleMs: checkAfterMinutes * 60_000, everyMs: checkEveryHours * 60 * 60_000 };
   const sessions = openSessions(limits, now);
   const addedOnly = openAddedOnly(now);
   const context: Context = {
-    files, sessions, log, now, codes: openCodes(files, now), ceremonies: openCeremonies(now),
+    files, sessions, log, now, allowHosts, codes: openCodes(files, now), ceremonies: openCeremonies(now),
     identify: identifier(files, sessions, log), idleLimitMs: limits.idleMs,
   };
   const all = { ...ROUTES, ...DEVICE_ROUTES };

@@ -3,16 +3,17 @@
 // Rule Code-Dies-With-Its-Maker: a code made in a browser is over once that device is removed.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openCodes } from '../../../server/sign-in/codes.ts';
 import { openFiles } from '../../../server/sign-in/files.ts';
-import { authenticator } from '../../support/passkey.ts';
-import { addOptions, addPasskey, browser, codeFor, NAME, ORIGIN, type Browser } from '../../support/sign-in-browser.ts';
-import { appDevice } from '../../support/sign-in.ts';
+import { authenticator, type Authenticator, type Twist } from '../../support/passkey.ts';
+import { addOptions, addPasskey, browser, check, codeFor, NAME, ORIGIN, SESSION, type Browser } from '../../support/sign-in-browser.ts';
+import { appDevice, passkeyDevice } from '../../support/sign-in.ts';
 import { tempHoard } from './hoard.ts';
-import { startServer } from './support.ts';
+import { clientAt, launch, startServer } from './support.ts';
 
 const DEVICES = path.resolve(import.meta.dirname, '../../../server/devices.ts');
 
@@ -20,7 +21,7 @@ async function served(t: Parameters<typeof tempHoard>[0], { allowHosts = [NAME, 
   const h = tempHoard(t);
   const clock = { at: Date.parse('2027-01-02T10:00:00Z') };
   const now = () => clock.at;
-  const s = await startServer(t, h, { guard: { allowHosts: [NAME, 'other.example.ts.net'] }, signIn: { now, ...limits } });
+  const s = await startServer(t, h, { guard: { allowHosts: [NAME, 'other.example.ts.net'] }, signIn: { now, allowHosts, ...limits } });
   const dir = path.join(h.state, 'sign-in');
   /** A phone added through the routes, with its first session; each is a minute after the last. */
   const phone = async (name = 'Test phone', code?: string) => {
@@ -45,8 +46,23 @@ const DEVICES_URL = '/v1/sign-in/devices';
 /** Every route of the screen, each with a body it would take. */
 const ROUTES: [method: string, url: string, json?: object][] = [
   ['GET', DEVICES_URL],
+  ['POST', `${DEVICES_URL}/code/options`, {}],
+  ['POST', `${DEVICES_URL}/code`, { ceremony: 'x', response: {} }],
 ];
 const list = (b: Browser, headers?: Record<string, string>) => b.call('GET', DEVICES_URL, { headers });
+
+type Change = 'code';
+/** The options of a fresh check for one change, as the page asks for them. */
+async function asked(b: Browser, change: Change, body: object = {}) {
+  const r = await b.post(`${DEVICES_URL}/${change}/options`, body);
+  assert.equal(r.status, 200, r.body.toString());
+  return r.json as { ceremony: string; options: { challenge: string; rpId: string; userVerification: string; allowCredentials: { id: string }[] } };
+}
+/** The last call of a change: the passkey's answer to `held`. */
+const answer = (b: Browser, change: Change, held: Awaited<ReturnType<typeof asked>>, key: Authenticator, twist?: Twist) =>
+  b.post(`${DEVICES_URL}/${change}`, { ceremony: held.ceremony, response: key.assert(held.options, b.origin, twist) });
+/** Both calls, for a phone. */
+const makeCode = async ({ b, key }: { b: Browser; key: Authenticator }) => answer(b, 'code', await asked(b, 'code'), key);
 
 test('Code-Dies-With-Its-Maker: once the device that made a code is removed, the code adds nothing', async (t) => {
   const s = await served(t);
@@ -154,4 +170,164 @@ test('looking at the list is not use: the session ends when it would have', asyn
   assert.equal((await list(b)).status, 200);
   s.clock.at += 60_000;
   assert.deepEqual(outcome(await list(b)), [401, 'sign_in']);
+});
+
+const CODE = /^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$/;
+
+test('a fresh check of this device\'s own passkey makes a code that adds one phone or browser, never an app', async (t) => {
+  const s = await served(t);
+  const maker = await s.phone('Maker');
+  await s.phone('Other');
+  const held = await asked(maker.b, 'code');
+  assert.deepEqual([held.options.rpId, held.options.userVerification, held.options.allowCredentials.map((c) => c.id)], [NAME, 'required', [maker.key.id]]);
+  const r = await answer(maker.b, 'code', held, maker.key);
+  assert.deepEqual([r.status, Object.keys(r.json).sort(), r.json.minutes, r.json.address], [200, ['address', 'code', 'minutes'], 10, ORIGIN]);
+  assert.match(r.json.code, CODE);
+  assert.equal(r.headers['set-cookie'], undefined, 'no session is opened');
+  const app = await browser(s.client).post('/v1/sign-in/app', { code: r.json.code, name: 'Desk' });
+  assert.deepEqual(outcome(app), [403, 'bad_code']);
+  const added = await s.phone('Added', r.json.code);
+  assert.deepEqual(s.kept(added.id).addedBy, { id: maker.id, name: 'Maker' });
+  assert.deepEqual(outcome(await addOptions(browser(s.client), r.json.code)), [403, 'bad_code'], 'one device');
+  assert.ok(s.lines.some((l) => l.msg === 'signin.code_made' && l.id === maker.id));
+});
+
+test('Each-Change-Has-Its-Own-Check: an answer counts once, and only for the purpose and device its ceremony was opened for', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  const code = path.join(s.dir, 'code.json');
+  const none = async (what: string, r: { status: number; json: any; headers: Record<string, unknown> }) => {
+    assert.deepEqual([...outcome(r), r.headers['set-cookie']], [403, 'check_failed', undefined], what);
+    assert.equal(existsSync(code), false, `${what}: no code`);
+  };
+  const ordinary = async () => (await one.b.post('/v1/sign-in/check/options')).json;
+
+  await none('an open session alone', await one.b.post(`${DEVICES_URL}/code`, {}));
+  await none('an ordinary check\'s ceremony', await answer(one.b, 'code', await ordinary(), one.key));
+  const forCode = await asked(one.b, 'code');
+  const session = one.b.jar.get(SESSION);
+  await none('a code\'s ceremony at the check', await one.b.post('/v1/sign-in/check', { ceremony: forCode.ceremony, response: one.key.assert(forCode.options, ORIGIN) }));
+  assert.equal(one.b.jar.get(SESSION), session);
+  await none('and it is used up', await answer(one.b, 'code', forCode, one.key));
+  const adding = (await addOptions(one.b, await codeFor(s.h.state, 'passkey', s.now))).json;
+  rmSync(code);
+  await none('an add\'s ceremony', await answer(one.b, 'code', { ceremony: adding.ceremony, options: { ...forCode.options, challenge: adding.options.challenge } }, one.key));
+
+  const ones = await asked(one.b, 'code');
+  await none('another device\'s ceremony, with one\'s passkey', await answer(two.b, 'code', ones, one.key));
+  const again = await asked(one.b, 'code');
+  await none('another device\'s ceremony, with its own', await answer(two.b, 'code', again, two.key));
+
+  const twice = await asked(one.b, 'code');
+  const response = one.key.assert(twice.options, ORIGIN);
+  const post = () => one.b.post(`${DEVICES_URL}/code`, { ceremony: twice.ceremony, response });
+  assert.equal((await post()).status, 200, 'the twin');
+  rmSync(code);
+  await none('the same answer again', await post());
+});
+
+/** Each way an answer can be wrong. */
+const TWISTS: [what: string, twist: Twist][] = [
+  ['the person was not verified', { uv: false }],
+  ['another origin', { origin: 'https://other.example.ts.net' }],
+  ['another name\'s passkey', { rpId: 'example.ts.net' }],
+  ['another challenge', { challenge: 'A'.repeat(43) }],
+  ['a registration\'s type', { type: 'webauthn.create' }],
+];
+
+test('a code takes a verified answer of the device\'s own passkey, asked at the name it was added at', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  for (const [what, twist] of TWISTS) {
+    assert.deepEqual(outcome(await answer(one.b, 'code', await asked(one.b, 'code'), one.key, twist)), [403, 'check_failed'], what);
+  }
+  assert.deepEqual(outcome(await answer(one.b, 'code', await asked(one.b, 'code'), two.key)), [403, 'check_failed'], 'another passkey');
+  assert.equal(existsSync(path.join(s.dir, 'code.json')), false);
+  const elsewhere = { Host: 'other.example.ts.net', Origin: 'https://other.example.ts.net' };
+  assert.deepEqual(outcome(await one.b.post(`${DEVICES_URL}/code/options`, {}, elsewhere)), [401, 'not_added']);
+  const held = await asked(one.b, 'code');
+  const response = one.key.assert(held.options, ORIGIN);
+  assert.deepEqual(outcome(await one.b.post(`${DEVICES_URL}/code`, { ceremony: held.ceremony, response }, elsewhere)), [403, 'check_failed']);
+  assert.equal((await makeCode(one)).status, 200, 'the twin');
+});
+
+test('Session-And-Check-Same-Device: a session ended, or a device removed, after the options makes nothing', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const held = await asked(one.b, 'code');
+  await one.b.post('/v1/sign-in/out');
+  assert.deepEqual(outcome(await answer(one.b, 'code', held, one.key)), [401, 'sign_in']);
+  assert.equal((await check(one.b, one.key)).status, 200);
+  const next = await asked(one.b, 'code');
+  s.command('remove', 'One');
+  assert.deepEqual(outcome(await answer(one.b, 'code', next, one.key)), [401, 'not_added']);
+  assert.equal(existsSync(path.join(s.dir, 'code.json')), false);
+});
+
+test('a body sent slowly does not outlast the device: who asks is looked at once it has all come', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  for (const removed of [false, true]) {
+    const held = await asked(one.b, 'code');
+    const body = JSON.stringify({ ceremony: held.ceremony, response: one.key.assert(held.options, ORIGIN) });
+    const req = httpRequest({
+      host: '127.0.0.1', port: Number(new URL(s.client.url).port), method: 'POST', path: `${DEVICES_URL}/code`,
+      headers: { Host: NAME, Origin: ORIGIN, Cookie: [...one.b.jar].map((c) => c.join('=')).join('; '), 'Content-Length': Buffer.byteLength(body) },
+    });
+    const status = new Promise((resolve, reject) => { req.on('response', (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject); });
+    req.write(body.slice(0, 10));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (removed) s.command('remove', 'One');
+    req.end(body.slice(10));
+    assert.equal(await status, removed ? 401 : 200);
+  }
+});
+
+test('the passkey\'s counter is stored after a check for a code, and the session is not made longer', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  s.clock.at += 29 * 60_000;
+  const left = (await one.b.status()).leftMs;
+  assert.equal((await answer(one.b, 'code', await asked(one.b, 'code'), one.key, { counter: 7 })).status, 200);
+  assert.deepEqual([(await one.b.status()).idleMs, (await one.b.status()).leftMs], [60_000, left]);
+  assert.deepEqual(outcome(await answer(one.b, 'code', await asked(one.b, 'code'), one.key, { counter: 7 })), [403, 'check_failed']);
+  assert.equal((await check(one.b, one.key, { counter: 7 })).status, 403);
+  assert.equal((await check(one.b, one.key, { counter: 8 })).status, 200);
+});
+
+test('ordinary checks, which ask for no session, push out no check for a change', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const held = await asked(one.b, 'code');
+  for (let i = 0; i < 3; i += 1) await one.b.post('/v1/sign-in/check/options');
+  assert.equal((await answer(one.b, 'code', held, one.key)).status, 200);
+});
+
+test('the address to open is the one asked by; asked over localhost, a name the server was given', async (t) => {
+  const addressAt = async (allowHosts: string[], host: string, origin: string) => {
+    const s = await served(t, { allowHosts });
+    const b = browser(s.client, host, origin);
+    const { key } = await addPasskey(b, await codeFor(s.h.state, 'passkey', s.now));
+    return (await makeCode({ b, key })).json.address;
+  };
+  assert.equal(await addressAt([], `${NAME}:8443`, `${ORIGIN}:8443`), `${ORIGIN}:8443`);
+  assert.equal(await addressAt([NAME], NAME, ORIGIN), ORIGIN);
+  const local = ['localhost:8417', 'http://localhost:8417'] as const;
+  assert.equal(await addressAt(['100.64.0.5', 'localhost', NAME, 'other.example.ts.net'], ...local), ORIGIN);
+  assert.equal(await addressAt(['100.64.0.5', 'localhost'], ...local), null);
+  assert.equal(await addressAt([], ...local), null);
+});
+
+test('the server as started gives the names of --allow-host for the address', async (t) => {
+  const h = tempHoard(t);
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', NAME]);
+  const phone = await passkeyDevice(h.state);
+  // launch adds an app's token to every request of its client; a browser sends none
+  const client = clientAt(port);
+  const b = browser({ ...client, call: (method, url, o) => client.call(method, url, { ...o, headers: { ...o?.headers, Authorization: '' } }) }, `localhost:${port}`, `http://localhost:${port}`);
+  b.jar.set(phone.deviceCookie.name, phone.token);
+  assert.equal((await check(b, phone.key)).status, 200);
+  assert.equal((await makeCode({ b, key: phone.key })).json.address, ORIGIN);
 });

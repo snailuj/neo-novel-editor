@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   const web = await openWeb(config.web, log);
   const waiting = config.scribeStore ? await openWaiting({ store: config.scribeStore, state: config.state, log }) : undefined;
   // always: there is no setting that serves the library to anyone who asks
-  const signIn = await openSignIn({ state: config.state, log, checkAfterMinutes: config.checkAfterMinutes, checkEveryHours: config.checkEveryHours });
+  const signIn = await openSignIn({ state: config.state, log, checkAfterMinutes: config.checkAfterMinutes, checkEveryHours: config.checkEveryHours, allowHosts: config.allowHosts });
   const server = createServer(tree, { signIn, log, hoard, ops, gate: library.history.gate, history: library.history, web, waiting, guard: { hostName: hostname(), bindHost: config.host, allowHosts: config.allowHosts } });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

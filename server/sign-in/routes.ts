@@ -6,7 +6,7 @@ import type { Log } from '../log.ts';
 import type { Codes } from './codes.ts';
 import { newDevice, type Device, type Files, type Kind } from './files.ts';
 import type { Ceremonies, Ceremony, Sessions } from './memory.ts';
-import { checkOptions, partyOf, registrationOptions, verifyAdd, verifyCheck } from './webauthn.ts';
+import { checkOptions, partyOf, registrationOptions, verifyAdd, verifyCheck, type Party } from './webauthn.ts';
 import { DEVICE_COOKIE, SESSION_COOKIE, type Identify, type Who } from './who.ts';
 
 export interface Asked {
@@ -19,6 +19,8 @@ export interface Asked {
 
 export interface Context {
   files: Files; codes: Codes; sessions: Sessions; ceremonies: Ceremonies; identify: Identify; log: Log; idleLimitMs: number; now: () => number;
+  /** The names the server was given with --allow-host. */
+  allowHosts: readonly string[];
 }
 
 export type Route = (c: Context, asked: Asked) => Promise<Reply>;
@@ -28,7 +30,7 @@ const DEVICE_SECONDS = 400 * 24 * 60 * 60;
 const NAME_LENGTH = 60;
 
 const badCode = () => new ApiError('bad_code', 403, 'that code adds nothing: make a new one with `npm run devices -- add`');
-const checkFailed = () => new ApiError('check_failed', 403, 'the passkey check failed; try again');
+export const checkFailed = () => new ApiError('check_failed', 403, 'the passkey check failed; try again');
 export const notSignedIn = (added: boolean) => new ApiError(added ? 'sign_in' : 'not_added', 401, added ? 'sign in first' : 'this device is not added: on the computer, run `npm run devices -- add`');
 
 function statusOf({ device, session }: Who, idleLimitMs: number): object {
@@ -74,7 +76,7 @@ const addOptions: Route = async (c, { headers, json }) => {
 };
 
 /** What a ceremony sends back, with the ceremony taken for `purpose`. */
-async function answered<P extends Ceremony['purpose']>(c: Context, json: Asked['json'], purpose: P) {
+export async function answered<P extends Ceremony['purpose']>(c: Context, json: Asked['json'], purpose: P) {
   const { ceremony, response } = ((await json()) ?? {}) as { ceremony?: unknown; response?: unknown };
   const held = c.ceremonies.take(ceremony);
   if (held?.purpose !== purpose) throw checkFailed();
@@ -89,6 +91,12 @@ async function verified<T>(c: Context, verify: () => Promise<T>): Promise<T> {
     c.log('warn', 'signin.check_failed', { why: (e as Error).message });
     throw checkFailed();
   }
+}
+
+/** Holds an answer to the device's passkey, and stores its new count; it throws `check_failed`. */
+export async function passed(c: Context, party: Party, challenge: string, response: unknown, device: Device): Promise<void> {
+  const counter = await verified(c, async () => verifyCheck(party, challenge, response, device, (await c.files.used(device.id))?.counter ?? 0));
+  await c.files.writeUsed(device.id, { counter, checkedAt: new Date(c.now()).toISOString() });
 }
 
 const add: Route = async (c, { headers, json }) => {
@@ -122,8 +130,7 @@ const check: Route = async (c, { headers, json }) => {
   const { held, response } = await answered(c, json, 'check');
   const { device } = await c.identify(headers);
   if (device?.id !== held.deviceId || device.rpId !== party.rpId) throw checkFailed();
-  const newCounter = await verified(c, async () => verifyCheck(party, held.challenge, response, device, (await c.files.used(device.id))?.counter ?? 0));
-  await c.files.writeUsed(device.id, { counter: newCounter, checkedAt: new Date(c.now()).toISOString() });
+  await passed(c, party, held.challenge, response, device);
   c.log('info', 'signin.checked', { id: device.id });
   return signedIn(c, device, deviceCookie(headers));
 };

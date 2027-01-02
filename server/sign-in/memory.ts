@@ -42,16 +42,20 @@ export type Sessions = ReturnType<typeof openSessions>;
 
 export type Ceremony = { challenge: string } & (
   | { purpose: 'add'; codeHash: string; name: string }
-  | { purpose: 'check'; deviceId: string });
+  | { purpose: 'check'; deviceId: string }
+  | { purpose: 'code'; deviceId: string });
 
 const CEREMONY_MS = 5 * 60_000;
-/** Checks under way are held apart for each device, which may ask with no finger: its own push out only its own. */
+/**
+ * Checks under way are held apart for each device and purpose: an ordinary one may be asked for with no
+ * finger and no session, and must push out neither another device's nor one for a change.
+ */
 const CHECKS_A_DEVICE = 2;
 /** Adds are held apart from checks; each took a live code. */
 const MOST_ADDS = 64;
 
-/** What a ceremony shares its room with. A device id is hex, so none is 'add'. */
-const among = (c: Ceremony) => (c.purpose === 'check' ? c.deviceId : 'add');
+/** What a ceremony shares its room with. */
+const among = (c: Ceremony) => (c.purpose === 'add' ? c.purpose : `${c.purpose} ${c.deviceId}`);
 
 export function openCeremonies(now: () => number) {
   const held = new Map<string, Ceremony & { until: number }>();
@@ -59,7 +63,7 @@ export function openCeremonies(now: () => number) {
     open(ceremony: Ceremony): string {
       // a Map lists in the order of setting, so the first is the oldest
       const beside = [...held].filter(([, other]) => among(other) === among(ceremony));
-      if (beside.length >= (ceremony.purpose === 'check' ? CHECKS_A_DEVICE : MOST_ADDS)) held.delete(beside[0]![0]);
+      if (beside.length >= (ceremony.purpose === 'add' ? MOST_ADDS : CHECKS_A_DEVICE)) held.delete(beside[0]![0]);
       const id = newToken();
       held.set(id, { ...ceremony, until: now() + CEREMONY_MS });
       return id;
