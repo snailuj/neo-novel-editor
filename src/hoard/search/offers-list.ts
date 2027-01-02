@@ -41,7 +41,7 @@
 import { dropRest, onPress } from '../../note-editor/press.ts';
 import type { KnownProperties } from '../names/types.ts';
 import { step } from '../wiki/property-rows.ts';
-import { asksFor, emptyPiece, hintsFor, knownFrom, offersFor, pieceAt, ROWS, spotFor, wantsValue, type Known, type Offer, type Piece } from './offers.ts';
+import { asksFor, emptyPiece, hintsFor, knownFrom, offersFor, pieceAt, rowsFor, spotFor, wantsValue, type Known, type Offer, type Piece } from './offers.ts';
 
 export interface OffersOptions {
   form: HTMLElement;
@@ -131,7 +131,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
 
   /** What is said under the rows, or in place of them. */
   function said(): [string, 'alert' | 'status'] {
-    if (rows.length) return [rows.length > ROWS ? 'Type more letters to narrow these.' : '', 'status'];
+    if (rows.length) return [rows.length > rowsFor(piece) ? 'Type more letters to narrow these.' : '', 'status'];
     if (known) return [piece && wantsValue(piece, known) ? `Type a value for ${piece.name}.` : asked && !piece?.text ? 'Your notes have no properties yet. Add one to a note, and you can search by it.' : '', 'status'];
     if (!asked) return ['', 'status'];
     return pending ? ['Looking up the properties of your notes…', 'status']
@@ -142,7 +142,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
     const as = JSON.stringify(rows);
     if (list.dataset['as'] !== as) {
       list.dataset['as'] = as;
-      list.replaceChildren(...rows.slice(0, ROWS).map((offer, i) => {
+      list.replaceChildren(...rows.slice(0, rowsFor(piece)).map((offer, i) => {
         const row = el('li', 'hoard-search-offer', el('span', '', ...marked(offer)));
         if (offer.detail) row.append(el('small', '', offer.detail));
         row.id = `hoard-search-offer-${i}`;
@@ -213,7 +213,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
   function offer(offers: Offer[]) {
     const was = rows[lit];
     rows = offers;
-    lit = was ? rows.slice(0, ROWS).findIndex(({ words }) => words === was.words) : -1;
+    lit = was ? rows.slice(0, rowsFor(piece)).findIndex(({ words }) => words === was.words) : -1;
   }
 
   /** The offers for the text and the caret as they are, while the writer is at them. */
@@ -321,7 +321,7 @@ export function searchOffers({ form, field, known: read, pause, settled }: Offer
     if (key === 'Escape') return shut;
     if (rows.length && (key === 'ArrowDown' || key === 'ArrowUp')) {
       return () => {
-        lit = step(lit, key, Math.min(rows.length, ROWS), 1);
+        lit = step(lit, key, Math.min(rows.length, rowsFor(piece)), 1);
         draw();
       };
     }
