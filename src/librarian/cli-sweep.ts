@@ -109,14 +109,17 @@ function asHtml(text: string): string {
   return code.split('\n').map((line) => `<p>${line.replace(/^\s*(?:#{1,6}|>|[-*+](?:\s+\[[ xX]\])?|\d+[.)])\s+/, '')}</p>`).join('\n');
 }
 
-/** A Markdown note's tags, its ticked tasks left out. */
-const inMarkdown = (text: string): Group[] => found(asHtml(text.replace(/^\s*[-*+]\s+\[[xX]\].*$/gm, ''))).groups;
+/** The tags of a file, those of a Markdown note's ticked tasks left out. */
+function groupsOf(rel: string, text: string): Group[] {
+  const { groups, bare } = found(rel.endsWith('.md') ? asHtml(text.replace(/^\s*[-*+]\s+\[[xX]\].*$/gm, '')) : text);
+  if (bare) log.debug(`${rel}: ${bare} tag(s) with no words and no list, left`);
+  return groups;
+}
 
 function sweepFile(context: Context, source: Source, ledger: Ledger, date: string): Swept {
   const html = readIn(context.root, source.rel);
-  const markdown = source.rel.endsWith('.md');
-  const groups = markdown ? inMarkdown(html) : found(html).groups;
-  const cards = markdown ? noCards('not a web page') : cardsFor(context, source, html, groups, date);
+  const groups = groupsOf(source.rel, html);
+  const cards = source.rel.endsWith('.md') ? noCards('not a web page') : cardsFor(context, source, html, groups, date);
   const from = fromOf(context.root, source);
   const plan = planOf(groups, from, ledger, cards.refuse);
   return { rel: source.rel, from, plan, card: (ctx) => !plan.cards.length || cards.write(ctx, plan.cards) };
@@ -151,6 +154,7 @@ function ledgerOf(draft: Draft): Ledger {
 
 /** Each file swept, and how many could not be. */
 function sweepAll(context: Context, loaded: Loaded, date: string): { swept: Swept[]; unread: number } {
+  const start = performance.now();
   const ledger = ledgerOf(loaded.draft);
   const swept: Swept[] = [];
   let unread = 0;
@@ -163,7 +167,8 @@ function sweepAll(context: Context, loaded: Loaded, date: string): { swept: Swep
       log.warning(`${source.rel} is not swept: ${(err as Error).message}`);
     }
   }
-  log.info(`swept ${swept.length} file(s), ${unread} not read`);
+  // not at info: a run with nothing new says nothing
+  log.debug(`swept ${swept.length} file(s), ${unread} not read, in ${Math.round(performance.now() - start)}ms`);
   return { swept, unread };
 }
 

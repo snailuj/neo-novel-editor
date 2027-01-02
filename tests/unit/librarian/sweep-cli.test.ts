@@ -233,3 +233,9 @@ test('a Markdown note\'s code, comments, properties and ticked tasks ask for not
   const v = sweepVault(t, { 'projects/Fern.md': markdown });
   assert.match(v.sweep().out, /^\S+ water the fern \[projects\/Fern\.md; tag left: not a web page\]\n$/);
 });
+
+test('a run with nothing new says nothing on either stream', (t) => {
+  const v = sweepVault(t, { [SHED]: note });
+  v.sweep();
+  assert.deepEqual(v.sweep(), { code: 0, out: '', err: '' });
+});
