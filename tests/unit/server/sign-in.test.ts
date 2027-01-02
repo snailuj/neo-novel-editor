@@ -195,7 +195,7 @@ test('Quick-Note-Needs-No-Check: an added phone without a session may make a new
   const b = without((await phone(s)).b, SESSION);
   const made = await note(b, 'inbox/Harbour lights.html', 'one');
   const version = blob(s.h.repo, 'one');
-  assert.deepEqual([made.status, made.json, made.headers.etag, made.headers['cache-control']], [200, { version, seq: made.json.seq, sent: version }, `"${version}"`, 'no-store']);
+  assert.deepEqual([made.status, made.json, made.headers.etag, made.headers['cache-control']], [200, { version, seq: 0, sent: version }, `"${version}"`, 'no-store'], 'seq: a number, which the page\'s client needs, and no count of the library');
   assert.equal((await s.library.tree.read('inbox/Harbour lights.html')).bytes.toString(), 'one');
 
   const refusedTo: [method: string, url: string, headers: Record<string, string>][] = [
@@ -252,7 +252,7 @@ test('a quick note\'s answer tells nothing of what is there', async (t) => {
   assert.equal((await signed.call('PUT', filePath('inbox/Mine.html'), { body: secret, headers: { 'If-Match': `"${mine}"` } })).status, 200);
   for (const what of ['after an edit', 'after a delete']) {
     const again = await note(b, 'inbox/Mine.html', 'mine', id);
-    assert.deepEqual([again.status, again.json, again.headers.etag], [200, { version: mine, seq: again.json.seq, sent: mine }, first.headers.etag], what);
+    assert.deepEqual([again.status, again.json, again.headers.etag], [200, { version: mine, seq: 0, sent: mine }, first.headers.etag], what);
     clean(again, what);
     if (what === 'after an edit') assert.equal((await signed.call('DELETE', filePath('inbox/Mine.html'), { headers: { 'If-Match': `"${hidden}"` } })).status, 200);
   }

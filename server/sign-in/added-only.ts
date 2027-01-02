@@ -30,11 +30,13 @@ export type Serve = (mostBytes?: number) => Promise<Reply>;
 
 /**
  * The answer to a quick note, made from what was sent alone. Of a save sent again it would name the
- * version the page has since come to, and of a name that is taken the file that has it.
+ * version the page has since come to, and of a name that is taken the file that has it. `seq` counts
+ * the library's changes; it stays a number, which the page's client asks for (remote.ts), and 0 is
+ * one that moves no index on or back.
  */
 function untold(reply: Reply): Reply {
-  const { sent, seq } = reply.json as PutResult;
-  return { status: 200, json: { version: sent, seq, sent }, headers: { ETag: `"${sent}"` } };
+  const { sent } = reply.json as PutResult;
+  return { status: 200, json: { version: sent, seq: 0, sent }, headers: { ETag: `"${sent}"` } };
 }
 
 /** Serves a device that has no session, if what it asks is one of the two, else gives null. */
