@@ -120,3 +120,8 @@ test('a tag in a ticked item, or under one, is not swept', () => {
 test('a chapter or a book note, which is no whole page, is read the same way', () => {
   assert.deepEqual(tasks('<p>Rain.</p>\n<p>#todo name the ferry</p>\n'), ['name the ferry']);
 });
+
+test('a heading or paragraph that starts with the tag heads its list too', () => {
+  for (const head of ['<p>#todo errands</p>', '<h2>#todo errands</h2>', '<p>#todo brain dump:</p>']) assert.deepEqual(tasks(page(head, ...LIST)), ITEMS, head);
+  assert.deepEqual(tasks(page('<ul>', '<li>#todo rake', '<ul>', '<li>sweep</li>', '</ul></li>', '</ul>')), ['rake']);
+});

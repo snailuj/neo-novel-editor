@@ -63,7 +63,7 @@ The words of the tasks and their notes are the writer's, so `lint` does not judg
 Type a bare `#todo` in a note or a book while you write. `tasks sweep` makes a task of each, under New, dated today and marked `from:` the note's or the book's name. `--dry-run` writes nothing. `--only PATH` takes one file or folder. `--json`, `--zone`, `--tasks` and `--tasks-done` work as above.
 
 - A tag in a line with other words gives those words. In a paragraph of more than 120 letters it gives the sentence that holds the tag.
-- A tag that ends a heading or a paragraph standing straight before a list, or stands alone there, gives each unticked item of the list, with sub-items as sub-tasks.
+- A tag that starts or ends a heading or a paragraph standing straight before a list, or stands alone there, gives each unticked item of the list, with sub-items as sub-tasks.
 - A ticked item is not swept. Nor is a tag in code, a comment, an attribute, an address, a page's head or a suggestion still waiting. `#todo/x` and `#todos` are other words.
 - It reads the notes in inbox, lore, projects, sources, writing and `INDEX.html`, and the chapters, notes and outline of every `book-*` folder. It passes by the two task notes, `Conflicts`, `Unsaved`, `templates`, `Backups`, `Exports` and names that start with `_` or a dot.
 

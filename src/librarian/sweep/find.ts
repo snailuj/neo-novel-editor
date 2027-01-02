@@ -211,7 +211,9 @@ const LEAD = /^(?:p|div|h[1-6])$/;
 function headed(html: string, pieces: readonly Markup[], read: Read): [at: number, end: number] | null {
   const last = liveOf(read).at(-1)!.i + '#todo'.length;
   const rest = read.line.text.slice(last).split('').filter((_, i) => read.seen[last + i]).join('');
-  const ending = LEAD.test(read.line.kind) && /^[\s:;,.!?\-–—]*$/.test(rest);
+  const first = liveOf(read)[0]!.i;
+  const leading = !read.line.text.slice(0, first).split('').some((unit, i) => read.seen[i] && unit.trim());
+  const ending = LEAD.test(read.line.kind) && (leading || /^[\s:;,.!?\-–—]*$/.test(rest));
   if (!ending && wordsOf(read)) return null;
   const open = listBehind(html, pieces, read.line);
   return open === -1 ? null : [pieces[open]!.at, endOfList(html, pieces, open)];
