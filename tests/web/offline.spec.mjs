@@ -13,7 +13,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 /** All the page needs, and no more. */
 const HELD = [
   '/capture', '/capture.css', '/capture.js', '/capture.webmanifest', '/fonts/gelasio-latin-400-normal.ttf',
-  '/icons/capture-180.png', '/icons/capture-192.png', '/icons/capture-512.png',
+  '/icons/capture-180.png', '/icons/capture-192.png', '/icons/capture-512.png', '/sign-in.css',
 ];
 
 let temp; let browser; let server; let url; let port = 0;

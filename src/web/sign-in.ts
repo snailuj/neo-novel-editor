@@ -1,0 +1,78 @@
+import { createCard, type Card } from './sign-in-card.ts';
+import { createCover, type Cover } from './sign-in-cover.ts';
+import { createGate, type Now } from './sign-in-gate.ts';
+import { createPasskeys } from './sign-in-passkeys.ts';
+import type { Kind } from './sign-in-words.ts';
+import type { Say } from './status.ts';
+
+// The sign-in of a page, for all three: what is due, by sign-in-gate.ts, shown by sign-in-cover.ts or by the page's own
+// panel, and told of the writer's touches, of the page coming back to the front and of the other tabs.
+
+export interface SignInOptions {
+  t: Say;
+  kind: Kind;
+  /** Which requests wait for a check and go again by themselves (sign-in-gate.ts). */
+  holds(method: string, path: string): boolean;
+  /** What shows the card: the cover, which calls the page by this name while it is up, or the page's own. */
+  shown: string | ((card: Card) => Cover);
+}
+export interface SignIn {
+  readonly now: Now;
+  /** For everything the page asks of the library. */
+  readonly fetch: typeof fetch;
+  /** Before the page is covered, to store what was typed. */
+  onLeave(act: () => void): void;
+  /** After a check, with the page in sight again. */
+  onOpen(act: () => void): void;
+  /** Something showed that the session may be over: a picture or a recording that did not come. */
+  look(): Promise<void>;
+}
+
+/** One that fails keeps no other from being told, nor the cover from coming up. */
+const tellAll = (acts: readonly (() => void)[]) => {
+  for (const act of acts) {
+    try { act(); } catch (err) { console.error('sign-in: the page did not do its part', err); }
+  }
+};
+
+/** A browser may let a page keep nothing; then each tab has its own session's end to go by. */
+function shared(): Pick<Storage, 'getItem' | 'setItem'> {
+  try { return window.localStorage; } catch (err) {
+    console.info('sign-in: no storage', err);
+    return { getItem: () => null, setItem: () => {} };
+  }
+}
+
+/** The writer's own, and never the code's. A scroll by hand is a wheel or a finger that moves. */
+const USES = { pointerdown: false, wheel: false, touchmove: false, keydown: true, input: true } as const;
+
+export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
+  const leaves: (() => void)[] = [];
+  const opens: (() => void)[] = [];
+  const card = createCard({ t, kind, add: (code, name) => { void gate.add(code, name); }, check: () => { void gate.check(); } });
+  const cover = typeof shown === 'string' ? createCover(card, shown) : shown(card);
+  const gate = createGate({
+    fetch: (input, init) => fetch(input, init),
+    passkeys: createPasskeys(), storage: shared(), alone: kind === 'notes', holds,
+    leaving() { tellAll([cover.leave, ...leaves]); },
+    changed: (now) => { cover.draw(now); },
+    opened() { tellAll(opens); },
+  });
+  cover.draw(gate.now);
+  for (const [type, typed] of Object.entries(USES)) {
+    window.addEventListener(type, (event) => { if (event.isTrusted) gate.used(typed); }, { capture: true, passive: true });
+  }
+  const woke = () => { if (document.visibilityState === 'visible') gate.woke(); };
+  document.addEventListener('visibilitychange', woke, true);
+  for (const type of ['pageshow', 'focus', 'online']) window.addEventListener(type, (event) => { if (event.target === window) woke(); });
+  window.addEventListener('storage', (event) => { gate.heard(event.key); });
+  // the language comes with the library's settings, after the first words are up
+  new MutationObserver(() => { if (gate.now.at !== 'open') card.draw(gate.now); }).observe(document.documentElement, { attributeFilter: ['lang'] });
+  void gate.look();
+  return {
+    get now() { return gate.now; },
+    fetch: gate.fetch, look: gate.look,
+    onLeave(act) { leaves.push(act); },
+    onOpen(act) { opens.push(act); },
+  };
+}

@@ -104,6 +104,10 @@ function saveNote(): void {
   win.hoard?.paneMarks.flush().catch((err) => console.error('the note was not saved', err));
 }
 
+/** When a check goes by, what is asked of the server waits for it; a save's words wait by themselves, as for a connection. */
+const signIn = window.neoSignIn;
+/** Words that waited under the cover have not waited for the server. */
+let openedAt = 0;
 const storage = browserStorage();
 const session = random();
 const unsent = createUnsent(storage, { session });
@@ -111,6 +115,7 @@ const device = deviceName(storage);
 const files = createServerFiles({
   url: location.origin,
   device,
+  fetch: signIn.fetch,
   onOnline: (now) => {
     line.render();
     win.hoard?.paneMarks.offline(!now);
@@ -130,7 +135,7 @@ const line = createStatusLine({
     const note = noteShown();
     const offline = !files.online || navigator.onLine === false;
     const isKept = win.hoard?.paneMarks.stored(offline) ?? (note === '' || !!storage);
-    return { offline, waitingSince: since, unstored: unstored || !isKept, refused, unreadable: unsent.unreadable(), note };
+    return { offline, waitingSince: since === null ? null : Math.max(since, openedAt), unstored: unstored || !isKept, refused, unreadable: unsent.unreadable(), note };
   },
 });
 const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld), putBack: puttingBack(appHeld) });
@@ -143,7 +148,7 @@ const extras = extraCalls({
   post: (path, init) => fetch(path, init),
 });
 
-const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000 });
+const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000, fetch: signIn.fetch });
 /** Tells the line at the top, and has the page look out for the server's return. */
 const unanswered = (err: unknown): never => { files.answers(); throw err; };
 /** An answer is the server's return, which the line at the top is to say no later than the note does. */
@@ -186,6 +191,7 @@ async function readLibrary(): Promise<unknown> {
 Object.assign(win.neo, store, extras, plugin, { readLibrary, tellsUnsent: true });
 
 function send(): void {
+  if (signIn.now.at !== 'open') return;
   writes.resend().catch((err) => console.error('waiting words were not sent', err));
 }
 /** The page is going out of sight, and on a phone may never come back. What was typed in a note is the plugin's to keep. */
@@ -204,6 +210,8 @@ function followTheme(): void {
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
+signIn.onLeave(() => { leaving(); saveNote(); win.hoard?.paneMarks.stored(true); });
+signIn.onOpen(() => { openedAt = Date.now(); send(); });
 followTheme();
 installBack(window, closeOne);
 document.getElementById('notes-all')?.addEventListener('click', toList);
