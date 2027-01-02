@@ -15,7 +15,7 @@ import { test } from 'node:test';
 import { NoteIndex } from '../../src/hoard/names/note-index.ts';
 import type { KnownProperties } from '../../src/hoard/names/types.ts';
 import { LibraryIndex } from '../../src/hoard/search/library.ts';
-import { asksFor, emptyPiece, hintsFor, knownFrom, offersFor, pieceAt, spotFor, type Known, type Offer, type Piece } from '../../src/hoard/search/offers.ts';
+import { asksFor, emptyPiece, hintsFor, knownFrom, offersFor, pieceAt, rowsFor, spotFor, type Known, type Offer, type Piece } from '../../src/hoard/search/offers.ts';
 import { parseQuery } from '../../src/hoard/search/query.ts';
 import { DEFAULT_SCHEME } from '../../src/librarian/scheme.ts';
 import { pagesLibrary } from './pages-support.ts';
@@ -210,26 +210,78 @@ test('a name is put with its colon and the caret after that, and its values are 
   assert.equal(next.offers[0]!.text, 'revising');
 });
 
-test('names come with those the writer files by first, then what is kept for them, then what no note has', async (t) => {
+/** Names in the order an alphabet has them, whatever their case, written out by hand. */
+const IN_ORDER = [
+  'aardvark', 'aliases', 'Battle', 'created', 'draft_status', 'Écrit le', 'eel', 'format', 'modified', 'mood', 'Öre', 'Pipeline.State',
+  'project', 'provenance.author', 'provenance.published', 'provenance.url', 'provinces', 'role', 'setting', 'Ship', 'stern', 'tags',
+  'topics', 'type', 'wg-word-goal', 'word goal', 'zebra',
+];
+/** Those the scheme gives, which are offered whether or not a note has them. */
+const GIVEN = ['created', 'format', 'modified', 'provenance.author', 'provenance.published', 'provenance.url', 'role', 'setting', 'tags', 'topics'];
+const BY_SCHEME = ['tags', 'topics', 'setting', 'format', 'role', 'created', 'modified', 'provenance'];
+const notesWith = (counts: readonly (readonly [string, number])[], keys: string[] = []): KnownProperties =>
+  ({ keys, fixed: {}, used: Object.fromEntries(counts.map(([name, count]) => [name, [{ value: 'x', count }]])) });
+
+test('whatever names a library has and however much each is used, they are offered alphabetically, and those that begin with the letters typed first', () => {
+  let seed = 7;
+  const below = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  let narrowed = 0;
+  for (let round = 0; round < 60; round++) {
+    // pages.properties gives no values of the dates and the provenance
+    const counts = IN_ORDER.filter((name) => !/^(?:created|modified|aliases|provenance)\b/.test(name) && below(3))
+      .map((name): [string, number] => [name, 1 + below(40)]);
+    const has = new Set([...GIVEN, ...counts.map(([name]) => name)]);
+    const shuffled = counts.map((one) => [below(1000), one] as const).sort((a, b) => a[0] - b[0]).map(([, one]) => one);
+    const known = knownFrom(notesWith(shuffled, BY_SCHEME));
+    const all = IN_ORDER.filter((name) => has.has(name));
+    assert.deepEqual(shown(at('[^', known).offers), all, `round ${round}`);
+    for (const typed of ['p', 'pro', 's', 'st', 't', 'w', 'e', 'go']) {
+      const starts = all.filter((name) => name.toLowerCase().startsWith(typed));
+      const later = all.filter((name) => !starts.includes(name) && name.toLowerCase().split(/[._ -]/).slice(1).some((part) => part.startsWith(typed)));
+      assert.deepEqual(shown(at(`[${typed}^`, known).offers), [...starts, ...later], `round ${round}: ${typed}`);
+      if (starts.length && later.length) narrowed += 1;
+    }
+  }
+  assert.ok(narrowed > 60, `both kinds were found together: ${narrowed}`);
+});
+
+test('every name is listed however many there are, and only values are cut to the rows a list has', () => {
+  const many = Array.from({ length: 70 }, (_, i) => `mark_${String(i).padStart(2, '0')}`);
+  const known = knownFrom({ keys: [], fixed: {}, used: {
+    ...notesWith(many.map((name, i) => [name, 100 - i])).used,
+    zebra: Array.from({ length: 70 }, (_, i) => ({ value: `stripe ${i}`, count: 900 })),
+  } });
+  const names = at('[^', known);
+  assert.deepEqual(shown(names.offers), [...many, 'zebra']);
+  assert.ok(rowsFor(names.piece) >= 71, `${rowsFor(names.piece)} rows of names`);
+  const values = at('[zebra:^', known);
+  assert.deepEqual([rowsFor(values.piece), values.offers.length], [50, 51]);
+});
+
+test('the few names hinted are those most used, what the librarian keeps coming last, and stand alphabetically', () => {
+  const hints = (counts: [string, number][], typed: string) => {
+    const known = knownFrom(notesWith(counts));
+    return shown(hintsFor(at(`${typed}^`, known).piece, known));
+  };
+  // the most used are late in the alphabet, and one that only holds the letters is used more than any
+  assert.deepEqual(hints([['stable', 1], ['stack', 2], ['state', 4], ['status_note', 7], ['station', 9], ['cargo.stack', 50]], 'sta'), ['state', 'station', 'status_note']);
+  assert.deepEqual(hints([['cargo.stern', 50], ['anchor.stern', 2], ['stern', 1]], 'ste'), ['stern', 'anchor.stern', 'cargo.stern']);
+  assert.deepEqual(hints([['type', 90], ['typo', 3], ['typeset', 2], ['typhoon', 1]], 'typ'), ['typeset', 'typhoon', 'typo']);
+  assert.deepEqual(hints([['type', 90], ['typo', 3]], 'typ'), ['type', 'typo']);
+});
+
+test('a name no note has says so, and letters find a name by its start or that of a later part', async (t) => {
   const { known } = await library(t, [
     { type: 'lore', draft_status: 'revising', tags: ['fox', 'sea'], modified: '2026-12-05', 'pipeline.state': 'sent' }, { type: 'lore', tags: 'fox' }, { type: 'lore' },
   ]);
+  const unused = ['stage', 'project', 'setting', 'topics', 'role', 'format', 'wg-word-goal', 'wg-daily-word-goal', 'pipeline.venue', 'pipeline.date'];
+  const had = ['tags', 'draft_status', 'pipeline.state', 'aliases', 'type', 'created', 'modified', 'provenance.author', 'provenance.published', 'provenance.url'];
   const names = at('[^', known).offers.map(({ text, detail }) => [text, detail]);
-  const kinds = [
-    ['tags', 'draft_status', 'pipeline.state'],
-    ['aliases'],
-    ['type', 'created', 'modified', 'provenance.author', 'provenance.published', 'provenance.url'],
-    ['stage', 'project', 'setting', 'topics', 'role', 'format', 'wg-word-goal', 'wg-daily-word-goal', 'pipeline.venue', 'pipeline.date'],
-  ];
-  const kindOf = (name: string) => kinds.findIndex((kind) => kind.includes(name));
-  assert.deepEqual(names.map(([name]) => name).sort(), kinds.flat().sort());
-  const order = names.map(([name]) => kindOf(name!));
-  assert.deepEqual(order, order.toSorted((one, other) => one - other));
-  for (const [name, detail] of names) assert.equal(detail, kindOf(name!) === 3 ? 'no notes yet' : '', name);
-  assert.deepEqual(names.slice(0, 5).map(([name]) => name), ['tags', 'draft_status', 'pipeline.state', 'aliases', 'type']);
-  // letters find a name by its start or that of a later part, and in brackets a space is a _
+  assert.deepEqual(names.map(([name]) => name).sort(), [...unused, ...had].sort());
+  for (const [name, detail] of names) assert.equal(detail, unused.includes(name!) ? 'no notes yet' : '', name);
+  // in brackets a space is a _
   assert.deepEqual(['[sta^', '[draft st^', '[TAG^', '[raft^', '[.^'].map((marked) => (pieceAt(marked.replace('^', ''), marked.indexOf('^')) ? shown(at(marked, known).offers) : null)),
-    [['draft_status', 'pipeline.state', 'stage'], ['draft_status'], ['tags'], [], null]);
+    [['stage', 'draft_status', 'pipeline.state'], ['draft_status'], ['tags'], [], null]);
 });
 
 test('no name or value is said to be in no note while one has it', async (t) => {

@@ -253,8 +253,10 @@ test('By property leads by the pointer alone to a value, and leaves the words be
     await byProperty(page).click();
     await expect(searched(page)).toBeFocused();
     await expect(byProperty(page)).toHaveAttribute('aria-expanded', 'true');
-    // what the writer files by comes before what is kept of every note
-    await expect.poll(async () => (await offered(page)).slice(0, 2)).toEqual(['tags', 'draft_status']);
+    await expect.poll(async () => (await offers(page).getByRole('option').locator('span').allTextContents())).toEqual([
+      'aliases', 'created', 'draft_status', 'format', 'modified', 'pipeline.date', 'pipeline.state', 'pipeline.venue', 'project',
+      'provenance.author', 'provenance.published', 'provenance.url', 'role', 'setting', 'stage', 'tags', 'topics', 'type', 'wg-daily-word-goal', 'wg-word-goal',
+    ]);
     await offers(page).getByRole('option', { name: 'tags' }).click();
     await expect(searched(page)).toHaveValue('the tags:');
     await expect.poll(() => offered(page)).toEqual(['harbour 2 notes', 'boats 1 note', 'slow tide 1 note']);
@@ -277,6 +279,24 @@ test('By property leads by the pointer alone to a value, and leaves the words be
     await offers(page).getByRole('option').click();
     await expect(searched(page)).toHaveValue('-tags:harbour ferry');
   });
+});
+
+test('By property lists every name, more than a list of values shows, and an arrow goes to the last of them', async () => {
+  const marks = Array.from({ length: 60 }, (_, i) => [`mark_${String(i).padStart(2, '0')}`, 'x']);
+  const notes = {
+    'lore/Buoy.html': headed('Buoy', '<p>Red.</p>', marks),
+    'lore/Beacon.html': headed('Beacon', '<p>Green.</p>', [['zebra', 'x']]),
+    'lore/Bollard.html': headed('Bollard', '<p>Iron.</p>', [['zebra', 'x']]),
+  };
+  await withShelf(async ({ page }) => {
+    await toSearch(page);
+    await byProperty(page).click();
+    await expect(offers(page).getByRole('option', { name: 'zebra', exact: true })).toBeAttached();
+    expect(await offers(page).getByRole('option').count()).toBeGreaterThan(61);
+    await expect(page.locator('.hoard-search-note')).toHaveText('');
+    await page.keyboard.press('ArrowUp');
+    expect(await lit(page)).toBe('zebra');
+  }, { notes });
 });
 
 test('words that begin as a name does open no list, and Down and Enter do what they do with any', async () => {
@@ -494,7 +514,7 @@ test('a writer who asks for the properties is told what became of them, and can 
     await expect(page.locator('.hoard-search-tray')).toBeHidden();
     await answers(app, {});
     await byProperty(page).click();
-    await expect.poll(async () => (await offered(page)).slice(0, 2)).toEqual(['tags', 'draft_status']);
+    await expect.poll(async () => (await offered(page)).slice(0, 2)).toEqual(['aliases', 'created']);
     // a name with no values listed says what is to be typed
     await offers(page).getByRole('option', { name: 'created' }).click();
     await expect(said).toHaveText('Type a value for created.');
