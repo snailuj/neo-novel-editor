@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
-import { caretAt, columnSettled, LINES, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
+import { chaptersDrawn, caretAt, columnSettled, LINES, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
 // Rule: an undo in the book that goes past the page column's changes (wiki/page-undo.ts takes
 // what the column shows out of the document and puts it back) changes nothing the writer can
@@ -114,6 +114,7 @@ test('an undo after a click on one of the column\'s buttons leaves the book as i
     await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today. Later');
     await expect(page.locator('#split-body')).toBeFocused();
     // the page's own change is still taken back from there
+    await chaptersDrawn(page);
     await caretAt(page, 'Line 3 of the harbour wall.');
     await page.keyboard.type(' Twice.');
     await button();
