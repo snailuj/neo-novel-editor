@@ -161,7 +161,7 @@ const FOOT_ENLARGED = / covered by (#bottombar|#pocket-more|#tabs|div\.tab)$/;
 
 test.describe('the served page, a page beside a book', () => {
   let v;
-  test.beforeAll(async () => { v = await vault(BESIDE, undefined, SCROLLBARS); });
+  test.beforeAll(async () => { v = await vault(BESIDE, undefined, { launch: SCROLLBARS }); });
   test.afterAll(async () => { await v?.close(); });
 
   test('the page column and the edge that sizes it leave the book its scrollbar', async () => {
