@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { DELETED_BOOKS, OWN_FOLDERS } from '../src/store/own.ts';
 import { ApiError } from './errors.ts';
 import { listFolders, type Folders } from './folders.ts';
 import type { Identity } from './history/commit.ts';
@@ -65,13 +66,15 @@ function identity(what: string, text: string): Identity {
 
 const NEVER_SERVED = new Set(['backups', 'exports', 'node_modules']);
 /** Served in code whatever the list says, so a list may not claim them (folders.ts). */
-const isOwnName = (key: string) => key === 'library.json' || key === 'unsaved' || key === 'conflicts' || key.startsWith('book-');
+const isOwnName = (key: string) => key === 'library.json' || key.startsWith('book-') || OWN_FOLDERS.some((folder) => foldKey(folder) === key);
 
 /** Why a name, its folder's trailing slash gone, cannot be listed; null when it can. */
 function unlistable(name: string): string | null {
   if (name.includes('/')) return 'only a name at the top of the clone can be listed, a folder with at most one slash after it';
   if (/^[._]/.test(name)) return 'a name starting with . or _ is never served';
   if (NEVER_SERVED.has(foldKey(name))) return 'is never served';
+  // served in any case, and a list that had to name it for a delete to work must still start the server
+  if (name === DELETED_BOOKS) return null;
   if (isOwnName(foldKey(name))) return 'is the app\'s own name, which is always served';
   try {
     checkPath(name);

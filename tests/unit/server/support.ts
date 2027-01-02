@@ -1,6 +1,7 @@
 // Shared by the server's tests: a started server and a tiny HTTP client.
 import { spawn } from 'node:child_process';
 import { request as httpRequest, type Server } from 'node:http';
+import type { Folders } from '../../../server/folders.ts';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { GuardOptions } from '../../../server/guard.ts';
@@ -75,14 +76,14 @@ export function clientAt(port: number, device = 'test-device'): Client {
 
 export const clientFor = (server: Server, device?: string): Client => clientAt((server.address() as AddressInfo).port, device);
 
-export interface StartOptions { bodyLimit?: number; web?: string; guard?: GuardOptions; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log' | 'serves'> & Partial<Pick<HoardToolsOptions, 'serves'>>; signIn?: Partial<Omit<SignInOptions, 'state' | 'log'>> }
+export interface StartOptions { folders?: Folders; bodyLimit?: number; web?: string; guard?: GuardOptions; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log' | 'serves'> & Partial<Pick<HoardToolsOptions, 'serves'>>; signIn?: Partial<Omit<SignInOptions, 'state' | 'log'>> }
 
 /**
  * `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. `web` is a built page folder.
  * Sign-in is on only for a test that gives `signIn`, and is kept in the hoard's state folder.
  */
 export async function startServer(t: Cleanup, hoard: Hoard, options: StartOptions = {}): Promise<{ tree: Tree; client: Client; server: Server; lines: LogLine[]; tools?: HoardTools }> {
-  const { tree, lines } = await openTestTree(hoard);
+  const { tree, lines } = await openTestTree(hoard, undefined, options.folders && { folders: options.folders });
   const log = (level: string, msg: string, data?: Record<string, unknown>) => { lines.push({ level, msg, ...data }); };
   const tools = options.hoardTools ? await openHoardTools({ repo: hoard.repo, state: hoard.state, log, serves: () => true, ...options.hoardTools }) : undefined;
   const web = options.web === undefined ? undefined : await openWeb(options.web, log);

@@ -9,9 +9,9 @@ const BOOK = 'book-tide';
 const BIN = `Deleted Books/${BOOK}/`;
 const list = (...chapterOrder: string[]) => JSON.stringify({ id: BOOK, title: 'Tide', author: 'A. Writer', chapterOrder });
 
-async function open(t: Parameters<typeof testServer>[0], { empty = false } = {}) {
+async function open(t: Parameters<typeof testServer>[0], { empty = false, folders = undefined as string[] | undefined } = {}) {
   for (const level of ['warn', 'error', 'debug'] as const) (t as unknown as { mock: { method(o: object, m: string, f: () => void): void } }).mock.method(console, level, () => {});
-  const server: TestServer = await testServer(t);
+  const server: TestServer = await testServer(t, { folders });
   if (!empty) {
     for (const ch of ['c1', 'c2']) await server.put(`${BOOK}/chapters/${ch}.html`, `<p>${ch}</p>`);
     await server.put(`${BOOK}/book.json`, list('c1', 'c2'));
@@ -126,6 +126,23 @@ test('a delete cut short says that part of the book may have moved, and deleting
   assert.ok((await server.paths()).includes(`${BOOK}/book.json`));
   assert.equal(await neo.deleteBook(BOOK, 'Tide'), true);
   assert.deepEqual((await server.paths()).filter((p) => p.startsWith(`${BOOK}/`)), []);
+});
+
+test('on a server whose list leaves out Deleted Books, a delete cut at any point leaves each file in one place, and deleting again finishes it', async (t) => {
+  const files = ['book.json', 'chapters/c1.html', 'chapters/c2.html'];
+  for (const cut of [1, 2, 3]) {
+    const { neo, net, server } = await open(t, { folders: ['lore'] });
+    let moves = 0;
+    net.before((method, path) => isMove(method, path) && ++moves === cut, async () => { net.down(); throw new TypeError('cut'); });
+    assert.equal(await neo.deleteBook(BOOK, 'Tide'), false, `cut at move ${cut}`);
+    net.up();
+    const held = await server.paths();
+    for (const file of files) assert.equal(held.filter((p) => p === `${BOOK}/${file}` || p === BIN + file).length, 1, `${file}, cut at move ${cut}`);
+    assert.ok(held.includes(`${BOOK}/book.json`), 'the book is still on the shelf');
+    assert.equal(await neo.deleteBook(BOOK, 'Tide'), true);
+    assert.deepEqual(await server.paths(), files.map((p) => BIN + p));
+    assert.equal(await server.text(`${BIN}chapters/c2.html`), '<p>c2</p>');
+  }
 });
 
 test('a delete that never got as far as a move says the book is as it was', async (t) => {

@@ -149,6 +149,24 @@ test('the history of a served vault blames a served page, and neither blames nor
   assert.equal(await l.history.show(head, 'secret.txt'), null);
 });
 
+test('the history of a served vault holds a deleted book where it went, though the list never named that folder', async (t) => {
+  const h = vault(t);
+  write(h.repo, 'book-1/chapters/c1.html', '<p>The lamps were lit.</p>');
+  seedAll(h.repo);
+  const l = await openWithHistory(t, h, { folders: folders() });
+  const client = await http(t, l.tree);
+  for (const name of ['chapters/c1.html', 'book.json']) {
+    const moved = await client.move(`book-1/${name}`, `Deleted Books/book-1/${name}`, l.tree.version(`book-1/${name}`)!);
+    assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  }
+  await l.time.advance(60_000);
+  await l.history.drained();
+
+  assert.deepEqual(status(h.repo), [], 'nothing is left uncommitted');
+  assert.equal(git(h.repo, 'show', 'HEAD:Deleted Books/book-1/chapters/c1.html'), '<p>The lamps were lit.</p>');
+  assert.deepEqual(git(h.repo, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'book-1', 'Deleted Books').split('\n').filter(Boolean), ['Deleted Books/book-1/book.json', 'Deleted Books/book-1/chapters/c1.html']);
+});
+
 test('a list is refused over a repo folder that is not the top of its clone, since the names are the top\'s', async (t) => {
   const h = vault(t);
   seedAll(h.repo);

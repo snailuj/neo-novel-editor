@@ -4,6 +4,7 @@
 import { lstatSync, realpathSync, type Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { OWN_FOLDERS } from '../src/store/own.ts';
 import { ApiError } from './errors.ts';
 import { linkOn } from './history/links.ts';
 import type { Log } from './log.ts';
@@ -20,7 +21,6 @@ export interface Folders {
 
 // The app's own names are served whatever the list says: in code, so no list can lose a book.
 const OWN_FILES = ['library.json'];
-const OWN_FOLDERS = ['.neo', 'Conflicts', 'Unsaved'];
 const BOOK = 'book-';
 
 /** `entries` are names at the clone's top, already checked: one with a dot is a file, else a folder. */

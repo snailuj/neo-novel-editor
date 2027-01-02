@@ -17,8 +17,18 @@ test('a list serves what is below its folders, its files by exact name, and the 
   for (const p of [
     'inbox/a.html', 'lore/People/Ann.html', 'writing/x', 'INDEX.html',
     'library.json', 'book-fox-1/chapters/c1.html', '.neo/pages/lore/a.html.json', 'Unsaved/note.html',
-    'Conflicts/note.html',
+    'Conflicts/note.html', 'Deleted Books/book-fox-1/chapters/c1.html',
   ]) assert.equal(folders.serves(p), true, p);
+});
+
+test('every folder the app itself writes to is served, whatever the list says', () => {
+  // the names are written out here, so that a folder dropped from the code's own list is seen
+  for (const list of [[], ['inbox'], ['Deleted Books'], LIST]) {
+    for (const folder of ['.neo', 'Conflicts', 'Unsaved', 'Deleted Books']) {
+      assert.equal(listFolders(list).serves(`${folder}/x.json`), true, `${folder} with ${list.join(',')}`);
+    }
+    for (const other of ['Deleted', 'deleted books', 'Deleted Books.old']) assert.equal(listFolders(list).serves(`${other}/x.json`), false, other);
+  }
 });
 
 test('a list serves no other name, no case variant, no folder by itself and nothing below a listed file', () => {
@@ -32,7 +42,7 @@ test('a list serves no other name, no case variant, no folder by itself and noth
 
 test('a list names itself in wire form, folders ending in a slash, sorted, the app\'s own among them', () => {
   assert.deepEqual(listFolders(['writing', 'INDEX.html', 'inbox']).names(),
-    ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'writing/']);
+    ['.neo/', 'Conflicts/', 'Deleted Books/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'writing/']);
 });
 
 test('the tree of a list holds the served files only, and never lists, cleans or logs what is not served', async (t) => {
@@ -63,7 +73,7 @@ test('the state of a list names it and no library folder; the state of one folde
   t.after(() => tree.close());
   const state = await tree.state();
   assert.equal(state.library, '');
-  assert.deepEqual(state.folders, ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
+  assert.deepEqual(state.folders, ['.neo/', 'Conflicts/', 'Deleted Books/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
 
   const one = { ...vault(t), library: 'library' };
   seedVault(path.join(one.repo, 'library'));
@@ -98,6 +108,24 @@ test('taking a name off the list starts a new epoch, so a device never reads it 
   assert.equal(shorter.paths.some((p) => p.startsWith('lore/')), false);
   assert.equal(shorter.seq, shorter.paths.length, 'the new index counts from nothing');
   assert.ok(shorter.lines.some((l) => l.msg === 'state.folders_changed'));
+});
+
+test('a server that begins to serve one more of the app\'s own folders starts a new epoch and tells no device of a delete', async (t) => {
+  const h = vault(t);
+  write(h.repo, 'Deleted Books/book-0/book.json', '{"id":"book-0"}');
+  const first = await opened(h, LIST);
+  // the index as a server that did not serve Deleted Books saved it
+  const file = path.join(h.state, 'state.json');
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(saved.scope.includes('"Deleted Books/",'));
+  saved.scope = saved.scope.replace('"Deleted Books/",', '');
+  delete saved.entries['Deleted Books/book-0/book.json'];
+  writeFileSync(file, JSON.stringify(saved));
+
+  const now = await opened(h, LIST);
+  assert.notEqual(now.epoch, first.epoch);
+  assert.deepEqual(now.gone, []);
+  assert.deepEqual(now.paths, first.paths);
 });
 
 test('an index saved before the list was recorded is one folder\'s: kept while one folder is served, replaced for a list', async (t) => {
