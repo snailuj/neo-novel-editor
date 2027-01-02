@@ -73,7 +73,7 @@ const keyOf = (entry: Entry) => `${PREFIX}${entry.path}#${entry.by}.${entry.n}`;
 const sameRun = (a: Entry, b: Entry) => a.path === b.path && a.by === b.by;
 
 /** An entry as this build writes it, an older one with what it lacks filled in, or null. */
-function shaped(key: string, value: any): Entry | null {
+export function shaped(key: string, value: any): Entry | null {
   if (typeof value?.words === 'string' && typeof value.path === 'string' && (value.v ?? 1) === 1) return { ...value, sent: value.sent ?? [] };
   if (typeof value?.html !== 'string') return null;
   const path = typeof value.bookId === 'string' && typeof value.chId === 'string' ? `${value.bookId}/chapters/${value.chId}.html` : key.slice(PREFIX.length).split('#')[0];
