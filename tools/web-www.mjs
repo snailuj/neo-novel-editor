@@ -45,7 +45,7 @@ const HOME_SCREEN = `<title>Neohoard</title>
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />`;
 index = edit(index, '<title>NEO Pocket</title>', HOME_SCREEN);
 index = edit(index, '<h1>NEO</h1>', '<h1>Neohoard</h1>');
-index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />\n  <link rel="stylesheet" href="sign-in.css" />');
+index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />\n  <link rel="stylesheet" href="sign-in.css" />\n  <link rel="stylesheet" href="devices.css" />');
 // nothing is seen before the server has said whether a check is due; the script takes the class off
 index = edit(index, '<html lang="en">', '<html lang="en" class="signed-out">');
 // the sign-in's cover before the command palette, and the two first of those that listen for keys, as the palette is in index.html of the desktop app
@@ -69,7 +69,7 @@ const HOST = ['plugins.js', 'split-column.js', 'notes-screen.js'];
 index = edit(index, '<script src="app/core.js"></script>', [...HOST, 'app/core.js'].map((file) => `<script src="${file}"></script>`).join('\n  '));
 for (const file of HOST) await cp(path.join(root, file), path.join(out, file));
 await writeFile(path.join(out, 'index.html'), index);
-for (const file of ['web.css', 'sign-in.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
+for (const file of ['web.css', 'sign-in.css', 'devices.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
   await cp(path.join(root, 'web', file), path.join(out, file), { recursive: true });
 }
 

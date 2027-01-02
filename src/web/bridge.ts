@@ -3,10 +3,13 @@
 import { createRemote } from '../store/sync/remote.ts';
 import { appHeld } from './app-held.ts';
 import { installBack } from './back.ts';
+import { startDevices } from './devices.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
+import { untilSent, whatWaits, type Where } from './kept-here.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
 import { pluginCalls } from './plugin.ts';
+import { SENDING_MS } from './sign-in-lock.ts';
 import { createWebStore } from './store.ts';
 import type { NetState, Say } from './status.ts';
 import { keepTyping } from './typing.ts';
@@ -21,12 +24,14 @@ declare const stopReadAloud: (leaveCaret: boolean) => void;
 
 const RETRY_MS = 15_000;
 const LOOK_MS = 3_000;
+/** What words that wait are given to go before this device is removed. */
+const BEFORE_REMOVAL_MS = 10_000;
 /** What another tab is given to say that it is there. */
 const ANSWER_MS = 250;
 
 const win = window as unknown as {
   neo: Record<string, unknown>;
-  NeoI18n?: { t: Say };
+  NeoI18n?: { t: Say; getLocale(): string };
   toast?(message: string, ms?: number): void;
   pocketBack?(): boolean;
   NeoNotes: { onlyPage(): boolean; back(): void };
@@ -203,6 +208,27 @@ function leaving(): void {
   for (const words of unsavedPages(appHeld())) unsent.add(words);
 }
 
+/** What is typed is stored, in a note as well as in a book. `sends`: and the note's is on its way. */
+function storeTyped(sends: boolean): void {
+  leaving();
+  if (sends) saveNote();
+  win.hoard?.paneMarks.stored(true);
+}
+/** Where words wait for the server: this page's own, and those the browser keeps of the other pages'. */
+function waits(): Where[] {
+  return [...new Set<Where>([
+    ...(unsent.hasUnstored() ? ['books' as const] : []),
+    ...(win.hoard?.paneMarks.stored(false) === false ? ['notes' as const] : []),
+    ...(storage ? whatWaits(storage) : []),
+  ])];
+}
+/** All that waits is sent, also under the cover of a lock. Where words still wait after `ms`. */
+function sendAll(ms: number): Promise<Where[]> {
+  storeTyped(true);
+  writes.resend().catch((err) => console.error('waiting words were not sent', err));
+  return untilSent({ waits, ms });
+}
+
 /** The bar a phone draws round the page takes the ground of the page theme chosen in the app. */
 function followTheme(): void {
   const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -212,9 +238,14 @@ function followTheme(): void {
 }
 
 signIn.onLeave(() => { if (appHeld()?.book) stopReadAloud(false); });
-signIn.onLeave(() => { leaving(); saveNote(); win.hoard?.paneMarks.stored(true); });
+signIn.onLeave(() => { storeTyped(true); });
+signIn.onLock(() => sendAll(SENDING_MS));
 // a chapter's save that was turned away would else wait for the app's next round of saving, up to 20 seconds off
 signIn.onOpen(() => { openedAt = Date.now(); send(); if (appHeld()) flushAllSaves(); });
+startDevices({
+  t, locale: () => win.NeoI18n?.getLocale() ?? 'en', signIn, storage, tell: (news) => line.tell(news),
+  send: () => sendAll(BEFORE_REMOVAL_MS), waits: () => { storeTyped(false); return waits(); },
+});
 followTheme();
 installBack(window, closeOne);
 document.getElementById('notes-all')?.addEventListener('click', toList);

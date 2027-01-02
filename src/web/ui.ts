@@ -2,6 +2,7 @@
 // dismissed, the screen shown when the library cannot be read at start, and downloads.
 import { downWords, netLine, noticeLine, type NetState, type Say } from './status.ts';
 import { keepNotices } from './notices.ts';
+import type { News } from './devices.ts';
 import type { Notice } from './writes.ts';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] {
@@ -33,6 +34,7 @@ export function createStatusLine({ t, storage, state }: { t: Say; storage: Stora
   box.append(line, list);
   document.body.append(box);
   const notices = keepNotices(storage);
+  let news: News[] = [];
   let shown = 0;
   let room = 0;
 
@@ -47,20 +49,23 @@ export function createStatusLine({ t, storage, state }: { t: Say; storage: Stora
     room = height;
   }
 
+  function itemOf({ text, actions }: News): HTMLLIElement {
+    const item = element('li');
+    item.append(element('span', { textContent: text }), ...actions.map(({ words, act }) => {
+      const button = element('button', { type: 'button', textContent: words });
+      button.addEventListener('click', act);
+      return button;
+    }));
+    return item;
+  }
+
   function draw(): void {
     const all = notices.all();
-    shown = all.length;
-    list.replaceChildren(...all.map((notice) => {
-      const item = element('li');
-      const dismiss = element('button', { type: 'button', textContent: t('Dismiss') });
-      dismiss.addEventListener('click', () => {
-        notices.remove(notice);
-        draw();
-        render();
-      });
-      item.append(element('span', { textContent: noticeLine(t, notice) }), dismiss);
-      return item;
-    }));
+    shown = all.length + news.length;
+    list.replaceChildren(...[...news, ...all.map((notice): News => ({
+      text: noticeLine(t, notice),
+      actions: [{ words: t('Dismiss'), act: () => { notices.remove(notice); draw(); render(); } }],
+    }))].map(itemOf));
   }
 
   draw();
@@ -69,6 +74,12 @@ export function createStatusLine({ t, storage, state }: { t: Say; storage: Stora
     render,
     /** Another tab was told something, or had it dismissed. */
     redraw(): void { draw(); render(); },
+    /** News with presses of its own (devices.ts), in place of what was told before. */
+    tell(now: News[]): void {
+      if (!news.length && !now.length) return;
+      news = now;
+      this.redraw();
+    },
     notify(notice: Notice): void {
       notices.add(notice);
       this.redraw();

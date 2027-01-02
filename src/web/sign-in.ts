@@ -30,6 +30,8 @@ export interface SignIn {
   lock(): void;
   /** Under the cover of a lock, for the few seconds the session has left: settled once what was typed has gone. */
   onLock(act: () => Promise<unknown>): void;
+  /** The server took this device off at its own word: covered at once, as one never added. */
+  gone(): void;
   /** Something showed that the session may be over: a picture or a recording that did not come. */
   look(): Promise<void>;
 }
@@ -95,7 +97,7 @@ export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   return {
     get now() { return gate.now; },
     get kind() { return gate.kind; },
-    fetch: gate.fetch, look: gate.look, lock: gate.lock,
+    fetch: gate.fetch, look: gate.look, lock: gate.lock, gone: gate.gone,
     onLock(act) { sends.push(act); },
     onLeave(act) { leaves.push(act); },
     onOpen(act) { opens.push(act); },
