@@ -47,6 +47,7 @@
     "blocks": "node src/librarian/blocks/cli.ts",
     "test:playwright": "npm run build && playwright test",
     "test:web": "playwright test -c tests/web/playwright.config.mjs",
+    "test:browser": "playwright test -c tests/browser/playwright.config.mjs",
     "check": "npm run gen && npm run typecheck && npm run lint:fork && npm test && npm run test:unit",
     "test:coverage": "node --test --experimental-test-coverage \"scripts/*.test.js\"",
     "lint": "oxlint",

@@ -109,6 +109,29 @@ jobs:
       # one more try, as above
       - run: npm run test:web -- --trace off --retries=1 --reporter=list,github
 
+  # The desktop's specs that run in a browser (tests/browser): the same page, in Chromium at a
+  # desktop's size. In shards, as the specs of tests/e2e are moving here.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: browser (${{ matrix.shard }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # as for the playwright job, whose specs these were
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      # one more try, as above
+      - run: npm run test:browser -- --trace off --retries=1 --reporter=list,github --shard=${{ matrix.shard }}/4
+
   # Windows starts git and NEO more slowly, so the two halves run side by side.
   windows:
     strategy:
