@@ -396,3 +396,29 @@ test('a finger on a link that the browser hands to a box opens the link', async 
   expect(ticked()).toBe('-----');
   expect(errors).toEqual([]);
 });
+
+// Rule: a change from elsewhere that a save merges in, above the line last tapped, leaves that line where
+// it is, so the next tap of a run lands on the task it was aimed at.
+const CHANGES = {
+  'far above, out of sight': (html) => html.replace('<p>Log of the lamps, day 2.</p>\n<p>Log of the lamps, day 3.</p>\n<p>Log of the lamps, day 4.</p>\n', ''),
+  'in sight, above the tasks': (html) => html.replace('<p>Done before the ferry.</p>', '<p>Done before the ferry.</p>\n<p>Check the weather.</p>\n<p>Wind the clock.</p>'),
+};
+for (const [where_, change] of Object.entries(CHANGES)) {
+  test(`a change merged in ${where_} moves no task under the finger`, async () => {
+    const { page, errors } = await opened();
+    const at = (name) => box(page, name).evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left + width / 2, top + height / 2]; });
+    const [sweep, order] = [await at('Sweep the stair'), await at('Order whale oil')];
+    const elsewhere = change(v.read(JOBS));
+    expect(elsewhere).not.toBe(v.read(JOBS));
+    v.write(JOBS, elsewhere);
+    await page.touchscreen.tap(...sweep);
+    await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair'));
+    // the merged text is in the note
+    const merged = where_.startsWith('far') ? text(page).getByText('Log of the lamps, day 3.', { exact: true }) : text(page).getByText('Wind the clock.');
+    await expect(merged).toHaveCount(where_.startsWith('far') ? 0 : 1);
+    await expect.poll(async () => Math.abs((await at('Order whale oil'))[1] - order[1])).toBeLessThan(1);
+    await page.touchscreen.tap(...order);
+    await expect.poll(() => v.read(JOBS)).toBe(turned(elsewhere, 'Sweep the stair', 'Order whale oil'));
+    expect(errors).toEqual([]);
+  });
+}
