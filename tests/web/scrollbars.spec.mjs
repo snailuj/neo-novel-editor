@@ -148,7 +148,7 @@ const NOTES = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`lore/Buo
 
 test.describe('the served page', () => {
   let v;
-  test.beforeAll(async () => { v = await vault(NOTES, undefined, SCROLLBARS); });
+  test.beforeAll(async () => { v = await vault(NOTES, undefined, { launch: SCROLLBARS }); });
   test.afterAll(async () => { await v?.close(); });
 
   async function desk() {

@@ -63,10 +63,10 @@ button { font: inherit; cursor: pointer; }
 .shelf-header-right { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 16px; align-items: center; margin-inline-start: auto; -webkit-app-region: no-drag; }
 #author-chip { color: var(--muted); font-size: 13px; cursor: pointer; }
 #author-chip:hover { color: #ddd; }
-/* Books | Notes (notes-screen.js), beside NEO's name in the same spot on the shelf and on the Notes
-   screen. The place shown is marked by weight, a tint and an underline, not by colour alone; each
-   button is 32px to look at and 44px to press. The block margins keep the shelf's header the height
-   it had without the switch. */
+/* Books | Notes (notes-screen.js), beside NEO's name on the shelf and at the list's end on the Notes
+   screen, at the same height. The place shown is marked by weight, a tint and an underline, not by
+   colour alone; each button is 32px to look at and 44px to press. The block margins keep the shelf's
+   header the height it had without the switch. */
 #places {
   display: inline-flex; gap: 2px; margin-block: -8px; margin-inline: 14px auto; padding: 3px; -webkit-app-region: no-drag;
   border: 1px solid var(--places-line); border-radius: 8px;
@@ -98,16 +98,17 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
   background: var(--paper);
 }
 #notes-left {
-  /* where NEO's name and all under it start: nearer the edge than the shelf's 60px, so the switch moves along, and not up or down, between the two */
+  /* where NEO's name and all under it start: nearer the edge than the shelf's 60px */
   --notes-indent: 24px;
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   padding-top: 28px; background: var(--pane); border-inline-end: 1px solid var(--notes-line);
 }
 #notes-top {
-  display: flex; flex-wrap: wrap; row-gap: 12px; align-items: center; flex: none; min-height: 64px;
-  padding-block: 16px 8px; padding-inline: var(--notes-indent) 8px;
+  display: flex; flex-wrap: wrap; gap: 12px 8px; align-items: center; flex: none; min-height: 64px;
+  padding-block: 16px 8px; padding-inline: var(--notes-indent) 16px;
 }
-#notes-top #places { margin-block: 0; } /* level with NEO's name, or on a line of its own */
+/* level with NEO's name, or on a line of its own, and ending where the fields under it do */
+#notes-top #places { margin-block: 0; margin-inline: auto 0; }
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
 #notes-list { flex: 1; min-height: 0; overflow-y: auto; } /* it scrolls only where its own rows have no room, as at a large Interface size */
 /* a plugin's section, in the list's place while the bar at the foot has it chosen (src/hoard/notes-sections.ts) */
@@ -675,6 +676,11 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 /* the server address, asked at launch until one is set (app/startup.js showServerSetup) */
 .server-setup label { margin-bottom: 0; }
 .server-setup .ss-hint { font-size: 13px; color: var(--muted, inherit); margin: 6px 0 12px; }
+.server-setup .ss-code { margin-block: 16px 12px; }
+.server-setup .ss-code[hidden] { display: none; }
+.server-setup .ss-code p { font-size: 13px; margin-block: 0 10px; }
+.server-setup .ss-code code { display: block; padding: 10px 12px; border-radius: 6px; background: var(--bg); user-select: all; }
+.server-setup #ss-code { text-transform: uppercase; letter-spacing: 0.08em; }
 .server-setup .ss-error { font-size: 14px; margin: 0 0 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--red); }
 .server-setup .ss-error::before { content: '\26A0\FE0E  '; }
 .server-setup .ss-status { font-size: 13px; margin: 0 0 12px; min-height: 1.2em; }

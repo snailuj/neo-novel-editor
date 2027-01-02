@@ -172,7 +172,7 @@ test('a page error is one warning line with the device and the message, and noth
   const h = tempHoard(t);
   const { tree } = await openTestTree(h);
   const written: string[] = [];
-  const server = createServer(tree, { log: createLogger((line) => { written.push(line); }) });
+  const server = createServer(tree, { log: createLogger((line) => { written.push(line); }), signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); server.close(); await tree.close(); });
   const client = clientFor(server, 'phone');
@@ -214,6 +214,6 @@ test('a page file that is served writes no log line, and a request that fails or
   await client.call('POST', '/a.js');
   await client.call('GET', '/v1/state');
   assert.deepEqual(lines.filter((l) => l.msg === 'request').map((l) => [l.method, l.path, l.status]), [
-    ['GET', '/nothing.js', 404], ['POST', '/a.js', 405], ['GET', '/v1/state', 200],
+    ['GET', '(not a page)', 404], ['POST', '/a.js', 405], ['GET', '/v1/state', 200],
   ]);
 });

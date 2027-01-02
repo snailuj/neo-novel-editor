@@ -16,7 +16,7 @@ test('npm run web makes the tray page with all it names, and the quick note link
   const read = (file: string) => fs.readFileSync(path.join(out, file), 'utf8');
   const html = read('waiting.html');
   const named = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
-  assert.deepEqual(named, ['capture.css', 'waiting.css', 'waiting.js']);
+  assert.deepEqual(named, ['capture.css', 'waiting.css', 'sign-in.css', 'waiting.js']);
   for (const file of named) assert.ok(fs.existsSync(path.join(out, file)), file);
   assert.match(html, /<title>[^<]*Neohoard/);
   assert.doesNotMatch(read('waiting.js'), /require\(|from ["']node:|import\(["']node:/);

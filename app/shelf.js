@@ -302,14 +302,17 @@ async function renderShelves() {
         sel.addRange(r);
       });
     }
+    let named = shelf.name;
     label.addEventListener('blur', async () => {
-      const before = shelf.name;
       shelf.name = label.textContent.trim() || shelf.name;
-      label.textContent = shelf.name;
-      if (NO_HOVER) label.contentEditable = 'false';
+      const done = document.activeElement !== label; // else the window lost the focus, and the name is still being typed
+      if (done) {
+        label.textContent = shelf.name;
+        if (NO_HOVER) label.contentEditable = 'false';
+      }
       await writeLibrary(library);
       // a bound shelf's name is its book's title: the cover follows it
-      if (isBound(shelf) && shelf.name !== before) { await syncCoverTitle(shelf); renderShelves(); }
+      if (done && isBound(shelf) && shelf.name !== named) { named = shelf.name; await syncCoverTitle(shelf); renderShelves(); }
     });
     label.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); label.blur(); }

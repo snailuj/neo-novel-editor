@@ -6,7 +6,7 @@ import { createWrites, type Notice, type PageState } from '../../../src/web/writ
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { clientFor, LIBRARIAN_ARGS, startServer, tempHoard, type Client } from '../server/support.ts';
+import { addedTo, clientFor, LIBRARIAN_ARGS, signInAt, startServer, tempHoard, type Client } from '../server/support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -58,6 +58,7 @@ const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 /** Not support.ts's `launch`, which keeps and rereads every line the server ever logs. */
 async function otherProcess(t: Cleanup): Promise<Client> {
   const { repo, state, library } = tempHoard(t);
+  const listening = await addedTo(['--state', state]);
   const child = spawn(process.execPath, [MAIN, '--port', '0', '--repo', repo, '--state', state, '--library', library, ...LIBRARIAN_ARGS], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { child.kill('SIGKILL'); });
   const port = await new Promise<number>((resolve, reject) => {
@@ -67,7 +68,7 @@ async function otherProcess(t: Cleanup): Promise<Client> {
       const line = said.split('\n').find((l) => l.includes('"listening"') && l.endsWith('}'));
       if (!line) return;
       child.stdout.off('data', read).resume(); // the rest of the log is not wanted
-      resolve(JSON.parse(line).address.port);
+      resolve(listening(JSON.parse(line).address.port));
     };
     child.stdout.on('data', read);
     child.once('exit', (code) => reject(new Error(`the server stopped with ${code}: ${said}`)));
@@ -110,7 +111,8 @@ export function net(): Net {
       seen.push(`${method} ${path}`);
       if (cut) throw new TypeError('fetch failed');
       await take(hooks, (h) => h.match(method, path))?.act();
-      const res = await fetch(input, init);
+      // a server started apart has sign-in on, and the pages under test carry nothing of their own
+      const res = await fetch(input, { ...init, headers: { ...signInAt(Number(url.port)), ...init?.headers as Record<string, string> | undefined } });
       if (take(lost, (match) => match(method, path)) === undefined) return res;
       await res.arrayBuffer();
       throw new TypeError('the answer was lost');

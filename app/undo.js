@@ -685,35 +685,39 @@ function readRange(p, a, b) {
   return r;
 }
 
-async function toggleReadAloud() {
-  if (reading) { stopReadAloud(true); return; }
-  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { toast(t('Read aloud needs a voice on this computer')); return; }
+// The paragraph to read from, and how far into it the caret is
+function readStart() {
   const sel = window.getSelection();
   let el = sel.rangeCount ? sel.anchorNode : null;
   if (el && el.nodeType === Node.TEXT_NODE) el = el.parentElement;
-  let p = el && el.closest ? el.closest('.chapter-body p, #aux-editor p') : null;
-  let from = 0;
+  const p = el && el.closest ? el.closest('.chapter-body p, #aux-editor p') : null;
   if (p) {
     const pre = document.createRange();
     pre.selectNodeContents(p);
     pre.setEnd(sel.anchorNode, sel.anchorOffset);
-    from = pre.toString().length;
-  } else {
-    // no caret in the text: from the top of the chapter on screen
-    const body = currentTab === 'manuscript'
-      ? document.querySelector(`.chapter[data-id="${currentChapterId || (book && book.chapterOrder[0])}"] .chapter-body`)
-      : $('#aux-editor');
-    p = body && body.querySelector('p');
+    return { p, from: pre.toString().length };
   }
+  // no caret in the text: from the top of the chapter on screen
+  const body = currentTab === 'manuscript'
+    ? document.querySelector(`.chapter[data-id="${currentChapterId || (book && book.chapterOrder[0])}"] .chapter-body`)
+    : $('#aux-editor');
+  return { p: body && body.querySelector('p'), from: 0 };
+}
+
+async function toggleReadAloud() {
+  if (reading) { stopReadAloud(true); return; }
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { toast(t('Read aloud needs a voice on this computer')); return; }
+  const { p, from: caret } = readStart();
   if (!p) return;
   // (no voice found after the wait: try the system's own default anyway, and
   // say so only if the engine itself answers that it has none)
+  const gen = ++readGen;
   await readVoicesReady();
+  if (gen !== readGen) return; // stopped, or asked again, in the meantime
   const paras = readParasFrom(p);
   // start at the beginning of the sentence the caret is in
-  const first = readSentences(p, 0).find(([a, b]) => from >= a && from < b);
-  if (first) from = first[0];
-  const gen = ++readGen;
+  const first = readSentences(p, 0).find(([a, b]) => caret >= a && caret < b);
+  const from = first ? first[0] : caret;
   reading = { gen, item: null };
   const queue = function* () {
     for (const [n, q] of paras.entries()) {

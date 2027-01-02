@@ -31,6 +31,10 @@ export interface Config {
   allowHosts: string[];
   /** Scribe's store, which the waiting tray reads and never writes; absent, the tray is not served. */
   scribeStore?: string;
+  /** A passkey sign-in ends this long after the last reported use, */
+  checkAfterMinutes: number;
+  /** and this long after the check, whatever is done. */
+  checkEveryHours: number;
 }
 
 export class ConfigError extends Error {
@@ -140,6 +144,21 @@ function libraryName(name: string): string {
   }
 }
 
+/** A whole number from 1 to `most`. */
+function bounded(name: string, text: string, most: number): number {
+  const n = Number(text);
+  if (!/^\d+$/.test(text) || n < 1 || n > most) throw new ConfigError(`${name} must be a whole number from 1 to ${most}, not ${JSON.stringify(text)}`);
+  return n;
+}
+
+/** How long a passkey sign-in lasts. */
+function signInOptions(flags: { 'check-after-minutes'?: string; 'check-every-hours'?: string }, env: Record<string, string | undefined>): Pick<Config, 'checkAfterMinutes' | 'checkEveryHours'> {
+  return {
+    checkAfterMinutes: bounded('--check-after-minutes', flags['check-after-minutes'] ?? env.NEO_SERVER_CHECK_AFTER_MINUTES ?? '30', 24 * 60),
+    checkEveryHours: bounded('--check-every-hours', flags['check-every-hours'] ?? env.NEO_SERVER_CHECK_EVERY_HOURS ?? '12', 30 * 24),
+  };
+}
+
 /** The names of comma lists, lowercased. One with a port or a scheme could never match a Host. */
 function hostNames(flagged: readonly string[] | undefined, fromEnv = ''): string[] {
   const names = (flagged ?? [fromEnv]).flatMap((list) => list.split(',')).map((name) => name.trim().toLowerCase()).filter(Boolean);
@@ -183,7 +202,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
       options: {
         repo: { type: 'string' }, library: { type: 'string' }, folders: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
         author: { type: 'string' }, librarian: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
-        'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' },
+        'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' }, 'check-after-minutes': { type: 'string' }, 'check-every-hours': { type: 'string' },
       },
       strict: true,
     }).values;
@@ -196,6 +215,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const host = bindHost(flags.host ?? env.NEO_SERVER_HOST ?? '127.0.0.1');
   const port = portNumber(flags.port ?? env.NEO_SERVER_PORT ?? '8417');
   const history = historyOptions(flags, env);
+  const signIn = signInOptions(flags, env);
   const part = served(flags, env);
   const repo = path.resolve(repoArg);
   const state = path.resolve(stateArg);
@@ -204,5 +224,5 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const embedDevice = flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu';
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
   const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
-  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice, ...scribe };
+  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice, ...scribe, ...signIn };
 }

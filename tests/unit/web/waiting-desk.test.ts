@@ -50,7 +50,7 @@ async function world(t: Cleanup, dropped: readonly Dropped[] = [memo, second], t
   const { log } = captureLog();
   const { tree } = await openTestTree(h);
   const waiting = tray ? await openWaiting({ store: dir, state: h.state, log }) : undefined;
-  const server = createServer(tree, { log, waiting });
+  const server = createServer(tree, { log, waiting, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
   const { url } = clientFor(server);

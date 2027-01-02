@@ -174,7 +174,7 @@ function onDisk(top: string, rel = ''): Record<string, string> {
 /** A served tree as the server opens it, behind its HTTP API. */
 async function serving(t: Parameters<typeof vault>[0], h: Hoard) {
   const tree = await openTree({ repo: h.repo, library: '', state: h.state, log: captureLog().log, folders: listFolders(LIST) });
-  const server = createServer(tree, { log: () => {} });
+  const server = createServer(tree, { log: () => {}, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
   return { tree, client: clientFor(server) };

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { appDevice } from '../support/sign-in.ts';
 import { compose, composePhoto } from '../../src/scribe/result.ts';
 import { openStore } from '../../src/scribe/store.ts';
 
@@ -90,7 +91,9 @@ async function tray(items = dropped()) {
   execFileSync('git', ['init', '-q', path.join(dir, 'repo')]);
   const scribe = items ? path.join(dir, 'scribe') : null;
   if (items) await seed(scribe, items);
-  run = { dir, scribe, ...await startServer(dir, scribe) };
+  const server = await startServer(dir, scribe);
+  // its devices sign in as an app does
+  run = { dir, scribe, app: await appDevice(path.join(dir, 'state')), ...server };
   const inbox = path.join(dir, 'repo', 'library', 'inbox');
   return {
     ...run,
@@ -129,7 +132,7 @@ test.afterAll(async () => {
 
 /** A device with its own storage. Anything the page's policy blocks, or that throws, fails the test. */
 async function device(url, options = PHONE) {
-  const context = await browser.newContext({ ...options, ...WHERE });
+  const context = await browser.newContext({ extraHTTPHeaders: run.app.headers, ...options, ...WHERE });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -426,7 +429,7 @@ test('not set up, empty, not reached and unreadable are each said in plain words
   await expect(two.about).toHaveText('Nothing here yet. Drop a recording or a photo into your folder and its text shows up here.');
   await floor(two.page, 'empty', 'phone-empty');
   await expect(two.trouble).toHaveText('');
-  const three = await browser.newContext({ ...PHONE, ...WHERE });
+  const three = await browser.newContext({ extraHTTPHeaders: run.app.headers, ...PHONE, ...WHERE });
   const page = await three.newPage();
   await page.route('**/v1/waiting', (route) => route.abort());
   await page.goto(server.url);

@@ -329,7 +329,7 @@ test('a save over HTTP tells the history which lines it took off the page', asyn
   const h = vault(t, { tools: true });
   const fake = fakeUv(t);
   const s = await served(t, h, fake.uv);
-  const server = createServer(s.lib.tree, { log: () => {}, history: s.lib.history, gate: s.lib.history.gate });
+  const server = createServer(s.lib.tree, { log: () => {}, history: s.lib.history, gate: s.lib.history.gate, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   t.after(() => server.close());
   fake.steer(REFUSES);

@@ -118,7 +118,7 @@ for (const linked of [false, true]) {
     const { h, l } = await withChapter(t, linked);
     const { log } = captureLog();
     const ops = await openOps(l, { log, state: h.state });
-    const server = createServer(l.tree, { log, ops, gate: l.history.gate, history: l.history });
+    const server = createServer(l.tree, { log, ops, gate: l.history.gate, history: l.history, signIn: 'open-for-tests' });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.close(); });
     const { status, json } = await opDone(clientFor(server, 'phone'), 'marks.state', { bookId: 'book-1', chId: 'c1', markId: 'm-card1', state: 'accepted', on: 'c1' });

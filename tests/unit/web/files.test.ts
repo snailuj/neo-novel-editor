@@ -268,3 +268,18 @@ test('a file that is not the version the server names is asked for once more aft
   assert.deepEqual(network.seen, ['GET /v1/files/a.txt', 'GET /v1/changes', 'GET /v1/files/a.txt']);
   assert.equal(dec(await files.fetch('b.txt')), 'others');
 });
+
+// Rule: a move turned away for want of a sign-in did not happen and was not judged, so it waits as offline does.
+test('a move the server wants a sign-in for is one to wait with, and the index stands', async (t) => {
+  const server = await testServer(t);
+  const network = net();
+  let out = false;
+  const files = createServerFiles({ url: server.url, device: 'phone', fetch: async (input, init) => (out ? Response.json({ code: 'sign_in', message: 'no' }, { status: 401 }) : network.fetch(input, init)) });
+  await server.put('a.txt', 'words');
+  await files.refresh();
+  const version = files.version('a.txt')!;
+  out = true;
+  await assert.rejects(files.move('a.txt', 'b.txt', version), { name: 'SyncOffline', whole: true, refused: true, status: 401, code: 'sign_in' });
+  await assert.rejects(files.write('a.txt', enc('more'), version), { name: 'SyncOffline', whole: true, code: 'sign_in' });
+  assert.deepEqual([files.version('a.txt'), files.version('b.txt'), files.online], [version, null, true]);
+});

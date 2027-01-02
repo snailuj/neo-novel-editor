@@ -8,15 +8,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { appDevice } from '../support/sign-in.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 /** All the page needs, and no more. */
 const HELD = [
   '/capture', '/capture.css', '/capture.js', '/capture.webmanifest', '/fonts/gelasio-latin-400-normal.ttf',
-  '/icons/capture-180.png', '/icons/capture-192.png', '/icons/capture-512.png',
+  '/icons/capture-180.png', '/icons/capture-192.png', '/icons/capture-512.png', '/sign-in.css',
 ];
 
 let temp; let browser; let server; let url; let port = 0;
+/** What this file's phones sign in as; the server reads it anew after each restart. */
+let app;
 const built = (file) => path.join(temp, 'www', file);
 const inbox = () => path.join(temp, 'repo', 'library', 'inbox');
 const files = () => (fs.existsSync(inbox()) ? fs.readdirSync(inbox()).sort() : []);
@@ -58,6 +61,7 @@ test.beforeAll(async () => {
   execFileSync('git', ['init', '-q', path.join(temp, 'repo')]);
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
   server = await start();
+  app = await appDevice(path.join(temp, 'state'));
   url = `http://localhost:${port}/capture`;
   browser = await chromium.launch();
 });
@@ -69,7 +73,7 @@ test.afterAll(async () => {
 });
 
 async function phone() {
-  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const context = await browser.newContext({ ...devices['Pixel 7'], extraHTTPHeaders: app.headers });
   const errors = [];
   const open = async (at = url) => {
     const page = await context.newPage();
