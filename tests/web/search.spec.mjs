@@ -158,12 +158,12 @@ for (const device of ['Pixel 7', 'iPhone SE']) {
     await page.reload();
     await toSearch(page);
     await byProperty(page).tap();
-    await expect(rows(page).first()).toHaveText('draft_status');
+    await expect(rows(page).first()).toHaveText('aliases');
     // the names are what is wanted, so the phone's keyboard is not asked for until the field is pressed
     expect(await field(page).evaluate((el) => el.inputMode)).toBe('none');
     expect(await laid(page)).toEqual(WHOLE);
     await shot(page, 'offers-names');
-    await rows(page).first().tap();
+    await rows(page).filter({ hasText: /^draft_status$/ }).tap();
     await expect(field(page)).toHaveValue('draft_status:');
     await expect(rows(page).first()).toHaveText(/^published\s*1 note$/);
 

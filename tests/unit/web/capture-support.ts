@@ -1,6 +1,7 @@
 // A phone for the capture tests: its storage, its connection to the real server, and its desk.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { blobId } from '../../../src/store/sync/blob.ts';
 import { createRemote } from '../../../src/store/sync/remote.ts';
 import { compose } from '../../../src/web/capture-page.ts';
 import { createDesk, type Desk, type Notice } from '../../../src/web/capture-desk.ts';
@@ -28,12 +29,13 @@ export class PhoneStorage implements Storage {
 
 /** `up`; `down`: nothing is sent; `lost`: the server acts and the answer never arrives. */
 export type Line = 'up' | 'down' | 'lost';
-export interface Phone { storage: PhoneStorage; line: Line; next: Line[]; asked: string[]; lines: string[]; notices: Notice[]; desk: Desk; changed?(): void; reload(): Desk; save(text: string, asList?: boolean): string }
+/** `locked`: a check is due, so the server takes a new note and nothing else. */
+export interface Phone { storage: PhoneStorage; locked: boolean; line: Line; next: Line[]; asked: string[]; lines: string[]; notices: Notice[]; desk: Desk; changed?(): void; reload(): Desk; save(text: string, asList?: boolean): string }
 
 export const DAY = new Date(2026, 11, 24, 22, 47);
 
 export function phone(url: string, t: Cleanup, options: { answer?: (method: string, address: string) => Response | null } = {}): Phone {
-  const self = { storage: new PhoneStorage(), line: 'up', next: [], asked: [], lines: [], notices: [] } as unknown as Phone;
+  const self = { storage: new PhoneStorage(), locked: false, line: 'up', next: [], asked: [], lines: [], notices: [] } as unknown as Phone;
   const flaky: typeof fetch = async (input, init) => {
     const now = self.next.shift() ?? self.line;
     const address = decodeURIComponent(String(input).slice(url.length));
@@ -41,15 +43,22 @@ export function phone(url: string, t: Cleanup, options: { answer?: (method: stri
     if (now === 'down') throw new TypeError('Failed to fetch');
     const made = options.answer?.(String(init?.method), address);
     if (made) return made;
+    const isNew = init?.method === 'PUT' && new Headers(init.headers).get('If-None-Match') === '*';
+    if (self.locked && !isNew) return Response.json({ code: 'sign_in', message: 'a check is due' }, { status: 401 });
     const res = await fetch(input, init);
-    const body = await res.arrayBuffer();
+    let body: BodyInit = await res.arrayBuffer();
+    if (self.locked && res.status === 412) {
+      // a name that is taken is all it tells, unless the file is these very bytes
+      const { version, ...said } = JSON.parse(new TextDecoder().decode(body as ArrayBuffer));
+      body = JSON.stringify(version === blobId(new Uint8Array(init!.body as Uint8Array)) ? { ...said, version } : said);
+    }
     if (now === 'lost') throw new TypeError('Failed to fetch');
     return new Response(body, { status: res.status, headers: res.headers });
   };
   const log = (message: string) => { self.lines.push(message); };
   self.reload = () => {
     self.desk?.close();
-    self.desk = createDesk({ remote: createRemote({ url, device: 'phone', fetch: flaky }), store: createStore(self.storage, log), log, now: () => DAY, notice: (n) => { self.notices.push(n); }, changed: () => { self.changed?.(); } });
+    self.desk = createDesk({ remote: createRemote({ url, device: 'phone', fetch: flaky }), store: createStore(self.storage, log), log, now: () => DAY, unlocked: () => !self.locked, notice: (n) => { self.notices.push(n); }, changed: () => { self.changed?.(); } });
     return self.desk;
   };
   self.save = (text, asList = false) => self.desk.keep(compose(text, asList, DAY)!)!;

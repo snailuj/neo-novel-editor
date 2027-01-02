@@ -100,7 +100,7 @@ test('a conflict that cannot be settled begins no rebase, writes nothing, keeps 
   await l.sync.runOnce();
   assert.equal(l.lines.filter((x) => x.level === 'error' && x.msg === 'sync.conflict').length, 1);
 
-  const server = createServer(l.tree, { log: () => {} });
+  const server = createServer(l.tree, { log: () => {}, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
   const state = (await clientFor(server).call('GET', '/v1/state')).json;
@@ -353,7 +353,7 @@ test('while a sync that could not be undone holds the library, put, delete and m
   await refused(l.tree.remove('wiki/shared.html', version), 'rebase_in_progress', 503);
   await refused(l.tree.move('wiki/shared.html', 'wiki/moved.html', version), 'rebase_in_progress', 503);
 
-  const server = createServer(l.tree, { log: () => {} });
+  const server = createServer(l.tree, { log: () => {}, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
   const client = clientFor(server);

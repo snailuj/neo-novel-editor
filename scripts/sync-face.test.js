@@ -236,6 +236,9 @@ test('the header per face: title, the line under it, the times and the one butto
   assert.equal(offline.times, 'Last in sync 14:02 · next try 14:33');
   assert.equal(offline.action, 'try');
   assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'http', status: 503, message: '' } }).detail, /^The server at library\.local:8417 answered with an error \(503\)\./);
+  const unknown = api.syncHeader('offline', { ...off, lastError: { kind: 'http', status: 401, message: '' } });
+  assert.match(unknown.detail, /^The server at library\.local:8417 does not know this computer\..*a code/);
+  assert.equal(unknown.action, 'connect', 'trying again does not help, and a code does');
   assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'paused', status: 503, message: '' } }).detail, /^The server has paused its library/);
   assert.equal(api.syncHeader('offline', { ...off, lastSync: null }).times, 'Next try 14:33', 'never in sync yet');
 });

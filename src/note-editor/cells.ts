@@ -18,7 +18,7 @@
 
 import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
+import { EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
 import { alter, cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { chooser, hungFrom } from './chooser.ts';
@@ -36,6 +36,7 @@ import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
 import { shownIn as typedIn } from './phone.ts';
 import { dropRest, printed } from './press.ts';
+import { drawnSelection } from './selection.ts';
 import { modelField, rawChanges, reshape, throughCell, trusted } from './state.ts';
 import { buttonIn, CHOOSING, drawChoice, lookOf, statusCells, takesKey } from './status-cell.ts';
 import { cellsOf, fillCell, leaveStrip, openMore, say, seated, showActs, shownIn, tableBox } from './table-widget.ts';
@@ -391,7 +392,7 @@ class Keeper implements PluginValue {
         hungFrom(note),
         Prec.highest(keymap.of(cellMoves.map(([key, move]) => ({ key, run: () => move(note) })))),
         historyOf(note),
-        drawSelection(),
+        drawnSelection(),
         enterNow,
         EditorView.lineWrapping,
         noteHost.of(note.state.facet(noteHost)),

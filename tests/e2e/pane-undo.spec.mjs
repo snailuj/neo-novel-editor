@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
-import { caretAt, LINES, PAGE, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
+import { caretAt, chaptersDrawn, LINES, PAGE, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
 // Rule: undo and redo change only the side the caret is in. The browser keeps one history for
 // the whole window, so the last change may be the other side's: a wiki page beside the book is
@@ -19,8 +19,9 @@ const typeInPage = async ({ page, library }) => {
   await page.keyboard.type(' Twice.');
   await expect.poll(() => pageFile(library)).toBe(TYPED);
 };
-// longer than the wait before a save, so a change to the page would have reached its file
-const settle = (page) => page.waitForTimeout(1100);
+// longer than the wait before a save, so a change to the page would have reached its file, and
+// than the wait before the Chapters list is drawn again
+const settle = (page) => page.waitForTimeout(1300);
 
 async function beside(run, extra = { [NOTE]: HARBOUR }) {
   const at = await pageBeside(TEXT, { extra, tracked: false });
@@ -65,6 +66,7 @@ for (const by of ['key', 'menu']) {
       expect(pageFile(library)).toBe(TYPED);
       await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper rows at dawn. Twice.');
       // and the page still takes typing, and undoes it
+      await chaptersDrawn(page);
       await caretAt(page, 'Twice.');
       await page.keyboard.type(' Or');
       await page.keyboard.press('Control+z');

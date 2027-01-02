@@ -60,8 +60,23 @@ function routePluginCall(id, channel, payload, handler) {
 function serverAddress() {
   return process.env?.NEO_SERVER || readSettings().server || null;
 }
+// This computer's key to a server that lets in only devices it knows. Linux without a keyring "encrypts" with a
+// password written in Chromium's own source, which is no encryption.
+let appTokens = null;
+function serverTokens() {
+  const { safeStorage } = require('electron');
+  const file = path.join(app.getPath('userData'), 'server-key.json');
+  appTokens = appTokens || store.createAppTokens({
+    encrypts: () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
+    encrypt: (text) => safeStorage.encryptString(text),
+    decrypt: (bytes) => safeStorage.decryptString(Buffer.from(bytes)),
+    read: () => readJSON(file, null),
+    write: (value) => writeJSON(file, value),
+  }, (line) => logError('sync', line));
+  return appTokens;
+}
 function remoteFor(url) {
-  return store.createRemote({ url, device: os.hostname() });
+  return store.createRemote({ url, device: os.hostname(), token: serverTokens().get(url) });
 }
 // Starts the background sync of the open library, with the server if one is set; without
 // one, writes are journalled and wait for it.
@@ -577,9 +592,14 @@ ipcMain.handle('sync:kept-copy', (_e, id) => { libraryStore(); return syncView.k
 // what is only on this computer since it first connected: the whole list behind the row with this id, and sending it
 ipcMain.handle('sync:staying', (_e, id) => { libraryStore(); return syncView.staying(String(id)); });
 ipcMain.handle('sync:upload', (_e, id) => { libraryStore(); return syncView.upload(String(id)); });
-// Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
-ipcMain.handle('sync:connect', async (_e, url) => {
-  const out = await store.checkServer(url, os.hostname());
+ipcMain.handle('sync:check', () => {
+  const url = serverAddress();
+  return url ? store.connectServer({ url, device: os.hostname(), tokens: serverTokens() }) : null;
+});
+// Saves an address only once a hoard API server answers at it and lets this computer in, with a code where it asks
+// for one: { ok, server, kept } or { ok: false, reason }.
+ipcMain.handle('sync:connect', async (_e, url, code) => {
+  const out = await store.connectServer({ url, code: code ? String(code) : undefined, device: os.hostname(), tokens: serverTokens() });
   if (!out.ok) return out;
   writeSettings({ ...readSettings(), server: out.server });
   const { sync } = libraryStore();

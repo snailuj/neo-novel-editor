@@ -28,8 +28,9 @@
 //                                                                keeps its place
 //   Shelf                -                  -                    -                    Books
 // "Kept" is written to this device, so NEO opens there next time. Repeats: the place shown is a
-// no-op, and its button says so (aria-current). Each choice is undone by the other button, which
-// is in the same spot; the focus stays on the switch, so a second press never lands elsewhere.
+// no-op, and its button says so (aria-current). Each choice is undone by the other button, and the
+// focus stays on the switch. The switch ends where the list does on Notes and is beside NEO's name on
+// the shelf, so each choice moves it, and the rest of a double press goes nowhere.
 // Nothing here waits for a save: the plugin hears "close" and saves as it would on leaving.
 
 (() => {
@@ -117,7 +118,7 @@
   function show(place) {
     view.hidden = place !== 'notes';
     shelf.hidden = place === 'notes';
-    // one switch, moved, so it is in the same spot and is never two controls
+    // one switch, moved, so it is never two controls
     document.querySelector(place === 'notes' ? '#notes-top h1' : '#shelf-header h1').after(places);
     dress();
     if (place === 'books') for (const run of waiting.splice(0)) run();
@@ -159,12 +160,21 @@
     keep(PLACE, place);
     show(place);
   }
+  let chosen = false; // by the press before this one
   places.addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (!button || button.getAttribute('aria-current')) return;
     choose(button.dataset.place);
     button.focus({ preventScroll: true });
+    chosen = true;
   });
+  // the other button, or one of the shelf's, can be under the pointer by the second press of a double one
+  for (const part of ['mousedown', 'click']) {
+    window.addEventListener(part, (e) => {
+      if (e.detail < 2) chosen = false;
+      else if (chosen) { e.preventDefault(); e.stopImmediatePropagation(); } // and the keyboard stays where it is
+    }, true);
+  }
 
   // ---- the edge between the two sides ----
   const zoom = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;

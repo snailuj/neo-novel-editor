@@ -427,6 +427,11 @@ export function noteLinks(o: {
 /** A line of a note as it reads. */
 const asRead = (html: string) => (new DOMParser().parseFromString(html, 'text/html').documentElement.textContent ?? '').trim();
 
+/** Words shown, left alone where they are there already: text put in again is a node that leaves the document, which ends the browser's undo step on a wiki page. */
+function reword(shown: HTMLElement, words: string) {
+  if (shown.textContent !== words) shown.textContent = words;
+}
+
 export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   let session: Session | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -508,7 +513,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
   /** The button, there while a phone shows a note as it reads, and named for what it would do. */
   function drawToggle() {
     toggle.hidden = !(session && onPhone.matches && session.editor.getMode() === 'live');
-    toggle.textContent = session?.typing ? t('Done') : t('Edit');
+    reword(toggle, session?.typing ? t('Done') : t('Edit'));
   }
 
   /** The editor turned to reading or to typing as the note now stands, and the page drawn by it. */
@@ -609,7 +614,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     const conflicting = typeof at?.conflict === 'string';
     const now = at ? startLine({ ...at, typed: hasWords(at) && !waitsForName(at), failed: !!at.failed, kept: kept.stored(at.id), twin: conflicting }) : { state: '', text: '' };
     card.still(() => {
-      if (line.textContent !== now.text) line.textContent = now.text;
+      reword(line, now.text);
       // the room for what it says as a note begins is kept until another is shown, or its first letter would move the text
       if (now.state === 'empty') line.dataset['room'] = now.text;
       else if (!at) delete line.dataset['room'];
@@ -710,10 +715,10 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     live.hidden = !raw;
     const librarians = t('The librarian\'s note. A change you make here is yours, and the history says so.');
     keepRoom(librarians);
-    text.textContent = [
+    reword(text, [
       isNote && o.isLibrarians(page.id) ? librarians : '',
       raw ? t('This is the note\'s HTML. It saves as you type.') : '',
-    ].filter(Boolean).join(' ');
+    ].filter(Boolean).join(' '));
     drawState();
     const words = page && besideNow(page.id);
     const other = asideWords.textContent !== (words ?? '');
@@ -723,7 +728,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     card.still(() => {
       aside.hidden = !words;
       putBack.hidden = !session?.choice || session.conflict !== null;
-      putBack.textContent = session?.choice?.mine ? t('Put back the file\'s text') : t('Put back what I typed');
+      reword(putBack, session?.choice?.mine ? t('Put back the file\'s text') : t('Put back what I typed'));
       if (other) asideWords.textContent = words ?? '';
       if (other || !remove.hidden) removing(false);
       // it has a line more while the writer is to choose
@@ -738,7 +743,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
     remove.hidden = on;
     keepThem.hidden = removeNow.hidden = !on;
     if (on) {
-      asideWhy.textContent = 'Remove these words? They are kept nowhere else.';
+      reword(asideWhy, 'Remove these words? They are kept nowhere else.');
       return;
     }
     const page = o.page();
@@ -747,12 +752,12 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
       const why = beside.stored(page.id)
         ? t('These lines were left out when you chose which text to keep. They stay here until the note has them, or you remove them.')
         : t('These lines were left out when you chose which text to have. They are only in this window, so keep it open or copy them.');
-      asideWhy.textContent = lines.some(({ html }) => html) ? `${why} ${SAME_WORDS()}` : why;
+      reword(asideWhy, lines.some(({ html }) => html) ? `${why} ${SAME_WORDS()}` : why);
       return;
     }
-    asideWhy.textContent = !isHtmlNote(page?.html ?? '')
+    reword(asideWhy, !isHtmlNote(page?.html ?? '')
       ? 'You typed this here, and NEO cannot find it in the page\'s file as it is now. It may not have been saved, or the page may have been changed somewhere else since. Copy what you need.'
-      : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.';
+      : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.');
   }
   removing(false);
 

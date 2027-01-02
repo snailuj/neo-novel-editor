@@ -58,7 +58,7 @@ async function tray(t: Cleanup, h: Hoard, store: string, extra: Extra = {}) {
     await writeFileDurable(file, data, async () => {}, how);
   };
   const waiting = await openWaiting({ store, state: h.state, log, now: extra.now, writeFile });
-  const server = createServer(tree, { log, waiting });
+  const server = createServer(tree, { log, waiting, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   let stopped = false;
   const stop = async () => {

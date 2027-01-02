@@ -5,8 +5,19 @@
 :root { --net: 0px; --note-foot: 0px; }
 #bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
+/* The book and the column beside it end where the bar at the foot begins. The bar is Pocket's, 52px and
+   lifted by the keyboard's height, and both lengths are drawn at the interface size. */
+#paper-scroll, #split-column { bottom: calc((52px + var(--kb)) * var(--ui-zoom)); }
+
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
 #shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
+
+/* Beside a book the page column docks at one side, and Pocket's page, which is the whole width, would lie
+   under it with its scrollbar. So the book keeps to the room left, less what the divider takes of it,
+   12px, and the same again at the other side so that the page stays in the middle. */
+@media (min-width: 700px) {
+  #editor-view.split-open:not(.split-overlay, .board-on) #paper-scroll { width: calc(100% - var(--dock-left) - var(--dock-right) - 24px * var(--ui-zoom)); }
+}
 
 /* The Notes screen (notes-screen.js). No window to drag here, so nothing is kept clear at the top. */
 #notes-view { bottom: var(--kb); }
@@ -15,14 +26,24 @@
 #notes-page .hoard-note-card.over:not(.foot) { inset-block-start: 48px; }
 #notes-top h1 { letter-spacing: 2px; }
 #notes-all { display: none; }
-/* Safari zooms the page in on a field with smaller letters, and does not zoom it out */
-#notes-view :is(input, textarea, select) { font-size: 16px; }
+
+/* A finger's sizes; with a mouse they are the app's. Safari zooms the page in on a field with letters under 16px,
+   and does not zoom it out. A section over the list has a phone's letters, and the system's own scrollbar, which
+   lies over the page on a phone and takes room on some tablets. So the section is as wide as the panel (cqi) and
+   not as what the scrollbar leaves: the bar comes over the 16px at its end, and no field gets narrower as results
+   arrive. A browser may make the panel a layer of its own for that, so it has the height that its edge has
+   (styles.css), or the note would lie over the edge. The section is the one beside a book, so its colours are the
+   pane's. */
+@media (pointer: coarse) {
+  #notes-view { --notes-letters: 14px; --notes-out: 16px; }
+  #notes-view :is(input, textarea, select) { font-size: 16px; }
+  #notes-left { container-type: inline-size; z-index: 5; }
+  #notes-section { overflow-x: hidden; scrollbar-gutter: auto; scrollbar-width: thin; }
+  #notes-section .plugin-side { inline-size: 100cqi; }
+}
 
 /* The bar at the foot of the list's side (styles.css) is a thumb's, the width shared out equally as far as the
-   words allow, and a section over the list has a phone's letters. The section is the one beside a book, so its
-   colours are the pane's. */
-#notes-view { --notes-letters: 14px; --notes-out: 16px; }
-#notes-section { scrollbar-gutter: auto; }
+   words allow. */
 #notes-tabs { padding-inline: 0; }
 #notes-tabs button { flex: 1; min-block-size: 48px; min-inline-size: max-content; padding-inline: 8px; text-align: center; }
 #notes-tabs button[aria-current]::before { inset-inline: 0; }
@@ -118,6 +139,10 @@ body.light #web-net button { background: #fff; border-color: #8a857b; }
 #web-down p { line-height: 1.6; margin-block-end: 14px; }
 #web-down button { background: #c9a86a; border: none; color: #191919; padding-inline: 24px; }
 #web-down button:disabled { cursor: progress; }
+
+/* the cover (sign-in.css), in the colours of the screens above */
+body #sign-in { --si-ink: #d6d2c6; --si-muted: #a09a8c; --si-edge: #7d7768; --si-field: #232221; --si-wrong: #d97b6c; }
+body.light #sign-in { --si-ink: #2b2926; --si-muted: #6a665e; --si-edge: #857f75; --si-field: #fbfaf7; --si-wrong: #a8412f; }
 
 /* the browser's own bars cover part of 100vh */
 .modal { max-height: calc(85dvh / var(--ui-zoom, 1)); }
