@@ -27,6 +27,12 @@
 #notes-top h1 { letter-spacing: 2px; }
 #notes-all { display: none; }
 
+/* Pocket has no way in for a manuscript; a computer's browser has its file picker (src/web/import.ts).
+   A computer, for this and for the cover's picker (app/shelf.js), is a mouse that hovers. */
+@media (hover: hover) and (pointer: fine) {
+  #import-btn { display: inline-block !important; }
+}
+
 /* A finger's sizes; with a mouse they are the app's. Safari zooms the page in on a field with letters under 16px,
    and does not zoom it out. A section over the list has a phone's letters, and the system's own scrollbar, which
    lies over the page on a phone and takes room on some tablets. So the section is as wide as the panel (cqi) and

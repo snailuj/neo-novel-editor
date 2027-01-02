@@ -269,6 +269,10 @@
           ? `<div class="pm-row"><span class="pm-label">${t('Export')}</span><span class="pm-seg pm-wrap">` +
             (script ? [['fountain', 'Fountain'], ['fdx', 'Final Draft']] : [['docx', 'Word'], ['epub', 'EPUB'], ...(typeof featureOn === 'function' && featureOn('exports') ? [['txt', t('Text')], ['md', 'Markdown'], ['html', 'HTML']] : [])]).map(([f, l]) => `<button data-msg='${JSON.stringify({ type: 'export', format: f })}'>${l}</button>`).join('') + '</span></div>'
           : '') +
+        // (a browser on a computer has a file picker; the desktop's File menu offers the same)
+        (typeof book !== 'undefined' && book && !script && typeof featureOn === 'function' && featureOn('exports') && webComputer()
+          ? `<div class="pm-row"><span class="pm-label">${t('Import')}</span><span class="pm-seg"><button data-msg='${JSON.stringify({ type: 'importChapters' })}'>${t('Import Chapters…')}</button></span></div>`
+          : '') +
         `<div class="pm-row pm-actions"><button data-msg='${JSON.stringify({ type: 'options' })}'>${t('Options…')}</button><button data-msg='${JSON.stringify({ type: 'stats' })}'>${t('Goals…')}</button><button data-msg='${JSON.stringify({ type: 'help' })}'>${t('Keyboard shortcuts')}</button><button data-act="close">${t('Done')}</button></div>`;
     }
     more.addEventListener('click', (e) => {
@@ -286,7 +290,7 @@
       if (b.dataset.msg) {
         const msg = JSON.parse(b.dataset.msg);
         send(msg);
-        if (msg.type === 'stats' || msg.type === 'help' || msg.type === 'export' || msg.type === 'options') { closeMenu(); return; }
+        if (['stats', 'help', 'export', 'options', 'importChapters'].includes(msg.type)) { closeMenu(); return; }
         setTimeout(buildMenu, 60); // reflect the new state
       }
     });

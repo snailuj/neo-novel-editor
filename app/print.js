@@ -1693,8 +1693,8 @@ async function exportBoundBook(shelf) {
 // Right-click a bound book's cover: its art, and the book's own choices
 async function boundCoverMenu(shelf, meta, el) {
   const options = [];
-  if (!NO_HOVER) {
-    options.push({ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), desc: t('Pick an image (2:3 works best). Or just drag one from Finder onto the book.'), value: 'cover' });
+  if (canPickCover()) {
+    options.push({ label: meta.coverImage ? t('Replace cover art…') : t('Set cover art…'), desc: webComputer() ? t('Pick an image (2:3 works best). Or drag one onto the book.') : t('Pick an image (2:3 works best). Or just drag one from Finder onto the book.'), value: 'cover' });
   }
   if (meta.coverImage) {
     options.push({ label: t('Remove cover art'), desc: t('Deletes the image from the book folder. (To just hide it, use the ↻ on the book.)'), danger: true, value: 'uncover' });

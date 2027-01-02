@@ -1,15 +1,19 @@
 // Runs after pocket-bridge.js and before the app: the calls on window.neo that touch the library go
 // to the server instead of the phone's folder. Spelling, language and menus stay Pocket's.
 import { createRemote } from '../store/sync/remote.ts';
+import type { Unzipper } from '../store/manuscript-import.ts';
 import { appHeld } from './app-held.ts';
 import { installBack } from './back.ts';
+import { coverCalls } from './covers.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
+import { importCalls, watchDrops } from './import.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
 import { pluginCalls } from './plugin.ts';
 import { createWebStore } from './store.ts';
 import type { NetState, Say } from './status.ts';
 import { keepTyping } from './typing.ts';
+import { createFile } from './shared.ts';
 import { createStatusLine, download, untilRead } from './ui.ts';
 import { createUnsent } from './unsent.ts';
 import { createWrites } from './writes.ts';
@@ -188,8 +192,14 @@ async function readLibrary(): Promise<unknown> {
   return library;
 }
 
+// a manuscript or a picture from this computer (src/web/import.ts, covers.ts)
+const importing = importCalls({ t, toast: (message, ms) => win.toast?.(message, ms), zip: () => JSZip as unknown as Unzipper });
+const covers = coverCalls({ files, t, say: (message) => win.toast?.(message, 8000), create: (path, bytes) => createFile(files, path, bytes) });
+watchDrops(window);
+document.getElementById('hint')?.setAttribute('role', 'status');
+
 // tellsUnsent: the line at the top says where unsent words are, so the app raises no notice of its own
-Object.assign(win.neo, store, extras, plugin, { readLibrary, tellsUnsent: true });
+Object.assign(win.neo, store, extras, plugin, importing, covers, { readLibrary, tellsUnsent: true });
 
 function send(): void {
   if (signIn.now.at !== 'open') return;
