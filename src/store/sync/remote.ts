@@ -91,10 +91,10 @@ export async function signedOut(res: Response): Promise<(typeof SIGNED_OUT)[numb
   const body = await res.clone().json().catch(() => null) as { code?: unknown } | null; // another's 401 page
   return SIGNED_OUT.find((code) => code === body?.code) ?? null;
 }
-/** Nothing was done and nothing judged, so what the request carried waits for the sign-in as it does for a connection. */
-export async function unlessSignedOut(res: Response, what: string): Promise<Response> {
+/** Nothing was done and nothing judged, so what the request carried waits for the sign-in as it does for a connection. The words name no file: a page sends them to the server's log, signed in or not. */
+export async function unlessSignedOut(res: Response, method: string): Promise<Response> {
   const code = await signedOut(res);
-  if (code) throw new SyncOffline(`${what}: 401 ${code}`, { whole: true, refused: true, status: 401, code });
+  if (code) throw new SyncOffline(`${method}: 401 ${code}`, { whole: true, refused: true, status: 401, code });
   return res;
 }
 
@@ -118,7 +118,7 @@ export function createRemote({ url, device, token, timeoutMs = 30_000, fetch: fe
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
-    await unlessSignedOut(res, `${method} ${route}`);
+    await unlessSignedOut(res, method);
     if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true, status: 429 });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');

@@ -129,6 +129,7 @@ for (const code of ['sign_in', 'not_added']) {
     for (const [name, ask] of Object.entries(ROUTES)) {
       await assert.rejects(ask(remote), (err: SyncOffline) => {
         assert.deepEqual([name, err.name, err.whole, err.refused, err.status, err.code], [name, 'SyncOffline', true, true, 401, code]);
+        assert.doesNotMatch(err.message, /\.html|files/, 'it is reported to the server, which keeps no note\'s name from a device it turned away');
         return true;
       });
     }
