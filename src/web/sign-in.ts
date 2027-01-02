@@ -43,8 +43,8 @@ function shared(): Pick<Storage, 'getItem' | 'setItem'> {
   }
 }
 
-/** The writer's own, and never the code's. A scroll by hand is a wheel or a finger that moves. */
-const USES = { pointerdown: false, wheel: false, touchmove: false, keydown: true, input: true } as const;
+/** The writer's own, and never the code's, and whether it is typing. A scroll by hand is a wheel or a finger that moves. */
+const USES = { pointerdown: false, wheel: false, touchmove: false, keydown: true, input: true, compositionupdate: true } as const;
 
 export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   const leaves: (() => void)[] = [];
@@ -63,7 +63,8 @@ export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
     window.addEventListener(type, (event) => { if (event.isTrusted) gate.used(typed); }, { capture: true, passive: true });
   }
   const woke = () => { if (document.visibilityState === 'visible') gate.woke(); };
-  document.addEventListener('visibilitychange', woke, true);
+  document.addEventListener('visibilitychange', () => { document.visibilityState === 'hidden' ? gate.left() : gate.woke(); }, true);
+  window.addEventListener('pagehide', () => { gate.left(); });
   for (const type of ['pageshow', 'focus', 'online']) window.addEventListener(type, (event) => { if (event.target === window) woke(); });
   window.addEventListener('storage', (event) => { gate.heard(event.key); });
   // the language comes with the library's settings, after the first words are up

@@ -211,7 +211,8 @@ function followTheme(): void {
 }
 
 signIn.onLeave(() => { leaving(); saveNote(); win.hoard?.paneMarks.stored(true); });
-signIn.onOpen(() => { openedAt = Date.now(); send(); });
+// a chapter's save that was turned away would else wait for the app's next round of saving, up to 20 seconds off
+signIn.onOpen(() => { openedAt = Date.now(); send(); if (appHeld()) flushAllSaves(); });
 followTheme();
 installBack(window, closeOne);
 document.getElementById('notes-all')?.addEventListener('click', toList);

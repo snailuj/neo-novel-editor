@@ -154,6 +154,59 @@ for (const [what, { start, held, finish = () => {}, saved }] of Object.entries(P
   });
 }
 
+for (const what of ['a chapter', 'a note']) {
+  test(`fifteen seconds of typing with no pause in ${what}, across the end of the session, are on the page and in the file letter for letter`, async () => {
+    test.setTimeout(90_000);
+    const { page, errors } = await v.added();
+    await unlock(page);
+    const { start, held, saved } = PLACES[what];
+    await start(page);
+    const was = await held(page);
+    const words = `Begin${Array.from({ length: 60 }, (_, i) => ` w${i}`).join('')}`.slice(0, 210);
+    await page.keyboard.type(words.slice(0, 20), { delay: 75 });
+    await runOut(page);
+    await hears(page);
+    const from = Date.now();
+    await page.keyboard.type(words.slice(20), { delay: 75 });
+    expect(Date.now() - from).toBeGreaterThan(14_000);
+    await expect(cover(page)).toHaveCount(0);
+    expect((await held(page)).split(words)).toHaveLength(2);
+
+    // the keys of a writer who has not seen it press nothing, for as long as they come
+    await expect(cover(page)).toBeVisible();
+    for (const key of [' ', 'a', 'Enter', 'b', ' ', 'c', ' ', 'Enter', ' ']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(250);
+      expect(await page.evaluate(() => window.neoSignIn.now.at), key).toBe('covered');
+    }
+    await page.waitForTimeout(1000);
+    await page.keyboard.press('Space');
+    await expect(cover(page)).toHaveCount(0);
+
+    expect((await held(page)).split(words).join('').trim()).toBe(was.trim());
+    await expect.poll(() => times(saved(), words)).toBe(1);
+    expect(saved().replace(words, '')).not.toMatch(/Begin|w\d/);
+    expect(others(errors)).toEqual([]);
+  });
+}
+
+test('put out of sight in the middle of a word, a page whose check is due is covered at once', async () => {
+  const { page } = await v.added();
+  await unlock(page);
+  await newChapter(page);
+  await page.keyboard.type('The tide tur', { delay: 20 });
+  await runOut(page);
+  await hears(page);
+  await page.keyboard.type('ned', { delay: 20 });
+  const at = await page.evaluate(() => {
+    const was = window.neoSignIn.now.at;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return [was, window.neoSignIn.now.at, document.body.innerText.includes('tide')];
+  });
+  expect(at).toEqual(['open', 'covered', false]);
+});
+
 test('a save on its way as the cover comes up is made once, answered or turned away', async () => {
   const { page, errors } = await v.added();
   await unlock(page);

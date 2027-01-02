@@ -1,6 +1,6 @@
 import { hereNow, type Here } from '../palette/here.ts';
 import type { Card } from './sign-in-card.ts';
-import type { Now } from './sign-in-gate.ts';
+import { TYPING_ENDS, type Now } from './sign-in-gate.ts';
 
 // The cover over a whole page, and the page put back from under it as it was.
 //
@@ -14,8 +14,8 @@ import type { Now } from './sign-in-gate.ts';
 
 /** On `<html>`. The page's own markup has it from the start (tools/web-www.mjs), so nothing is seen before the answer. */
 export const COVERED = 'signed-out';
-/** A key that was meant for the text as the cover came up presses no button. */
-const STRAY_MS = 600;
+/** A key that presses the card's button: Enter from a field too. */
+const presses = ({ key, target }: KeyboardEvent) => key === 'Enter' || (key === ' ' && target instanceof HTMLButtonElement);
 
 const HEARD = [
   'keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'cut', 'copy', 'paste',
@@ -89,18 +89,24 @@ export function createCover(card: Card, name: string): Cover {
   const root = document.documentElement;
   const title = createTitle(name);
   let up = false;
-  let upAt = 0;
+  /** The last key, or the cover coming up, while keys still come that are meant for the text. */
+  let strayAt = -Infinity;
   let place: Place | null = null;
   let made: HTMLElement[] = [];
   let address = { state: null as unknown, href: '' };
 
   const inCard = (target: EventTarget | null) => target instanceof Node && card.box.contains(target);
+  /** The writer types on, not having seen the cover: no key presses its button till none has come for a second. */
+  function stray(event: KeyboardEvent): boolean {
+    const at = performance.now();
+    const typing = at - strayAt < TYPING_ENDS;
+    strayAt = typing ? at : -Infinity;
+    return presses(event) && (typing || event.repeat);
+  }
   function heard(event: Event): void {
     if (!up || event.target === window) return; // the window's own focus and blur are as they ever are
     event.stopImmediatePropagation();
-    const mine = inCard(event.target);
-    if (!mine && STOPPED.has(event.type)) event.preventDefault();
-    if (mine && event instanceof KeyboardEvent && event.type !== 'keyup' && (event.repeat || performance.now() - upAt < STRAY_MS)) event.preventDefault();
+    if (event instanceof KeyboardEvent ? stray(event) : STOPPED.has(event.type) && !inCard(event.target)) event.preventDefault();
   }
   for (const type of HEARD) window.addEventListener(type, heard, { capture: true, passive: false });
   // Back, and an address typed by hand, would show another place once the cover is off
@@ -115,7 +121,7 @@ export function createCover(card: Card, name: string): Cover {
   function goUp(): void {
     if (up) return;
     up = true;
-    upAt = root.classList.contains(COVERED) ? -Infinity : performance.now(); // a page only now opened had nothing to type in
+    strayAt = root.classList.contains(COVERED) ? -Infinity : performance.now(); // a page only now opened had nothing to type in
     address = { state: history.state, href: location.href };
     place ??= leaveIt();
     title.hide();

@@ -259,24 +259,58 @@ test('a touch after a sleep past the time covers the page and is no use of it', 
   assert.equal(woken.gate.now.at, 'covered', 'and so does coming back to it');
 });
 
-test('a check that falls due between two keys waits for the word to end, and for ten seconds at most', async () => {
-  for (const [keys, until] of [[6, 2_400], [1000, 10_000]] as const) {
+/** A page typed in as its session ends, and what it has asked for that the server turned away. */
+async function typedIn(b: ReturnType<typeof browser>) {
+  const me = await opened(b);
+  me.gate.used(true);
+  b.server.session = null;
+  const asked = me.gate.fetch('/v1/changes');
+  await settled();
+  return { ...me, asked };
+}
+
+test('a check that falls due while the writer types waits for a second with no key, however long that takes to come', async () => {
+  for (const keys of [6, 200, 2000]) {
     const b = browser();
-    const { gate, log } = await opened(b);
-    gate.used(true);
-    b.server.session = null;
-    const asked = gate.fetch('/v1/changes');
-    await settled();
-    const start = b.clock.now();
-    for (let key = 0; key < keys && gate.now.at === 'open'; key++) { await b.clock.pass(300); gate.used(true); }
-    while (gate.now.at === 'open') await b.clock.pass(100);
-    const took = b.clock.now() - start;
-    assert.ok(took >= until && took <= until + 500, `${took}`);
-    await settled();
+    const { gate, log, asked } = await typedIn(b);
+    for (let key = 0; key < keys; key++) {
+      await b.clock.pass(300);
+      gate.used(true);
+      assert.equal(gate.now.at, 'open', `after ${key + 1} keys`);
+    }
+    await b.clock.pass(900);
+    assert.equal(gate.now.at, 'open');
+    await b.clock.pass(100);
     assert.deepEqual([gate.now.at, log, count(b, 'GET /v1/changes')], ['covered', ['leaving', 'covered'], 1]);
     await gate.check();
     assert.equal((await asked).status, 200);
   }
+});
+
+test('put out of sight, a page whose check is due is covered at once, and one with none due is not', async () => {
+  const b = browser();
+  const { gate, log } = await typedIn(b);
+  gate.left();
+  assert.deepEqual([gate.now.at, log], ['covered', ['leaving', 'covered']]);
+  await b.clock.pass(5_000);
+  assert.deepEqual(log, ['leaving', 'covered'], 'and once');
+  await gate.check();
+  gate.left();
+  assert.equal(gate.now.at, 'open');
+});
+
+test('a check passed in another tab while the writer still types calls the cover off, and what waited goes', async () => {
+  const b = browser();
+  const { gate, log, asked } = await typedIn(b);
+  const other = b.tab();
+  await other.gate.look();
+  await other.gate.check();
+  assert.equal(other.gate.now.at, 'open');
+  await settled();
+  for (let key = 0; key < 20; key++) { await b.clock.pass(300); gate.used(true); }
+  await b.clock.pass(5_000);
+  assert.deepEqual([gate.now.at, log], ['open', []]);
+  assert.equal((await Promise.race([asked, settled()]))?.status, 200);
 });
 
 test('a page nobody types in is covered the moment it is turned away', async () => {

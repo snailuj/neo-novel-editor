@@ -9,12 +9,14 @@ import { signedOut } from '../store/sync/remote.ts';
 //   adding        cover, button busy       passed: open. Wrong code, finger taken away, fault: not-added + problem
 //   covered       cover, one button        check: checking. Another tab's check, or a server back with a session: open
 //   checking      cover, button busy       passed: open. Stopped, refused, fault, no answer: covered + problem ("failed")
-//   open          the page                 30 minutes unused, 12 hours, our 401, another tab's end: covered, at the end of a word being typed
+//   open          the page                 30 minutes unused, 12 hours, our 401, another tab's end: covered, once no key came for a second
 //   no-passkeys   cover, why, no button    nothing: the address or the browser has to change
 //
 //   Offline is covered + no-answer, and it looks again by itself. Quick note (`alone`) keeps copies on the phone, so there
 //   the button asks the phone's own lock instead and `alone` is true; the first 401 after that covers it again + back.
 //   A press in a state the table gives no press for does nothing. `problem` goes with the next press.
+//   However long the writer types on, the cover waits: the server gives nothing for the ended session, and what it turns
+//   away is kept as unsent. A page put out of sight is covered at once.
 
 export type At = 'looking' | 'not-added' | 'adding' | 'covered' | 'checking' | 'open' | 'no-passkeys';
 export type Problem = 'stopped' | 'refused' | 'bad-code' | 'no-answer' | 'fault' | 'back' | 'no-lock' | 'known' | 'address' | 'browser';
@@ -68,9 +70,8 @@ const USED_EVERY = 60_000;
 const TELL_AGAIN = 10_000;
 const LOOK_AGAIN = 15_000;
 const ANSWER_MS = 8_000;
-/** Letters on their way as the cover comes up would be lost, so it waits for this long with no key, and not for ever. */
-const WORD_ENDS = 1_000;
-const LONGEST_WAIT = 10_000;
+/** Letters on their way as the cover comes up would be lost, so it waits for this long with no key. */
+export const TYPING_ENDS = 1_000;
 /** A browser runs a timer longer than this at once. */
 const LONGEST_TIMER = 2 ** 31 - 1;
 /** What a computer's own key has left, which the server gives no number for. */
@@ -104,8 +105,8 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   let turn = 0;
   let told = 0;
   let typedAt = -Infinity;
-  /** The cover waits for a word to end. */
-  let closing = false;
+  /** Covers now. Set while the cover waits for the typing to end. */
+  let closing: (() => void) | null = null;
   let waiting: (() => void)[] = [];
   let unset = () => {};
   let unlook = () => {};
@@ -141,33 +142,33 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   /** `then`: once it is up. */
   function cover(problem: Problem | null = null, then = () => {}) {
     if (now.at !== 'open' || closing) return;
-    const since = clock();
-    closing = true;
-    unset();
-    const end = () => {
-      closing = false;
+    closing = () => {
+      unset();
+      closing = null;
       turn++;
       leaving();
       set('covered', problem);
       then();
     };
-    const wordEnds = () => {
-      const quiet = clock() - typedAt;
-      if (quiet >= WORD_ENDS || clock() - since >= LONGEST_WAIT) end();
-      else unset = later(wordEnds, WORD_ENDS - quiet);
-    };
-    wordEnds();
+    whenTyped();
+  }
+  function whenTyped() {
+    unset();
+    const quiet = clock() - typedAt;
+    if (quiet >= TYPING_ENDS) closing?.();
+    else unset = later(whenTyped, TYPING_ENDS - quiet);
   }
 
+  /** Of a page that was to be covered and is still open: the cover is called off. */
   function open(until: Ends, alone = false) {
     mine = until;
     if (!alone) write(SESSION_KEY, until);
     const was = now.at;
-    if (was !== 'open') turn++;
+    if (was !== 'open' || closing) turn++;
+    closing = null;
     set('open', null, alone);
     watch();
-    if (was === 'open') return; // nothing to put back
-    opened();
+    if (was !== 'open') opened();
     const due = waiting;
     waiting = [];
     for (const go of due) go();
@@ -337,13 +338,20 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       } else if (!busy() && now.at !== 'no-passkeys') look();
     },
 
+    /** The page is out of sight, or going: nobody types in it, and it may be shown again with no time to cover it. */
+    left(): void {
+      typedAt = -Infinity;
+      closing?.();
+    },
+
     /** Another tab wrote `key`. */
     heard(key: string | null): void {
       if (key !== SESSION_KEY || now.alone) return;
       const shared = read<Ends>(SESSION_KEY);
       if (now.at === 'open') {
-        if (shared) watch();
-        else cover();
+        if (!shared) cover();
+        else if (closing) look();
+        else watch();
       } else if (shared && !due(shared) && !busy()) look();
     },
 
