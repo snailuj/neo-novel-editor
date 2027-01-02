@@ -1,0 +1,331 @@
+// How the Notes screen is laid out, in a desktop's browser and on a phone. Rules, each for
+// whatever is on the screen: space comes from one short set of sizes, text from one set of line
+// heights, a row is as tall as what presses it needs, and what reads as a line or an edge is one.
+import { expect, test } from '@playwright/test';
+import { note, vault } from './support.mjs';
+
+/** A press held for longer than anything that waits for it to end. */
+const HELD = 1_000;
+const SPACES = [4, 8, 12, 16, 24, 32];
+const para = (n) => `<p>The keeper of the lamps writes the hour in the book, and the ferry waits for the bell. Nobody on the quay will say which of the two came first, so entry ${n} gives both of them in the same hand.</p>`;
+const meta = (html, all) => html.replace('</head>', `${all.map(([n, c]) => `<meta name="${n}" content="${c}">`).join('\n')}\n</head>`);
+const HARBOUR = 'lore/Lamp Harbour.html';
+const VAULT = {
+  [HARBOUR]: meta(note('Lamp Harbour', `${para(1)}
+<h2>Lamps</h2>
+<ol>
+<li>Trim the wick</li>
+<li>Fill the well</li>
+</ol>
+<blockquote><p>A lamp is a promise made to somebody you cannot see.</p></blockquote>
+<h2>Duty</h2>
+<table>
+<thead><tr><th>Lamp</th><th>Keeper</th></tr></thead>
+<tbody>
+<tr><td>Quay</td><td>Wren</td></tr>
+<tr><td>Breakwater</td><td>Nobody</td></tr>
+</tbody>
+</table>
+<p>Under the table stands one more line.</p>
+<ul>
+<li><input type="checkbox"> Order more oil</li>
+<li><input type="checkbox" checked> Mend the ninth lamp</li>
+</ul>
+<table>
+<tr><td>Ferry</td><td>Dawn</td></tr>
+</table>
+${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(para).join('\n')}`), [['setting', 'harbour'], ['tags', 'lamps'], ['tags', 'night-watch'], ['aliases', 'The Harbour'], ['draft_status', 'revising']]),
+};
+for (let i = 1; i <= 30; i++) VAULT[`lore/Islander ${String(i).padStart(2, '0')}.html`] = meta(note(`Islander ${i}`, `<p>Lights a lamp at <a href="Lamp%20Harbour.html">Lamp Harbour</a>.</p>`), [['tags', 'islanders']]);
+
+let v;
+test.beforeAll(async () => { v = await vault(VAULT); });
+test.afterAll(async () => { await v?.close(); });
+
+const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
+const scroller = (page) => page.locator('#notes-page .hoard-col-scroll');
+const words = (page, text) => page.locator('.hoard-note-editor .cm-line', { hasText: text });
+/** Opens the note, folders and properties showing, on a desktop (a mouse) or a phone (a finger). */
+async function open(device) {
+  const phone = device !== 'Desktop Chrome';
+  const { page, context } = await v.phone({ device });
+  const press = (at) => (phone ? at.tap() : at.click());
+  await expect(row(page, 'lore')).toBeVisible();
+  await press(row(page, 'lore'));
+  await press(row(page, HARBOUR));
+  await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Lamp Harbour');
+  await expect(words(page, 'Order more oil')).toHaveCount(1);
+  const fold = page.locator('.hoard-props-fold');
+  if (await fold.getAttribute('aria-expanded') === 'false') await press(fold);
+  await expect(page.locator('.hoard-prop-tag')).toHaveCount(2);
+  return { page, press, close: () => context.close() };
+}
+/** Where the words in an element stand. */
+const inked = (at) => at.evaluate((el) => {
+  // the words themselves: a range round an element inside gives that element's box
+  const range = document.createRange();
+  range.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode());
+  const { left, right, top, bottom } = range.getClientRects()[0];
+  return { left, right, top, bottom, middle: (top + bottom) / 2 };
+});
+
+/** Every space the styles ask for on the screen that is not one of `allowed`, a hair's (2px and under) aside. */
+const oddSpaces = (page, allowed) => page.evaluate((sizes) => {
+  // the widths worked out from a scroll bar's 11px, the text's own indents, which go by its letters, and NEO's switch and name
+  const WORKED_OUT = '#places, #places *, #notes-edge, #notes-edge *, #notes-tabs, #notes-tabs *, .cm-content, .cm-content *, svg, svg *, select, .hoard-search, .hoard-search *';
+  const ends = { '.hoard-col-scroll': ['paddingRight'], '.hoard-tree-name, .hoard-tree-unwritten, .hoard-tree-status': ['paddingRight', 'paddingLeft'], '.plugin-side': ['paddingRight'], '.hoard-outline-row': ['paddingLeft'], '.hoard-prop-value': ['paddingRight'],
+      // room for a button that lies over it
+      '.hoard-col-bar': ['paddingLeft'], '.hoard-panel-name, .hoard-prop': ['paddingRight'],
+      // a finger's room round a tag, which takes none in its line
+      '.hoard-prop-tag': ['marginTop', 'marginBottom'] };
+  const all = [...document.querySelectorAll('#notes-view *')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width > 1 && !el.matches(WORKED_OUT));
+  const odd = new Set();
+  for (const el of all) {
+    const style = getComputedStyle(el);
+    for (const key of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginBottom', 'rowGap', 'columnGap']) {
+      const px = Math.abs(parseFloat(style[key]));
+      if (!px || px <= 2 || sizes.includes(px) || Object.entries(ends).some(([at, keys]) => el.matches(at) && keys.includes(key))) continue;
+      odd.add(`${el.id || el.className || el.tagName} ${key} ${px}`);
+    }
+  }
+  return { odd: [...odd], looked: all.length };
+}, allowed);
+
+for (const device of ['Desktop Chrome', 'Pixel 7']) {
+  test(`${device}: space on the screen comes from the set, and text from its line heights`, async () => {
+    const { page, press, close } = await open(device);
+    const places = ['note', 'tags'];
+    for (const place of places) {
+      if (place === 'tags') {
+        if (device !== 'Desktop Chrome') await press(page.locator('#notes-all'));
+        await press(page.locator('#notes-tabs [data-section=tags]'));
+        await expect(page.locator('.hoard-tags-row').first()).toBeVisible();
+      }
+      const { odd, looked } = await oddSpaces(page, SPACES);
+      expect(looked, place).toBeGreaterThan(25);
+      expect(odd, place).toEqual([]);
+    }
+    const heights = await page.evaluate(() => ['.hoard-note-editor .cm-line.hne-p', '.hoard-note-editor .hne-h2', '.hoard-outline-row', '.hoard-backlink'].map((at) => {
+      const el = document.querySelector(at);
+      if (!el) return [at, null];
+      const { lineHeight, fontSize } = getComputedStyle(el);
+      return [at, Math.round(parseFloat(lineHeight) / parseFloat(fontSize) * 100) / 100];
+    }));
+    const wanted = { '.hoard-note-editor .cm-line.hne-p': 1.45, '.hoard-note-editor .hne-h2': 1.3, '.hoard-outline-row': 1.3, '.hoard-backlink': 1.4 };
+    for (const [at, height] of heights) {
+      // a phone's outline is made as it is asked for
+      if (height !== null || device === 'Desktop Chrome') expect(height, at).toBe(wanted[at]);
+    }
+    await close();
+  });
+}
+
+test('a row, a field and a button are 32px tall for a mouse, and 44px for a finger', async () => {
+  const least = {};
+  for (const device of ['Desktop Chrome', 'Pixel 7']) {
+    const { page, press, close } = await open(device);
+    const tall = (at) => at.evaluateAll((all) => [...new Set(all.filter((el) => el.checkVisibility()).map((el) => Math.round(el.getBoundingClientRect().height)))]);
+    const got = { add: await tall(page.locator('.hoard-props-add')), comment: await tall(page.locator('.hoard-pane-add')) };
+    if (device === 'Desktop Chrome') got.outline = await tall(page.locator('.hoard-outline-row'));
+    else await press(page.locator('#notes-all'));
+    got.names = await tall(page.locator('.hoard-tree-sub .hoard-tree-name'));
+    got.folders = await tall(page.locator('.hoard-tree-root > .hoard-tree-name'));
+    got.filter = await tall(page.locator('.hoard-tree-filter-input'));
+    await press(page.locator('#notes-tabs [data-section=tags]'));
+    await expect(page.locator('.hoard-tags-row')).toHaveCount(3);
+    got.tags = await tall(page.locator('.hoard-tags-row'));
+    least[device] = got;
+    await close();
+  }
+  expect(least['Desktop Chrome']).toEqual({ add: [32], comment: [32], outline: [32], names: [32], folders: [32], filter: [32], tags: [32] });
+  for (const [what, sizes] of Object.entries(least['Pixel 7'])) expect(Math.min(...sizes), what).toBeGreaterThanOrEqual(44);
+});
+
+test('however far the list is scrolled, no name shows over the heading of its folder', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const over = await page.evaluate(async () => {
+    const body = document.querySelector('#notes-list .hoard-tree-body');
+    const heading = document.querySelector('#notes-list .hoard-tree-name[data-key=lore]');
+    const faults = [];
+    let stuck = 0;
+    for (let top = 0; top < 400; top += 7) {
+      body.scrollTop = top;
+      await new Promise(requestAnimationFrame);
+      const { top: from } = body.getBoundingClientRect();
+      const head = heading.getBoundingClientRect();
+      if (head.top > from + 40) continue;
+      stuck++;
+      // what is drawn between the list's top edge and its heading
+      for (let y = from + 0.5; y < head.top; y++) {
+        const at = document.elementFromPoint(head.left + 90, y);
+        if (at?.closest('.hoard-tree-sub')) faults.push(`${at.textContent} at ${Math.round(y - from)}px, scrolled ${top}`);
+      }
+    }
+    return { faults, stuck };
+  });
+  expect(over.stuck).toBeGreaterThan(5);
+  expect(over.faults).toEqual([]);
+  await close();
+});
+
+test('what stands in a row stands level: NEO\'s name and its switch, and the properties\' words', async () => {
+  for (const device of ['Desktop Chrome', 'Pixel 7']) {
+    const { page, press, close } = await open(device);
+    const tags = await inked(page.locator('.hoard-prop[data-key=tags] .hoard-prop-tag').first());
+    const tagsName = await inked(page.locator('.hoard-prop[data-key=tags] .hoard-prop-name'));
+    const names = await inked(page.locator('.hoard-prop[data-key=aliases] .hoard-prop-value'));
+    const namesName = await inked(page.locator('.hoard-prop[data-key=aliases] .hoard-prop-name'));
+    expect(Math.abs((tags.top - tagsName.top) - (names.top - namesName.top)), `${device}: tags`).toBeLessThanOrEqual(1);
+    if (device !== 'Desktop Chrome') await press(page.locator('#notes-all'));
+    const neo = await inked(page.locator('#notes-top h1'));
+    const at = await page.locator('#notes-top #places').boundingBox();
+    expect(Math.abs(neo.middle - (at.y + at.height / 2)), `${device}: NEO's name`).toBeLessThanOrEqual(1);
+    await close();
+  }
+});
+
+test('"Properties" stays where it is as they fold and unfold', async () => {
+  for (const device of ['Desktop Chrome', 'Pixel 7']) {
+    const { page, press, close } = await open(device);
+    const fold = page.locator('.hoard-props-fold');
+    const left = () => fold.evaluate((el) => {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (texts.currentNode.data.includes('Properties')) { const range = document.createRange(); range.selectNode(texts.currentNode); return Math.round(range.getBoundingClientRect().left); }
+      return null;
+    });
+    const unfolded = await left();
+    const text = await inked(words(page, 'The keeper').first());
+    expect(unfolded, device).toBe(Math.round(text.left));
+    // the second press of a double one is dropped
+    await page.waitForTimeout(600);
+    await press(fold);
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(await left(), device).toBe(unfolded);
+    await close();
+  }
+});
+
+test('in a note, a quote stands clear of a list, and tables and tick boxes start where the text does', async () => {
+  for (const device of ['Desktop Chrome', 'Pixel 7']) {
+    const { page, close } = await open(device);
+    const left = (await inked(words(page, 'Under the table'))).left;
+    const quote = await words(page, 'A lamp is a promise').boundingBox();
+    const item = await inked(words(page, 'Fill the well'));
+    expect(quote.y - item.bottom, `${device}: over the quote`).toBeGreaterThanOrEqual(12);
+    for (const at of ['th', 'tbody tr:first-child td']) expect(Math.abs((await inked(page.locator(`.hne-table ${at}`).first())).left - left), `${device}: ${at}`).toBeLessThanOrEqual(1);
+    const box = await page.locator('.hne-task').first().boundingBox();
+    expect(Math.abs(box.x - left), `${device}: tick box`).toBeLessThanOrEqual(1);
+    await close();
+  }
+});
+
+test('the room under a table is 16px until the table is typed in, and opening or closing it moves nothing under a press', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const table = page.locator('.hne-table').first();
+  const under = words(page, 'Under the table');
+  await words(page, 'Mend the ninth').scrollIntoViewIfNeeded();
+  const room = async () => Math.round((await under.boundingBox()).y - await table.locator('table').evaluate((el) => el.getBoundingClientRect().bottom));
+  expect(await room()).toBe(16);
+  const cell = table.locator('tbody td').first();
+  await cell.click();
+  const add = table.locator('.hne-table-act').first();
+  await expect(add).toBeVisible();
+  // its buttons have room of their own, and lie over no words
+  await expect.poll(async () => { const b = await add.boundingBox(); return b.y + b.height / 2 < (await under.boundingBox()).y; }).toBe(true);
+  // a press on the text below, held: the text stays under the pointer until it is let go
+  const at = await under.boundingBox();
+  await page.mouse.move(at.x + 60, at.y + at.height / 2);
+  await page.mouse.down();
+  // longer than the room waits once a press is over (table-room.ts)
+  await page.waitForTimeout(HELD);
+  expect((await under.boundingBox()).y).toBe(at.y);
+  await page.mouse.move(at.x + 120, at.y + at.height / 2, { steps: 4 });
+  const chosen = await page.evaluate(() => getSelection().toString());
+  expect(chosen.length).toBeGreaterThan(3);
+  expect('Under the table stands one more line.').toContain(chosen);
+  await page.mouse.up();
+  await expect.poll(room).toBe(16);
+  await page.keyboard.press('Home');
+  await page.keyboard.type('Here. ');
+  await expect(under).toHaveText('Here. Under the table stands one more line.');
+  // nor does a cell of the next table, pressed and held
+  await cell.click();
+  await expect.poll(room).toBeGreaterThan(16);
+  const next = page.locator('.hne-table').nth(1).locator('tbody td').first();
+  const there = await next.boundingBox();
+  await page.mouse.move(there.x + 10, there.y + there.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(HELD);
+  expect((await next.boundingBox()).y).toBe(there.y);
+  await page.mouse.up();
+  await expect.poll(room).toBe(16);
+  await close();
+});
+
+test('the room under a table that is out of sight above shuts with no move of what is read', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const table = page.locator('.hne-table').first();
+  await table.locator('tbody td').first().click();
+  await expect(table).toHaveClass(/hne-table-open/);
+  const line = words(page, 'so entry 7');
+  await scroller(page).evaluate((el) => { el.scrollTop += 800; });
+  expect((await table.boundingBox()).y + (await table.boundingBox()).height).toBeLessThan(0);
+  await line.click();
+  const { y } = await line.boundingBox();
+  await expect(table).not.toHaveClass(/hne-table-open/);
+  expect(Math.abs((await line.boundingBox()).y - y)).toBeLessThanOrEqual(1);
+  await close();
+});
+
+test('on a phone the two comment buttons share a row under their heading, and the note\'s small buttons fill a fingertip', async () => {
+  const { page, press, close } = await open('Pixel 7');
+  const size = async (at) => { const { width, height } = await at.boundingBox(); return [width, height].map((n) => Math.round(n)); };
+  for (const n of await size(page.locator('.hoard-crumb').first())) expect(n, 'folder').toBeGreaterThanOrEqual(44);
+  await scroller(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const title = await inked(page.locator('.hoard-pane-marks-head .hoard-pane-marks-title'));
+  const comment = await inked(page.locator('.hoard-pane-add'));
+  const suggest = await inked(page.locator('.hoard-pane-suggest'));
+  expect(Math.round(suggest.top)).toBe(Math.round(comment.top));
+  expect(comment.top).toBeGreaterThan(title.bottom);
+  expect(Math.abs(comment.left - title.left)).toBeLessThanOrEqual(1);
+  await press(page.locator('#notes-page .hoard-col-actions'));
+  const items = page.locator('.pop-menu button');
+  expect(await items.count()).toBeGreaterThan(2);
+  for (const item of await items.all()) expect((await size(item))[1], 'menu').toBeGreaterThanOrEqual(44);
+  await close();
+});
+
+test('a tag can be hit within 24px by a mouse, and has no press of the field it is in', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const tags = page.locator('.hoard-prop-tag');
+  for (const tag of await tags.all()) {
+    const hit = await tag.evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+      return [-11.5, 0, 11.5].map((by) => el.contains(document.elementFromPoint(x, y + by)));
+    });
+    expect(hit).toEqual([true, true, true]);
+  }
+  await close();
+});
+
+test('a tick box can be hit within 24px by a mouse', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const box = page.locator('.hne-task').first();
+  await box.scrollIntoViewIfNeeded();
+  const reach = await box.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    const hits = (dx, dy) => document.elementFromPoint(x + dx, y + dy) === el;
+    let [w, h] = [0, 0];
+    for (let d = 0; hits(d, 0); d++) w++;
+    for (let d = 1; hits(-d, 0); d++) w++;
+    for (let d = 0; hits(0, d); d++) h++;
+    for (let d = 1; hits(0, -d); d++) h++;
+    return { w, h, width };
+  });
+  expect(reach.width).toBeGreaterThanOrEqual(16);
+  expect(reach.w).toBeGreaterThanOrEqual(24);
+  expect(reach.h).toBeGreaterThanOrEqual(24);
+  await close();
+});

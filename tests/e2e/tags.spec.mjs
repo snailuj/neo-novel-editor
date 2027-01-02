@@ -262,14 +262,16 @@ for (const size of [1, 1.1, 1.5, 2]) {
       await comeBack(page);
       await expect(rows(page)).toHaveCount(69);
       await expect(row).toBeFocused();
-      expect(await top(row)).toBe(was);
+      // a row can be a fraction of a pixel tall here, and a list is scrolled by whole ones
+      expect(Math.abs(await top(row) - was)).toBeLessThanOrEqual(size === 1 ? 0 : 1);
+      const now = await top(row);
       // and go again while the pointer is down on it
       await row.hover();
       await page.mouse.down();
       await write(vault, 'lore/New.html', tagged('New', []));
       await comeBack(page);
       await page.waitForTimeout(600);
-      expect([await rows(page).count(), await top(row)]).toEqual([69, was]);
+      expect([await rows(page).count(), await top(row)]).toEqual([69, now]);
       await page.mouse.up();
       await expect(search(page)).toHaveValue('tags:"buoy 33"');
       await tab(page, 'Tags').click();

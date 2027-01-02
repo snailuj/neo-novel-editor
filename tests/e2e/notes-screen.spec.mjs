@@ -36,14 +36,16 @@ test('a vault with no books opens on its notes, and one is opened, typed in and 
   });
 });
 
-test('the switch goes between the books and the notes, stays in its spot and keeps the focus', async () => {
+test('the switch goes between the books and the notes, stays at its height and keeps the focus', async () => {
   await onVault(async ({ page }) => {
     await expect.poll(() => showing(page)).toBe('notes');
     await openNote(page, 'Lamp keepers', 'Lore', 'Coast');
-    const spot = await placeButton(page, 'books').boundingBox();
+    const was = await placeButton(page, 'books').boundingBox();
     await placeButton(page, 'books').click();
     expect(await showing(page)).toBe('books');
-    expect(await placeButton(page, 'books').boundingBox()).toEqual(spot);
+    const now = await placeButton(page, 'books').boundingBox();
+    // the list starts 24px in and the shelf 60, and the switch stands by NEO's name on both
+    for (const [side, by] of [['x', 36], ['y', 0], ['width', 0], ['height', 0]]) expect(Math.abs(now[side] - was[side] - by), side).toBeLessThanOrEqual(1);
     await expect(placeButton(page, 'books')).toBeFocused();
     await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
     await expect(placeButton(page, 'notes')).not.toHaveAttribute('aria-current', 'page');
