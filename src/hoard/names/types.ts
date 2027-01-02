@@ -85,6 +85,9 @@ export interface Backlink {
 /** For each property, the values notes hold and how many notes hold each: the most used first, then by text. */
 export type UsedValues = Record<string, { value: string; count: number }[]>;
 
+/** What pages.tags answers: each tag as most notes write it, and how many notes a search for it finds. */
+export type TagUse = UsedValues[string][number];
+
 /** What pages.properties answers: what a note may carry, and what the notes do carry. */
 export interface KnownProperties {
   /** The property names the library's scheme knows. */

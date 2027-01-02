@@ -135,14 +135,20 @@ test('a filter written for a property and a value finds that whole value and no 
   assert.equal(found({ tags: ['ai'] }, 'tags', 'ai'), true);
   assert.equal(found({ tags: ['ai-agents'] }, 'tags', 'ai'), false);
   assert.equal(found({ setting: ['tnb/tilted earth'] }, 'setting', 'tnb/tilted earth'), true);
-  assert.equal(found({ venue: ['The "Tide" Review'] }, 'venue', 'The "Tide" Review'), true);
+  // a quote mark of the value's own ends nothing, straight or curly, wherever it stands
+  for (const quoted of ['The "Tide" Review', 'The “Tide” Review', '"Tide"', '12"', 'see] "x"']) {
+    assert.equal(found({ venue: [quoted] }, 'venue', quoted), true, quoted);
+    assert.equal(found({ venue: [`${quoted} again`] }, 'venue', quoted), false, `${quoted}, and more after it`);
+    assert.equal(found({ venue: [quoted.replaceAll(/["“”]/g, '')] }, 'venue', quoted), false, `${quoted}, without its marks`);
+  }
+  assert.equal(found({ venue: ['The “Tide” Review'] }, 'venue', 'the "tide" review'), true, 'a curly mark is a straight one');
   assert.equal(found({ 'word goal': ['ai-agents'] }, 'word goal', 'ai'), false);
 });
 
-test('a filter is written as it can be typed: brackets for a name with spaces, and for a value with a double quote what comes before it', () => {
+test('a filter is written as it can be typed: brackets for a name with spaces, and a double quote of the value\'s own as the mark for inches', () => {
   const written = ([property, value]: string[]) => filterFor({ property: property!, value: value! });
   assert.deepEqual([['tags', 'ai'], ['word goal', 'two words'], ['venue', 'The "Tide" Review'], ['venue', 'see] "Tide"'], ['word goal', 'the “old” one'], ['venue', '"Tide" Review']].map(written),
-    ['tags:"ai"', '[word goal:"two words"]', '[venue:The]', '[venue:see]', '[word goal:the]', '[venue]']);
+    ['tags:"ai"', '[word goal:"two words"]', 'venue:"The ″Tide″ Review"', 'venue:"see] ″Tide″"', '[word goal:"the ″old″ one"]', 'venue:"″Tide″ Review"']);
 });
 
 test('the filter written for any property and value is one filter and no words, and holds for a note that has them', () => {

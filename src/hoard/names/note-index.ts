@@ -20,7 +20,8 @@ import type { PageEntry, PageStore } from '../pages/store.ts';
 import { otherNames, titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
 import { slipsAmong } from './slips.ts';
-import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, Used, UsedValues } from './types.ts';
+import { countTags } from './tags.ts';
+import type { Backlink, DeadName, DeadNames, DeadNamesAnswer, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote, TagUse, Used, UsedValues } from './types.ts';
 
 export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange' | 'onStopped'>;
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
@@ -262,6 +263,12 @@ export class NoteIndex {
     }
     return Object.fromEntries([...found].map(([property, counts]) => [property,
       [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || byText(a.value, b.value))]));
+  }
+
+  /** The tags notes have, a template's left out, each with the number of notes a search for it finds. */
+  async tags(): Promise<TagUse[]> {
+    await this.#current();
+    return countTags([...this.#notes].flatMap(([id, { note }]) => (isUnread(id) ? [] : [note.values])));
   }
 
   /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */

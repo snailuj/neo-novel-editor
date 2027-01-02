@@ -150,6 +150,8 @@ interface Pane {
 export interface NoteEditOptions {
   /** The library's name, which words are kept under (vault.ts); `server` in a phone's browser. */
   vault: string;
+  /** A tag pressed among the note's properties. */
+  openTag?: ((tag: string) => void) | undefined;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
   /** Whether the note shown was drawn before whose it is was known. */
@@ -876,6 +878,7 @@ export function startNoteEdit(neo: NeoApiV9, pane: Pane, o: NoteEditOptions) {
 
   const properties = noteProperties({
     note: () => session && { id: session.id, editor: session.editor, waits: session.conflict !== null },
+    openTag: o.openTag,
     known: () => neo.invoke('pages.properties') as Promise<KnownProperties>,
     host, folded: () => onPhone.matches, tell: o.tell,
     book: (id) => {

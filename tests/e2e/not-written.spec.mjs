@@ -4,7 +4,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { contrast, small } from '../support/looks.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { answers, holding, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
+import { answers, holding, interfaceSize, launchVault, note, onDisk, openNote, release, row } from '../support/notes-vault.mjs';
 import { FIELD, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
 import { marked, pageBeside } from '../support/pane-page.mjs';
 import { ACT, entries, ENTRIES, entry, leads, LINKED, LIST, many, QUAY, TITLE, TOLLS, way, WINTER } from '../support/unwritten.mjs';
@@ -524,16 +524,17 @@ test('a long list is drawn a part at a time, and what is added takes the focus',
   });
 });
 
-test('names that go leave the rest where they are, wherever the keyboard was left', async () => {
-  for (const [open, first, reading, goes] of [[onNotes, 'Cousin 75', 'Cousin 78', false], [besideBook, 'Cousin 7', 'Cousin 71', true]]) {
+test('names that go leave the rest where they are, wherever the keyboard was left, at any Interface size', async () => {
+  for (const [open, first, reading, goes, size] of [[onNotes, 'Cousin 75', 'Cousin 78', false, 1], [besideBook, 'Cousin 7', 'Cousin 71', true, 1], [onNotes, 'Cousin 75', 'Cousin 78', false, 1.5]]) {
     await open(many(130))(async ({ page, library }) => {
+      await interfaceSize(page, size);
       await openList(page);
       await button(page, 'Show 50 more').click();
       await button(page, 'Show 30 more').click();
       await expect(page.locator(`${LIST} li`)).toHaveCount(130);
       await entry(page, first).evaluate((li) => {
         const scroller = li.closest('.hoard-col-scroll');
-        scroller.scrollTop += li.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 10;
+        scroller.scrollTop += (li.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 10) / scroller.currentCSSZoom;
       });
       const top = () => entry(page, reading).evaluate((li) => Math.round(li.getBoundingClientRect().top));
       const before = await top();

@@ -166,6 +166,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   const status = el('p', 'hoard-status');
   status.setAttribute('role', 'status');
   const results = el('div', 'hoard-search-results');
+  results.tabIndex = -1; // it takes the keyboard of a result that goes
   root.append(form, status, results);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +245,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
 
   const draw = (groups: Group[]) => {
     first = null;
+    const had = results.contains(document.activeElement);
     results.replaceChildren(...groups.map((group) => {
       const section = el('section', 'hoard-search-group');
       const name = 'tree' in group ? group.title : `${group.bookTitle}${neo.book()?.id === group.bookId ? ' (open)' : ''}`;
@@ -259,6 +261,7 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
       section.append(list);
       return section;
     }));
+    if (had) results.focus({ preventScroll: true });
   };
 
   /** Nothing is searched for yet: what an older search found, or is still to find, is not what is typed. */
@@ -329,11 +332,13 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   });
   status.textContent = PROMPT;
 
-  const open = (preset = '') => {
+  const open = (preset = '', typing = true) => {
     if (!pane.show()) return false;
     if (preset) field.value = preset;
-    field.focus();
-    field.select();
+    if (typing) {
+      field.focus();
+      field.select();
+    }
     run(); // with no words it says what it searches, which differs with no book open
     return true;
   };
@@ -347,17 +352,18 @@ export function startSearch(neo: NeoApiV4, wiki: WikiSide) {
   };
 
   // The section with this typed in it, from wherever the writer is.
-  const show = (words: string) => {
-    if (open(words)) return;
+  const show = (words: string, typing = true) => {
+    if (open(words, typing)) return;
     // on the shelf neither place shows: go to the notes, unless a dialog asks something first
     if (!neo.book() && !document.querySelector('.modal-backdrop:not([hidden])')) (window as unknown as { NeoNotes?: { arrive(): void } }).NeoNotes?.arrive();
-    if (!open(words)) neo.status('Open a book to search.');
+    if (!open(words, typing)) neo.status('Open a book to search.');
   };
   neo.addCommand('search-library', () => { show(selectedWords() || selectedInNote()); });
   /** The notes whose property has this whole value, such as those with one tag. Only pages have properties, so the search is of Pages. */
   const openFilter = (filter: { property: string; value: string }) => {
     scope.value = 'pages';
-    show(filterFor(filter));
+    // a phone's keyboard would come up over the notes that are found
+    show(filterFor(filter), matchMedia('(pointer: fine)').matches);
   };
 
   return { open, openFilter, run, field, scope };
