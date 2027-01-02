@@ -2,6 +2,7 @@
 
 import { EditorView, WidgetType } from '@codemirror/view';
 import { noteHost } from './host.ts';
+import { linkAt } from './links.ts';
 import type { Elem, Model } from './model.ts';
 import { onPress } from './press.ts';
 import { decodeEntity, drawBlock, renderInert } from './render.ts';
@@ -142,6 +143,27 @@ export function toggleChecked(view: EditorView, input: Elem): void {
   view.dispatch({ changes: change, userEvent: "input.checkbox", annotations: trusted.of(true) });
 }
 
+const within = (rects: DOMRectList, x: number, y: number): boolean => [...rects].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+
+/**
+ * The writing that a finger came down on, where the browser gave its tap to a box near by: it moves a tap to the
+ * nearest thing that takes one, and says where it moved it to, not where the finger was.
+ */
+function writingUnder(view: EditorView, box: Element, x: number, y: number): Node | null {
+  if (within(box.getClientRects(), x, y)) return null;
+  const doc = view.dom.ownerDocument;
+  const walk = doc.createTreeWalker(view.contentDOM, 4 /* NodeFilter.SHOW_TEXT */);
+  const range = doc.createRange();
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const words = node.textContent!;
+    // a space by a box is no writing; of nothing but spaces this makes an empty range
+    range.setStart(node, words.length - words.trimStart().length);
+    range.setEnd(node, words.trimEnd().length);
+    if (within(range.getClientRects(), x, y)) return node;
+  }
+  return null;
+}
+
 /** The tail a task is filed by: code that ends in an id of five letters or figures. */
 const TAIL = /(^|\s)[a-z0-9]{5}$/;
 
@@ -178,7 +200,22 @@ export class CheckboxWidget extends WidgetType {
     box.type = "checkbox";
     box.className = "hne-task";
     box.addEventListener("mousedown", (event) => event.preventDefault());
+    // where the finger or the pointer came down, which no browser moves
+    let down: { x: number; y: number } | null = null;
+    box.addEventListener("pointerdown", (event) => { down = { x: event.clientX, y: event.clientY }; });
     box.addEventListener("click", (event) => {
+      // a key's click and a program's have no count, and are meant for the box
+      const words = event.detail && down ? writingUnder(view, box, down.x, down.y) : null;
+      down = null;
+      if (words) {
+        event.preventDefault();
+        const link = linkAt(words) as HTMLElement | null;
+        if (link) {
+          event.stopPropagation();
+          link.click();
+        }
+        return;
+      }
       // a tap that ticks in a note that is read says nothing of its words to the page (the cards that go by a tap)
       if (view.state.facet(ticksOnly)) event.stopPropagation();
       const input = mayTick(view.state) ? this.find(this.modelOf(view), view.posAtDOM(box)) : undefined;
