@@ -22,8 +22,8 @@ ${body}
 </html>
 `;
 
-/** A clone holding `files`, served with these folders. */
-export async function vault(files, folders = 'inbox,lore,projects,sources,writing') {
+/** A clone holding `files`, served with these folders; `launch` is how its browser is started. */
+export async function vault(files, folders = 'inbox,lore,projects,sources,writing', launch = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-vault-'));
   const repo = path.join(temp, 'repo');
   for (const [name, text] of Object.entries(files)) {
@@ -48,7 +48,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     child.stderr.on('data', read);
     child.on('exit', (code) => reject(new Error(`the server stopped (${code}): ${said}`)));
   });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launch);
   return {
     git, repo,
     read: (name) => fs.readFileSync(path.join(repo, name), 'utf8'),
