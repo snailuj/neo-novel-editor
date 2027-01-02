@@ -6,6 +6,7 @@ import type { Reply } from './http.ts';
 import type { Log } from './log.ts';
 import { openAddedOnly, type Serve } from './sign-in/added-only.ts';
 import { openCodes } from './sign-in/codes.ts';
+import { DEVICE_ROUTES } from './sign-in/devices-routes.ts';
 import { openFiles } from './sign-in/files.ts';
 import { openCeremonies, openSessions } from './sign-in/memory.ts';
 import { ROUTES, notSignedIn, type Asked, type Context } from './sign-in/routes.ts';
@@ -39,9 +40,10 @@ export async function openSignIn({ state, log, checkAfterMinutes, checkEveryHour
     files, sessions, log, now, codes: openCodes(files, now), ceremonies: openCeremonies(now),
     identify: identifier(files, sessions, log), idleLimitMs: limits.idleMs,
   };
+  const all = { ...ROUTES, ...DEVICE_ROUTES };
   return {
     async handle(asked, serve) {
-      const route = ROUTES[`${asked.method} ${asked.pathname}`];
+      const route = all[`${asked.method} ${asked.pathname}`];
       if (route) return route(context, asked);
       const { device, session } = await context.identify(asked.headers);
       if (session) return serve();

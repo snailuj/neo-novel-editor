@@ -10,6 +10,7 @@ import { openCodes } from '../../../server/sign-in/codes.ts';
 import { openFiles } from '../../../server/sign-in/files.ts';
 import { authenticator } from '../../support/passkey.ts';
 import { addOptions, addPasskey, browser, codeFor, NAME, ORIGIN, type Browser } from '../../support/sign-in-browser.ts';
+import { appDevice } from '../../support/sign-in.ts';
 import { tempHoard } from './hoard.ts';
 import { startServer } from './support.ts';
 
@@ -39,6 +40,13 @@ async function served(t: Parameters<typeof tempHoard>[0], { allowHosts = [NAME, 
 }
 
 const outcome = (r: { status: number; json: any }) => [r.status, r.json?.code];
+
+const DEVICES_URL = '/v1/sign-in/devices';
+/** Every route of the screen, each with a body it would take. */
+const ROUTES: [method: string, url: string, json?: object][] = [
+  ['GET', DEVICES_URL],
+];
+const list = (b: Browser, headers?: Record<string, string>) => b.call('GET', DEVICES_URL, { headers });
 
 test('Code-Dies-With-Its-Maker: once the device that made a code is removed, the code adds nothing', async (t) => {
   const s = await served(t);
@@ -98,4 +106,52 @@ test('a device added by a browser\'s code keeps who made it, and `list` says so'
   s.command('remove', 'Maker');
   assert.equal(await s.reads(added.b), 200, 'what it added stays');
   assert.match(s.command('list'), /added from Maker/);
+});
+
+test('the devices screen\'s routes take a live session of a passkey device, and nothing else', async (t) => {
+  const s = await served(t, { checkAfterMinutes: 30 });
+  const phone = await s.phone('Phone');
+  const app = await appDevice(s.h.state);
+  const nobody = browser(s.client);
+  const asAll = async (b: Browser, headers?: Record<string, string>) => {
+    const got = [];
+    for (const [method, url, json] of ROUTES) got.push(outcome(await b.call(method, url, { json, headers })));
+    return got;
+  };
+  const all = (status: number, code: string) => ROUTES.map(() => [status, code]);
+  assert.deepEqual(await asAll(nobody), all(401, 'not_added'));
+  assert.deepEqual(await asAll(nobody, app.headers), all(403, 'no_passkey'));
+  assert.deepEqual(await asAll(phone.b, app.headers), all(403, 'no_passkey'), 'a token beside a session is the app\'s request');
+  assert.equal((await list(phone.b)).status, 200, 'the twin');
+  s.clock.at += 30 * 60_000;
+  assert.deepEqual(await asAll(phone.b), all(401, 'sign_in'));
+});
+
+test('the list names each device, oldest first, with who added it and which one asks, and no secret', async (t) => {
+  const s = await served(t);
+  const maker = await s.phone('Maker');
+  const added = await s.phone('Added', await s.codeBy(maker));
+  const app = await appDevice(s.h.state, 'Desk');
+  writeFileSync(path.join(s.dir, 'devices', 'broken.json'), '{');
+  const r = await list(added.b);
+  const day = (id: string) => s.kept(id).addedAt;
+  assert.deepEqual([r.status, r.json], [200, {
+    devices: [
+      { id: maker.id, name: 'Maker', kind: 'passkey', addedAt: '2027-01-02T10:01:00.000Z', this: false },
+      { id: added.id, name: 'Added', kind: 'passkey', addedAt: '2027-01-02T10:02:00.000Z', addedFrom: 'Maker', this: true },
+      { id: app.id, name: 'Desk', kind: 'app', addedAt: day(app.id), this: false },
+    ].sort((a, b) => a.addedAt.localeCompare(b.addedAt)),
+    unreadable: 1,
+  }]);
+  assert.equal(day(maker.id), '2027-01-02T10:01:00.000Z');
+  assert.equal(r.headers['cache-control'], 'no-store');
+});
+
+test('looking at the list is not use: the session ends when it would have', async (t) => {
+  const s = await served(t);
+  const { b } = await s.phone();
+  s.clock.at += 29 * 60_000;
+  assert.equal((await list(b)).status, 200);
+  s.clock.at += 60_000;
+  assert.deepEqual(outcome(await list(b)), [401, 'sign_in']);
 });

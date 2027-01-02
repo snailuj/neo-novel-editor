@@ -21,7 +21,7 @@ export interface Context {
   files: Files; codes: Codes; sessions: Sessions; ceremonies: Ceremonies; identify: Identify; log: Log; idleLimitMs: number; now: () => number;
 }
 
-type Route = (c: Context, asked: Asked) => Promise<Reply>;
+export type Route = (c: Context, asked: Asked) => Promise<Reply>;
 
 const COOKIE = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 const DEVICE_SECONDS = 400 * 24 * 60 * 60;
