@@ -101,3 +101,23 @@ export function firstCommit(root: string, made: ReturnType<typeof conversionsIn>
   }
   return git(root, 'log', '--follow', '--diff-filter=A', '--format=%ct', rev, '--', rel).trim().split('\n').at(-1) || undefined;
 }
+
+/**
+ * When each file under `dirs` first came into git, in seconds since the epoch, through its
+ * renames and the file it was converted from. One reading of the log, however many files.
+ */
+export function bornTimes(root: string, dirs: readonly string[]): Map<string, number> {
+  const made = conversionsIn(root);
+  const born = new Map<string, number>();
+  for (const { head, changes } of logged(root, '%H %ct', '-M', '--topo-order', '--', ...dirs, RECORD).reverse()) {
+    const [commit, time] = head.split(' ') as [string, string];
+    const pages = made(commit);
+    // a file taken away and brought back is the same file, so the first time stands
+    for (const [status, from, to] of changes) {
+      const name = to ?? from!;
+      const before = pages.get(name)?.from ?? (status.startsWith('R') ? from! : name);
+      if (!born.has(name)) born.set(name, born.get(before) ?? Number(time));
+    }
+  }
+  return born;
+}

@@ -11,6 +11,7 @@
 import type { RippleJob } from './rulings.ts';
 import { entry, embeddingRank, fuse, lexicalRank, rosterRank, withExtras, type Corpus, type Embed, type Ranked, type Source } from './shortlist.ts';
 import type { RipplePage } from './library.ts';
+import { titleOf } from '../pages/identity.ts';
 
 export const ROSTER_ENTRIES = 30;
 export const LEXICAL_EXTRAS = 10;
@@ -100,6 +101,7 @@ export async function buildPacket(input: PacketInput): Promise<Packet> {
     `- Brief: ${input.briefFile}. Read it before anything else; it is not in this packet.`,
     `- Answer file: ${input.inboxFile}`,
     `- Library: ${input.library} (read-only for you)`,
+    ...(job.names ? [`- The source names these pages and links none of them: ${job.names.map((id) => `[[${titleOf(id)}]] (${id})`).join(', ')}. Rule on each, with a "nothing" line where no change is due.`] : []),
     '',
     CONTRACT,
     '',

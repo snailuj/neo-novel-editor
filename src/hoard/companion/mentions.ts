@@ -100,12 +100,16 @@ function namesFor(pages: readonly WikiPage[], skipped: (name: string) => void) {
   return compiled.names;
 }
 
-/** The pages named in the paragraphs `which` of a chapter, each at its first mention. */
+/**
+ * The pages named in the paragraphs `which` of a chapter, each at its first mention.
+ * `counts` may turn a match down, by the paragraph it is in; the next one is then tried.
+ */
 export function mentionsIn(
   paragraphs: readonly string[],
   which: readonly number[],
   pages: readonly WikiPage[],
   skipped: (name: string) => void = () => {},
+  counts: (hit: Mention, paragraph: string) => boolean = () => true,
 ): Mention[] {
   const patterns = namesFor(pages, skipped);
   const hits: Mention[] = [];
@@ -122,7 +126,8 @@ export function mentionsIn(
           re.lastIndex = m.index + 1;
           continue;
         }
-        hits.push({ page, pIdx, off: m.index, len: m[0].length, text: text.slice(m.index, end) });
+        const hit = { page, pIdx, off: m.index, len: m[0].length, text: text.slice(m.index, end) };
+        if (counts(hit, text)) hits.push(hit);
       }
     }
   }

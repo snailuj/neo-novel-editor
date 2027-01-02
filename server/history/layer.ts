@@ -8,8 +8,9 @@ import { blameChapter, blamePage, type BlameLine } from './blame.ts';
 import { Checkpoints, type Clock } from './checkpoints.ts';
 import type { Gate } from './gate.ts';
 import { commitAll, pairOf, whoFor, type AuthorsEdit, type Identity, type Reason, type Who } from './commit.ts';
+import { changedSince, showAt } from './history.ts';
 import { noteTimes, type NoteTimes } from './note-times.ts';
-import { blobPath, literalSpec, libraryNames, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import { repoState, syncedFolder, type RepoState } from './repo.ts';
 import { GitError, type Git, type GitLog } from './runner.ts';
 import { keepHistory, type Started } from './start.ts';
@@ -226,15 +227,7 @@ export class GitLayer {
 
   /** A file as a commit holds it (rel from the library); null when it lacks it or there is no history. */
   async show(commit: string, rel: string): Promise<string | null> {
-    if (this.#state.state !== 'tracked') return null;
-    const { git } = this.#o;
-    try {
-      const { stdout } = await git.run(this.#repo.library, ['cat-file', 'blob', `${commit}:${blobPath(this.#repo, rel)}`]);
-      return stdout;
-    } catch (err) {
-      if (err instanceof GitError && err.kind === 'exit') return null;
-      throw err;
-    }
+    return this.#state.state === 'tracked' ? showAt(this.#o.git, this.#repo, commit, rel) : null;
   }
 
   /**
@@ -242,24 +235,8 @@ export class GitLayer {
    * whether any of those commits was not the librarian's. Oldest first.
    */
   async changed(from: string, to: string, under: string): Promise<{ rel: string; byAuthor: boolean }[]> {
-    if (this.#state.state !== 'tracked') return [];
     const { git, settings, log } = this.#o;
-    const { stdout } = await git.run(this.#repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(this.#repo, under)]);
-    // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
-    const files = new Map<string, boolean>();
-    let author = false;
-    let names: string[] = [];
-    const flush = () => {
-      for (const rel of libraryNames(this.#repo, names, log)) files.set(rel, (files.get(rel) ?? false) || author);
-      names = [];
-    };
-    for (const line of stdout.split('\n')) {
-      if (line.startsWith('@@')) { flush(); author = line.slice(2).trim() !== settings.librarian.email; continue; }
-      if (!line.trim()) continue;
-      names.push(line);
-    }
-    flush();
-    return [...files].map(([rel, byAuthor]) => ({ rel, byAuthor }));
+    return this.#state.state === 'tracked' ? changedSince(git, this.#repo, settings.librarian.email, { from, to, under, log }) : [];
   }
 
   /** When each note last changed, by the writer and by the librarian; null in a library with no history. */
