@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { openCodes } from '../../../server/sign-in/codes.ts';
 import { openFiles } from '../../../server/sign-in/files.ts';
 import { authenticator, type Authenticator, type Twist } from '../../support/passkey.ts';
-import { addOptions, addPasskey, browser, check, codeFor, NAME, ORIGIN, SESSION, type Browser } from '../../support/sign-in-browser.ts';
+import { addOptions, addPasskey, browser, check, codeFor, DEVICE, NAME, ORIGIN, SESSION, type Browser } from '../../support/sign-in-browser.ts';
 import { appDevice, passkeyDevice } from '../../support/sign-in.ts';
 import { tempHoard } from './hoard.ts';
 import { clientAt, launch, startServer } from './support.ts';
@@ -48,10 +48,12 @@ const ROUTES: [method: string, url: string, json?: object][] = [
   ['GET', DEVICES_URL],
   ['POST', `${DEVICES_URL}/code/options`, {}],
   ['POST', `${DEVICES_URL}/code`, { ceremony: 'x', response: {} }],
+  ['POST', `${DEVICES_URL}/remove/options`, { id: 'x' }],
+  ['POST', `${DEVICES_URL}/remove`, { ceremony: 'x', response: {} }],
 ];
 const list = (b: Browser, headers?: Record<string, string>) => b.call('GET', DEVICES_URL, { headers });
 
-type Change = 'code';
+type Change = 'code' | 'remove';
 /** The options of a fresh check for one change, as the page asks for them. */
 async function asked(b: Browser, change: Change, body: object = {}) {
   const r = await b.post(`${DEVICES_URL}/${change}/options`, body);
@@ -63,6 +65,7 @@ const answer = (b: Browser, change: Change, held: Awaited<ReturnType<typeof aske
   b.post(`${DEVICES_URL}/${change}`, { ceremony: held.ceremony, response: key.assert(held.options, b.origin, twist) });
 /** Both calls, for a phone. */
 const makeCode = async ({ b, key }: { b: Browser; key: Authenticator }) => answer(b, 'code', await asked(b, 'code'), key);
+const remove = async ({ b, key }: { b: Browser; key: Authenticator }, id: string) => answer(b, 'remove', await asked(b, 'remove', { id }), key);
 
 test('Code-Dies-With-Its-Maker: once the device that made a code is removed, the code adds nothing', async (t) => {
   const s = await served(t);
@@ -330,4 +333,116 @@ test('the server as started gives the names of --allow-host for the address', as
   b.jar.set(phone.deviceCookie.name, phone.token);
   assert.equal((await check(b, phone.key)).status, 200);
   assert.equal((await makeCode({ b, key: phone.key })).json.address, ORIGIN);
+});
+
+test('a fresh check removes the one device named at its options: it is signed out at once and what it made is dead', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const gone = await s.phone('Gone');
+  const stays = await s.phone('Stays');
+  const code = (await makeCode(gone)).json.code;
+  const held = await asked(one.b, 'remove', { id: gone.id });
+  assert.deepEqual([held.options.userVerification, held.options.allowCredentials.map((c) => c.id)], ['required', [one.key.id]]);
+  const file = path.join(s.dir, 'devices', `${gone.id}.json`);
+  const added = readFileSync(file, 'utf8');
+  const r = await one.b.post(`${DEVICES_URL}/remove`, { ceremony: held.ceremony, response: one.key.assert(held.options, ORIGIN), id: stays.id });
+  assert.deepEqual([r.status, r.json, r.headers['set-cookie']], [200, { removed: gone.id }, undefined]);
+  assert.deepEqual(outcome(await gone.b.call('GET', '/v1/state')), [401, 'not_added']);
+  assert.equal(existsSync(path.join(s.dir, 'use', `${gone.id}.json`)), false);
+  assert.deepEqual(outcome(await addOptions(browser(s.client), code)), [403, 'bad_code']);
+  assert.deepEqual([await s.reads(one.b), await s.reads(stays.b)], [200, 200]);
+  assert.deepEqual(s.lines.filter((l) => l.msg === 'signin.removed'), [{ level: 'info', msg: 'signin.removed', id: gone.id, by: one.id }]);
+  writeFileSync(file, added); // back, so that only its session can tell
+  assert.deepEqual(outcome(await gone.b.call('GET', '/v1/state')), [401, 'sign_in'], 'its session ended too');
+});
+
+test('an app\'s device can be removed too', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const app = await appDevice(s.h.state, 'Desk');
+  const asApp = () => browser(s.client).call('GET', '/v1/state', { headers: app.headers }).then((r) => r.status);
+  assert.equal(await asApp(), 200);
+  assert.equal((await remove(one, app.id)).status, 200);
+  assert.equal(await asApp(), 401);
+});
+
+test('removing the device that asks clears both its cookies, and the last device may go', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const r = await remove(one, one.id);
+  assert.deepEqual([r.status, r.json], [200, { removed: one.id }]);
+  assert.deepEqual([r.headers['set-cookie']].flat(), [DEVICE, SESSION].map((name) => `${name}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`));
+  assert.deepEqual(readdirSync(path.join(s.dir, 'devices')), []);
+  assert.deepEqual(await one.b.status(), { added: false, signedIn: false, kind: null, idleLimitMs: 30 * 60_000 });
+});
+
+test('only a device that is there can be asked to go: an unreadable file is for the computer', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  writeFileSync(path.join(s.dir, 'devices', 'broken.json'), '{');
+  for (const body of [null, 'x', {}, { id: 7 }, { id: 'nobody' }, { id: 'broken' }, { id: '../code' }, { id: 'Two' }]) {
+    assert.deepEqual(outcome(await one.b.post(`${DEVICES_URL}/remove/options`, body as object)), [404, 'no_device'], JSON.stringify(body));
+  }
+  assert.equal(readdirSync(path.join(s.dir, 'devices')).length, 3);
+  const held = await asked(one.b, 'remove', { id: two.id });
+  s.command('remove', 'Two');
+  assert.deepEqual(outcome(await answer(one.b, 'remove', held, one.key)), [404, 'no_device']);
+  assert.equal(s.lines.some((l) => l.msg === 'signin.removed'), false);
+});
+
+test('Each-Change-Has-Its-Own-Check: no other ceremony removes, and a removal\'s does nothing else', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  const three = await s.phone('Three');
+  const count = () => readdirSync(path.join(s.dir, 'devices')).length;
+  const none = async (what: string, r: { status: number; json: any; headers: Record<string, unknown> }) => {
+    assert.deepEqual([...outcome(r), r.headers['set-cookie']], [403, 'check_failed', undefined], what);
+    assert.deepEqual([count(), existsSync(path.join(s.dir, 'code.json'))], [3, false], what);
+  };
+  const forThree = () => asked(one.b, 'remove', { id: three.id });
+
+  await none('an open session alone', await one.b.post(`${DEVICES_URL}/remove`, { id: three.id }));
+  await none('an ordinary check\'s ceremony', await answer(one.b, 'remove', (await one.b.post('/v1/sign-in/check/options')).json, one.key));
+  await none('a code\'s ceremony', await answer(one.b, 'remove', await asked(one.b, 'code'), one.key));
+  await none('a removal\'s ceremony for a code', await answer(one.b, 'code', await forThree(), one.key));
+  const atCheck = await forThree();
+  const session = one.b.jar.get(SESSION);
+  await none('a removal\'s ceremony at the check', await one.b.post('/v1/sign-in/check', { ceremony: atCheck.ceremony, response: one.key.assert(atCheck.options, ORIGIN) }));
+  assert.equal(one.b.jar.get(SESSION), session);
+  await none('another device\'s ceremony, with its maker\'s passkey', await answer(two.b, 'remove', await forThree(), one.key));
+  await none('another device\'s ceremony, with its own', await answer(two.b, 'remove', await forThree(), two.key));
+  await none('no user verification', await answer(one.b, 'remove', await forThree(), one.key, { uv: false }));
+  await none('another passkey', await answer(one.b, 'remove', await forThree(), two.key));
+
+  const held = await forThree();
+  const response = one.key.assert(held.options, ORIGIN);
+  const post = () => one.b.post(`${DEVICES_URL}/remove`, { ceremony: held.ceremony, response });
+  assert.equal((await post()).status, 200, 'the twin');
+  assert.deepEqual(outcome(await post()), [403, 'check_failed'], 'the same answer again');
+  assert.equal(count(), 2);
+});
+
+test('Session-And-Check-Same-Device: a session ended, or a device removed, after the options removes nothing', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  const held = await asked(one.b, 'remove', { id: two.id });
+  await one.b.post('/v1/sign-in/out');
+  assert.deepEqual(outcome(await answer(one.b, 'remove', held, one.key)), [401, 'sign_in']);
+  assert.equal((await check(one.b, one.key)).status, 200);
+  const next = await asked(one.b, 'remove', { id: two.id });
+  s.command('remove', 'One');
+  assert.deepEqual(outcome(await answer(one.b, 'remove', next, one.key)), [401, 'not_added']);
+  assert.equal(await s.reads(two.b), 200);
+});
+
+test('the passkey\'s counter is stored after a check for a removal', async (t) => {
+  const s = await served(t);
+  const one = await s.phone('One');
+  const two = await s.phone('Two');
+  assert.equal((await answer(one.b, 'remove', await asked(one.b, 'remove', { id: two.id }), one.key, { counter: 7 })).status, 200);
+  assert.equal((await check(one.b, one.key, { counter: 7 })).status, 403);
+  assert.equal((await check(one.b, one.key, { counter: 8 })).status, 200);
 });

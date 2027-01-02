@@ -9,8 +9,13 @@ import type { Reply } from '../http.ts';
 import { CODE_MINUTES } from './codes.ts';
 import type { Device } from './files.ts';
 import type { Ceremony } from './memory.ts';
-import { answered, checkFailed, notSignedIn, passed, type Asked, type Context, type Route } from './routes.ts';
+import { answered, checkFailed, COOKIE, notSignedIn, passed, type Asked, type Context, type Route } from './routes.ts';
 import { checkOptions, partyOf } from './webauthn.ts';
+import { DEVICE_COOKIE, SESSION_COOKIE } from './who.ts';
+
+const noDevice = () => new ApiError('no_device', 404, 'no such device is added');
+/** Both cookies, taken back. */
+const SIGNED_OUT = { 'Set-Cookie': [DEVICE_COOKIE, SESSION_COOKIE].map((name) => `${name}=; Max-Age=0; ${COOKIE}`) };
 
 /** The device that asks. */
 async function asker(c: Context, headers: IncomingHttpHeaders): Promise<Device> {
@@ -22,9 +27,11 @@ async function asker(c: Context, headers: IncomingHttpHeaders): Promise<Device> 
 
 /** A ceremony for a change: every one but the way in. */
 type Change = Exclude<Ceremony, { purpose: 'add' | 'check' }>;
+/** What a change is for, before it has a challenge and a device. */
+type For = { purpose: 'code' } | { purpose: 'remove'; target: string };
 
 /** The options of a check for one change, by this device's own passkey. */
-async function toProve(c: Context, headers: IncomingHttpHeaders, device: Device, change: { purpose: 'code' }): Promise<Reply> {
+async function toProve(c: Context, headers: IncomingHttpHeaders, device: Device, change: For): Promise<Reply> {
   const party = partyOf(headers.host);
   if (device.rpId !== party.rpId) throw notSignedIn(false);
   const options = await checkOptions(party, device);
@@ -43,6 +50,9 @@ async function proven<P extends Change['purpose']>(c: Context, { headers, json }
   await passed(c, party, change.challenge, response, device);
   return { device, held };
 }
+
+/** Whether a device of this id is added; an unreadable file is not one to remove from here. */
+const isAdded = async (c: Context, id: unknown): Promise<boolean> => (await c.files.devices()).devices.some((d) => d.id === id);
 
 /** The https address a new device opens: the one asked by, or else a name the server was given. */
 function addressFor(host: string | undefined, allowHosts: readonly string[]): string | null {
@@ -72,9 +82,29 @@ const code: Route = async (c, asked) => {
   return { status: 200, json: { code: made, minutes: CODE_MINUTES, address: addressFor(asked.headers.host, c.allowHosts) } };
 };
 
+const removeStart: Route = async (c, { headers, json }) => {
+  const body = await json(); // first, as in `proven`
+  const device = await asker(c, headers);
+  const { id } = (body ?? {}) as { id?: unknown };
+  if (!await isAdded(c, id)) throw noDevice();
+  return toProve(c, headers, device, { purpose: 'remove', target: id as string });
+};
+
+const remove: Route = async (c, asked) => {
+  // which one goes was fixed at the options
+  const { device, held: { target } } = await proven(c, asked, 'remove');
+  if (!await isAdded(c, target)) throw noDevice();
+  await c.files.removeDevice(target);
+  c.sessions.end(target);
+  c.log('info', 'signin.removed', { id: target, by: device.id });
+  return { status: 200, json: { removed: target }, ...(target === device.id ? { headers: SIGNED_OUT } : {}) };
+};
+
 /** By `METHOD path`, beside the way in (routes.ts). */
 export const DEVICE_ROUTES: Record<string, Route> = {
   'GET /v1/sign-in/devices': list,
   'POST /v1/sign-in/devices/code/options': codeStart,
   'POST /v1/sign-in/devices/code': code,
+  'POST /v1/sign-in/devices/remove/options': removeStart,
+  'POST /v1/sign-in/devices/remove': remove,
 };

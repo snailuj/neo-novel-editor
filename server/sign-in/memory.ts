@@ -43,7 +43,8 @@ export type Sessions = ReturnType<typeof openSessions>;
 export type Ceremony = { challenge: string } & (
   | { purpose: 'add'; codeHash: string; name: string }
   | { purpose: 'check'; deviceId: string }
-  | { purpose: 'code'; deviceId: string });
+  | { purpose: 'code'; deviceId: string }
+  | { purpose: 'remove'; deviceId: string; target: string });
 
 const CEREMONY_MS = 5 * 60_000;
 /**

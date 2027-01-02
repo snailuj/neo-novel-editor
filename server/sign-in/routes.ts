@@ -25,7 +25,7 @@ export interface Context {
 
 export type Route = (c: Context, asked: Asked) => Promise<Reply>;
 
-const COOKIE = 'Path=/; Secure; HttpOnly; SameSite=Strict';
+export const COOKIE = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 const DEVICE_SECONDS = 400 * 24 * 60 * 60;
 const NAME_LENGTH = 60;
 
