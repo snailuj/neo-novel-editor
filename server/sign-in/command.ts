@@ -28,7 +28,8 @@ async function list(files: Files, say: Say): Promise<number> {
   for (const d of devices.sort((a, b) => a.addedAt.localeCompare(b.addedAt))) {
     // an app is never checked
     const checked = await files.used(d.id).then((u) => time(u?.checkedAt), () => 'cannot be read');
-    say(`${d.id}  ${d.name}  ${d.kind}  added ${time(d.addedAt)}  last check ${checked}`);
+    const from = d.addedBy ? `  added from ${d.addedBy.name}` : '';
+    say(`${d.id}  ${d.name}  ${d.kind}  added ${time(d.addedAt)}  last check ${checked}${from}`);
   }
   for (const id of unreadable) say(`${id}  its file cannot be read, so it signs in nowhere`);
   if (devices.length + unreadable.length === 0) say('No device is added.');

@@ -10,13 +10,18 @@ import type { Log } from '../log.ts';
 
 export type Kind = 'passkey' | 'app';
 
+/** The device whose browser made a code, and so the one a device added with it came from. */
+export interface Maker { id: string; name: string }
 export interface Device {
   id: string; name: string; kind: Kind; tokenHash: string; addedAt: string;
   /** Of a passkey device: where the passkey works, its id and its public key. */
   rpId?: string; credentialId?: string; publicKey?: string; transports?: string[];
+  /** Absent where the code was made on the computer. */
+  addedBy?: Maker;
 }
 export interface Used { counter: number; checkedAt: string }
-export interface Code { hash: string; kind: Kind; expiresAt: number }
+/** `by`: absent for a code made on the computer. */
+export interface Code { hash: string; kind: Kind; expiresAt: number; by?: Maker }
 
 export interface Files {
   /** The devices added, and the ids of files that cannot be read. It throws when the folder cannot be. */
@@ -51,10 +56,14 @@ export function newDevice(kind: Kind, name: string, now: Date): { device: Device
 
 const isText = (x: unknown): x is string => typeof x === 'string' && x !== '';
 
+/** None at all, or a whole one. */
+const isMaker = (x: unknown): x is Maker | undefined =>
+  x === undefined || (isText((x as Maker | null)?.id) && isText((x as Maker).name));
+
 function isDevice(x: unknown, id: string): x is Device {
   const d = x as Partial<Device> | null;
   if (d === null || typeof d !== 'object' || d.id !== id || (d.kind !== 'passkey' && d.kind !== 'app')) return false;
-  if (![d.name, d.addedAt].every(isText) || !/^[0-9a-f]{64}$/.test(String(d.tokenHash))) return false;
+  if (![d.name, d.addedAt].every(isText) || !isMaker(d.addedBy) || !/^[0-9a-f]{64}$/.test(String(d.tokenHash))) return false;
   return d.kind === 'app' || [d.rpId, d.credentialId, d.publicKey].every(isText);
 }
 
@@ -63,7 +72,7 @@ const isUsed = (x: unknown): x is Used => Number.isSafeInteger((x as Used | null
 function isCode(x: unknown): x is Code {
   const c = x as Partial<Code> | null;
   return c !== null && typeof c === 'object' && isText(c.hash) && (c.kind === 'passkey' || c.kind === 'app')
-    && Number.isFinite(c.expiresAt);
+    && Number.isFinite(c.expiresAt) && isMaker(c.by);
 }
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';

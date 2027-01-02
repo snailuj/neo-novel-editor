@@ -95,10 +95,11 @@ const add: Route = async (c, { headers, json }) => {
   const party = partyOf(headers.host);
   const { held, response } = await answered(c, json, 'add');
   const { counter, ...passkey } = await verified(c, () => verifyAdd(party, held.challenge, response));
+  const addedBy = await c.codes.maker(held.codeHash);
   // spent here and not at the options, so a passkey that fails leaves the code to try again
   if (!await c.codes.spend(held.codeHash)) throw badCode();
   const { device, token } = newDevice('passkey', held.name, new Date(c.now()));
-  const added = { ...device, rpId: party.rpId, ...passkey };
+  const added = { ...device, rpId: party.rpId, ...passkey, ...(addedBy ? { addedBy } : {}) };
   await c.files.addDevice(added);
   await c.files.writeUsed(added.id, { counter, checkedAt: new Date(c.now()).toISOString() });
   c.log('info', 'signin.added', { id: added.id, kind: added.kind });
