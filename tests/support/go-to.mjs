@@ -1,7 +1,7 @@
 // "Go to a note or book" (src/palette/go-to.ts) as the specs open it and read it.
 import { expect } from '@playwright/test';
 import { launchVault, note, placeButton, VAULT } from './notes-vault.mjs';
-import { seedBook } from './electron-profile.mjs';
+import { resize, seedBook } from './launch.mjs';
 
 export const GO = '#go-to';
 export const GO_FIELD = '#go-field';
@@ -21,7 +21,7 @@ const FIRST = '<p>The harbour floods twice a day.</p><p>A second line about rope
 /** NEO on a vault with two books, on the shelf, in the first book or on the Notes screen. */
 export async function launchGo(side, options = {}) {
   const vault = await launchVault({ notes: NOTES, ...options });
-  await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
+  await resize(vault.app, vault.page, 1440, 900);
   await placeButton(vault.page, 'books').click();
   vault.other = await seedBook(vault.page, '<p>Lamps along the wall.</p>', { title: 'Harbour lights' });
   await vault.page.evaluate(() => backToShelf());

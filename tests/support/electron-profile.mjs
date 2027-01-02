@@ -13,7 +13,7 @@ const isolation = createRequire(import.meta.url)('../../scripts/isolate-test-app
 
 // A first-run-complete library with one shelf. outlineView 'list' and hintShown
 // keep the Outline cards and the first-run hint out of the way of the tests.
-async function seedLibrary(profile) {
+export async function seedLibrary(profile) {
   const library = path.join(profile, 'documents', 'NEO Library');
   await mkdir(library, { recursive: true });
   await writeFile(path.join(library, 'library.json'), JSON.stringify({

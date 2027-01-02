@@ -1,6 +1,6 @@
 // The command palette (src/palette) as the specs open it, read it and run from it.
 import { expect } from '@playwright/test';
-import { seedBook } from './electron-profile.mjs';
+import { resize, seedBook } from './launch.mjs';
 import { launchVault, note, openNote, placeButton } from './notes-vault.mjs';
 
 export const PALETTE = '#command-palette';
@@ -49,7 +49,7 @@ export const choose = (page, selector, from, to = from) => page.evaluate(({ sele
 /** NEO on the shelf, in a book or in a note of the vault. */
 export async function launch(side, options = {}) {
   const vault = await launchVault({ notes: NOTES, ...options });
-  await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
+  await resize(vault.app, vault.page, 1440, 900);
   if (side === 'notes') {
     await openNote(vault.page, 'Bells', 'Lore');
     // the note is drawn once more when the notes it can link to have been read (note-edit.ts), and words chosen by a script just then are let go

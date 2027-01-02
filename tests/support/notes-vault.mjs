@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile } from './electron-profile.mjs';
+import { launchProfile } from './launch.mjs';
 
 export const note = (title, body) => `<!doctype html>\n<meta charset="utf-8">\n<title>${title}</title>\n<body>\n<h1>${title}</h1>\n${body}\n</body>\n`;
 
@@ -92,33 +92,7 @@ export async function editAt(page, words) {
 /** The file of a note as it is on disk. */
 export const onDisk = (library, id) => readFileSync(path.join(library, ...id.split('/')), 'utf8');
 
-/**
- * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail',
- * 'hang', which never answers, 'hold' and 'fail late', which are made or fail once `release` is called,
- * 'made late', which is made at once and answers then, 'lost', which is made and fails, or an
- * object, which has the answer changed by it.
- * The others go through, and with `only` so do those for a page whose id does not begin so.
- */
-export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
-  const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
-  const real = (globalThis.__real ??= handlers.get('plugin:invoke'));
-  handlers.set('plugin:invoke', (e, id, channel, payload) => {
-    if (how.only && !(payload?.page ?? payload?.id)?.startsWith(how.only)) return real(e, id, channel, payload);
-    // held on to, for Electron answers an invoke whose promise is garbage
-    if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
-    if (how[channel] === 'fail') throw new Error('the disk could not be reached');
-    if (how[channel] === 'refuse') return Promise.resolve({ result: { ok: false, reason: 'refused', findings: [{ message: 'A tag is left open.' }] } });
-    if (how[channel] === 'fail late') return new Promise((_resolve, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
-    if (how[channel] === 'made late') return Promise.resolve(real(e, id, channel, payload)).then((answer) => new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(answer)); }));
-    if (how[channel] === 'lost') return Promise.resolve(real(e, id, channel, payload)).then(() => { throw new Error('the disk could not be reached'); });
-    if (typeof how[channel] === 'object') return Promise.resolve(real(e, id, channel, payload)).then(({ result }) => ({ result: { ...result, ...how[channel] } }));
-    if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });
-    return real(e, id, channel, payload);
-  });
-}, how);
-/** The calls held so far, made. */
-export const release = (app) => app.evaluate(() => { for (const make of globalThis.__held.splice(0)) make(); });
-/** How many calls wait to be made. */
-export const holding = (app) => app.evaluate(() => globalThis.__held?.length ?? 0);
+/** What becomes of the window's calls to the plugin's main half, and of those held: launch.mjs, which says each way of it. */
+export { answers, holding, release } from './launch.mjs';
 /** Every file of the vault as it is on disk, by its id. */
 export const vaultOnDisk = (library, notes = VAULT) => Object.fromEntries(Object.keys(notes).map((id) => [id, onDisk(library, id)]));

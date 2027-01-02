@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchProfile, seedBook } from './electron-profile.mjs';
+import { launchProfile, seedBook } from './launch.mjs';
 import { columnSettled } from './library-pages.mjs';
 
 export { columnSettled };

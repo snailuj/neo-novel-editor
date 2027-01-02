@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { seedBook } from './electron-profile.mjs';
+import { resize, seedBook } from './launch.mjs';
 import { columnSettled } from './library-pages.mjs';
 import { launchVault } from './notes-vault.mjs';
 
@@ -24,8 +24,7 @@ export async function launchBook({ notes = NOTES, book = {}, html = '<p>Ness rea
   const vault = await launchVault({ notes, ...launch });
   try {
     const { app, page, library } = vault;
-    await app.evaluate(({ BrowserWindow }, width) => { BrowserWindow.getAllWindows()[0].setContentSize(width, 900); }, width);
-    await page.waitForFunction((width) => innerWidth === width, width);
+    await resize(app, page, width, 900);
     const bookId = await seedBook(page, html, { title: 'Low Water', hub: HUB, ...book });
     await page.evaluate(() => saveMeta()); // NEO fills in the empty parts of a book.json as it saves one for the first time
     await showTab(page);
