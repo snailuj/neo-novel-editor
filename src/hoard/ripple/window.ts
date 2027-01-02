@@ -4,6 +4,7 @@
 // The section is drawn when it is shown or after a run, never while the writer types.
 // Beside a book a proposal's buttons stay hidden until its card is hovered or holds the focus.
 // Below them are the notes that have suggestions typed in their text (typed-notes.ts).
+import { isTaskNote } from '../../librarian/tasks/notes.ts';
 import { isUnread } from '../pages/identity.ts';
 import { startTypedNotes } from './typed-notes.ts';
 
@@ -45,6 +46,7 @@ export async function rippleThisPage(neo: Pick<NeoApiV4, 'invoke'>, currentPage:
   const page = currentPage();
   if (!page) return { text: 'No page is open. Open one from Pages in the left pane, or from the list on the Notes screen, then choose Ripple This Page.', bad: true };
   if (isUnread(page)) return { text: 'Ripple leaves templates out. Open a note, then choose Ripple This Page.', bad: true };
+  if (isTaskNote(page)) return { text: 'Ripple leaves the task notes alone. Open another note, then choose Ripple This Page.', bad: true };
   try {
     const asked = await neo.invoke('ripple.ask', { page }) as { made: boolean; packet: string | null };
     const title = page.slice(page.lastIndexOf('/') + 1).replace(/\.html$/, '');
