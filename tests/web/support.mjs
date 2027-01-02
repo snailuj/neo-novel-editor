@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
+import { passkeyDevice } from '../support/sign-in.ts';
 import { withoutHooks } from '../support/without-hooks.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -21,6 +22,20 @@ ${body}
 </body>
 </html>
 `;
+
+/**
+ * A phone's fingerprint reader, in Chromium, for what this page asks of it: with `set(false)` the finger is not
+ * the owner's. `key` is a passkey it has already; `counter` is past any that another tab's reader has given.
+ */
+export async function fingerprints(page, key, { verified = true, counter = 0 } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: verified, automaticPresenceSimulation: true },
+  });
+  if (key) await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { ...key.virtual('localhost'), signCount: counter } });
+  return { set: (isUserVerified) => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified }) };
+}
 
 /** A clone holding `files`, served with these folders. */
 export async function vault(files, folders = 'inbox,lore,projects,sources,writing') {
@@ -49,8 +64,10 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     child.on('exit', (code) => reject(new Error(`the server stopped (${code}): ${said}`)));
   });
   const browser = await chromium.launch();
+  const url = `http://localhost:${port}/`; // a passkey needs a name, and a number is none
+  let tabs = 0;
   return {
-    git, repo,
+    git, repo, url, browser, state: path.join(temp, 'state'),
     read: (name) => fs.readFileSync(path.join(repo, name), 'utf8'),
     write: (name, text) => fs.writeFileSync(path.join(repo, name), text),
     remove: (name) => fs.rmSync(path.join(repo, name)),
@@ -63,6 +80,17 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
       page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
       await page.goto(`http://127.0.0.1:${port}/`);
       return { context: own, page, errors };
+    },
+    /** A phone added before, with its passkey and no session: the page comes up locked. `of`: one more tab of that phone. */
+    async added({ of, at = '', ...options } = {}) {
+      const own = of ?? { context: await browser.newContext({ ...devices['Pixel 7'], ...options }), errors: [], phone: await passkeyDevice(path.join(temp, 'state')) };
+      await own.context.addCookies([own.phone.deviceCookie]);
+      const page = await own.context.newPage();
+      page.on('pageerror', (e) => own.errors.push(String(e)));
+      page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) own.errors.push(m.text()); });
+      const finger = await fingerprints(page, own.phone.key, { counter: 1000 * tabs++ });
+      await page.goto(url + at);
+      return { ...own, page, finger };
     },
     async close() {
       await browser.close();

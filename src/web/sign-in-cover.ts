@@ -115,7 +115,7 @@ export function createCover(card: Card, name: string): Cover {
   function goUp(): void {
     if (up) return;
     up = true;
-    upAt = performance.now();
+    upAt = root.classList.contains(COVERED) ? -Infinity : performance.now(); // a page only now opened had nothing to type in
     address = { state: history.state, href: location.href };
     place ??= leaveIt();
     title.hide();
