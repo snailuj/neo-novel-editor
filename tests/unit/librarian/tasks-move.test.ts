@@ -81,3 +81,11 @@ test('a copy a person made of a filed or retired task stays where they put it', 
     assert.deepEqual([v.tasks(), v.done()], [was, done], copy);
   }
 });
+
+test('a line under a retired task is part of it, and a copy of it in the backlog takes nothing from it', (t) => {
+  const done = doneNote({ Retired: parent('Learn the oboe', 'retired:2027-03-03 dddd1', [li('Buy reeds', 'dddd2'), ...parent('Find a teacher', 'dddd3', [li('Ring round', 'dddd4')])]) });
+  const was = backlog({ New: [li('Buy reeds', 'dddd2'), li('Ring round', 'dddd4')] });
+  const v = tasksVault(t, was, done);
+  assert.equal(v.run('file').code, 0);
+  assert.deepEqual([count(v, 'Buy reeds'), count(v, 'Ring round')], [[1, 1], [1, 1]]);
+});

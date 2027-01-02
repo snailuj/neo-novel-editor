@@ -89,6 +89,8 @@ function finishOne(draft: Draft): boolean {
     const twin = inDone.tail && here.get(inDone.tail.id);
     // only a task moves: two notes alike under their tasks are nobody's copies
     if (!twin || !twin[0].task || !inDone.task || twin[0].unclear || inDone.unclear) continue;
+    // a line under a retired task is part of that task, whatever is copied from it
+    if (above.some((a) => a.tail?.dates.retired)) continue;
     const from = leftOver(twin[0], inDone);
     if (!from) continue;
     const [item, over] = from === 'tasks' ? twin : [inDone, above];

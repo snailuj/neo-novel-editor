@@ -60,7 +60,8 @@ function tailFor(d: Dice, ids: string[], closed: 'open' | 'done' | 'retired'): s
 }
 
 function itemLines(d: Dice, ids: string[], closed: 'open' | 'done' | 'retired', depth: number): string[] {
-  const box = closed === 'done' || (closed === 'open' && d.chance(0.25)) ? TICKED : BOX;
+  // now and then a filed task someone has unticked by hand
+  const box = (closed === 'done' && d.chance(0.9)) || (closed === 'open' && d.chance(0.25)) ? TICKED : BOX;
   const words = Array.from({ length: 1 + d.int(3) }, () => d.pick(WORDS)).join(' ');
   const tail = d.chance(0.75) ? tailFor(d, ids, closed === 'open' && box === TICKED ? 'done' : closed) : '';
   const own = d.chance(0.1) ? `<p>${box} ${words}${tail}</p>` : `${box} ${words}${tail}`;
@@ -96,8 +97,10 @@ function tasksIn(...texts: string[]) {
   for (const text of texts) {
     for (const [item] of walk(parseNote(text).items)) {
       if (!item.task || !item.tail) continue;
+      // a task that is not ticked has no day it was done, once anything has put it right
+      const tail = item.ticked ? item.tail : { ...item.tail, dates: { ...item.tail.dates, done: undefined } };
       const under = [...walk(item.children)].flatMap(([i]) => (i.tail ? [i.tail.id] : []));
-      held.set(item.tail.id, [...(held.get(item.tail.id) ?? []), { as: JSON.stringify([item.words, item.ticked, item.tail]), under }]);
+      held.set(item.tail.id, [...(held.get(item.tail.id) ?? []), { as: JSON.stringify([item.words, item.ticked, tail]), under }]);
     }
   }
   return held;
@@ -130,6 +133,10 @@ function command(d: Dice, before: ReturnType<typeof tasksIn>): { argv: string[];
 
 type Vault = ReturnType<typeof tasksVault>;
 
+/** Whether the done note holds an open task that the next write moves back. */
+const leftOpen = (done: string): boolean => [...walk(parseNote(done).items)]
+  .some(([item, above]) => item.task && !item.ticked && ![item, ...above].some((i) => i.tail?.dates.retired));
+
 /** Runs a command, its nth write failing where `failAt` says so. */
 function runFailing(v: Vault, argv: string[], failAt: number) {
   let writes = 0;
@@ -155,7 +162,8 @@ function checkTasks(before: ReturnType<typeof tasksIn>, after: ReturnType<typeof
 function step(d: Dice, v: Vault, reference: Map<string, number>, label: string) {
   const before = tasksIn(v.tasks(), v.done());
   const { argv, named } = command(d, before);
-  const failAt = d.chance(0.25) ? 1 + d.int(3) : 0;
+  const failAt = d.chance(0.25) ? 1 + d.int(5) : 0;
+  const open = leftOpen(v.done());
   const got = runFailing(v, argv, failAt);
   const where = `${label}: ${argv.join(' ')}\n${got.out}${got.err}\n--- tasks\n${v.tasks()}\n--- done\n${v.done()}`;
   assert.ok(got.code === 0 || got.code === 1 || (got.code === 3 && failAt > 0), where);
@@ -163,12 +171,14 @@ function step(d: Dice, v: Vault, reference: Map<string, number>, label: string) 
   assert.deepEqual(lost(reference, words), [], where);
   checkTasks(before, tasksIn(v.tasks(), v.done()), named, where);
   const cut = got.code === 3;
-  return { cut, ran: got.code === 0 ? argv[0]! : '', reference: cut ? reference : words };
+  const returned = open && !leftOpen(v.done());
+  return { cut, returned, ran: got.code === 0 ? argv[0]! : '', reference: cut ? reference : words };
 }
 
 test('no run of commands loses a line of words or changes a task it did not name', (t) => {
   const ran: string[] = [];
   let cut = 0;
+  let returned = 0;
   for (let seed = 1; seed <= 150; seed++) {
     const d = dice(seed);
     const [tasks, done] = notes(d);
@@ -179,6 +189,7 @@ test('no run of commands loses a line of words or changes a task it did not name
       const got = step(d, v, reference, `seed ${seed}, step ${i}`);
       reference = got.reference;
       cut += Number(got.cut);
+      returned += Number(got.returned);
       ran.push(got.ran);
     }
   }
@@ -188,4 +199,5 @@ test('no run of commands loses a line of words or changes a task it did not name
     assert.ok(times > 20, `${name} ran ${times} times`);
   }
   assert.ok(cut > 40, `only ${cut} runs were cut short`);
+  assert.ok(returned > 40, `only ${returned} runs moved an open task back`);
 });
