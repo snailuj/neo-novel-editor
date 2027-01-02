@@ -37,6 +37,18 @@ test('only the last code, at the end of the words and ending in an ID, is the ta
   }
 });
 
+test('an older ID of 6 characters is an ID with no date beside it, as the vault\'s gate reads it', () => {
+  for (const [line, words, id] of [
+    ['Mend the net <code>abc6de</code>', 'Mend the net', 'abc6de'],
+    ['Mend the net <code>family #yard abc6de</code>', 'Mend the net', 'abc6de'],
+    ['Mend the net <code>abc6def</code>', 'Mend the net abc6def', null],
+    ['Mend the net <code>ab6d</code>', 'Mend the net ab6d', null],
+  ] as const) {
+    const got = one(`<li>${box} ${line}</li>`);
+    assert.deepEqual([got.words, got.tail?.id ?? null], [words, id], line);
+  }
+});
+
 test('a task is read in the shapes a person\'s editing leaves', () => {
   for (const [line, ticked] of [
     ['<li><input checked type="checkbox"> Oil the gate <code>qq3zt</code></li>', true],

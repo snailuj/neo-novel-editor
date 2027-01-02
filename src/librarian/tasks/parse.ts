@@ -70,7 +70,7 @@ export interface Doc {
   unread: number;
 }
 
-const ID = /^[a-z0-9]{5}$/;
+const ID = /^[a-z0-9]{5,6}$/;
 const OLD_ID = /^[A-Za-z0-9_-]+$/;
 const DATED = /^(added|planned|due|done|retired):(\d{4}-\d\d-\d\d)$/;
 
@@ -86,7 +86,7 @@ function readPart(tail: Tail, part: string): void {
 
 /**
  * A tail's text in its parts, or null when it does not end in an ID: 5 characters of a-z
- * and 0-9, or an older one of another shape behind a date.
+ * and 0-9, 6 for an older one the vault's gate knows too, or one of another shape behind a date.
  */
 export function parseTail(text: string): Tail | null {
   const parts = text.trim().split(/\s+/);
