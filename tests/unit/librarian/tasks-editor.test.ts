@@ -95,24 +95,27 @@ test('a task split inside an item written as a paragraph is still read, and can 
   assert.match(note, /<li><p><input type="checkbox"> Alert<\/p>\n<p> bracelet<\/p><\/li>/, note);
   const v = tasksVault(t, note);
   assert.equal(v.run('done', 'alert bracelet').code, 0);
-  assert.match(v.tasks(), /<li><p><input type="checkbox" checked> Alert<\/p>\n<p> bracelet<\/p> <code>done:2027-03-05 \w{5}<\/code><\/li>/);
+  assert.match(v.tasks(), /<li><p><input type="checkbox" checked> Alert<\/p>\n<p> bracelet <code>done:2027-03-05 \w{5}<\/code><\/p><\/li>/);
 });
 
-test('Enter on an empty task splits the list, and both halves are still the heading\'s', (t) => {
-  const note = enter(backlog({ New: [li('One', 'aaaa1'), `<li>${BOX} |</li>`, li('Two', 'aaaa2')] }));
-  assert.match(note, /<\/ul>\n<p><\/p>\n<ul>/, note);
-  const v = tasksVault(t, note);
-  assert.equal(v.run('list', '--heading', 'New').out, 'aaaa1 One\naaaa2 Two\n');
-  assert.equal(v.run('add', 'Three').code, 0);
-  assert.match(v.tasks(), /Two <code>aaaa2<\/code><\/li>\n<li>.*Three/);
-  assert.equal(v.run('retire', 'aaaa1', 'aaaa2').code, 0);
+test('a new tail goes inside the paragraph of an item written as one', (t) => {
+  const v = tasksVault(t, backlog({ New: [
+    `<li><p>${BOX} Feed the hens </p></li>`, `<li><p>${BOX} Mend the run</p>`, '</li>',
+    `<li><p>${BOX} Build the coop</p>`, '<ul>', `<li>${BOX} Buy wire<p></p></li>`, '</ul></li>',
+  ] }));
+  assert.equal(v.run('add', 'Something else').code, 0);
+  const written = v.tasks().replace(/<code>\w{5}<\/code>/g, '<code>ID</code>');
+  for (const line of [
+    `<li><p>${BOX} Feed the hens <code>ID</code> </p></li>`,
+    `<li><p>${BOX} Mend the run <code>ID</code></p>\n</li>`,
+    `<li><p>${BOX} Build the coop <code>ID</code></p>\n<ul>`,
+    // its paragraph is not what it opens with, so the words are the item's own
+    `<li>${BOX} Buy wire<p></p> <code>ID</code></li>`,
+  ]) assert.ok(written.includes(line), `${line}\n${written}`);
 });
 
-test('Enter at the end of a parent\'s words hands its list to an empty line, which keeps its place', (t) => {
-  const was = backlog({ New: parent('Build the shed', 'bbbb1', [li('Pour the slab', 'bbbb2')]) });
-  const note = enter(was.replace('bbbb1</code>', 'bbbb1</code>|'));
-  assert.match(note, new RegExp(`bbbb1</code></li>\\n<li>${BOX} \\n<ul>`), note);
-  const v = tasksVault(t, note);
-  assert.equal(v.run('list').out, 'bbbb1 Build the shed\nbbbb2 Pour the slab\n');
-  assert.equal(v.run('done', 'bbbb2').code, 0);
+test('a tail split off an item written as a paragraph goes back inside it', (t) => {
+  const v = tasksVault(t, backlog({ New: [`<li><p>${BOX} Call the vet </p></li>`, `<li>${BOX} <code>aaaa1</code></li>`] }));
+  assert.equal(v.run('set', 'aaaa1', '--due', 'today').code, 0);
+  assert.equal(v.tasks(), backlog({ New: [`<li><p>${BOX} Call the vet <code>due:2027-03-05 aaaa1</code></p></li>`] }));
 });

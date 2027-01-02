@@ -14,11 +14,23 @@ const codeOf = (tail: Tail): string => escapeHtml(tailText(tail));
 export const newItemLine = (words: string, tail: Tail): string =>
   `<li><input type="checkbox"> ${escapeHtml(words)} <code>${codeOf(tail)}</code></li>`;
 
-/** The text with the item's tail written: over the one it has, or behind all that its line holds. */
+/**
+ * Where a tail goes behind the words that run from `from` to `to`: inside the last paragraph
+ * of an item that opens with one, as the note editor and the commit gate read it, else behind
+ * all of them.
+ */
+function tailAt(text: string, from: number, to: number): number {
+  const trimmed = (end: number) => end - /\s*$/.exec(text.slice(from, end))![0].length;
+  const at = trimmed(to);
+  const own = text.slice(from, at);
+  const shut = /^\s*<p\b/i.test(own) ? /<\/p\s*>$/i.exec(own) : null;
+  return shut ? trimmed(from + shut.index) : at;
+}
+
+/** The text with the item's tail written: over the one it has, or behind its words. */
 function withTail(text: string, item: Item, tail: Tail): string {
   if (item.code) return splice(text, item.code.at, item.code.end, codeOf(tail));
-  // behind a closing </p> too: inside it the tail would leave a space that changes the line's words
-  const at = item.ownEnd - /\s*$/.exec(text.slice(item.openEnd, item.ownEnd))![0].length;
+  const at = tailAt(text, item.openEnd, item.ownEnd);
   return splice(text, at, at, ` <code>${codeOf(tail)}</code>`);
 }
 
@@ -106,6 +118,7 @@ export function joinTail(text: string, words: Item, empty: Item): string {
     joined = splice(text, words.closeAt, empty.ownEnd - wrap, '');
   } else joined = removeItem(text, empty);
   // over the space Enter left behind the words
-  const space = /[ \t]*$/.exec(text.slice(words.openEnd, words.closeAt))![0].length;
-  return splice(joined, words.closeAt - space, words.closeAt, ` <code>${codeOf(empty.tail!)}</code>`);
+  const at = tailAt(joined, words.openEnd, words.closeAt);
+  const left = /^[ \t]*/.exec(joined.slice(at))![0].length;
+  return splice(joined, at, at + left, ` <code>${codeOf(empty.tail!)}</code>`);
 }

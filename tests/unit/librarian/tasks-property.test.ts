@@ -17,7 +17,8 @@ function wordLines(...notes: string[]): Map<string, number> {
   for (const note of notes) {
     const body = note.slice(note.indexOf('<body>') + 6, note.indexOf('</body>'));
     for (const line of body.split(/\r?\n/)) {
-      const words = line.replace(TAIL, '').replace(/<\/?(?:ul|ol|li)\b[^>]*>/g, ' ')
+      // an item written as a paragraph reads as its words do without one
+      const words = line.replace(/^(<li><p>)(.*?)<\/p>(?=\s*(?:<\/li>|<\/ul>|$))/, '<li>$2').replace(TAIL, '').replace(/<\/?(?:ul|ol|li)\b[^>]*>/g, ' ')
         .replace(/<input\b[^>]*type="checkbox"[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
       if (words) count.set(words, (count.get(words) ?? 0) + 1);
     }
