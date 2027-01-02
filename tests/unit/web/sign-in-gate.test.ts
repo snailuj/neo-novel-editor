@@ -259,6 +259,46 @@ test('a touch after a sleep past the time covers the page and is no use of it', 
   assert.equal(woken.gate.now.at, 'covered', 'and so does coming back to it');
 });
 
+test('a check that falls due between two keys waits for the word to end, and for ten seconds at most', async () => {
+  for (const [keys, until] of [[6, 2_400], [1000, 10_000]] as const) {
+    const b = browser();
+    const { gate, log } = await opened(b);
+    gate.used(true);
+    b.server.session = null;
+    const asked = gate.fetch('/v1/changes');
+    await settled();
+    const start = b.clock.now();
+    for (let key = 0; key < keys && gate.now.at === 'open'; key++) { await b.clock.pass(300); gate.used(true); }
+    while (gate.now.at === 'open') await b.clock.pass(100);
+    const took = b.clock.now() - start;
+    assert.ok(took >= until && took <= until + 500, `${took}`);
+    await settled();
+    assert.deepEqual([gate.now.at, log, count(b, 'GET /v1/changes')], ['covered', ['leaving', 'covered'], 1]);
+    await gate.check();
+    assert.equal((await asked).status, 200);
+  }
+});
+
+test('a page nobody types in is covered the moment it is turned away', async () => {
+  const b = browser();
+  const { gate } = await opened(b);
+  gate.used();
+  b.server.session = null;
+  await Promise.race([gate.fetch('/v1/changes'), settled()]);
+  assert.equal(gate.now.at, 'covered');
+});
+
+test('a server back with the session it had opens the page with no fingerprint', async () => {
+  const b = browser();
+  Object.assign(b.server, { added: true, down: true });
+  b.server.signIn();
+  const { gate } = b.tab();
+  await gate.look();
+  b.server.down = false;
+  await gate.check();
+  assert.deepEqual([gate.now.at, b.person.asked], ['open', 0]);
+});
+
 test('requests turned away wait under the cover and go once after the check; those that are not to wait are answered', async () => {
   const b = browser();
   const { gate, log } = await opened(b, { holds: (method) => method !== 'PUT' });
