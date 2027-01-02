@@ -35,7 +35,7 @@ async function runOut(page) {
   expect(await page.evaluate(() => fetch('/v1/sign-in/out', { method: 'POST' }).then((res) => res.status))).toBe(204);
 }
 /** And the page hears of it, with whatever is being typed typed on. */
-const hears = (page) => page.evaluate(() => { void window.neoSignIn.look(); });
+const hears = (page) => page.evaluate(() => { window.neoSignIn.look(); });
 
 async function openNote(page, key = HARBOUR) {
   await expect(row(page, 'lore')).toBeVisible();

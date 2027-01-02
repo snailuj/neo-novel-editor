@@ -101,7 +101,7 @@ test('a file that cannot be read back is no key, and the next code writes a good
   assert.equal(createAppTokens(gone, log).get(at.url), null);
 });
 
-test('a server that is not there, or is another, is said as ever, with or without a code', async (t) => {
+test('a server that is not there, or is another, is said as ever, with or without a code', async () => {
   const tokens = computer().start();
   for (const code of [undefined, 'ABCDE-FGHJK']) {
     assert.deepEqual(await connectServer({ url: 'http://127.0.0.1:9', code, device: 'desk', tokens }), { ok: false, reason: 'unreachable' });

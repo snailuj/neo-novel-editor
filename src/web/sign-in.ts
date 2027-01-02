@@ -49,7 +49,7 @@ const USES = { pointerdown: false, wheel: false, touchmove: false, keydown: true
 export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   const leaves: (() => void)[] = [];
   const opens: (() => void)[] = [];
-  const card = createCard({ t, kind, add: (code, name) => { void gate.add(code, name); }, check: () => { void gate.check(); } });
+  const card = createCard({ t, kind, add: (code, name) => { gate.add(code, name); }, check: () => { gate.check(); } });
   const cover = typeof shown === 'string' ? createCover(card, shown) : shown(card);
   const gate = createGate({
     fetch: (input, init) => fetch(input, init),
@@ -68,7 +68,7 @@ export function startSignIn({ t, kind, holds, shown }: SignInOptions): SignIn {
   window.addEventListener('storage', (event) => { gate.heard(event.key); });
   // the language comes with the library's settings, after the first words are up
   new MutationObserver(() => { if (gate.now.at !== 'open') card.draw(gate.now); }).observe(document.documentElement, { attributeFilter: ['lang'] });
-  void gate.look();
+  gate.look();
   return {
     get now() { return gate.now; },
     fetch: gate.fetch, look: gate.look,

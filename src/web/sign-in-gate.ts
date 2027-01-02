@@ -225,7 +225,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     if (now.at === 'looking' || now.at === 'covered') {
       const [problem, alone] = unanswered();
       set('covered', now.problem ?? problem, alone);
-      unlook = later(() => { if (now.at === 'covered') void look(); }, LOOK_AGAIN);
+      unlook = later(() => { if (now.at === 'covered') look(); }, LOOK_AGAIN);
     }
   }
 
@@ -272,7 +272,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
 
   /** The server turned this browser away: covered at once, and then asked, for the answer may be of a session since renewed. */
   function turnedAway() {
-    cover(now.alone ? 'back' : null, () => { void look(); });
+    cover(now.alone ? 'back' : null, () => { look(); });
   }
 
   async function tell() {
@@ -325,15 +325,15 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       mine = { ...one, idle: Math.max(one.idle, at + one.limit) };
       if (!now.alone) write(SESSION_KEY, mine);
       watch();
-      void tell();
+      tell();
     },
 
     /** The page is looked at again, or the phone has a connection again. A timer does not run while a phone sleeps. */
     woke(): void {
       if (now.at === 'open') {
         if (due()) cover();
-        else if (now.alone) void look();
-      } else if (!busy() && now.at !== 'no-passkeys') void look();
+        else if (now.alone) look();
+      } else if (!busy() && now.at !== 'no-passkeys') look();
     },
 
     /** Another tab wrote `key`. */
@@ -343,7 +343,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       if (now.at === 'open') {
         if (shared) watch();
         else cover();
-      } else if (shared && !due(shared) && !busy()) void look();
+      } else if (shared && !due(shared) && !busy()) look();
     },
 
     /** `fetch` for everything the page asks of the library. */
