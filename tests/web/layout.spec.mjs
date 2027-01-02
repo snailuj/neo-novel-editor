@@ -259,6 +259,30 @@ test('Search beside a book is as even, in the narrower pane there', async () => 
   }
 });
 
+test('a field has the letters of the words beside it for a mouse, and for a finger the 16px that keep Safari from zooming in on it', async () => {
+  for (const [device, width] of [['Desktop Chrome', 1280], ['Desktop Chrome', 600], ['iPad Pro 11 landscape'], ['Pixel 7']]) {
+    const { page, press, close } = await open(device);
+    if (width) await page.setViewportSize({ width, height: 800 });
+    const finger = device !== 'Desktop Chrome';
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(finger);
+    const letters = (selector) => page.locator(`#notes-left ${selector}`).evaluate((el) => (el.checkVisibility() ? parseFloat(getComputedStyle(el).fontSize) : null));
+    for (const [name, pairs] of [
+      ['', [['.hoard-tree-filter-input', '.hoard-tree-filter']]],
+      ['tags', [['.hoard-tags-field', '.hoard-tags-filter > span'], ['.hoard-tags-sort', '.hoard-tags-order > span']]],
+      ['search', [['.hoard-search-field', '.hoard-search-property'], ['.hoard-search-scope', '.hoard-search-property'], ['.hoard-search-field', '.hoard-search .hoard-status']]],
+    ]) {
+      await toSection(page, press, name);
+      for (const [field, words] of pairs) {
+        const [own, beside] = [await letters(field), await letters(words)];
+        expect(beside, `${device}: ${words}`).toBeGreaterThanOrEqual(12);
+        if (finger) expect.soft(own, `${device}: ${field}`).toBeGreaterThanOrEqual(16);
+        else expect.soft(own, `${device}, ${width} wide: ${field}`).toBe(beside);
+      }
+    }
+    await close();
+  }
+});
+
 test('however far the list is scrolled, no name shows over the heading of its folder', async () => {
   const { page, close } = await open('Desktop Chrome');
   const over = await page.evaluate(async () => {

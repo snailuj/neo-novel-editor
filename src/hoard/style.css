@@ -389,6 +389,7 @@ body.light :is(.hoard-tree-error, #notes-section .hoard-alert) { color: var(--re
 #notes-section :is(.hoard-search-scope, .hoard-tags-sort) { padding-inline: 8px; background: var(--pane); }
 /* under the heading, whose own 8px are within these */
 #notes-section .hoard-search { margin-block-start: 12px; }
+#notes-section .hoard-search-form { font-size: var(--notes-letters, 13px); }
 #notes-section .hoard-ripple-head button { padding-inline: 12px; }
 #notes-section .hoard-ripple-head button:hover { border-color: var(--accent); color: var(--accent); }
 #notes-section .hoard-ripple-card :is(.hoard-label, .s-actions) { opacity: 1; }
@@ -834,21 +835,21 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 /* Search beside the book: a field, where to look, a line saying what was found, and the
    results in a group per book, each a button with the words around the match. */
 .hoard-search { margin-inline: 12px; }
-.hoard-search-form { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hoard-search-form { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; }
 .hoard-search-label { flex-basis: 100%; font-size: 11px; line-height: 1.3; color: var(--muted); }
 .hoard-search-field { flex: 1 1 100%; min-inline-size: 0; min-block-size: var(--press); font: inherit; font-size: 13px; }
-.hoard-search-scope { flex: none; min-block-size: var(--press); margin-inline-start: auto; font: inherit; font-size: 12px; }
+.hoard-search-scope { flex: none; min-block-size: var(--press); margin-inline-start: auto; font: inherit; }
 
 /* The properties to search by (search/offers-list.ts): a button that shows them, under the field a
    name that typed letters may begin, and the list. That lies over the results and pushes none of
    them, and is no taller than its pane has room for (--room). */
-:is(.hoard-search-property, .hoard-search-hint) { min-block-size: var(--press); padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+:is(.hoard-search-property, .hoard-search-hint) { min-block-size: var(--press); padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 /* its words start where the lines over and under it do, its padding and its border before them; beside
    where to look in the narrowest pane too, on two lines of its own if it must */
 .hoard-search-property { flex: 1 1 4em; max-inline-size: max-content; margin-inline-start: -9px; padding-inline-end: 4px; text-align: start; }
 :is(.hoard-search-property, .hoard-search-hint):hover, .hoard-search-property[aria-expanded='true'] { color: var(--accent); }
 .hoard-search-down { margin-inline-start: 4px; }
-.hoard-search-hints { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.hoard-search-hints { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
 .hoard-search-hint { max-inline-size: 100%; border-color: color-mix(in srgb, currentColor 45%, transparent); color: var(--accent); overflow-wrap: anywhere; }
 .hoard-search-tray {
   --quiet: color-mix(in srgb, currentColor 74%, transparent);
@@ -891,7 +892,7 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 :is(.hoard-tags-filter, .hoard-tags-order) > span { color: var(--muted); }
 .hoard-tags-order { justify-content: space-between; margin-block-end: 8px; }
 .hoard-tags-field { flex: 1; font: inherit; }
-.hoard-tags-sort { font: inherit; font-size: 12px; }
+.hoard-tags-sort { font: inherit; }
 .hoard-tags .hoard-status { margin-block: 8px 0; }
 .hoard-tags-list { list-style: none; margin: 0; padding: 0; }
 .hoard-tags-row {
