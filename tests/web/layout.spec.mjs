@@ -47,7 +47,7 @@ for (const name of ['Ferry', 'Gale', 'Tern']) VAULT[`projects/${name}.html`] = n
 
 let v;
 // with the scrollbars that a headless browser hides unless it is told not to: they take room
-test.beforeAll(async () => { v = await vault(VAULT, undefined, { ignoreDefaultArgs: ['--hide-scrollbars'] }); });
+test.beforeAll(async () => { v = await vault(VAULT, undefined, { launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } }); });
 test.afterAll(async () => { await v?.close(); });
 
 const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
