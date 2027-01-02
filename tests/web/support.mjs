@@ -37,8 +37,8 @@ export async function fingerprints(page, key, { verified = true, counter = 0 } =
   return { set: (isUserVerified) => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified }) };
 }
 
-/** A clone holding `files`, served with these folders. */
-export async function vault(files, folders = 'inbox,lore,projects,sources,writing') {
+/** A clone holding `files`, served with these folders. `seed`: fills the folder the waiting tray reads. */
+export async function vault(files, folders = 'inbox,lore,projects,sources,writing', seed = null) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-vault-'));
   const repo = path.join(temp, 'repo');
   for (const [name, text] of Object.entries(files)) {
@@ -51,7 +51,9 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
   git('add', '.');
   git('commit', '-qm', 'notes');
   execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
-  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', repo, '--folders', folders, '--state', path.join(temp, 'state'), '--author', 'Writer <writer@example.invalid>', '--librarian', 'Shelf Hand <shelf@example.invalid>', '--port', '0', '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const scribe = path.join(temp, 'scribe');
+  await seed?.(scribe);
+  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', repo, '--folders', folders, '--state', path.join(temp, 'state'), '--author', 'Writer <writer@example.invalid>', '--librarian', 'Shelf Hand <shelf@example.invalid>', '--port', '0', '--web', path.join(temp, 'www'), ...(seed ? ['--scribe-store', scribe] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   const port = await new Promise((resolve, reject) => {
     let said = '';
     const read = (chunk) => {

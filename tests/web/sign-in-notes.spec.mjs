@@ -1,0 +1,208 @@
+// The sign-in of Quick note and of the waiting tray, against the real server. Rules:
+// - a new thought can be written down and saved whatever the sign-in says, and is in the inbox once;
+// - of the notes the phone keeps, nothing is shown until the phone's owner has unlocked it, with a connection or without;
+// - what was half typed in a list, or changed as the check fell due, is as it was after it, and saved once.
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { devices } from 'playwright';
+import { compose } from '../../src/scribe/result.ts';
+import { openStore } from '../../src/scribe/store.ts';
+import { small } from '../support/looks.mjs';
+import { codeFor } from '../support/sign-in-browser.ts';
+import { fingerprints, note, vault } from './support.mjs';
+
+const SHOPPING = 'inbox/Shopping.html';
+const LIST = note('Shopping', '<ul>\n<li><input type="checkbox"> Rope</li>\n<li><input type="checkbox"> Lamp oil</li>\n</ul>');
+/** Of the library, and on no locked page. */
+const KEPT = /shopping|rope|lamp|lighthouse|keeper/i;
+
+/** One recording, heard and waiting. */
+async function seed(dir) {
+  const store = await openStore(dir, () => {}, () => 0);
+  const bytes = Buffer.from('a short recording');
+  const source = path.join(dir, '..', 'Voice 1.wav');
+  fs.writeFileSync(source, bytes);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  const modified = Date.UTC(2026, 11, 24, 9, 7);
+  await store.save(Object.assign(await store.keep(source, sha, { name: 'Voice 1.wav', size: bytes.length, modified }), { duration: 9000 }));
+  await store.saveText(sha, compose({ name: 'Voice 1.wav', length: 9000, modified, segments: [{ from: 0, to: 4000, text: 'The keeper leaves the lamp lit.' }] }));
+}
+
+let v;
+test.beforeEach(async () => {
+  v = await vault({ [SHOPPING]: LIST, 'inbox/Lighthouse.html': note('Lighthouse', '<p>The keeper counts the ships.</p>') }, undefined, seed);
+});
+test.afterEach(async () => { await v?.close(); });
+
+const card = (page) => page.locator('#sign-in');
+const unlockButton = (page) => card(page).getByRole('button', { name: 'Unlock' });
+const box = (page) => page.getByRole('textbox', { name: /what's on/i });
+const save = (page) => page.getByRole('button', { name: /^(Save (note|list)|Saving)/ });
+const said = (page) => page.locator('#said');
+const item = (page) => page.getByLabel('Add an item');
+const recent = (page) => page.locator('#recent a');
+const notes = () => fs.readdirSync(path.join(v.repo, 'inbox')).filter((name) => name.endsWith('.html')).sort();
+const withWords = (words) => notes().filter((name) => v.read(`inbox/${name}`).includes(words));
+
+async function unlock(page) {
+  await unlockButton(page).tap();
+  await expect(card(page)).toHaveCount(0);
+}
+async function runOut(page) {
+  expect(await page.evaluate(() => fetch('/v1/sign-in/out', { method: 'POST' }).then((res) => res.status))).toBe(204);
+}
+/** The page comes back to the front, and asks. */
+const lookedAt = (page) => page.evaluate(() => { window.dispatchEvent(new Event('online')); });
+const readable = async (page) => [await page.title(), await page.locator('body').ariaSnapshot(), await page.evaluate(() => document.body.innerText)].join('\n');
+
+test('on a phone not added yet a thought is kept, and goes once it is added, with what was being typed still there', async () => {
+  const context = await v.browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  await fingerprints(page);
+  await page.goto(`${v.url}capture`);
+  await expect(card(page).getByRole('heading')).toHaveText('Add this device');
+  await box(page).fill('The gulls know the way');
+  await save(page).tap();
+  await expect(box(page)).toHaveValue('');
+  await expect(recent(page)).toHaveCount(1);
+  await box(page).fill('And another th');
+  expect(withWords('gulls')).toEqual([]);
+  await page.getByLabel('Code').fill(await codeFor(v.state));
+  await card(page).getByRole('button', { name: 'Add this device' }).tap();
+  await expect(card(page)).toHaveCount(0);
+  await expect.poll(() => withWords('gulls').length).toBe(1);
+  await expect(page.getByText('Shopping')).toBeVisible();
+  await expect(box(page)).toHaveValue('And another th');
+});
+
+test('with a check due a new note is saved at once and once, and nothing of the others is shown until it is passed', async () => {
+  const { page, finger, errors } = await v.added({ at: 'capture' });
+  await expect(card(page).getByRole('heading')).toHaveText('Your notes are locked');
+  await expect(box(page)).toBeVisible();
+  await box(page).fill('The ferry is late again');
+  await save(page).dblclick();
+  await expect(said(page)).toHaveText(/^Saved/);
+  await expect.poll(() => withWords('ferry')).toHaveLength(1);
+  expect(await readable(page)).not.toMatch(KEPT);
+  expect(await small(page, '#sign-in')).toEqual([]);
+  await finger.set(false);
+  await unlockButton(page).tap();
+  await expect(card(page).getByRole('alert')).toHaveText('Still locked. Press Unlock to try again.');
+  expect(await readable(page)).not.toMatch(KEPT);
+  await finger.set(true);
+  await unlock(page);
+  await expect(recent(page)).toHaveCount(3);
+  await expect(page.getByText('Shopping')).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(withWords('ferry')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('a note whose answer was lost with a check due is in the inbox once', async () => {
+  const { page } = await v.added({ at: 'capture' });
+  await page.route('**/v1/files/inbox/**', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });
+  await box(page).fill('Ask about the lantern glass');
+  await save(page).tap();
+  await expect.poll(() => withWords('lantern glass')).toHaveLength(1);
+  await expect(said(page)).toContainText('Kept on this phone.');
+  await lookedAt(page);
+  await expect(said(page)).toHaveText(/^Saved/, { timeout: 20_000 });
+  expect(withWords('lantern glass')).toHaveLength(1);
+  await unlock(page);
+  await expect(recent(page)).toHaveCount(3);
+  expect(withWords('lantern glass')).toHaveLength(1);
+});
+
+test('a check that falls due in an open list hides it, and after it the half typed item, the caret and the ticks are there', async () => {
+  const { page, errors } = await v.added({ at: 'capture' });
+  await unlock(page);
+  await recent(page).filter({ hasText: 'Shopping' }).tap();
+  await expect(page.locator('#title')).toHaveText('Shopping');
+  await item(page).tap();
+  await page.keyboard.type('Wi', { delay: 20 });
+  await runOut(page);
+  await lookedAt(page);
+  await page.keyboard.type('cks', { delay: 60 });
+  await expect(item(page)).toHaveValue('Wicks');
+  await expect(card(page)).toBeVisible();
+  expect(await readable(page)).not.toMatch(KEPT);
+  expect(await page.title()).not.toMatch(KEPT);
+  await unlock(page);
+  await expect(page.locator('#title')).toHaveText('Shopping');
+  await expect(item(page)).toHaveValue('Wicks');
+  await expect(item(page)).toBeFocused();
+  await page.keyboard.type(' x2', { delay: 20 });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => v.read(SHOPPING)).toContain('Wicks x2');
+
+  // ticked as the session ends: turned away, and made once after the check
+  await runOut(page);
+  await page.getByRole('checkbox', { name: 'Lamp oil' }).tap();
+  await expect(card(page)).toBeVisible({ timeout: 20_000 });
+  expect(v.read(SHOPPING)).not.toContain('checked');
+  await unlock(page);
+  await expect(page.getByRole('checkbox', { name: 'Lamp oil' })).toBeChecked();
+  await expect.poll(() => v.read(SHOPPING)).toContain('<input type="checkbox" checked> Lamp oil');
+  expect(v.read(SHOPPING).split('Wicks x2')).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test('with no connection the phone\'s own lock shows what it keeps, and the server asks for its own check once it is back', async () => {
+  const { page, context, finger } = await v.added({ at: 'capture' });
+  await unlock(page);
+  await expect(recent(page)).toHaveCount(2);
+  await recent(page).filter({ hasText: 'Shopping' }).tap(); // so the phone has it
+  await expect(page.getByRole('checkbox', { name: 'Rope' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).tap();
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await runOut(page);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(card(page)).toContainText('You are offline');
+  expect(await readable(page)).not.toMatch(KEPT);
+  await finger.set(false);
+  await unlockButton(page).tap();
+  await expect(card(page).getByRole('alert')).toHaveText('Still locked. Press Unlock to try again.');
+  expect(await readable(page)).not.toMatch(KEPT);
+  await finger.set(true);
+  await unlock(page);
+  await recent(page).filter({ hasText: 'Shopping' }).tap();
+  await page.getByRole('checkbox', { name: 'Rope' }).tap();
+  await expect(said(page)).toContainText('Kept on this phone.');
+  await context.setOffline(false);
+  await expect(card(page).getByRole('alert')).toContainText('You are connected again.', { timeout: 20_000 });
+  expect(await readable(page)).not.toMatch(/shopping|rope|lamp/i);
+  expect(v.read(SHOPPING)).toBe(LIST);
+  await unlock(page);
+  await expect.poll(() => v.read(SHOPPING), { timeout: 20_000 }).toBe(LIST.replace('<input type="checkbox"> Rope', '<input type="checkbox" checked> Rope'));
+});
+
+test('the waiting tray is covered, and a text being mended there is as it was after the check and after a reload', async () => {
+  const { page, errors } = await v.added({ at: 'waiting' });
+  await expect(card(page).getByRole('heading')).toHaveText('Neohoard is locked');
+  expect(await readable(page)).not.toMatch(KEPT);
+  await unlock(page);
+  await page.locator('#tray a').filter({ hasText: 'The keeper leaves' }).tap();
+  const text = page.getByRole('textbox', { name: 'Text' });
+  await expect(text).toHaveValue(/keeper leaves the lamp lit/);
+  await text.tap();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' All ni', { delay: 20 });
+  await runOut(page);
+  await page.keyboard.type('ght.', { delay: 50 });
+  // nothing is asked of the server here until Keep, which the check then stands before
+  await page.getByRole('button', { name: /^Keep/ }).tap();
+  await expect(card(page)).toBeVisible();
+  expect(await readable(page)).not.toMatch(KEPT);
+  await page.reload();
+  await expect(card(page)).toBeVisible();
+  expect(await readable(page)).not.toMatch(KEPT);
+  await unlock(page);
+  await expect(text).toHaveValue(/keeper leaves the lamp lit\. All night\.$/);
+  if (withWords('All night.').length === 0) await page.getByRole('button', { name: /^Keep/ }).tap();
+  await expect(said(page)).toHaveText(/^Kept in your inbox/);
+  expect(withWords('All night.')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
