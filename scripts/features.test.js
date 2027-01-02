@@ -151,12 +151,13 @@ const to = app.indexOf('async function setFeature(key, on)');
 assert.ok(from > 0 && to > from, 'the FEATURES & OPTIONS code is where the test expects it');
 const featuresSrc = app.slice(app.indexOf('const FEATURES = ['), app.indexOf('// *italic* and **bold** typed as Markdown'));
 
-function room(library, { metas = {}, key = false, pocket = false } = {}) {
+function room(library, { metas = {}, key = false, pocket = false, computer = !pocket } = {}) {
   const log = [];
   const ctx = vm.createContext({
     library,
     log,
     IS_POCKET: pocket,
+    ON_COMPUTER: computer,
     tk: (s) => s,
     t: (s) => s,
     toast: (msg) => log.push('toast ' + msg),
@@ -246,6 +247,46 @@ describe('a library from before 2.0', () => {
     vm.runInContext('this.featureOn = featureOn; this.FEATURES = FEATURES;', ctx);
     for (const f of ctx.FEATURES) assert.equal(ctx.featureOn(f.key), !!f.pocket, f.key);
   });
+
+  test('the page in a browser on a computer has the phone\'s features and the computer\'s own, but no painted covers', () => {
+    const on = Object.fromEntries(KEYS.map((k) => [k, true]));
+    const ctx = room({ features: on }, { pocket: true, computer: true });
+    vm.runInContext('this.featureOn = featureOn;', ctx);
+    assert.deepEqual(KEYS.filter((k) => !ctx.featureOn(k)), ['covers']);
+    // and only what the writer turned on
+    for (const k of KEYS) {
+      ctx.library.features = { ...on, [k]: false };
+      assert.equal(ctx.featureOn(k), false, k);
+    }
+  });
+});
+
+// ---- which page this is ----
+const whichFrom = app.indexOf('// ---- which page this is ----');
+const whichTo = app.indexOf('// ---- end of which page this is ----');
+assert.ok(whichFrom > 0 && whichTo > whichFrom, 'the code that tells the pages apart is where the test expects it');
+
+// shell: what getPlatform says, or null for the desktop app; finger: the main pointer is one
+function whichPage(shell, finger) {
+  const window = {
+    matchMedia: (query) => ({ matches: query === '(pointer: coarse)' && finger }),
+    ...(shell && { Capacitor: { getPlatform: () => shell } })
+  };
+  const ctx = vm.createContext({ window });
+  vm.runInContext(app.slice(whichFrom, whichTo) + '\nthis.now = { IS_POCKET, IN_BROWSER, ON_COMPUTER };', ctx);
+  return { ...ctx.now };
+}
+
+describe('a computer is the desktop app, or a browser whose main pointer is not a finger', () => {
+  for (const [what, shell, finger, page] of [
+    ['the desktop app', null, false, { IS_POCKET: false, IN_BROWSER: false, ON_COMPUTER: true }],
+    ['the desktop app, touched', null, true, { IS_POCKET: false, IN_BROWSER: false, ON_COMPUTER: true }],
+    ['NEO Pocket on Android', 'android', true, { IS_POCKET: true, IN_BROWSER: false, ON_COMPUTER: false }],
+    ['NEO Pocket on Android, with a mouse', 'android', false, { IS_POCKET: true, IN_BROWSER: false, ON_COMPUTER: false }],
+    ['NEO Pocket on an iPad, with a mouse', 'ios', false, { IS_POCKET: true, IN_BROWSER: false, ON_COMPUTER: false }],
+    ['a browser on a phone or a tablet', 'web', true, { IS_POCKET: true, IN_BROWSER: true, ON_COMPUTER: false }],
+    ['a browser on a computer', 'web', false, { IS_POCKET: true, IN_BROWSER: true, ON_COMPUTER: true }]
+  ]) test(what, () => { assert.deepEqual(whichPage(shell, finger), page); });
 });
 // ---- Brighter Interface: the writer's choice holds in simple NEO too ----
 const brightFrom = app.indexOf('const brightAside = ');
