@@ -616,6 +616,46 @@ test('a chapter being read aloud, or about to be, is not heard once the page is 
   expect(others(errors)).toEqual([]);
 });
 
+test('the outline over a note is open after the check, with the keyboard where it was in it, and a menu is closed', async () => {
+  v.write(HARBOUR, TEXT.replace('<p>Line 1 about', '<h2>Shingle</h2>\n<p>Line 1 about'));
+  const { page, errors } = await v.added();
+  await unlock(page);
+  await edit(page, 'Line 20 about the shingle.');
+  const due = async () => {
+    await runOut(page);
+    await hears(page);
+    await expect(cover(page)).toBeVisible();
+    await unlock(page);
+  };
+  await page.getByRole('button', { name: 'Show outline and backlinks' }).tap();
+  const outline = page.getByRole('complementary', { name: 'Outline and backlinks' });
+  await expect(outline.getByRole('button', { name: 'Shingle' })).toBeVisible();
+  const inOutline = await standing(page);
+  await due();
+  await expect(outline).toBeVisible();
+  expect(await standing(page)).toEqual(inOutline);
+  await page.keyboard.press('Escape');
+  await expect(outline).toBeHidden();
+
+  const actions = page.getByRole('button', { name: 'Page actions' });
+  const menu = page.locator('.pop-menu');
+  await editor(page).getByText('Line 20 about the shingle.').tap();
+  await actions.tap();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  const { focus } = await standing(page); // where the app puts the keyboard as a menu closes
+  await actions.tap();
+  await expect(menu).toBeVisible();
+  const inMenu = await standing(page);
+  await due();
+  await expect(menu).toHaveCount(0);
+  expect(await standing(page)).toEqual({ ...inMenu, focus });
+  await page.keyboard.type('zz');
+  await expect(editor(page)).not.toContainText('zz');
+  expect(others(errors)).toEqual([]);
+});
+
 test('the list of commands is up again after the check, with what was typed in it', async () => {
   const { page, errors } = await v.added();
   await unlock(page);

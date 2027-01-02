@@ -1,4 +1,4 @@
-import { hereNow, type Here } from '../palette/here.ts';
+import { closeMenus, focused, hereNow, type Here } from '../palette/here.ts';
 import type { Card } from './sign-in-card.ts';
 import { TYPING_ENDS, type Now } from './sign-in-gate.ts';
 
@@ -6,6 +6,7 @@ import { TYPING_ENDS, type Now } from './sign-in-gate.ts';
 //
 // - As-Another-Window (src/palette/over.ts): what had the focus hears it leave, and is still the active element, so a
 //   field, a table's cell and a card being typed stay open, and no redraw drops them.
+//   A menu goes, as it does for another window.
 // - Nothing-Under-It: all but the card is inert and `visibility: hidden` (web/sign-in.css), which takes it from the
 //   screen, a screen reader, a print, Tab and a browser's find, for what is drawn while the cover is up too. The title is
 //   the app's name alone.
@@ -34,6 +35,7 @@ interface Place { here: Here; dialogs: HTMLElement[]; scrolled: [el: Element, to
 
 /** As another window come in front: see above. */
 function leaveIt(): Place {
+  closeMenus();
   const scrolled: Place['scrolled'] = [];
   for (const el of document.querySelectorAll('*')) if (el.scrollTop || el.scrollLeft) scrolled.push([el, el.scrollTop, el.scrollLeft]);
   const here = hereNow();
@@ -52,7 +54,11 @@ function goBackTo({ here, dialogs, scrolled, told }: Place): void {
   if (told) Reflect.deleteProperty(document, 'activeElement');
   const asked = asking().find((el) => !dialogs.includes(el));
   if (asked) asked.querySelector<HTMLElement>(FIRST_STOP)?.focus({ preventScroll: true });
-  else here.back();
+  else {
+    here.back();
+    // what was chosen in a text takes the keyboard to it, from a button too
+    if (here.spot.element !== focused()) here.spot.element?.focus({ preventScroll: true });
+  }
   for (const [el, top, left] of scrolled) el.scrollTo({ top, left, behavior: 'instant' });
 }
 
