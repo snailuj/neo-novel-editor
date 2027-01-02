@@ -36,14 +36,16 @@ test('a vault with no books opens on its notes, and one is opened, typed in and 
   });
 });
 
-test('the switch goes between the books and the notes, stays in its spot and keeps the focus', async () => {
+test('the switch goes between the books and the notes, stays at its height and keeps the focus', async () => {
   await onVault(async ({ page }) => {
     await expect.poll(() => showing(page)).toBe('notes');
     await openNote(page, 'Lamp keepers', 'Lore', 'Coast');
-    const spot = await placeButton(page, 'books').boundingBox();
+    // the list starts nearer the edge than the shelf does, so only how far along it stands may change
+    const spot = async () => { const { y, width, height } = await placeButton(page, 'books').boundingBox(); return { y, width, height }; };
+    const was = await spot();
     await placeButton(page, 'books').click();
     expect(await showing(page)).toBe('books');
-    expect(await placeButton(page, 'books').boundingBox()).toEqual(spot);
+    expect(await spot()).toEqual(was);
     await expect(placeButton(page, 'books')).toBeFocused();
     await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
     await expect(placeButton(page, 'notes')).not.toHaveAttribute('aria-current', 'page');

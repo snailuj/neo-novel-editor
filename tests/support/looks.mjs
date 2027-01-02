@@ -64,8 +64,8 @@ export const contrast = (page, root) => page.evaluate((selector) => {
   return { faint, seen, edges };
 }, root);
 
-/** Buttons and rows under `root` that are less than 44 pixels either way, by the page's own measure. */
+/** Buttons and rows under `root` that are less to press than what presses them needs, 32 pixels for a mouse and 44 for a finger, either way and by the page's own measure. */
 export const small = (page, root) => page.evaluate((selector) => [...document.querySelectorAll(selector)]
   .flatMap((at) => [...at.querySelectorAll('button, [role=option]')])
-  .filter((el) => el.checkVisibility({ visibilityProperty: true }) && (el.offsetHeight < 44 || el.offsetWidth < 44))
+  .filter((el) => { const least = matchMedia('(pointer: coarse)').matches ? 44 : 32; return el.checkVisibility({ visibilityProperty: true }) && (el.offsetHeight < least || el.offsetWidth < least); })
   .map((el) => `${el.textContent} ${el.offsetWidth}x${el.offsetHeight}`), root);

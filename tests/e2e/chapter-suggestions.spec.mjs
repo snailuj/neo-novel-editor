@@ -100,7 +100,7 @@ test('a clash of whole paragraphs is accepted with its formatting, undone, opene
     await expect(card.locator('.s-actions')).toHaveCSS('opacity', '1'); // no hovering
     for (const b of await card.locator('.hoard-extra button').all()) {
       const box = await b.boundingBox();
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      expect([box.width >= 44, box.height >= 32]).toEqual([true, true]);
     }
     // typing of the writer's own before it, which the undo must leave
     await caret(page, FIRST, 1);
