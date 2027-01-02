@@ -43,7 +43,7 @@ A filing that is cut short is finished by running the same command again.
 Two web-page notes hold the tasks: `projects/Task Backlog.html` (open) and `projects/Tasks Done.html` (done and retired). `--tasks` and `--tasks-done` name others. A task is one line, a checkbox, its words and a tail in `<code>`: roles, `#tags`, dates and an ID of five characters.
 
 - `tasks add WORDS [--role R] [--tag T] [--due D] [--planned D] [--from SLUG] [--on D]` writes a line under New and prints its ID. An open task of the same words is not added twice.
-- `tasks done WHICH... [--on D]` ticks and dates. `WHICH` is an ID, or words that one open task holds all of; a quoted phrase is one name. `--all` also ticks the open sub-tasks of a parent.
+- `tasks done WHICH... [--on D]` ticks and dates. `WHICH` is an ID, or words that one open task holds all of; a quoted phrase is one name. Words that are the whole of a task's mean that task only, even when it is done already. `--all` also ticks the open sub-tasks of a parent.
 - `tasks undo ID` opens a task again, and brings a filed or retired one back under New.
 - `tasks set ID... [--due D|none] [--planned D|none] [--role R|none] [--heading H]` changes the tail, or moves the task and all under it.
 - `tasks retire ID... [--on D]` moves a task and all under it to Retired.
@@ -52,7 +52,7 @@ Two web-page notes hold the tasks: `projects/Task Backlog.html` (open) and `proj
 
 A date `D` is `YYYY-MM-DD`, `today` or `yesterday`. The day is New Zealand's unless `--zone` names another. `--json` gives every answer for a program to read.
 
-A task typed with no ID gets one from the first command that changes anything; a listing already shows it. A copied line gets an ID of its own. A command that cannot read the lines near what it must change writes nothing. A move between the two notes that stops part way is finished by the next command.
+A task typed with no ID gets one from the first command that changes anything; a listing already shows it. A copied line gets an ID of its own. A command that cannot read the lines near what it must change writes nothing. A move between the two notes that stops part way is finished by the next command. A task unticked in Tasks Done is open again: a listing shows it, and the next command that writes puts it back under New. One with a retired date, or under one, stays.
 
 A `<code>` word of five letters or digits at the end of a line reads as a tail. Write such a word elsewhere in the line.
 

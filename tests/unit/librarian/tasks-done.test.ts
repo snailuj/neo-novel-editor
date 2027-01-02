@@ -152,3 +152,34 @@ test('undo of an ID no task has says so', (t) => {
   const got = v.run('undo', 'zz9zz');
   assert.deepEqual([got.code, got.out], [1, 'No task has the ID zz9zz.\n']);
 });
+
+const MILK = backlog({ New: [li('Buy milk', 'aaaa1'), li('Buy milk powder', 'aaaa2')] });
+
+test('words that are the whole of a task mean that task alone, so asking twice ticks nothing else', (t) => {
+  const v = tasksVault(t, MILK);
+  assert.equal(v.run('done', 'buy', 'milk').out, 'aaaa1 done: Buy milk\n');
+  const after = v.tasks();
+  for (const words of ['buy milk', '  BUY   Milk ']) {
+    const got = v.run('done', words);
+    assert.deepEqual([got.code, got.out], [0, 'aaaa1 already done: Buy milk\n'], words);
+  }
+  assert.equal(v.tasks(), after);
+  // a part of the words still means the open task that holds it
+  assert.equal(v.run('done', 'milk').out, 'aaaa2 done: Buy milk powder\n');
+});
+
+test('the whole words of a filed task name it over a longer open one, and two alike are asked about', (t) => {
+  const filed = doneNote({ Done: [li('Buy milk', 'done:2027-03-03 cccc1', TICKED)] });
+  const longer = backlog({ New: [li('Buy milk powder', 'aaaa2')] });
+  const v = tasksVault(t, longer, filed);
+  assert.equal(v.run('done', 'buy milk').out, 'cccc1 already done: Buy milk\n');
+  assert.deepEqual([v.tasks(), v.done()], [longer, filed]);
+
+  const alike = backlog({ New: [li('Buy milk', 'aaaa1'), li('buy milk', 'aaaa3'), li('Buy milk powder', 'aaaa2')] });
+  const two = tasksVault(t, alike, filed).run('done', 'Buy milk');
+  assert.deepEqual([two.code, two.out], [1, '"Buy milk" matches 2 open tasks; nothing changed:\naaaa1 Buy milk\naaaa3 buy milk\n']);
+
+  // the open one of that name is meant before the one filed, whatever else holds the words
+  const again = tasksVault(t, backlog({ New: [li('Buy milk powder', 'aaaa2'), li('Buy milk', 'aaaa1')] }), filed);
+  assert.equal(again.run('done', 'buy milk').out, 'aaaa1 done: Buy milk\n');
+});

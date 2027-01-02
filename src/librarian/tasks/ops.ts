@@ -4,6 +4,9 @@ import { type Change, insertItem, linesOf, newItemLine, removeItem, rewrite } fr
 import { type Item, type Section, type Tail, parseNote, walk } from './parse.ts';
 import { type Entry, type Which, entriesOf, foldWords, holdsWords, isDone, isOpen } from './query.ts';
 import { type Draft, bareTail, newId, usedIds } from './tidy.ts';
+import { getLogger } from '../log.ts';
+
+const log = getLogger('librarian.tasks');
 
 /** What a command did, or found, about one task. */
 export interface Result { id: string; what: string; words: string }
@@ -69,16 +72,21 @@ function byId(entries: readonly Entry[], id: string): Entry | undefined {
   return held.find(isOpen) ?? held[0];
 }
 
-/** The task an ID or some words mean: one open task holding all the words, else one that is closed. */
+/**
+ * The task an ID or some words mean: one open task holding all the words, else one that is
+ * closed. Words that are the whole of a task's mean that task and none that only holds them.
+ */
 function meant(entries: readonly Entry[], which: string): Entry {
   const named = byId(entries, which);
   if (named) return named;
   const holding = entries.filter((e) => holdsWords(e.item.words, which));
-  const open = holding.filter(isOpen);
+  const whole = holding.filter((e) => foldWords(e.item.words) === foldWords(which));
+  const among = whole.length ? whole : holding;
+  const open = among.filter(isOpen);
   if (open.length > 1) {
     throw new Refusal(`"${which}" matches ${open.length} open tasks; nothing changed:`, open.map((e) => resultOf(e, 'open')));
   }
-  const found = open[0] ?? holding[0];
+  const found = open[0] ?? among[0];
   if (found) return found;
   throw new Refusal(`No open task matches "${which}".`);
 }
@@ -147,9 +155,8 @@ function reopened(item: Item & { tail: Tail }): [Item, Change] {
 }
 
 /** Moves a task of the done note under New: it is written there first, then taken from where it was. */
-function backUnderNew(draft: Draft, id: string): void {
+function backUnderNew(draft: Draft, { item, above }: Entry): void {
   const section = sectionNamed(draft, 'tasks', 'New');
-  const { item, above } = known(entriesOf(draft.doc('done'), 'done'), id);
   draft.put('tasks', insertItem(draft.notes.tasks, section, linesOf(draft.notes.done, item)));
   draft.put('done', removeItem(draft.notes.done, item, above.at(-1)));
 }
@@ -161,8 +168,40 @@ export function undo(draft: Draft, id: string): Result {
   if (note === 'done') sectionNamed(draft, 'tasks', 'New');
   // opened where it stands, so that a move cut short is not taken for one the other way
   draft.put(note, rewrite(draft.notes[note], [reopened(item)]));
-  if (note === 'done') backUnderNew(draft, item.tail.id);
+  if (note === 'done') backUnderNew(draft, known(entriesOf(draft.doc('done'), 'done'), item.tail.id));
   return resultOf(entry, 'open again');
+}
+
+// ---- left open in the done note -------------------------------------------------------------
+
+/** The first task of the done note that is open: unticked, with no retired day on it or above it. */
+const stray = (draft: Draft): Entry | undefined => entriesOf(draft.doc('done'), 'done')
+  .find(({ item, above }) => !item.ticked && !item.unclear && !!item.tail && ![item, ...above].some((i) => i.tail?.dates.retired));
+
+function takesNew(draft: Draft): boolean {
+  try {
+    sectionNamed(draft, 'tasks', 'New');
+    return true;
+  } catch (err) {
+    if (!(err instanceof Refusal)) throw err;
+    log.warning(`${stray(draft)!.item.tail!.id} is open in the done note and stays there: ${err.message}`);
+    return false;
+  }
+}
+
+/**
+ * Puts each open task of the done note back under New, opened where it stands first, as an
+ * undo does; says whether there was one.
+ */
+export function returnStrays(draft: Draft): boolean {
+  if (!stray(draft) || !takesNew(draft)) return false;
+  for (let found = stray(draft); found; found = stray(draft)) {
+    const { item } = writable(found);
+    draft.put('done', rewrite(draft.notes.done, [reopened(item)]));
+    backUnderNew(draft, stray(draft)!);
+    log.warning(`${item.tail.id} was open in the done note: it goes back under New`);
+  }
+  return true;
 }
 
 // ---- set and retire -------------------------------------------------------------------------

@@ -8,7 +8,7 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
-import { Refusal, type Result, type Settings, add, done, file, retire, sectionNamed, set, undo } from './tasks/ops.ts';
+import { Refusal, type Result, type Settings, add, done, file, retire, returnStrays, sectionNamed, set, undo } from './tasks/ops.ts';
 import { tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
 import { Draft, type Notes, type Write, assignIds, finishMoves, rejoinTails } from './tasks/tidy.ts';
@@ -150,11 +150,13 @@ function changing(context: Context, work: (draft: Draft) => (given: number) => v
   const finishing = draft.writes.length;
   rejoinTails(draft);
   const given = assignIds(draft);
+  // a task left open in the done note goes back as a move is finished: also by a command that refuses
+  const owed = returnStrays(draft) ? draft.writes.length : finishing;
   let tell: (given: number) => void;
   try {
     tell = work(draft);
   } catch (err) {
-    if (err instanceof Refusal) save(context, loaded, draft.writes.slice(0, finishing));
+    if (err instanceof Refusal) save(context, loaded, draft.writes.slice(0, owed));
     throw err;
   }
   save(context, loaded, draft.writes);
@@ -285,6 +287,7 @@ function listTasks(context: Context): number {
   // in memory only: a listing shows the tasks and IDs as the next write will make them
   rejoinTails(draft);
   assignIds(draft);
+  returnStrays(draft);
   if (context.args.flags.has('--headings')) {
     listHeadings(context, draft);
     return 0;
