@@ -47,8 +47,8 @@
     padding: 0; padding-inline-start: 16px; text-align: start; background: none; border: 0; font: inherit; font-size: 14px; color: var(--accent);
   }
   #notes-all:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  #notes-view #notes-page .hoard-col-scroll { padding-inline: 16px 8px; }
-  #notes-page .hoard-col-bar { padding-inline-start: 90px; }
+  #notes-view #notes-page .hoard-col-scroll { padding-inline: 16px; }
+  #notes-view #notes-page .hoard-col-bar { padding-inline-start: 106px; }
   /* the notes changed lately, over the folders and in the list's colours (wiki/front.ts). The plugin's
      own sheet comes after this one, so what it says as strongly is said here with both ids */
   #notes-list .hoard-front { padding-block-end: 0; }
@@ -81,7 +81,7 @@
 /* the smallest screens hold All notes and the toolbar's five buttons, each its full 44px, with nothing to spare */
 @media (max-width: 343.98px) {
   #notes-view[data-side="note"] #notes-all { inline-size: 94px; }
-  #notes-page .hoard-col-bar { padding-inline-start: 78px; }
+  #notes-view #notes-page .hoard-col-bar { padding-inline-start: 94px; }
 }
 
 #web-net, #web-down {

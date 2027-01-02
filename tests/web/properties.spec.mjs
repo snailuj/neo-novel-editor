@@ -100,6 +100,8 @@ test('what is typed goes in as another field is pressed, in one press, and what 
   await expect(text(page)).toHaveAttribute('contenteditable', 'false');
   // a link in a field at rest is one to follow; folding the block closes the field
   await fold(page).tap();
+  // the second tap of a double one is dropped, and the word stays where it was tapped
+  await page.waitForTimeout(600);
   await fold(page).tap();
   await block(page).getByRole('link', { name: 'Harbour' }).tap();
   await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Harbour');

@@ -226,16 +226,17 @@ export const theme = EditorView.baseTheme({
   ".hne-line.hne-bullet::before": { content: '"\\2022"' },
   ".hne-line.hne-number::before": { content: 'attr(data-number) "."' },
   // it starts where the text does, and its words where the other items' do: by the text's em, whatever size a page gives its fields
-  ".hne-task": { boxSizing: "border-box", width: "16px", height: "16px", margin: "0", marginLeft: "-1.6em", marginRight: "calc(1.6em - 16px)", fontSize: "inherit !important", verticalAlign: "-0.15em", position: "relative", cursor: "pointer", touchAction: "manipulation" },
+  ".hne-task": { boxSizing: "border-box", width: "16px", height: "16px", margin: "0", marginLeft: "-1.6em", marginRight: "calc(1.6em - 16px)", fontSize: "inherit !important", lineHeight: "inherit", verticalAlign: "-0.15em", position: "relative", cursor: "pointer", touchAction: "manipulation" },
   ".hne-task:disabled": { cursor: "default" },
-  // room to press round a box, which takes none in the line
-  ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", inset: "-4px" },
-  // a finger's ends where the words begin
+  // room to press round a box, which takes none in the line; a finger's ends where the words begin
+  "@media not (pointer: coarse)": {
+    ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", inset: "-4px" },
+  },
   "@media (pointer: coarse)": {
     // the key is the table's too, and the later of two alike replaces the earlier
     ...table["@media (pointer: coarse)"],
     // a task's own box only, which has an empty indent before it: one in running text has words there
-    ".hne-task-item > .hne-task:first-of-type:enabled::before": { inset: "auto", top: "50%", insetInlineEnd: "calc(16px - 1.6em)", width: "44px", height: "24px", zIndex: "1", transform: "translateY(-50%)" },
+    ".hne-task-item > .hne-task:first-of-type:enabled::before": { content: '""', position: "absolute", top: "50%", insetInlineEnd: "calc(16px - 1.6em)", width: "44px", height: "1lh", zIndex: "1", transform: "translateY(-50%)" },
     // between paragraphs and headings, whose padding parts their words from it, it takes the height a finger wants
     [`${PADDED} + .hne-gap + .hne-task-item:not(:has(+ .hne-gap + :not(${PADDED}))) > .hne-task:first-of-type:enabled::before`]: { height: "44px" },
   },
