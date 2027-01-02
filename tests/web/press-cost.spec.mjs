@@ -63,26 +63,29 @@ test('a press on a button restyles the button, not the page', async ({}, info) =
   expect(await restyled(page, file, () => page.evaluate(() => { document.body.style.letterSpacing = '1px'; })), 'the whole page').toBeGreaterThan(all / 2);
 });
 
-/** The colour that hides the browser's own marking of chosen words (selection.ts); with no rule at all it reads rgba(0, 0, 0, 0), and shows. */
-const HIDDEN = 'rgba(255, 255, 255, 0.004)';
-const chosen = (page, selector) => page.evaluate((s) => getComputedStyle(document.querySelector(s), '::selection').backgroundColor, selector);
+/** Whether a rule hides the browser's own marking of chosen words: with none, its colour reads the same as with a clear one. */
+const hides = (page, selector) => page.evaluate((s) => {
+  const at = document.querySelector(s);
+  return [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).some((rule) => rule.style?.backgroundColor === 'transparent' && rule.selectorText
+    .split(', ').some((one) => one.endsWith('::selection') && at.matches(one.slice(0, -'::selection'.length).replace(/\s$/, ' *'))));
+}, selector);
 
 test('chosen words are marked once: by the editor in its text and cells, by the browser in a field and outside', async () => {
   const page = await opened();
   await page.locator('.cm-line', { hasText: 'First words' }).click();
-  expect(await chosen(page, '.cm-line'), 'a line').toBe(HIDDEN);
-  expect(await chosen(page, '.cm-line .hne-link'), 'words within it').toBe(HIDDEN);
-  expect(await chosen(page, '.hoard-wiki-title'), 'outside the editor').not.toBe(HIDDEN);
+  expect(await hides(page, '.cm-line'), 'a line').toBe(true);
+  expect(await hides(page, '.cm-line .hne-link'), 'words within it').toBe(true);
+  expect(await hides(page, '.hoard-wiki-title'), 'outside the editor').toBe(false);
   await page.locator('.hne-table td', { hasText: 'Quay lamp' }).click();
   await expect(page.locator('.hne-cell .cm-content')).toBeFocused();
-  expect(await chosen(page, '.hne-cell .cm-content .cm-line'), 'a cell being typed in').toBe(HIDDEN);
+  expect(await hides(page, '.hne-cell .cm-content .cm-line'), 'a cell being typed in').toBe(true);
   // the editor takes a stranger out of its text again, so it is asked at once
   const field = await page.evaluate(() => {
     const input = document.createElement('input');
     document.querySelector('.hne-table td').append(input);
     return getComputedStyle(input, '::selection').backgroundColor;
   });
-  expect([HIDDEN, 'rgba(0, 0, 0, 0)'], 'a field in the note has a colour of its own').not.toContain(field);
+  expect(field, 'a field in the note has a colour of its own').not.toBe('rgba(0, 0, 0, 0)');
 });
 
 test('on an iPhone the browser marks chosen words, as the editor leaves them to it', async () => {
@@ -92,9 +95,9 @@ test('on an iPhone the browser marks chosen words, as the editor leaves them to 
   await page.reload();
   for (const key of ['lore', HARBOUR]) await page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`).tap();
   await expect(page.locator('.hne-table')).toBeVisible();
-  expect(await chosen(page, '.cm-line')).not.toBe(HIDDEN);
+  expect(await hides(page, '.cm-line')).toBe(false);
   await page.locator('.hoard-note-toggle').tap();
   await page.locator('.hne-table td', { hasText: 'Quay lamp' }).tap();
   await expect(page.locator('.hne-cell .cm-content')).toBeVisible();
-  expect(await chosen(page, '.hne-cell .cm-content .cm-line'), 'a cell').not.toBe(HIDDEN);
+  expect(await hides(page, '.hne-cell .cm-content .cm-line'), 'a cell').toBe(false);
 });

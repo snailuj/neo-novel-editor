@@ -5,8 +5,8 @@
 import { Prec, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView } from '@codemirror/view';
 
-/** Firefox 153 takes no notice of `transparent` here; this is as good as clear. */
-const CLEAR = '#ffffff01 !important';
+/** Firefox 153 takes no notice of `transparent` here. Elsewhere it is clear, as any tint takes from the contrast of the words. */
+const CLEAR = `${typeof navigator !== 'undefined' && /Firefox\/153\b/.test(navigator.userAgent) ? '#ffffff01' : 'transparent'} !important`;
 
 /** CodeMirror's own test. There it leaves the marking of chosen words to the browser, by rules without :focus. */
 const IOS = typeof navigator !== 'undefined' && /Apple Computer/.test(navigator.vendor) && (/Mobile\/\w+/.test(navigator.userAgent) || navigator.maxTouchPoints > 2);
