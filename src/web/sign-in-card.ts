@@ -54,11 +54,12 @@ function fieldsOf(t: Say) {
 }
 
 export function createCard({ t, kind, add, check }: CardOptions): Card {
-  const box = make(kind === 'page' ? 'div' : 'section', { id: 'sign-in', className: `sign-in-${kind}`, tabIndex: -1 }, {
-    ...(kind === 'page' ? { role: 'dialog' } : {}), 'aria-labelledby': 'sign-in-name', 'aria-describedby': 'sign-in-about',
+  const box = make(kind === 'page' ? 'div' : 'section', { id: 'sign-in', className: `sign-in-${kind}` }, {
+    ...(kind === 'page' ? { role: 'dialog', tabindex: '-1' } : {}), 'aria-labelledby': 'sign-in-name', 'aria-describedby': 'sign-in-about',
   });
   const form = make('form', { noValidate: true });
-  const heading = make(kind === 'page' ? 'h1' : 'h2', { id: 'sign-in-name' });
+  // in Quick note the box itself is not drawn (web/sign-in.css), and what is not drawn may not take the focus
+  const heading = kind === 'page' ? make('h1', { id: 'sign-in-name' }) : make('h2', { id: 'sign-in-name', tabIndex: -1 });
   const about = make('div', { id: 'sign-in-about' });
   const wrong = make('p', { id: 'sign-in-wrong' }, { role: 'alert' });
   const button = make('button', { type: 'submit' });

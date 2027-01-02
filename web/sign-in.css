@@ -23,7 +23,7 @@ html.signed-out body :not(#sign-in, #sign-in *) { visibility: hidden !important;
 #sign-in :is(h1, h2, p, form) { margin: 0; padding: 0; border: 0; }
 #sign-in [hidden] { display: none; }
 .sign-in-page.sign-in-hushed form, .sign-in-notes.sign-in-hushed { visibility: hidden; }
-#sign-in:focus { outline: none; } /* takes the focus for a screen reader, and is not a control */
+:is(#sign-in, #sign-in-name):focus { outline: none; } /* takes the focus for a screen reader, and is not a control */
 #sign-in :is(h1, h2) { font: inherit; font-size: 1.25em; font-weight: 500; line-height: 1.4; }
 #sign-in p { line-height: 1.5; }
 #sign-in-about { display: grid; gap: 0.5em; margin-block-start: 0.5em; }
@@ -67,4 +67,16 @@ html.signed-out body :not(#sign-in, #sign-in *) { visibility: hidden !important;
 
 /* ---- in Quick note, where the button that matters most is Save */
 .sign-in-notes button { background: var(--si-field) !important; border-color: var(--si-edge) !important; color: var(--accent) !important; }
-.sign-in-notes { margin-block: 1.5rem; padding-block-start: 0.75rem; border-block-start: 1px solid var(--rule); }
+#sign-in.sign-in-notes { font-size: 1rem; }
+/* Whole-Button: unsent notes push the panel down, so its button holds to the bottom of what scrolls (#scroll), clear of the
+   dock, until its own place comes by. The boxes round it are not drawn, or it would hold only while they were in view. */
+.sign-in-notes, .sign-in-notes form { display: contents; }
+#sign-in.sign-in-notes form > * { max-inline-size: 38rem; margin-inline: auto; }
+.sign-in-notes .sign-in-text { margin-block-start: 1.5rem; padding-block-start: 0.75rem; border-block-start: 1px solid var(--rule); }
+.sign-in-notes form::after { content: ""; display: block; block-size: 1.5rem; }
+/* the room it takes is kept from what is scrolled into view: the line being typed, the row Tab comes to */
+#scroll:has(> .sign-in-notes) { container-type: size; scroll-padding-block-end: min(5.75rem, 50%); }
+/* not where a keyboard or large text leaves room for a few lines only: there the button goes by with the rest */
+@container (min-height: 11rem) {
+  .sign-in-notes button { position: sticky; inset-block-end: 0.75rem; box-shadow: 0 0 0 0.75rem var(--bg), 0 0.125rem 0 0.75rem var(--bg); } /* the second for its round corners */
+}

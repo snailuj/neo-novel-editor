@@ -91,10 +91,13 @@ function panel(card: Card) {
       problem = done = '';
     },
     draw(now: Now) {
+      const pressed = card.at === 'checking' || card.at === 'adding';
       card.draw(now);
       if (now.at === 'open') card.box.remove();
       else if (!card.box.isConnected) $('scroll').append(card.box);
       if (begun) render();
+      // the button is always in view, and what became of pressing it may not be
+      if (pressed && now.problem && card.box.isConnected) $('sign-in-wrong').scrollIntoView({ block: 'nearest' });
     },
   };
 }
@@ -549,7 +552,7 @@ function moved(): void {
     return;
   }
   $('scroll').scrollTop = 0;
-  $(isShut(key) ? 'sign-in' : 'title').focus({ preventScroll: true });
+  $(isShut(key) ? 'sign-in-name' : 'title').focus({ preventScroll: true });
   askFor(key);
 }
 

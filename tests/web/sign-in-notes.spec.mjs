@@ -119,6 +119,75 @@ test('a note the server takes only after the check is said to wait for the check
   }
 });
 
+// Whole-Button: with unsent notes over it, the panel's button is wholly in the view however far the page is scrolled, and hides nothing used.
+for (const [name, { text = 1, ...options }] of Object.entries({
+  'on a phone': {},
+  'in text twice as large': { text: 2 },
+  'at twice the size': { viewport: { width: 206, height: 420 }, deviceScaleFactor: 5.25 },
+  'sideways': { viewport: { width: 839, height: 412 } },
+  'over the keyboard': { viewport: { width: 412, height: 420 } },
+})) {
+  test(`the button that unlocks is wholly there under two unsent notes, ${name}`, async () => {
+    const { page, finger, errors } = await v.added({ at: 'capture', ...options });
+    await page.addStyleTag({ content: `html { font-size: ${text * 100}%; }` });
+    await page.route('**/v1/files/inbox/**', (route) => route.fulfill({ status: 429, contentType: 'application/json', body: '{"code":"too_many","message":"sign in"}' }));
+    for (const [i, words] of ['The ferry is late again\nAsk when the next one goes', 'The gulls know the way\nFollow them home'].entries()) {
+      await box(page).fill(words);
+      await save(page).tap();
+      await expect(recent(page)).toHaveCount(i + 1);
+    }
+    await expect(said(page)).toHaveText(/2 waiting\.$/);
+
+    /** Each step of the way down: what of the button is cut off, or is under something else. */
+    const cut = () => page.evaluate(() => {
+      const scroll = document.getElementById('scroll');
+      const button = document.querySelector('#sign-in button');
+      const bad = [];
+      let steps = 0;
+      for (let top = 0; top <= scroll.scrollHeight - scroll.clientHeight; top += 12, steps += 1) {
+        scroll.scrollTop = top;
+        const [view, at] = [scroll.getBoundingClientRect(), button.getBoundingClientRect()];
+        const seen = [[at.left + 9, at.top + 2], [at.right - 9, at.bottom - 2]].every(([x, y]) => document.elementFromPoint(x, y) === button);
+        if (at.top < view.top || at.bottom > view.bottom || !seen) bad.push(`${top}: ${Math.round(at.top)}-${Math.round(at.bottom)} of ${Math.round(view.top)}-${Math.round(view.bottom)}`);
+      }
+      scroll.scrollTop = 0;
+      return { bad, scrolled: steps > 1 };
+    });
+    expect(await cut()).toEqual({ bad: [], scrolled: true });
+    await page.screenshot({ path: test.info().outputPath('locked.png') });
+
+    // at the end of the page all its words are clear of it
+    const clear = (part) => part.evaluate((el) => {
+      const button = document.querySelector('#sign-in button').getBoundingClientRect();
+      const at = el.getBoundingClientRect();
+      return at.bottom <= button.top || at.top >= button.bottom;
+    });
+    await page.evaluate(() => { const scroll = document.getElementById('scroll'); scroll.scrollTop = scroll.scrollHeight; });
+    for (const words of [card(page).getByRole('heading'), page.locator('#sign-in-about')]) expect(await clear(words)).toBe(true);
+
+    // what has the keyboard is never behind it: a row, and the line being typed
+    await recent(page).last().focus();
+    await expect(recent(page).last()).toBeInViewport();
+    expect(await clear(recent(page).last())).toBe(true);
+    await box(page).focus();
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.type(`${i ? '\n' : ''}line ${i}`);
+      const line = page.locator('#margin div:last-child');
+      await expect(line).toBeInViewport({ ratio: 1 });
+      expect(await clear(line), `line ${i}`).toBe(true);
+    }
+    expect((await cut()).bad).toEqual([]);
+
+    // a check that fails says so where it can be read
+    await finger.set(false);
+    await unlockButton(page).tap();
+    await expect(card(page).getByRole('alert')).toHaveText('Still locked. Press Unlock to try again.');
+    await expect(card(page).getByRole('alert')).toBeInViewport({ ratio: 1 });
+    expect(await clear(card(page).getByRole('alert'))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('a note whose answer was lost with a check due is in the inbox once', async () => {
   const { page } = await v.added({ at: 'capture' });
   await page.route('**/v1/files/inbox/**', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });
@@ -197,6 +266,10 @@ test('while it is locked the address names no note, and after the check it names
   await page.getByRole('button', { name: 'Back' }).tap();
   await expect(box(page)).toBeVisible();
   expect(await at()).toBe('/capture');
+  await page.goForward();
+  await expect(card(page).getByRole('heading')).toBeFocused(); // read out where the note would have been
+  await page.goBack();
+  await expect(box(page)).toBeVisible();
   await unlock(page);
   await expect(recent(page).filter({ hasText: 'Shopping' })).toBeVisible();
   await page.goForward();
