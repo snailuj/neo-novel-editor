@@ -25,22 +25,21 @@ function settles(html: string, span: Span, date: string): boolean {
 }
 
 /** The bytes each card takes: where another card has a tag's space, the other one beside it, or none. */
-export function spansOf(cuts: readonly Cut[]): Span[] {
+function spansOf(cuts: readonly Cut[]): (readonly [Cut, Span])[] {
   let taken = 0;
   return cuts.toSorted((a, b) => a.from - b.from).map((cut) => {
     const span = ([[cut.from, cut.to], cut.other, cut.bare] as const).find(([from]) => from >= taken) ?? cut.bare;
     taken = span[1];
-    return span;
+    return [cut, span] as const;
   });
 }
 
 /** The note with a card round each tag that can have one, and the tags that cannot. */
-export function typedCards(html: string, cuts: readonly Cut[], date: string): { html: string; refused: Span[] } {
-  const spans = spansOf(cuts);
-  const able = spans.filter((span) => settles(html, span, date));
+export function typedCards(html: string, cuts: readonly Cut[], date: string): { html: string; refused: Cut[] } {
+  const judged = spansOf(cuts).map(([cut, span]) => ({ cut, span, able: settles(html, span, date) }));
   // from the end of the file, so that the places still to be written stay where they were
-  const out = able.toReversed().reduce((text, span) => marked(text, span, date), html);
-  return { html: out, refused: spans.filter((span) => !able.includes(span)) };
+  const out = judged.filter((j) => j.able).toReversed().reduce((text, { span }) => marked(text, span, date), html);
+  return { html: out, refused: judged.filter((j) => !j.able).map((j) => j.cut) };
 }
 
 /** Where a chapter's card stands, or null for a tag the chapter's paragraphs cannot quote. */

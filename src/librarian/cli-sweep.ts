@@ -30,8 +30,8 @@ interface Swept {
   rel: string;
   from: string;
   plan: Plan;
-  /** Writes the cards of the plan. */
-  card(context: Context): void;
+  /** Writes the cards of the plan; false when they are left for another run. */
+  card(context: Context): boolean;
 }
 
 const readIn = (root: string, rel: string): string => {
@@ -54,18 +54,25 @@ function fromOf(root: string, { rel, book }: Source): string {
 /** How one file takes cards: why a tag of it cannot have one, and the writing of those that can. */
 interface Cards {
   refuse(cut: Cut): string | null;
-  write(context: Context, cuts: readonly Cut[]): void;
+  write(context: Context, cuts: readonly Cut[]): boolean;
 }
 
-const noCards = (why: string): Cards => ({ refuse: () => why, write: () => {} });
+const noCards = (why: string): Cards => ({ refuse: () => why, write: () => true });
 const CUTS = 'a card there would cut formatting or a link';
 
 function noteCards(rel: string, html: string, groups: readonly Group[], date: string): Cards {
-  const refused = typedCards(html, groups.flatMap((g) => g.tags), date).refused.map(([from]) => from);
+  const { refused } = typedCards(html, groups.flatMap((g) => g.tags), date);
   return {
-    // a span starts at the space before its tag, at the tag, or at the tag of another's space
-    refuse: (cut) => (refused.some((from) => [cut.from, cut.other[0], cut.bare[0]].includes(from)) ? CUTS : null),
-    write: (context, cuts) => taskDeps().write(context.root, rel, typedCards(html, cuts, date).html),
+    refuse: (cut) => (refused.includes(cut) ? CUTS : null),
+    write: (context, cuts) => {
+      // the writer's words since it was read are never written over
+      if (readIn(context.root, rel) !== html) {
+        log.warning(`${rel} changed while it was swept, so it gets its card next time`);
+        return false;
+      }
+      taskDeps().write(context.root, rel, typedCards(html, cuts, date).html);
+      return true;
+    },
   };
 }
 
@@ -83,6 +90,7 @@ function chapterCards(context: Context, { book, chapter }: Source, html: string)
       const anchors = cuts.map((cut) => chapterAnchor(html, cut)!);
       const text = withCards(readMarks(ctx.root, file), anchors, taskDeps().now().toISOString());
       if (text !== null) taskDeps().write(ctx.root, file, text);
+      return true;
     },
   };
 }
@@ -95,7 +103,8 @@ function cardsFor(context: Context, source: Source, html: string, groups: readon
 
 /** A Markdown note's lines as the sweep reads them: a list item as one, code as code. */
 function asHtml(text: string): string {
-  const escaped = text.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const shown = text.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const escaped = shown.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const code = escaped.replace(/^(```|~~~)[\s\S]*?(?:^\1|(?![\s\S]))/gm, '<pre></pre>').replace(/`([^`\n]*)`/g, '<code>$1</code>');
   return code.split('\n').map((line) => `<p>${line.replace(/^\s*(?:#{1,6}|>|[-*+](?:\s+\[[ xX]\])?|\d+[.)])\s+/, '')}</p>`).join('\n');
 }
@@ -110,7 +119,7 @@ function sweepFile(context: Context, source: Source, ledger: Ledger, date: strin
   const cards = markdown ? noCards('not a web page') : cardsFor(context, source, html, groups, date);
   const from = fromOf(context.root, source);
   const plan = planOf(groups, from, ledger, cards.refuse);
-  return { rel: source.rel, from, plan, card: (ctx) => { if (plan.cards.length) cards.write(ctx, plan.cards); } };
+  return { rel: source.rel, from, plan, card: (ctx) => !plan.cards.length || cards.write(ctx, plan.cards) };
 }
 
 // ---- all the files --------------------------------------------------------------------------
@@ -224,8 +233,8 @@ function carryOut(context: Context, loaded: Loaded, swept: readonly Swept[], unr
   const tasksWritten = draft.writes.length;
   save(context, loaded, draft.writes);
   tell(context, { made, unread, given });
-  for (const file of swept) file.card(context);
-  settle(draft, new Set(swept.map((file) => file.from)));
+  const left = new Set(swept.filter((file) => !file.card(context)).map((file) => file.from));
+  settle(draft, new Set(swept.map((file) => file.from).filter((from) => !left.has(from))));
   save(context, loaded, draft.writes.slice(tasksWritten));
 }
 

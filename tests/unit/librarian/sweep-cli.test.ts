@@ -3,6 +3,8 @@
 // did with the card, or after a run cut short, it adds no task twice and no card twice.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTaskDeps } from '../../../src/librarian/cli-tasks.ts';
+import { writeAtomic } from '../../../src/librarian/vault-fs.ts';
 import { BACKLOG, BOX, TICKED, backlog, li, parent } from './tasks-support.ts';
 import { OPEN, page, settled, sweepVault, taskLines } from './sweep-support.ts';
 
@@ -207,4 +209,27 @@ test('a backlog with no New heading refuses, and nothing is written', (t) => {
   const was = v.all();
   assert.equal(v.sweep().code, 1);
   assert.deepEqual(v.all(), was);
+});
+
+test('a note the writer changed while the sweep ran keeps their words, and gets its card next time', (t) => {
+  const v = sweepVault(t, { [SHED]: note });
+  const typed = note.replace('<p>Rain.</p>', '<p>Rain, then sun.</p>');
+  const before = setTaskDeps({
+    write: (root, rel, text) => {
+      writeAtomic(root, rel, text);
+      if (rel === BACKLOG) v.write(SHED, typed);
+    },
+  });
+  const got = v.sweep();
+  setTaskDeps(before);
+  assert.deepEqual([got.code, v.read(SHED)], [0, typed]);
+  assert.match(v.tasks(), /card:owed/);
+  assert.deepEqual([v.sweep().out, v.read(SHED)], ['', typed.replace(' #todo', `${OPEN} #todo--}`)]);
+  assert.doesNotMatch(v.tasks(), /card:/);
+});
+
+test('a Markdown note\'s code, comments, properties and ticked tasks ask for nothing', (t) => {
+  const markdown = ['---', 'topic: "#todo props"', '---', '`#todo inline`', '```', '#todo fenced', '```', '<!-- #todo hidden -->', '- [x] #todo ticked', '- [ ] water the fern #todo', ''].join('\n');
+  const v = sweepVault(t, { 'projects/Fern.md': markdown });
+  assert.match(v.sweep().out, /^\S+ water the fern \[projects\/Fern\.md; tag left: not a web page\]\n$/);
 });
