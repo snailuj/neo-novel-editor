@@ -24,7 +24,7 @@
 #notes-view { --notes-letters: 14px; --notes-out: 16px; }
 #notes-section { scrollbar-gutter: auto; }
 #notes-tabs { padding-inline: 0; }
-#notes-tabs button { flex: 1; min-block-size: 48px; min-inline-size: max-content; padding-inline: 8px; }
+#notes-tabs button { flex: 1; min-block-size: 48px; min-inline-size: max-content; padding-inline: 8px; text-align: center; }
 #notes-tabs button[aria-current]::before { inset-inline: 0; }
 #notes-all [data-back][hidden] { display: none; }
 /* there is no packets folder to open here, and a card has no hover to wait for */

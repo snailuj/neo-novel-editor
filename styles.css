@@ -115,12 +115,13 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
 #notes-status .plugin-status { padding-block: 8px; }
 /* what is over the foot: the notes or a section. The words start under NEO's name, and the last button
    stops short of the 11px the edge lies over. The buttons share the room their words leave, down to
-   44px each, which leaves 4px before the first word. Two rows where the letters are too large for one. */
+   44px each; the first word is at its button's start, so how wide it is moves nothing. Two rows where the letters are too large for one. */
 #notes-tabs {
   display: flex; flex: none; flex-wrap: wrap; border-block-start: 1px solid var(--notes-line);
   --tab-pad: clamp(2px, (var(--notes-list, 344px) - var(--notes-indent) - 174px) / 7, 14px);
-  padding-inline: calc(var(--notes-indent) - max(var(--tab-pad), 4px)) 11px;
+  padding-inline: calc(var(--notes-indent) - var(--tab-pad)) 11px;
 }
+#notes-tabs :where(button:first-child) { text-align: start; }
 #notes-tabs button {
   position: relative; min-block-size: 44px; min-inline-size: 44px; padding: 0 var(--tab-pad); background: none; border: 0;
   color: var(--places-ink); font: inherit; font-size: 13px;
