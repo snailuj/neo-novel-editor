@@ -752,7 +752,7 @@ body.light #notes-left .hoard-unmade-note { color: #1c1a17; }
 /* a suggestion's words read as they were typed, and a typed one's card names what it is */
 :is(#split-body, #notes-page) .sticky:is(.waiting, .hoard-typed-card) .hoard-quote { font-size: 13px; font-style: normal; color: inherit; }
 :is(#split-body, #notes-page) .sticky.hoard-typed-card .hoard-quote { display: block; min-block-size: 0; margin-block: 0; font-weight: 600; }
-:is(#split-body, #notes-page) .stickies-empty { padding: 0; text-align: start; font-size: 13px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .stickies-empty { padding: 0; text-align: start; font-size: 13px; line-height: 1.4; color: var(--pc-muted); }
 /* what a card can do is in sight before the pointer comes to it: a tap has no hover */
 .hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
 /* Suggestions typed in an ordinary HTML note (marks/note-signs.ts), drawn in its editor with
