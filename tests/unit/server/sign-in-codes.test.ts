@@ -62,6 +62,26 @@ test('two tries at the same moment with the right code: one of them adds', async
   assert.deepEqual((await Promise.all([c.spend(hash), c.spend(hash)])).sort(), [false, true]);
 });
 
+test('on a disk that tells two deletes at once that both took the file away, one try adds all the same', async (t) => {
+  const { files, clock } = await codes(t);
+  // as Windows was seen to answer: each caller hears that the file was there
+  const c = openCodes({ ...files, dropCode: async () => { await files.dropCode(); return true; } }, () => clock.at);
+  const hash = (await c.match(await c.make('passkey'), 'passkey'))!;
+  assert.deepEqual((await Promise.all([c.spend(hash), c.spend(hash), c.spend(hash)])).sort(), [false, false, true]);
+  const next = (await c.match(await c.make('passkey'), 'passkey'))!;
+  assert.equal(await c.spend(next), true, 'the next code is its own');
+});
+
+test('a code whose file could not be taken away is not used up', async (t) => {
+  const { files, clock } = await codes(t);
+  let held = true;
+  const c = openCodes({ ...files, dropCode: () => (held ? Promise.reject(new Error('held open')) : files.dropCode()) }, () => clock.at);
+  const hash = (await c.match(await c.make('passkey'), 'passkey'))!;
+  await assert.rejects(c.spend(hash), /held open/);
+  held = false;
+  assert.equal(await c.spend(hash), true);
+});
+
 test('a wrong or late try writes nothing, and no number of wrong tries ends a code', async (t) => {
   const { state, clock, codes: c } = await codes(t);
   const code = await c.make('passkey');
