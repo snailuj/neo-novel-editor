@@ -1,4 +1,5 @@
 import { signedOut } from '../store/sync/remote.ts';
+import { createAsk, type Answer } from './sign-in-ask.ts';
 import { createLock, LOCK_KEY } from './sign-in-lock.ts';
 
 // Whether a page may show the library, and what a check, a clock, another tab or a refused request does to that.
@@ -64,7 +65,6 @@ export type Gate = ReturnType<typeof createGate>;
 /** When the session ends by itself: unused, and whatever is done. */
 interface Ends { idle: number; ends: number; limit: number }
 interface Standing { added: boolean; signedIn: boolean; kind?: 'passkey' | 'app' | null; idleMs?: number; leftMs?: number; idleLimitMs: number }
-interface Answer { status: number; body: Record<string, unknown> }
 
 /** Written by every tab of this browser: the session they share, or `null` when one of them found it over. */
 export const SESSION_KEY = 'neo-sign-in';
@@ -73,7 +73,6 @@ const USED_EVERY = 60_000;
 /** After a use the server did not hear of. */
 const TELL_AGAIN = 10_000;
 const LOOK_AGAIN = 15_000;
-const ANSWER_MS = 8_000;
 /** Letters on their way as the cover comes up would be lost, so it waits for this long with no key. */
 export const TYPING_ENDS = 1_000;
 /** A browser runs a timer longer than this at once. */
@@ -115,6 +114,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   let unset = () => {};
   let unlook = () => {};
   let kind: 'passkey' | 'app' | null = null;
+  const ask = createAsk(fetchFn);
   const lock = createLock({ storage, clock, later, out: () => ask('/out', {}) });
 
   const read = <T>(key: string): T | null => {
@@ -188,21 +188,6 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
   }
   /** `first`: not sent yet, so it may be one that the writer's words need before the lock. */
   const opening = (first: boolean) => ((now.at === 'open' && !closing) || (first && lock.isSending) ? Promise.resolve() : new Promise<void>((resolve) => { waiting.push(resolve); }));
-
-  /** null: no answer, or one that is not the library server's. */
-  async function ask(route: string, body?: unknown): Promise<Answer | null> {
-    try {
-      const res = await fetchFn(`/v1/sign-in${route}`, {
-        method: body ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS),
-        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
-      });
-      const answer = res.status === 204 ? {} : await res.json() as Record<string, unknown> | null;
-      return answer && (res.ok || typeof answer.code === 'string') ? { status: res.status, body: answer } : null;
-    } catch (err) {
-      console.warn(`sign-in: no answer to ${route || 'the first question'}`, (err as Error).message);
-      return null;
-    }
-  }
 
   const unanswered = (): [Problem | null, boolean] => (canBeAlone && read<Key>(DEVICE_KEY) ? [null, true] : ['no-answer', false]);
 

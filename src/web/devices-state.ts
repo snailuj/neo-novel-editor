@@ -1,5 +1,6 @@
 import { why, type Problem as SignInProblem } from './sign-in-gate.ts';
 import type { Where } from './kept-here.ts';
+import type { Answer } from './sign-in-ask.ts';
 
 // The Devices screen: which of its views is up, and what a press or an answer does to that. It knows no DOM:
 // devices-dialog.ts draws it, and devices.ts has what it asks for.
@@ -51,7 +52,6 @@ export interface Now {
   waits: Where[];
 }
 
-export interface Answer { status: number; body: Record<string, unknown> }
 export interface DevicesOptions {
   /** Under `/v1/sign-in/devices`: POST with a body, else GET. null: no answer, or one that is not the library server's. */
   ask(route: string, body?: object): Promise<Answer | null>;

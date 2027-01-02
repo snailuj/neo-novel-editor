@@ -3,8 +3,9 @@
 // removed while words typed here have yet to reach the library.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDevices, type Answer, type Device, type DevicesOptions } from '../../../src/web/devices-state.ts';
+import { createDevices, type Device, type DevicesOptions } from '../../../src/web/devices-state.ts';
 import type { Where } from '../../../src/web/kept-here.ts';
+import type { Answer } from '../../../src/web/sign-in-ask.ts';
 
 const MINUTE = 60_000;
 const settled = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve); }); };
