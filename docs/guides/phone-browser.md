@@ -116,6 +116,47 @@ What nobody has run yet:
 - A scribe store reached over a network share, or from a virtual machine, has not been tried.
 - It has not been tried over a Tailscale https address.
 
+## Add your devices
+
+A device can read nothing until you add it. You add it with a one-time code that only the computer can make. A phone or a browser then keeps a passkey, and checks it with your fingerprint, face or screen lock.
+
+To add a phone or a browser:
+
+1. Leave the server running. Open a second PowerShell window in the folder that holds Neohoard's code.
+2. Make a code:
+
+   ```
+   npm run devices -- add --state "$env:LOCALAPPDATA\neohoard-server"
+   ```
+
+3. On the new device, open `https://<machine>.<tailnet>.ts.net/`. Type the code and a name for the device, then do the passkey check.
+
+The code has ten characters. It works for 10 minutes and adds one device. Making a new code ends the one before.
+
+Give `--state` the same folder that you give the server. The environment variable `NEO_SERVER_STATE` works in place of `--state`.
+
+To add the desktop app, add `--app` to the command. Type the code in the app when it asks. The app then signs in on its own and is never asked for a passkey check.
+
+To see the devices, or to remove one:
+
+```
+npm run devices -- list --state "$env:LOCALAPPDATA\neohoard-server"
+npm run devices -- remove "Pixel" --state "$env:LOCALAPPDATA\neohoard-server"
+```
+
+A removed device is signed out at once. Remove a phone as soon as you lose it. If two devices have the same name, the command shows their ids: remove one by its id.
+
+A passkey works only at the address where you added it. Add each phone at the https address. An IP address has no passkeys, and over plain `http://` only `localhost`, on the computer itself, can sign in. If you rename the computer or your tailnet, add each phone and browser again. Add a device again, too, after you clear the site's data, or after 400 days without a check.
+
+## How long a check lasts
+
+A passkey check ends 30 minutes after you last touched the page, and 12 hours after the check even if you never stop. Restarting the server ends every check. To change the two times, add these flags to the command that starts the server:
+
+- `--check-after-minutes`, from 1 to 1440. `NEO_SERVER_CHECK_AFTER_MINUTES` does the same.
+- `--check-every-hours`, from 1 to 720. `NEO_SERVER_CHECK_EVERY_HOURS` does the same.
+
+An added phone can send a new quick note without a check, so you can write a thought down at once. Reading your notes, and changing one that is there, need the check. Without the check a note can be up to 1 MB, and a phone can send 200 new notes in an hour. Quick note keeps anything more until you unlock it, or until the hour has passed.
+
 ## Put both pages on the phone's home screen
 
 Turn Tailscale on on the phone first. Add Quick note first: once Neohoard is installed, some phones may not offer Quick note as an app of its own.
@@ -136,13 +177,13 @@ Then open Quick note once from its home screen icon while you are still connecte
 
 The Quick note icon has a tick on it. The Neohoard icon does not.
 
-If you used the pages at a plain `http://` address before, open them there once more and let anything waiting be sent. If that address answers `foreign_host`, first give the server its name, as above. What a page keeps on the phone belongs to the address it was opened at.
+If you used the pages at a plain `http://` address before, open them there once more and let anything waiting be sent. Do this before you update the code, because a plain `http://` address cannot sign in. If that address answers `foreign_host`, first give the server its name, as above. What a page keeps on the phone belongs to the address it was opened at.
 
 ## What works with no connection
 
 Quick note, on the https address, once it has been opened there with a connection:
 
-- It opens, and takes new notes and tick lists.
+- It opens, and takes new notes and tick lists. To see the lists and copies it keeps, unlock them with your passkey.
 - What you save waits on the phone. It is sent when the server answers and the page is open.
 - At a plain `http://` address it cannot open without a connection.
 
@@ -158,7 +199,14 @@ After an update, Quick note shows the new version the second time you open it: c
 
 ## Who can open it
 
-Every device on your tailnet that the tailnet's access rules allow. The app has no password of its own, and anyone who can open it can read and change your library. Check which devices and people are on your tailnet before you turn this on.
+Your library opens only on a device you have added. Every other device on your tailnet can load the empty pages and gets none of your notes.
+
+- A phone or browser needs the cookie it got when you added it, and a passkey check. So a passkey that your phone's maker copies to another phone opens nothing there.
+- The desktop app needs only the token it got when you added it.
+- Anyone who can write in the `--state` folder can add a device, so keep that folder to yourself.
+- The check does not protect a phone that someone else controls while you are signed in.
+
+Keep using Tailscale's access rules as well. Check which devices and people are on your tailnet before you turn this on.
 
 The server answers only to IP addresses, `localhost`, the computer's own host name, the `--host` value and the names you give with `--allow-host`. Over plain `http://`, someone who controls the network's DNS and knows the exact name can still pretend to be it, so away from home use only the https address.
 

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { refusal, type GuardOptions } from '../../../server/guard.ts';
 import { tempHoard } from './hoard.ts';
-import { clientAt, launch, startServer } from './support.ts';
+import { clientAt, launch, signInAt, startServer } from './support.ts';
 
 type Headers = Record<string, string>;
 type Case = [note: string, expected: string | null, headers: Headers, extra?: { method?: string; toPage?: boolean } & GuardOptions];
@@ -135,7 +135,7 @@ test('through the server a refused request changes nothing, and the same request
 /** fetch writes the Host itself, so this asks with node:http. */
 function statusAs(port: number, host: string): Promise<number | undefined> {
   return new Promise((resolve, reject) => {
-    request({ host: '127.0.0.1', port, path: '/v1/state', headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+    request({ host: '127.0.0.1', port, path: '/v1/state', headers: { Host: host, ...signInAt(port) } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
   });
 }
 

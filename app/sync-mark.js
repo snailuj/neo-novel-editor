@@ -466,7 +466,8 @@ function syncPopClick(e) {
   if (act === 'connect' || act === 'server') {
     // NEO's own dialog, which hands the focus back to the mark when it closes
     syncPopClose(true);
-    showServerSetup();
+    // with a server set, Connect is there because that server asks for a code
+    showServerSetup(act === 'connect' && syncUi.state ? syncUi.state.server : undefined);
     return;
   }
   syncRowAction(act, b.dataset.id, b);

@@ -14,6 +14,8 @@ import type { Log } from './log.ts';
 export interface Web {
   /** Answers a request for anything outside `/v1`, or throws the ApiError that says why not. */
   answer(method: string, pathname: string, headers: IncomingHttpHeaders): Promise<Reply>;
+  /** Whether the path names a file of the page, or a page still to be built. */
+  has(pathname: string): boolean;
 }
 
 /** `zipped` is made on the first request that takes it, so the dictionaries do not slow the start. */
@@ -120,11 +122,13 @@ export async function openWeb(folder: string, log: Log): Promise<Web> {
   const built = index.has('/index.html');
   if (!built) log('warn', 'web.not_built', { folder, hint: 'run `npm run web`, then restart the server' });
   else log('info', 'web.ready', { folder, files: index.size });
+  const found = (pathname: string) => (built ? index.get(keyOf(pathname) ?? '') : undefined);
+  const has = (pathname: string) => found(pathname) !== undefined || (!built && Object.hasOwn(PAGES, pathname));
   return {
+    has,
     async answer(method, pathname, headers) {
-      const entry = built ? index.get(keyOf(pathname) ?? '') : undefined;
-      const unbuilt = !built && Object.hasOwn(PAGES, pathname);
-      if (!entry && !unbuilt) throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
+      const entry = found(pathname);
+      if (!has(pathname)) throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
       if (method !== 'GET' && method !== 'HEAD') throw new ApiError('method_not_allowed', 405, 'method not allowed for this route');
       if (!entry) throw new ApiError('web_not_built', 503, 'the web page is not built: run `npm run web`, then restart the server');
       return fileReply(entry, headers);

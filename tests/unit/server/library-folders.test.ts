@@ -19,7 +19,7 @@ const seedAll = (top: string) => { git(top, 'add', '-A'); git(top, 'commit', '-q
 const status = (top: string) => git(top, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).sort();
 
 async function http(t: { after(fn: () => unknown): void }, tree: Parameters<typeof createServer>[0]) {
-  const server = createServer(tree, { log: () => {} });
+  const server = createServer(tree, { log: () => {}, signIn: 'open-for-tests' });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
   return clientFor(server);

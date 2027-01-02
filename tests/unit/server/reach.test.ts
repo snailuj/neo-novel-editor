@@ -16,6 +16,7 @@ import { readFile } from 'node:fs/promises';
 import { METHODS } from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { filePath, TAKES } from '../../support/routes.ts';
 import { listFolders, servesFile } from '../../../server/folders.ts';
 import { openHoardTools } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
@@ -217,7 +218,7 @@ function starter(mode: Mode, { repo, state, log, uv, scribe }: { repo: string; s
     const real = realpathSync(repo);
     const hoard = await openHoardTools({ repo: real, state, log, serves: (name) => servesFile(library.history.repo, path.join(real, name)), uv });
     const waiting = await openWaiting({ store: scribe, state, log });
-    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting });
+    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history, waiting, signIn: 'open-for-tests' });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
     return { library, ops, client: clientFor(server, 'tablet'), stop };
@@ -326,7 +327,6 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 const quoted = (version: string) => ({ 'If-Match': `"${version}"` });
 
 /** Each literal the server's routes compare a path with, and what is asked of it: every aim refused or empty, and one good request answered. */
@@ -463,23 +463,6 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
   async 'jobs/'({ call, aims }) {
     for (const p of aims) assert.equal((await call('GET', `/v1/hoard/librarian/jobs/${encodeURIComponent(p)}`)).status, 404);
   },
-};
-/** A request of each route, and the methods it takes. */
-const TAKES: Record<string, [url: string, ...methods: string[]]> = {
-  '/v1/state': ['/v1/state', 'GET'],
-  '/v1/changes': ['/v1/changes', 'GET'],
-  '/v1/moves': ['/v1/moves', 'POST'],
-  '/v1/files/': [filePath('lore/Tide.html'), 'GET', 'PUT', 'DELETE'],
-  '/v1/waiting': ['/v1/waiting', 'GET'],
-  '/v1/waiting/': [`/v1/waiting/${'0'.repeat(64)}/original`, 'GET'],
-  '/v1/ops/': ['/v1/ops/ping', 'POST'],
-  '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
-  '/v1/log': ['/v1/log', 'POST'],
-  '/v1/hoard/': ['/v1/hoard/no-such'],
-  '/projects': ['/v1/hoard/projects', 'GET'],
-  '/projects/': ['/v1/hoard/projects/Plan', 'GET'],
-  '/librarian/': ['/v1/hoard/librarian/lint', 'POST'],
-  'jobs/': ['/v1/hoard/librarian/jobs/none', 'GET'],
 };
 const source = (file: string) => readFileSync(new URL(`../../../server/${file}`, import.meta.url), 'utf8');
 const HOARD = source('hoard.ts');

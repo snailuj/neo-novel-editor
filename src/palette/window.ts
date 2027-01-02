@@ -21,8 +21,8 @@ import { GO_KEY, goTo, takeNotes, type Notes, type Went } from './go-to.ts';
 import { answer, fixed, plain, pressed as namesOf, same, type Keyed } from './keys.ts';
 import { make } from './make.ts';
 import { addSource, anyOwn, commandsAt, inShortcuts, keyOf, onKeys, setKeys, tellKeys } from './own-keys.ts';
-import { placeOf, spotNow } from './here.ts';
-import { ask, asked, closeMenus, codeOf, composing, failed, held, hush, isLeftOver, openNow, openOver, stop, toast, type Frame, type Hint, type Opener } from './over.ts';
+import { closeMenus, placeOf, spotNow } from './here.ts';
+import { ask, asked, codeOf, composing, failed, held, hush, isLeftOver, openNow, openOver, stop, toast, type Frame, type Hint, type Opener } from './over.ts';
 import { recorder, type Recorder, type Told } from './recorder.ts';
 import { MAC, placeWords, type Source } from './sources.ts';
 

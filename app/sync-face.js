@@ -94,6 +94,7 @@ function syncWhen(at, now) {
 const SYNC_OFFLINE_LINES = {
   network: tk('NEO can’t reach {server}. Your edits are saved on this computer and go to the server when it can.'),
   http: tk('The server at {server} answered with an error ({status}). Your edits are saved on this computer and go to the server when it can.'),
+  code: tk('The server at {server} does not know this computer. Your edits are saved here and go to the server once you connect to it with a code.'),
   paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.')
 };
 // the folder that holds sync up; '' is the library itself
@@ -125,7 +126,8 @@ const SYNC_HEADERS = {
   waiting: (s) => ({ detail: t('Sending to the server. A large file can take a minute.'), times: syncLastTime(s, tk('Last in sync {time}')) }),
   offline: (s, server) => {
     const err = s.lastError || { kind: 'network', status: null };
-    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: 'try' };
+    const code = err.status === 401;
+    return { detail: t(SYNC_OFFLINE_LINES[code ? 'code' : err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: code ? 'connect' : 'try' };
   },
   stuck: (s) => {
     const { kind, message } = { message: '', ...s.lastError };

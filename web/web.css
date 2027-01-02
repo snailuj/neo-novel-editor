@@ -119,6 +119,10 @@ body.light #web-net button { background: #fff; border-color: #8a857b; }
 #web-down button { background: #c9a86a; border: none; color: #191919; padding-inline: 24px; }
 #web-down button:disabled { cursor: progress; }
 
+/* the cover (sign-in.css), in the colours of the screens above */
+body #sign-in { --si-ink: #d6d2c6; --si-muted: #a09a8c; --si-edge: #7d7768; --si-field: #232221; --si-wrong: #d97b6c; }
+body.light #sign-in { --si-ink: #2b2926; --si-muted: #6a665e; --si-edge: #857f75; --si-field: #fbfaf7; --si-wrong: #a8412f; }
+
 /* the browser's own bars cover part of 100vh */
 .modal { max-height: calc(85dvh / var(--ui-zoom, 1)); }
 .modal.options-modal { max-height: calc(88dvh / var(--ui-zoom, 1)); }

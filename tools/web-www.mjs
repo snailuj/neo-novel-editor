@@ -45,9 +45,11 @@ const HOME_SCREEN = `<title>Neohoard</title>
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />`;
 index = edit(index, '<title>NEO Pocket</title>', HOME_SCREEN);
 index = edit(index, '<h1>NEO</h1>', '<h1>Neohoard</h1>');
-index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />');
-// the command palette, first of those that listen for keys, as in index.html of the desktop app
-index = edit(index, '<script src="i18n.js"></script>', '<script src="i18n.js"></script>\n  <script src="palette.js"></script>');
+index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />\n  <link rel="stylesheet" href="sign-in.css" />');
+// nothing is seen before the server has said whether a check is due; the script takes the class off
+index = edit(index, '<html lang="en">', '<html lang="en" class="signed-out">');
+// the sign-in's cover before the command palette, and the two first of those that listen for keys, as the palette is in index.html of the desktop app
+index = edit(index, '<script src="i18n.js"></script>', '<script src="i18n.js"></script>\n  <script src="sign-in.js"></script>\n  <script src="palette.js"></script>');
 index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="web-shell.js"></script>\n  <script src="pocket-bridge.js"></script>\n  <script src="web-bridge.js"></script>');
 // the Notes screen and the plugin that fills it, which Pocket's page does without
 const desktop = await readFile(path.join(root, 'index.html'), 'utf8');
@@ -67,12 +69,12 @@ const HOST = ['plugins.js', 'split-column.js', 'notes-screen.js'];
 index = edit(index, '<script src="app/core.js"></script>', [...HOST, 'app/core.js'].map((file) => `<script src="${file}"></script>`).join('\n  '));
 for (const file of HOST) await cp(path.join(root, file), path.join(out, file));
 await writeFile(path.join(out, 'index.html'), index);
-for (const file of ['web.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
+for (const file of ['web.css', 'sign-in.css', 'capture.html', 'capture.css', 'waiting.html', 'waiting.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
   await cp(path.join(root, 'web', file), path.join(out, file), { recursive: true });
 }
 
 await build({
-  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', waiting: 'src/web/waiting.ts', palette: 'src/palette/window.ts' },
+  entryPoints: { 'sign-in': 'src/web/sign-in-page.ts', 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', waiting: 'src/web/waiting.ts', palette: 'src/palette/window.ts' },
   absWorkingDir: root,
   outdir: out,
   bundle: true,

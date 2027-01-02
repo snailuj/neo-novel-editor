@@ -70,6 +70,8 @@ export class SyncOffline extends Error {
 export interface RemoteOptions {
   url: string;
   device: string;
+  /** This device's sign-in at `url` (app-token.ts). A browser has a cookie in its place. */
+  token?: string | null;
   timeoutMs?: number;
   fetch?: typeof fetch;
 }
@@ -81,9 +83,24 @@ const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTU
 
 const NOT_A_STATE = "not a library server's state";
 
+/** What the server answers, before it has looked at the request, to a device that is to be checked again or was never added. */
+const SIGNED_OUT = ['sign_in', 'not_added'] as const;
+/** Which of the two an answer is, or null for any other. Its body is still there to be read. */
+export async function signedOut(res: Response): Promise<(typeof SIGNED_OUT)[number] | null> {
+  if (res.status !== 401) return null;
+  const body = await res.clone().json().catch(() => null) as { code?: unknown } | null; // another's 401 page
+  return SIGNED_OUT.find((code) => code === body?.code) ?? null;
+}
+/** Nothing was done and nothing judged, so what the request carried waits for the sign-in as it does for a connection. The words name no file: a page sends them to the server's log, signed in or not. */
+export async function unlessSignedOut(res: Response, method: string): Promise<Response> {
+  const code = await signedOut(res);
+  if (code) throw new SyncOffline(`${method}: 401 ${code}`, { whole: true, refused: true, status: 401, code });
+  return res;
+}
+
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
-export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote & {
+export function createRemote({ url, device, token, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote & {
   /** Throws SyncOffline where the library server gave no answer of its own; a job it does not know is a failed one. */
   job(id: string): Promise<JobAnswer>;
 } {
@@ -94,13 +111,14 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     try {
       res = await fetchFn(base + route, {
         method,
-        headers: { 'X-Neo-Device': device, ...init.headers },
+        headers: { 'X-Neo-Device': device, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
         body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
+    await unlessSignedOut(res, method);
     if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true, status: 429 });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
@@ -206,17 +224,18 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
   };
 }
 
-export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' };
+export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' | 'not_added' };
 
-/** Whether a hoard API server answers at this address; the address to keep is its origin. */
-export async function checkServer(url: unknown, device: string, timeoutMs = 5000): Promise<ServerCheck> {
+/** Whether a hoard API server answers at this address and lets this device in; the address to keep is its origin. */
+export async function checkServer(url: unknown, device: string, { timeoutMs = 5000, token = null }: { timeoutMs?: number; token?: string | null } = {}): Promise<ServerCheck> {
   let parsed: URL;
   try { parsed = new URL(String(url)); } catch { return { ok: false, reason: 'bad_address' }; }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
   try {
-    const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
+    const state = await createRemote({ url: parsed.origin, device, token, timeoutMs }).state();
     if (!state.epoch) return { ok: false, reason: 'not_hoard' };
   } catch (err) {
+    if (err instanceof SyncOffline && SIGNED_OUT.some((code) => code === err.code)) return { ok: false, reason: 'not_added' };
     return { ok: false, reason: err instanceof SyncOffline && (err.message.endsWith(NOT_A_STATE) || /unreadable JSON|: [1-4]\d\d$/.test(err.message)) ? 'not_hoard' : 'unreachable' };
   }
   return { ok: true, server: parsed.origin };

@@ -205,6 +205,19 @@ test('"Properties" stays where it is as they fold and unfold', async () => {
   }
 });
 
+test('the gaps between paragraphs and round headings keep their proportion to the text, whatever its size', async () => {
+  const { page, close } = await open('Desktop Chrome');
+  const gaps = (px) => page.locator('.hoard-note-editor').evaluate((editor, size) => {
+    editor.style.fontSize = `${size}px`;
+    return ['.hne-p', '.hne-h2'].map((at) => {
+      const { fontSize, paddingTop, paddingBottom } = getComputedStyle(editor.querySelector(`.cm-line${at}`));
+      return [fontSize, paddingTop, paddingBottom].map(parseFloat);
+    });
+  }, px);
+  for (const px of [15, 17, 30]) expect(await gaps(px), `${px}px`).toEqual([[px, 0, px / 2], [px, px, px / 2]]);
+  await close();
+});
+
 test('in a note, a quote stands clear of a list, and tables and tick boxes start where the text does', async () => {
   for (const device of ['Desktop Chrome', 'Pixel 7']) {
     const { page, close } = await open(device);

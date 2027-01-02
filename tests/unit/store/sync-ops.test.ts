@@ -33,7 +33,7 @@ const target = (payload: unknown): string => {
 
 async function opsServer(t: Cleanup) {
   const { tree } = await openTestTree(tempHoard(t));
-  const files = createServer(tree, { log: () => {} });
+  const files = createServer(tree, { log: () => {}, signIn: 'open-for-tests' });
   let n = 0;
   const calls: string[] = [];
   const keys: string[] = [];
