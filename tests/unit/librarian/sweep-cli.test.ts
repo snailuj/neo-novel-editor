@@ -237,6 +237,23 @@ test('a note the writer changed while the sweep ran keeps their words, and gets 
   assert.doesNotMatch(v.tasks(), /card:/);
 });
 
+test('the owed-card mark is a part of the tail, and no listing shows it', (t) => {
+  const v = sweepVault(t, { [SHED]: note });
+  const before = setTaskDeps({
+    write: (root, rel, text) => {
+      writeAtomic(root, rel, text);
+      if (rel === BACKLOG) v.write(SHED, note.replace('Rain.', 'Sun.'));
+    },
+  });
+  v.sweep();
+  setTaskDeps(before);
+  assert.match(v.tasks(), /<code>card:owed added:2027-03-05 from:shed-jobs [a-z0-9]{5}<\/code>/);
+  assert.match(v.run('list').out, /^[a-z0-9]{5} Oil the gate \[added:2027-03-05 from:shed-jobs\]\n$/);
+  const [row] = JSON.parse(v.run('list', '--json').out).tasks;
+  assert.deepEqual([row.words, row.added, row.from, row.roles, row.tags], ['Oil the gate', '2027-03-05', 'shed-jobs', [], []]);
+  assert.doesNotMatch(v.run('list', '--json').out, /owed/);
+});
+
 test('a Markdown note\'s code, comments, properties and ticked tasks ask for nothing', (t) => {
   const markdown = ['---', 'topic: "#todo props"', '---', '`type #todo inline`', '```', '#todo fenced', '```', '<!-- #todo hidden -->', '- [x] #todo ticked', '- [ ] water the fern #todo', ''].join('\n');
   const v = sweepVault(t, { 'projects/Fern.md': markdown });

@@ -8,9 +8,10 @@ import { type Args, type Command, type Context, type Spec, UsageError } from './
 import { isHtmlNote } from './html-note.ts';
 import { within } from './cli-props.ts';
 import { getLogger } from './log.ts';
+import { OWED } from './sweep/plan.ts';
 import { TASK_NOTES } from './tasks/notes.ts';
 import { Refusal, type Result, type Settings, add, done, file, retire, returnStrays, sectionNamed, set, undo } from './tasks/ops.ts';
-import { tailText } from './tasks/parse.ts';
+import { type Tail, tailText } from './tasks/parse.ts';
 import { type Filter, type Row, type Which, entriesOf, isOpen, outline, readDate, select, todayIn } from './tasks/query.ts';
 import { Draft, type Notes, type Write, assignIds, finishMoves, rejoinTails } from './tasks/tidy.ts';
 import { inVault, readExact, writeAtomic } from './vault-fs.ts';
@@ -243,10 +244,14 @@ function jsonRow({ item, note, above, depth, context }: Row) {
   };
 }
 
+/** What a task's tail says, its ID left out, and the sweep's own mark with it. */
+const shownTail = (tail: Tail): string =>
+  tailText({ ...tail, other: tail.other.filter((part) => part !== OWED) }).slice(0, -tail.id.length).trim();
+
 /** A task as one line: ID, words, then the tail in brackets. */
 function textRow({ item, depth, context }: Row): string {
   const tail = item.tail;
-  const parts = tail ? tailText(tail).slice(0, -tail.id.length).trim() : '';
+  const parts = tail ? shownTail(tail) : '';
   return `${'  '.repeat(depth)}${tail?.id ?? '-----'} ${item.words}${parts ? ` [${parts}]` : ''}${context ? ' (parent)' : ''}`;
 }
 
