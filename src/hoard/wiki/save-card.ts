@@ -105,13 +105,13 @@ export function startSaveCard(at: { box: HTMLElement; bar: HTMLElement; isOpen()
     }
   }
   function place() {
-    // with no note shown it stays where it is: moving it, even hidden, would split the undo of what is being typed on a wiki page
+    findLine();
+    // said of a note only. Beside a wiki page it stays where it is: a node that leaves the document ends the browser's undo step, mid-word
     if (!at.isOpen()) {
       word.hidden = true;
       if (word.textContent) word.textContent = '';
       return;
     }
-    findLine();
     const up = !line || !isLineSeen || at.typedIn() || (isOver() && !card.classList.contains('foot'));
     const says = up ? shorter : words;
     if (word.textContent !== says) word.textContent = says;

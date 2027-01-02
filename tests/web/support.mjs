@@ -37,8 +37,8 @@ export async function fingerprints(page, key, { verified = true, counter = 0 } =
   return { set: (isUserVerified) => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified }) };
 }
 
-/** A clone holding `files`, served with these folders. `seed`: fills the folder the waiting tray reads. */
-export async function vault(files, folders = 'inbox,lore,projects,sources,writing', seed = null) {
+/** A clone holding `files`, served with these folders. `seed` fills the folder the waiting tray reads; `launch` is how its browser is started. */
+export async function vault(files, folders = 'inbox,lore,projects,sources,writing', { seed = null, launch = {} } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-vault-'));
   const repo = path.join(temp, 'repo');
   for (const [name, text] of Object.entries(files)) {
@@ -67,7 +67,7 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
   });
   // the phone signs in as an app does, so no spec of the notes themselves has a check to pass
   const app = await appDevice(path.join(temp, 'state'));
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launch);
   const url = `http://localhost:${port}/`; // a passkey needs a name, and a number is none
   let tabs = 0;
   return {

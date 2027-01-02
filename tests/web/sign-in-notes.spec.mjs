@@ -32,7 +32,7 @@ async function seed(dir) {
 
 let v;
 test.beforeEach(async () => {
-  v = await vault({ [SHOPPING]: LIST, 'inbox/Lighthouse.html': note('Lighthouse', '<p>The keeper counts the ships.</p>') }, undefined, seed);
+  v = await vault({ [SHOPPING]: LIST, 'inbox/Lighthouse.html': note('Lighthouse', '<p>The keeper counts the ships.</p>') }, undefined, { seed });
 });
 test.afterEach(async () => { await v?.close(); });
 

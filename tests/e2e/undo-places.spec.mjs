@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
-import { LINES, pageBeside, pageFile, VELL } from '../support/pane-page.mjs';
+import { chaptersDrawn, LINES, pageBeside, pageFile, VELL } from '../support/pane-page.mjs';
 import { pagesTab, rowOf } from '../support/library-pages.mjs';
 
 // Rule (wiki/page-undo.ts): undo and redo change only the text the keyboard is in, or the page
@@ -97,6 +97,7 @@ const typeIn = async (page, line, words) => {
   if (words) await page.keyboard.type(words);
 };
 const inBook = (page, words) => typeIn(page, page.locator(`${BOOK} p`).first(), words);
+const inPage = async (page, line, words) => { await chaptersDrawn(page); await typeIn(page, line, words); };
 const redoStep = (page) => page.keyboard.press('Control+Shift+Z');
 
 /** Asks for each kind of undo, or redo, from a place, and checks that none changed anything there or anywhere. */
@@ -129,7 +130,7 @@ for (const [name, kind] of Object.entries(PAGES)) {
         await kind.begin(page);
         const line = kind.line(page);
         const first = await line.textContent();
-        await typeIn(page, line, ' Twice.');
+        await inPage(page, line, ' Twice.');
         await expect.poll(() => pageFile(library, kind.id)).toContain(`${first} Twice.`);
 
         await inBook(page, ' Later');
@@ -142,7 +143,7 @@ for (const [name, kind] of Object.entries(PAGES)) {
         await redoStep(page);
         await expect(page.locator(BOOK), 'and its redo').toHaveText(`${WAS} Later`);
 
-        await typeIn(page, line, ' Or');
+        await inPage(page, line, ' Or');
         await expect.poll(() => pageFile(library, kind.id)).toContain('Twice. Or');
         await changesNothing(at, place, 'undo', 'on the page');
         await typeIn(page, line);
@@ -164,7 +165,7 @@ for (const [name, kind] of Object.entries(PAGES)) {
       await kind.begin(page);
       const line = kind.line(page);
       await inBook(page, ' Later');
-      await typeIn(page, line, ' Twice.');
+      await inPage(page, line, ' Twice.');
       await expect.poll(() => pageFile(library, kind.id)).toContain('Twice.');
       const toolbar = async () => {
         await page.locator('.hoard-col-actions').focus();
@@ -187,26 +188,44 @@ for (const [name, kind] of Object.entries(PAGES)) {
   });
 }
 
-test('one undo takes back all that was typed on a wiki page, the page scrolled in the middle of it', async () => {
-  const kind = PAGES['a wiki page'];
+// whatever leaves the document ends the browser's undo step: nothing of ours may leave for a scroll
+test('a word typed on a wiki page as its title scrolls out of sight, and back, is taken back by one undo', async () => {
+  const at = PAGES['a wiki page'];
   await beside(async ({ page }) => {
-    await kind.begin(page);
-    const line = kind.line(page);
-    const scroll = (to) => page.evaluate(async (end) => {
-      const column = document.querySelector('.hoard-col-scroll');
-      column.scrollTop = end ? column.scrollHeight : 0;
-      await new Promise((done) => { setTimeout(done, 100); });
-      return column.scrollTop > 0;
-    }, to === 'end');
-    await typeIn(page, line, ' Twi');
-    expect(await scroll('start')).toBe(false);
-    await expect(line).not.toBeInViewport();
-    expect(await scroll('end')).toBe(true);
-    await page.keyboard.type('ce.');
-    await expect(line).toHaveText('Line 59 of the wall. Twice.');
+    await at.begin(page);
+    const line = page.locator(LINES).nth(8);
+    const titleLine = page.locator('.hoard-note-meta');
+    const scrollTo = (top) => page.evaluate((top) => { document.querySelector('.hoard-col-scroll').scrollTop = top; }, top);
+    await typeIn(page, line, ' Tw');
+    await expect(titleLine).toBeInViewport();
+    await scrollTo(200);
+    await expect(titleLine).not.toBeInViewport();
+    await page.waitForTimeout(100);
+    await page.keyboard.type('ic');
+    await scrollTo(0);
+    await expect(titleLine).toBeInViewport();
+    await page.waitForTimeout(100);
+    await page.keyboard.type('e.');
+    await expect(line).toHaveText('Line 8 of the wall. Twice.');
     await page.keyboard.press('Control+z');
-    await expect(line).toHaveText('Line 59 of the wall.');
-  }, { [kind.id]: kind.long });
+    await expect(line).toHaveText('Line 8 of the wall.');
+  }, { [VELL]: at.long });
+});
+
+test('a word saved on a wiki page before it is finished is taken back by one undo', async () => {
+  const at = PAGES['a wiki page'];
+  await beside(async ({ page, library }) => {
+    await at.begin(page);
+    const line = at.line(page);
+    await typeIn(page, line, ' Tw');
+    await expect.poll(() => pageFile(library)).toContain('at dawn. Tw');
+    // what follows a save has been drawn
+    await page.waitForTimeout(500);
+    await page.keyboard.type('ice.');
+    await expect(line).toHaveText('Its keeper rows at dawn. Twice.');
+    await page.keyboard.press('Control+z');
+    await expect(line).toHaveText('Its keeper rows at dawn.');
+  });
 });
 
 test('letters typed in the filter are undone there, and the press after that changes nothing', async () => {
@@ -341,7 +360,7 @@ test('an undo from a button of the column shows its line clear of the toolbar', 
       await kind.begin(page);
       const line = page.locator(`${LINES}, .hoard-note-editor .cm-line`, { hasText: /^Line 1 of/ }).filter({ visible: true });
       await line.scrollIntoViewIfNeeded();
-      await typeIn(page, line, ' Twice.');
+      await inPage(page, line, ' Twice.');
       await expect.poll(() => pageFile(library, kind.id)).toContain('Twice.');
       await page.evaluate(() => { document.querySelector('.hoard-col-scroll').scrollTop = 900; });
       await expect(line).not.toBeInViewport();
