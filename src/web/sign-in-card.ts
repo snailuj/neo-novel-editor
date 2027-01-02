@@ -1,4 +1,4 @@
-import type { Now } from './sign-in-gate.ts';
+import type { At, Now } from './sign-in-gate.ts';
 import { cardWords, type Kind } from './sign-in-words.ts';
 import type { Say } from './status.ts';
 
@@ -13,6 +13,8 @@ export interface CardOptions {
 export interface Card {
   /** The one box, with the id and the name a screen reader gives it. */
   readonly box: HTMLElement;
+  /** What it was last drawn for. */
+  readonly at: At;
   draw(now: Now): void;
   /** Where the keyboard goes as the card comes up: the button, or the card itself while there is more to read first. */
   focus(): void;
@@ -20,6 +22,8 @@ export interface Card {
 
 /** What to run on the computer. Not for translating. */
 const COMMAND = 'npm run devices -- add';
+/** A quick answer needs no words about waiting for it. */
+const SAY_AFTER = 700;
 /** A phone has one name in the list on the computer, and so has each browser. */
 const guess = (t: Say) => (matchMedia('(pointer: coarse)').matches ? t('My phone') : t('My computer'));
 
@@ -65,6 +69,7 @@ export function createCard({ t, kind, add, check }: CardOptions): Card {
   form.append(...(kind === 'page' ? [make('p', { className: 'sign-in-mark', textContent: 'Neohoard' }, { 'aria-hidden': 'true' })] : []), text, button, foot);
   box.append(form);
   let now: Now = { at: 'looking', problem: null, alone: false };
+  let say: ReturnType<typeof setTimeout> | undefined;
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -80,8 +85,12 @@ export function createCard({ t, kind, add, check }: CardOptions): Card {
 
   return {
     box,
+    get at() { return now.at; },
     draw(next) {
       now = next;
+      clearTimeout(say);
+      box.classList.toggle('sign-in-hushed', now.at === 'looking');
+      if (now.at === 'looking') say = setTimeout(() => { box.classList.remove('sign-in-hushed'); }, SAY_AFTER);
       const words = cardWords(t, now, kind);
       const busy = now.at === 'checking' || now.at === 'adding';
       const adding = now.at === 'not-added' || now.at === 'adding';

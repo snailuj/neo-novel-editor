@@ -299,6 +299,17 @@ test('a server back with the session it had opens the page with no fingerprint',
   assert.deepEqual([gate.now.at, b.person.asked], ['open', 0]);
 });
 
+test('a look at an open page that may stay open changes nothing, and one that may not covers it', async () => {
+  const b = browser();
+  const { gate, log } = await opened(b);
+  await gate.look();
+  assert.deepEqual([gate.now.at, log], ['open', []]);
+  b.server.session = null;
+  await gate.look();
+  await settled();
+  assert.deepEqual([gate.now.at, log], ['covered', ['leaving', 'covered']]);
+});
+
 test('requests turned away wait under the cover and go once after the check; those that are not to wait are answered', async () => {
   const b = browser();
   const { gate, log } = await opened(b, { holds: (method) => method !== 'PUT' });
@@ -412,6 +423,25 @@ test('offline, kept copies open on the phone\'s own word, and a server that answ
   assert.deepEqual([gate.now.at, gate.now.problem], ['covered', 'back']);
   await gate.check();
   assert.deepEqual(gate.now, { at: 'open', problem: null, alone: false });
+});
+
+test('a page the phone alone opened asks the server as soon as it can: with a session there it goes on, and without one it is covered', async () => {
+  for (const session of [true, false]) {
+    const b = browser();
+    const first = await opened(b, { alone: true });
+    await b.clock.pass(30 * MINUTE);
+    await first.gate.check();
+    b.server.down = true;
+    const { gate, log } = b.tab({ alone: true });
+    await gate.look();
+    await gate.check();
+    b.server.down = false;
+    if (!session) b.server.session = null;
+    log.length = 0;
+    gate.woke();
+    await settled();
+    assert.deepEqual([gate.now, log], session ? [{ at: 'open', problem: null, alone: false }, ['open']] : [{ at: 'covered', problem: 'back', alone: false }, ['leaving', 'covered back']]);
+  }
 });
 
 test('offline with no key known, or on a page that keeps nothing here, the phone\'s own word is not asked for', async () => {

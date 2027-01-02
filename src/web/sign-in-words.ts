@@ -39,8 +39,8 @@ function lockedWords(t: Say, now: Now, kind: Kind): Words {
 const addWords = (t: Say, now: Now, kind: Kind): Words => ({
   heading: t('Add this device'),
   lines: [
+    ...(kind === 'notes' ? [t('Until you do, the notes you save wait on this phone.')] : []),
     t('On the computer with your library, open a terminal in the Neohoard folder and run this command. It shows a code that works for 10 minutes.'),
-    ...(kind === 'notes' ? [t('Notes you save before then wait on this phone.')] : []),
   ],
   wrong: wrongWords(t, now),
   button: now.at === 'adding' ? t('Adding this device…') : t('Add this device'),

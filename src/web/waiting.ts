@@ -35,6 +35,7 @@
 //   not undone here: the note is changed or deleted in Neohoard, and the original stays.
 import { createStore } from './capture-store.ts';
 import { createDesk, type Item } from './waiting-desk.ts';
+import { startSignIn } from './sign-in.ts';
 import { dayWords, factsOf, lengthWords, listProblem, marksCount, marksIn, noteName, remarksShown, suggestTitle } from './waiting-text.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -61,8 +62,9 @@ function openStorage(): Storage | null {
 }
 
 const log = (message: string) => { console.info(message); };
+const signIn = startSignIn({ t: (text) => text, kind: 'page', holds: () => true, shown: 'Waiting in Neohoard' });
 const desk = createDesk({
-  url: location.origin, fetch: (...args) => fetch(...args), store: createStore(openStorage(), log), log, changed: () => { render(); },
+  url: location.origin, fetch: signIn.fetch, store: createStore(openStorage(), log), log, changed: () => { render(); },
 });
 
 // ---- drawing
@@ -190,6 +192,24 @@ function load(item: Item | undefined): void {
     image.alt = `Photo of handwriting, ${item.name}`;
     image.src = src;
   } else audio.src = src;
+}
+
+/** How far the recording had got when its file stopped coming. */
+let stoppedAt = 0;
+
+/** The browser cannot show the file, or a check is due: then the cover says so, and the file is asked for again after it. */
+function notShown(): void {
+  unshown = true;
+  stoppedAt = audio.currentTime;
+  signIn.look().catch(report);
+  render();
+}
+
+function loadAgain(): void {
+  if (!unshown) return;
+  loaded = '';
+  render();
+  if (stoppedAt && audio.src) audio.addEventListener('loadedmetadata', () => { audio.currentTime = stoppedAt; }, { once: true });
 }
 
 function drawMedia(item: Item | undefined): void {
@@ -474,7 +494,7 @@ function listenWords(): void {
 }
 
 function listenMedia(): void {
-  for (const el of [audio, image]) el.addEventListener('error', () => { if (el.getAttribute('src')) { unshown = true; render(); } });
+  for (const el of [audio, image]) el.addEventListener('error', () => { if (el.getAttribute('src')) notShown(); });
   $('smaller').addEventListener('click', () => { zoomBy(-1); });
   $('bigger').addEventListener('click', () => { zoomBy(1); });
   $('whole').addEventListener('click', () => { zoomTo(1); });
@@ -502,6 +522,7 @@ function listen(): void {
   window.addEventListener('unhandledrejection', (e) => { report(e.reason); });
 }
 
+signIn.onOpen(loadAgain);
 listen();
 liftDock();
 if (openId() === null) render(); else moved();

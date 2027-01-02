@@ -157,10 +157,12 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
 
   function open(until: Ends, alone = false) {
     mine = until;
-    turn++;
     if (!alone) write(SESSION_KEY, until);
+    const was = now.at;
+    if (was !== 'open') turn++;
     set('open', null, alone);
     watch();
+    if (was === 'open') return; // nothing to put back
     opened();
     const due = waiting;
     waiting = [];
@@ -201,7 +203,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
       return;
     }
     if (read(SESSION_KEY)) write(SESSION_KEY, null);
-    if (now.at === 'open') return cover(null, () => { void look(); });
+    if (now.at === 'open') return turnedAway();
     if (body.added) set('covered', still('covered'));
     else notAdded();
   }
@@ -323,6 +325,7 @@ export function createGate({ fetch: fetchFn, passkeys, storage, alone: canBeAlon
     woke(): void {
       if (now.at === 'open') {
         if (due()) cover();
+        else if (now.alone) void look();
       } else if (!busy() && now.at !== 'no-passkeys') void look();
     },
 

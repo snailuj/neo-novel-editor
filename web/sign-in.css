@@ -22,6 +22,7 @@ html.signed-out body :not(#sign-in, #sign-in *) { visibility: hidden !important;
 
 #sign-in :is(h1, h2, p, form) { margin: 0; padding: 0; border: 0; }
 #sign-in [hidden] { display: none; }
+.sign-in-page.sign-in-hushed form, .sign-in-notes.sign-in-hushed { visibility: hidden; }
 #sign-in:focus { outline: none; } /* takes the focus for a screen reader, and is not a control */
 #sign-in :is(h1, h2) { font: inherit; font-size: 1.25em; font-weight: 500; line-height: 1.4; }
 #sign-in p { line-height: 1.5; }
@@ -58,12 +59,12 @@ html.signed-out body :not(#sign-in, #sign-in *) { visibility: hidden !important;
 /* the name as the shelf has it */
 #sign-in .sign-in-mark { font-size: 1.125em; font-weight: 300; letter-spacing: 0.2em; color: var(--accent); }
 .sign-in-page .sign-in-text { margin-block: auto; padding-block-start: 1.5rem; }
-.sign-in-hushed form { visibility: hidden; }
 /* a window on a computer has no thumb */
 @media (min-width: 600px) and (min-height: 600px) {
   .sign-in-page { display: grid; align-items: center; }
   .sign-in-page form { min-block-size: 0; inline-size: 100%; }
 }
 
-/* ---- in Quick note */
+/* ---- in Quick note, where the button that matters most is Save */
+.sign-in-notes button { background: var(--si-field) !important; border-color: var(--si-edge) !important; color: var(--accent) !important; }
 .sign-in-notes { margin-block: 1.5rem; padding-block-start: 0.75rem; border-block-start: 1px solid var(--rule); }

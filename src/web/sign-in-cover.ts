@@ -14,8 +14,6 @@ import type { Now } from './sign-in-gate.ts';
 
 /** On `<html>`. The page's own markup has it from the start (tools/web-www.mjs), so nothing is seen before the answer. */
 export const COVERED = 'signed-out';
-/** A quick answer needs no words about waiting for it. */
-const SAY_AFTER = 700;
 /** A key that was meant for the text as the cover came up presses no button. */
 const STRAY_MS = 600;
 
@@ -137,19 +135,14 @@ export function createCover(card: Card, name: string): Cover {
     place = null;
   }
 
-  let say: ReturnType<typeof setTimeout> | undefined;
   return {
     leave() { place ??= leaveIt(); },
     draw(now) {
-      clearTimeout(say);
       if (now.at === 'open') return goDown();
       const first = !up;
       goUp();
-      card.box.classList.toggle('sign-in-hushed', now.at === 'looking');
-      if (now.at === 'looking') say = setTimeout(() => { card.box.classList.remove('sign-in-hushed'); }, SAY_AFTER);
-      const was = card.box.dataset.at;
+      const was = card.at;
       card.draw(now);
-      card.box.dataset.at = now.at;
       if (first || (was !== now.at && (was === 'looking' || now.at === 'not-added'))) card.focus();
     },
   };
