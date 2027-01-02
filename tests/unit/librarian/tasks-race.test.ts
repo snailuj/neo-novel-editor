@@ -158,6 +158,21 @@ test('a sweep that has to read again still tells of every task it added', (t) =>
   assert.equal(got.out.split('Check the tides').length, 2, got.out);
 });
 
+test('a sweep that gives up still tells of the tasks it had added', (t) => {
+  const v = library(t);
+  let saves = 0;
+  setTaskDeps({
+    write: (root, rel, text) => {
+      if (rel === MARKS) v.write(MARKS, `${v.read(MARKS)}${' '.repeat(++saves)}`);
+      writeAtomic(root, rel, text);
+    },
+  });
+  const got = v.run('sweep');
+  setTaskDeps({ write: writeAtomic });
+  assert.deepEqual([got.code, saves], [3, 5], got.out + got.err);
+  assert.match(got.out, /Check the tides[^]*Oil the gate/);
+});
+
 test('a marks file the writer starts while the sweep is at work is not written over', (t) => {
   const v = library(t);
   rmSync(path.join(v.root, MARKS));
