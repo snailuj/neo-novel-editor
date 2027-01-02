@@ -31,11 +31,11 @@ async function phone(t: Parameters<typeof tempHoard>[0]) {
   return { at, clock, remote, desk, inbox, keep: (text: string) => desk.keep(compose(text, false, DAY)!)! };
 }
 
-test('a note too long to send without a check waits, is said to be refused, and goes after the check', async (t) => {
+test('a note too long to send without a check waits, is not called refused while locked, and goes after the check', async (t) => {
   const p = await phone(t);
   const id = p.keep(`Long one\n${'words '.repeat(200_000)}`);
   await p.desk.send();
-  assert.deepEqual([p.desk.waits(id), p.desk.refused().map((r) => r.code), p.inbox()], [true, ['too_large'], []]);
+  assert.deepEqual([p.desk.waits(id), p.desk.refused().map((r) => r.code), p.inbox()], [true, [], []]);
   p.at.checked = true;
   await p.desk.send();
   assert.deepEqual([p.desk.waits(id), p.desk.refused(), p.inbox()], [false, [], ['Long one.html']]);

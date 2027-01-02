@@ -39,23 +39,32 @@ const SIGN_IN_LIMIT = 64 * 1024;
 const tooLarge = (limit: number) => new ApiError('too_large', 413, `the body is over the ${limit} byte limit`);
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
 
-/** Reads the whole body, or stops reading and refuses once it passes `limit`. */
+/** A body over its limit is still taken in, up to this much, and thrown away. */
+const MOST_DISCARDED = 64 * 1024 * 1024;
+
+/**
+ * Reads the whole body, or refuses one over `limit`. The refusal waits for the end of the body: where
+ * the answer closes the connection while the other side still sends, Windows resets it and the answer
+ * is lost, so a page could not say that a note is too long. Past MOST_DISCARDED it waits no longer.
+ */
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     const refuse = () => {
       req.removeListener('data', onData);
-      req.resume(); // discard what is still coming instead of buffering it
+      req.resume();
       reject(tooLarge(limit));
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > limit) refuse(); else chunks.push(chunk);
+      if (size > MOST_DISCARDED) refuse();
+      else if (size > limit) chunks = [];
+      else chunks.push(chunk);
     };
-    if (Number(req.headers['content-length']) > limit) { refuse(); return; }
+    if (Number(req.headers['content-length']) > MOST_DISCARDED) { refuse(); return; }
     req.on('data', onData);
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => { if (size > limit) reject(tooLarge(limit)); else resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
   });
 }

@@ -294,6 +294,21 @@ test('without a session a quick note is read to one mebibyte; signed in, to the 
   assert.deepEqual(logged.map((l) => [l.path, l.code]), [['/v1/files', 'too_large'], ['/v1/files', 'too_large']]);
 });
 
+test('a note too long is refused only once all of it has come, so the answer is not lost with the connection', async (t) => {
+  const s = await served(t);
+  const b = without((await phone(s)).b, SESSION);
+  const headers = { ...NEW, Cookie: `${DEVICE}=${b.jar.get(DEVICE)}`, 'Content-Length': String(MIB + 2) };
+  let status: number | undefined;
+  const answered = new Promise<void>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: s.port, method: 'PUT', path: filePath('inbox/Zorblat.html'), headers }, (res) => { status = res.statusCode; res.resume(); resolve(); });
+    req.on('error', reject);
+    req.write(Buffer.alloc(MIB + 1, 'a'));
+    setTimeout(() => { assert.equal(status, undefined, 'refused while the last byte was still to come'); req.end('a'); }, 200);
+  });
+  await answered;
+  assert.equal(status, 413);
+});
+
 test('without a session a device makes 200 new notes in any hour, then is told how long to wait', async (t) => {
   const s = await served(t);
   const { b: signed } = await phone(s);
