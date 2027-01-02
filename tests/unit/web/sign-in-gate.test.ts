@@ -260,8 +260,8 @@ test('a touch after a sleep past the time covers the page and is no use of it', 
 });
 
 /** A page typed in as its session ends, and what it has asked for that the server turned away. */
-async function typedIn(b: ReturnType<typeof browser>) {
-  const me = await opened(b);
+async function typedIn(b: ReturnType<typeof browser>, more: Partial<GateOptions> = {}) {
+  const me = await opened(b, more);
   me.gate.used(true);
   b.server.session = null;
   const asked = me.gate.fetch('/v1/changes');
@@ -295,22 +295,41 @@ test('put out of sight, a page whose check is due is covered at once, and one wi
   await b.clock.pass(5_000);
   assert.deepEqual(log, ['leaving', 'covered'], 'and once');
   await gate.check();
+  gate.used(true);
   gate.left();
   assert.equal(gate.now.at, 'open');
+  b.server.session = null;
+  await gate.look();
+  assert.equal(gate.now.at, 'covered', 'nobody types in a page out of sight');
 });
 
 test('a check passed in another tab while the writer still types calls the cover off, and what waited goes', async () => {
   const b = browser();
-  const { gate, log, asked } = await typedIn(b);
+  let late = () => {};
+  const slow = new Promise<void>((resolve) => { late = resolve; });
+  const { gate, log, asked } = await typedIn(b, {
+    fetch: async (input, init) => {
+      const res = await b.server.fetch(input, init);
+      if (input === '/v1/changes' && res.status === 401) await slow;
+      return res;
+    },
+  });
+  await gate.look();
+  const after = gate.fetch('/v1/notes');
   const other = b.tab();
   await other.gate.look();
   await other.gate.check();
   assert.equal(other.gate.now.at, 'open');
   await settled();
   for (let key = 0; key < 20; key++) { await b.clock.pass(300); gate.used(true); }
+  late(); // the answer to what was asked before the check
   await b.clock.pass(5_000);
   assert.deepEqual([gate.now.at, log], ['open', []]);
-  assert.equal((await Promise.race([asked, settled()]))?.status, 200);
+  for (const one of [asked, after]) assert.equal((await Promise.race([one, settled()]))?.status, 200);
+
+  b.server.session = null;
+  await gate.look();
+  assert.equal(gate.now.at, 'covered', 'and the next end covers it as ever');
 });
 
 test('a page nobody types in is covered the moment it is turned away', async () => {
