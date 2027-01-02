@@ -110,7 +110,8 @@ const loosen = (folded: string) => folded.replace(/[-_]/g, ' ');
 
 /** A value without the marks of a link or a tag it may be typed with. */
 const unmarked = (value: string) => value.replace(/\[\[|\]\]/g, '').replace(/^#/, '');
-const needleOf = (value: string) => loosen(fold(value).text).trim();
+/** A value as a filter for the whole of it is compared: two that give the same are one to search. */
+export const needleOf = (value: string) => loosen(fold(value).text).trim();
 
 function filterOf(m: RegExpExecArray): Filter {
   const [typed, dash, name, value] = m;
@@ -197,12 +198,9 @@ export const saying = (filters: readonly Filter[]) => filters.map((f) => f.typed
 
 /** The filter for a property's whole value, as it would be typed. A property's name starts with a letter, as a typed key does. */
 export function filterFor({ property, value: written }: { property: string; value: string }): string {
-  const value = written.replace(/\s+/g, ' '); // the field holds one line
-  // a value with a double quote of its own can't be typed: brackets hold what comes before it, which finds longer values too
-  if (/["“”]/.test(value)) {
-    const start = value.split(/["“”\]]/)[0]!.trim();
-    return start ? `[${property}:${start}]` : `[${property}]`;
-  }
+  // The field holds one line. A double quote of the value's own would end it here, so it is written
+  // as the double prime, which ends nothing and folds to the same mark (fold.ts).
+  const value = written.replace(/\s+/g, ' ').replace(/["“”]/g, '″');
   return property.includes(' ') ? `[${property}:"${value}"]` : `${property}:"${value}"`;
 }
 

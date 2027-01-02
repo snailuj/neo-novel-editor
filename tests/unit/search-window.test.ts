@@ -74,7 +74,7 @@ test('a book has no properties, so on this book all that is typed is words, and 
 /** The Search section in jsdom beside an open book of one chapter, whose main half finds nothing. */
 function section(paragraphs: string[]) {
   const { window } = new JSDOM('<!doctype html><body></body>');
-  Object.assign(globalThis, { document: window.document });
+  Object.assign(globalThis, { document: window.document, matchMedia: () => ({ matches: true }) });
   const element = window.document.body.appendChild(window.document.createElement('div'));
   const sent: unknown[] = [];
   const search = startSearch({
@@ -133,4 +133,16 @@ test('a search opened on a property\'s value is of Pages, though This Book was c
   assert.equal(s.search.scope.value, 'pages');
   assert.deepEqual(s.sent, [{ text: 'tags:"sea"', scope: 'pages', open: 'book-a', limit: 200, cap: 1000 }]);
   assert.deepEqual(s.shown(), { said: 'No note matches tags:"sea".', hits: [] });
+});
+
+test('a search opened on a value has the keyboard in its field, but for a finger, whose keyboard would come up over what is found', async () => {
+  for (const fine of [true, false]) {
+    const s = section(['Set tags:"sea" on it.']);
+    Object.assign(globalThis, { matchMedia: () => ({ matches: fine }) });
+    s.search.openFilter({ property: 'tags', value: 'sea' });
+    await new Promise(setImmediate);
+    assert.equal(s.search.field.value, 'tags:"sea"');
+    assert.equal(document.activeElement === s.search.field, fine);
+    assert.equal(s.sent.length, 1);
+  }
 });

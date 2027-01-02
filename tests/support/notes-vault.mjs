@@ -43,6 +43,9 @@ export async function vaultProfile(notes = VAULT, library = {}) {
   return { profile, library: dir };
 }
 
+/** Options > Interface size, as chosen there. */
+export const interfaceSize = (page, size) => page.evaluate((size) => { library.uiZoom = size; applyFonts(); }, size);
+
 export const PLACES = { books: 'Books', notes: 'Notes' };
 /** The switch's button for a place, wherever the switch is. */
 export const placeButton = (page, place) => page.locator('#places').getByRole('button', { name: PLACES[place], exact: true });

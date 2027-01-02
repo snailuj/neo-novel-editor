@@ -26,6 +26,7 @@
 //   (2) on the phone the list under it says so itself.
 import type { LatelyNote } from '../pages/lately.ts';
 import { titleOf } from '../pages/identity.ts';
+import { pressHold } from '../press-hold.ts';
 import { count, t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import type { startPagesTree } from './pane-tree.ts';
@@ -106,7 +107,6 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   let picked = false;
   /** The note opened from this list on the phone, which is come back to here. */
   let opened: string | null = null;
-  let held = false;
   let due = false;
   let drawn = '';
 
@@ -155,8 +155,8 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   /** On the phone it is not there with nothing to list: the list under it says so. */
   const away = () => !here || (oneSide.matches ? notes?.length === 0 && !offered() : picked);
   const draw = () => {
-    due = held;
-    if (held) return;
+    due = press.held;
+    if (due) return;
     element.hidden = away();
     if (picked) row.removeAttribute('aria-current');
     else row.setAttribute('aria-current', 'page');
@@ -210,13 +210,7 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
   window.addEventListener('focus', read);
 
   // ---- what is pressed ----
-  const hold = () => { held = true; };
-  // the click comes after the pointer is up, and is of what it went down on
-  const letGo = () => { setTimeout(() => { held = false; if (due) draw(); }, 0); };
-  window.addEventListener('pointerdown', hold, true);
-  element.addEventListener('keydown', hold);
-  for (const over of ['pointerup', 'pointercancel', 'keyup']) window.addEventListener(over, letGo, true);
-  window.addEventListener('blur', letGo);
+  const press = pressHold({ pointer: [window], keys: [element], letGo: () => { if (due) draw(); } });
 
   list.addEventListener('click', (e) => {
     const id = (e.target as Element).closest<HTMLElement>('.hoard-front-row')?.dataset['id'];
@@ -256,11 +250,11 @@ export function startFront(neo: Pick<NeoApiV7, 'invoke'>, { open, show, after, t
     /** Whether it has the page's side. */
     up: () => here && !picked && !oneSide.matches,
     /** On the Notes screen, or beside a book, which has none. */
-    stand(onNotes: boolean) { here = onNotes; held = false; settle(); },
+    stand(onNotes: boolean) { here = onNotes; press.drop(); settle(); },
     /** `id`: the note picked, or null with none. */
     show(id: string | null) {
       picked = id !== null;
-      held = false; // the writer's own going
+      press.drop(); // the writer's own going
       if (id !== opened) opened = null;
       draw();
       read();

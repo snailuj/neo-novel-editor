@@ -71,3 +71,17 @@ export async function vault(files, folders = 'inbox,lore,projects,sources,writin
     },
   };
 }
+
+/** A finger on the page, as the browser tells of one: it comes down on something, and a while later lifts, or scrolls away. */
+export async function finger(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  return {
+    async down(at) {
+      const { x, y, width, height } = await at.boundingBox();
+      await touch('touchStart', [{ x: x + width / 2, y: y + height / 2 }]);
+    },
+    up: () => touch('touchEnd'),
+    away: () => touch('touchCancel'),
+  };
+}

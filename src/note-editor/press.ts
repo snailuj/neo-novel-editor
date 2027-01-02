@@ -22,7 +22,7 @@ const PARTS = ["keydown", "keyup", "mousedown", "mouseup", "click", "dblclick"] 
  * key that goes on being held, and all but the first of a double click, which the system counts.
  * For some milliseconds it can drop Enter and Space pressed again too.
  */
-export function dropRest({ dom }: EditorView, again = 0): void {
+export function dropRest({ dom }: { dom: HTMLElement }, again = 0): void {
   const { defaultView: window } = dom.ownerDocument;
   const until = performance.now() + again;
   const drop = (event: KeyboardEvent | MouseEvent): void => {
