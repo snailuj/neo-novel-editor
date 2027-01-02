@@ -264,6 +264,90 @@ test('a quick note\'s answer tells nothing of what is there', async (t) => {
   assert.equal((await note(signed, 'inbox/Quixwol.html', 'mine')).json.path, 'inbox/Quixwol.html/Vellum.md');
 });
 
+const MIB = 1024 * 1024;
+
+/** A PUT sent in pieces, which says no length ahead. */
+function inPieces(port: number, url: string, headers: Record<string, string>, body: Buffer): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, method: 'PUT', path: url, headers: { ...headers, 'Transfer-Encoding': 'chunked' } }, (res) => { res.resume(); resolve(res.statusCode!); });
+    req.on('error', reject);
+    for (let at = 0; at < body.length; at += 64 * 1024) req.write(body.subarray(at, at + 64 * 1024));
+    req.end();
+  });
+}
+
+test('without a session a quick note is read to one mebibyte; signed in, to the usual limit', async (t) => {
+  const s = await served(t);
+  const { b: signed } = await phone(s);
+  const b = without((await phone(s, 'Second')).b, SESSION);
+  const cookie = { ...NEW, Cookie: `${DEVICE}=${b.jar.get(DEVICE)}` };
+  assert.equal((await note(b, 'inbox/Full.html', 'a'.repeat(MIB))).status, 200);
+  const seq = s.library.tree.currentSeq();
+  const over = await note(b, 'inbox/Zorblat.html', 'a'.repeat(MIB + 1));
+  assert.deepEqual([over.status, over.json.code], [413, 'too_large']);
+  assert.equal(await inPieces(s.port, filePath('inbox/Zorblat.html'), cookie, Buffer.alloc(MIB + 1, 'a')), 413);
+  assert.equal(s.library.tree.currentSeq(), seq);
+  assert.equal((await note(signed, 'inbox/Zorblat.html', 'a'.repeat(MIB + 1))).status, 200, 'the same note goes once there is a session');
+  const app = await appDevice(s.h.state);
+  assert.equal((await note(browser(s.client), 'inbox/Vellum.html', 'a'.repeat(MIB + 1), { ...NEW, ...app.headers })).status, 200);
+  const logged = s.lines.filter((l) => l.msg === 'request' && l.status === 413);
+  assert.deepEqual(logged.map((l) => [l.path, l.code]), [['/v1/files', 'too_large'], ['/v1/files', 'too_large']]);
+});
+
+test('without a session a device makes 200 new notes in any hour, then is told how long to wait', async (t) => {
+  const s = await served(t);
+  const { b: signed } = await phone(s);
+  const b = without((await phone(s, 'Second')).b, SESSION);
+  const other = without((await phone(s, 'Third')).b, SESSION);
+  // what is not saved takes no place
+  assert.equal((await note(signed, 'inbox/Taken.html', 'one')).status, 200);
+  assert.equal((await note(b, 'inbox/Taken.html', 'two')).status, 412);
+  assert.equal((await note(b, 'inbox/Long.html', 'a'.repeat(MIB + 1))).status, 413);
+
+  assert.equal((await note(b, 'inbox/First.html', 'first')).status, 200);
+  s.clock.at += 10 * MINUTE;
+  // all at once, so that none is counted only after it is saved
+  const many = await Promise.all(Array.from({ length: 205 }, (_, i) => note(b, `inbox/Note ${i}.html`, `n${i}`)));
+  assert.deepEqual([many.filter((r) => r.status === 200).length, many.filter((r) => r.status === 429).length], [199, 6]);
+  const seq = s.library.tree.currentSeq();
+  const refused = await note(b, 'inbox/Quixwol.html', 'more');
+  assert.deepEqual([refused.status, refused.json.code, refused.headers['retry-after']], [429, 'too_many', String(50 * 60)]);
+  assert.equal(s.library.tree.currentSeq(), seq);
+
+  assert.equal((await note(other, 'inbox/Other.html', 'x')).status, 200, 'each device has its own count');
+  const own = without((await phone(s, 'Fourth')).b, SESSION);
+  assert.equal((await note(own, 'inbox/Own.html', 'x')).status, 200);
+  assert.equal((await note(signed, 'inbox/Signed.html', 'x')).status, 200);
+
+  s.clock.at += 50 * MINUTE - 1;
+  assert.equal((await note(b, 'inbox/Quixwol.html', 'more')).headers['retry-after'], '1');
+  s.clock.at += 1;
+  assert.equal((await note(b, 'inbox/Quixwol.html', 'more')).status, 200, 'the first is an hour old');
+  assert.equal((await note(b, 'inbox/Vellum.html', 'more')).status, 429, 'and only the first');
+  assert.equal(s.lines.some((l) => JSON.stringify(l).includes('Quixwol') && l.status === 429), false);
+  assert.ok(s.lines.some((l) => l.msg === 'request' && l.status === 429 && l.path === '/v1/files' && l.code === 'too_many'));
+});
+
+test('a device with a session is not counted, however many it saves', async (t) => {
+  const s = await served(t);
+  const { b } = await phone(s);
+  const many = await Promise.all(Array.from({ length: 201 }, (_, i) => note(b, `inbox/Note ${i}.html`, `n${i}`)));
+  assert.deepEqual([...new Set(many.map((r) => r.status))], [200]);
+});
+
+test('without a session a page\'s error reports are counted too, apart from the notes', async (t) => {
+  const s = await served(t);
+  const { b: signed } = await phone(s);
+  const b = without((await phone(s, 'Second')).b, SESSION);
+  const report = (who: Browser) => who.post('/v1/log', { message: 'x' });
+  const many = [];
+  for (let i = 0; i < 201; i += 1) many.push((await report(b)).status);
+  assert.deepEqual([many.filter((status) => status === 200).length, many.at(-1)], [200, 429]);
+  assert.equal((await report(b)).headers['retry-after'], String(60 * 60));
+  assert.equal((await report(signed)).status, 200);
+  assert.equal((await note(b, 'inbox/Still.html', 'x')).status, 200);
+});
+
 /** The status of a request whose body never ends, or 'waits' when the server wants it first. */
 function unfinished(port: number, method: string, url: string, headers: Record<string, string>): Promise<number | 'waits'> {
   return new Promise((resolve) => {

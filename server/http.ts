@@ -10,7 +10,7 @@ import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
-import type { SignIn } from './sign-in.ts';
+import { TurnedAway, type SignIn } from './sign-in.ts';
 import { checkPath } from './paths.ts';
 import type { Preconditions, Tree } from './tree.ts';
 import type { TrayLibrary, Waiting } from './waiting.ts';
@@ -263,7 +263,7 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
     return Promise.reject(refused);
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
-  const serve = () => serveApi(tree, options, pathname, req, limit);
+  const serve = (mostBytes = limit) => serveApi(tree, options, pathname, req, Math.min(limit, mostBytes));
   // the page's files hold no notes
   if (toPage || signIn === 'open-for-tests') return serve();
   // ahead of any reading of the body, so that nothing is taken from whoever may not send it
@@ -300,8 +300,8 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
     let turnedAway: string | undefined;
     dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown): Reply => {
       if (e instanceof ApiError) {
-        if (TURNED_AWAY.has(e.code)) turnedAway = e.code;
-        return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
+        if (e instanceof TurnedAway || TURNED_AWAY.has(e.code)) turnedAway = e.code;
+        return { status: e.status, json: { code: e.code, message: e.message, ...e.extra }, headers: e instanceof TurnedAway ? e.headers : {} };
       }
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };

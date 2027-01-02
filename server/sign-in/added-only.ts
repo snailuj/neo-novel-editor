@@ -1,10 +1,15 @@
 // The two things an added phone may send without a session: a new quick note, so that a thought can
-// be written down with no check, and a report of its page's errors.
+// be written down with no check, and a report of its page's errors. Each is kept small, and a device
+// gets so many of each in an hour.
 import type { IncomingHttpHeaders } from 'node:http';
 import { ApiError } from '../errors.ts';
 import type { Reply } from '../http.ts';
 import type { PutResult } from '../tree.ts';
+import { openRate } from './rate.ts';
+import { TurnedAway } from './refused.ts';
 
+/** The longest body read without a session. A longer note goes once there is one. */
+const MOST_BYTES = 1024 * 1024;
 const FILES = '/v1/files/';
 const IN_INBOX = /^inbox\/[^/\\]+\.html$/;
 
@@ -20,23 +25,38 @@ function isNewQuickNote(method: string, pathname: string, headers: IncomingHttpH
   }
 }
 
+/** Serves the request with its body kept to `mostBytes`. */
+export type Serve = (mostBytes?: number) => Promise<Reply>;
+
 /**
  * The answer to a quick note, made from what was sent alone. Of a save sent again it would name the
  * version the page has since come to, and of a name that is taken the file that has it.
  */
-async function untelling(serve: () => Promise<Reply>): Promise<Reply> {
-  try {
-    const { sent, seq } = (await serve()).json as PutResult;
-    return { status: 200, json: { version: sent, seq, sent }, headers: { ETag: `"${sent}"` } };
-  } catch (e) {
-    if (!(e instanceof ApiError)) throw e;
-    // the code is what the page acts on; the words and the rest can name a file
-    throw new ApiError(e.code, e.status, 'the quick note was not saved; sign in to see why');
-  }
+function untold(reply: Reply): Reply {
+  const { sent, seq } = reply.json as PutResult;
+  return { status: 200, json: { version: sent, seq, sent }, headers: { ETag: `"${sent}"` } };
 }
 
-/** Serves the request if it is one of the two, else null. */
-export function addedOnly(method: string, pathname: string, headers: IncomingHttpHeaders, serve: () => Promise<Reply>): Promise<Reply> | null {
-  if (method === 'POST' && pathname === '/v1/log') return serve();
-  return isNewQuickNote(method, pathname, headers) ? untelling(serve) : null;
+/** Serves a device that has no session, if what it asks is one of the two, else gives null. */
+export function openAddedOnly(now: () => number) {
+  const rate = openRate(now);
+
+  /** `key`: what is counted, and of which device. What is refused takes no place in the count. */
+  async function counted(key: string, serve: Serve, refusal: string): Promise<Reply> {
+    const giveBack = rate.take(key);
+    try {
+      return await serve(MOST_BYTES);
+    } catch (e) {
+      giveBack();
+      if (!(e instanceof ApiError)) throw e;
+      // the code is what the page acts on; the words and the rest can name a file
+      throw new TurnedAway(e.code, e.status, refusal);
+    }
+  }
+
+  return (deviceId: string, method: string, pathname: string, headers: IncomingHttpHeaders, serve: Serve): Promise<Reply> | null => {
+    if (method === 'POST' && pathname === '/v1/log') return counted(`log ${deviceId}`, serve, 'the report was not taken');
+    if (!isNewQuickNote(method, pathname, headers)) return null;
+    return counted(`note ${deviceId}`, serve, 'the quick note was not saved; sign in to see why').then(untold);
+  };
 }
