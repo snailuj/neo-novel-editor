@@ -4,22 +4,22 @@
 // paths, never `.`, so nothing outside the library is swept in, and every name git reports
 // is mapped back to a library-relative one.
 import type { Folders } from '../folders.ts';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { linkAbove, linkOn, unreadable } from './links.ts';
 import type { Git, GitLog } from './runner.ts';
 
 /**
- * Left out of the history: NEO's temp and backup copies, Finder and iCloud litter, the
- * book snapshots (a second history of whole chapters), the daily backups, emailed
- * exports, a book still being made, the error log, and the catalog NEO regenerates.
+ * Left out of the history: NEO's temp and backup copies, Finder and iCloud litter, the daily
+ * backups, emailed exports, a book still being made, the error log, and the catalog NEO
+ * regenerates. A book's snapshots are not among them: they hold the writer's words, and git is
+ * the only backup they have.
  */
 export const IGNORED = [
   '*.tmp',
   '*.bak',
   '.DS_Store',
   '*.icloud',
-  'book-*/snapshots/',
   'Backups/',
   'Exports/',
   '.making/',
@@ -29,6 +29,11 @@ export const IGNORED = [
 
 /** What a library's own .gitignore need not say: one written before NEO made books in one step does not. */
 const NEVER = ['.making/'];
+
+/** A line NEO wrote in a library's .gitignore before snapshots went into the history. */
+const OLD_SNAPSHOT_LINE = 'book-*/snapshots/';
+/** A file of a book's snapshot, wherever the book's folder is. */
+const SNAPSHOT_FILE = /(^|\/)book-[^/]+\/snapshots\/[^/]+\/[^/]+\.(html|json)$/;
 
 export interface LibraryRepo {
   /** The top of the work tree. */
@@ -167,6 +172,27 @@ function linkedNames(repo: LibraryRepo, held: readonly string[], log?: GitLog): 
 /** Whether git's answer spells a name with the sign for bytes that are not text, and no file has that name: the real one is lost, and `update-index` would pass over it in silence. */
 const misread = (repo: LibraryRepo, name: string): boolean => name.includes('\ufffd') && !existsSync(path.join(repo.library, name));
 
+/** Whether the library's own ignore file still holds the old snapshot line. Read, never rewritten: the file is the writer's. */
+function hidesSnapshots(library: string): boolean {
+  try {
+    return readFileSync(path.join(library, '.gitignore'), 'utf8').split(/\r?\n/).includes(OLD_SNAPSHOT_LINE);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+/**
+ * The snapshot files that the old line hides from git, by their names from the top. They are
+ * then new files like any other, given to `update-index` by name; once tracked, no ignore file
+ * touches them.
+ */
+async function hiddenSnapshots(git: Git, repo: LibraryRepo, excludes: readonly string[], asked: readonly string[]): Promise<string[]> {
+  if (!hidesSnapshots(repo.library)) return [];
+  const { stdout } = await git.run(repo.top, ['ls-files', '-z', '--full-name', '--others', '--ignored', '--exclude-standard', '--', ...excludes, ...asked]);
+  return stdout.split('\0').filter((name) => SNAPSHOT_FILE.test(name));
+}
+
 /**
  * The whole library for a commit, or `paths` of it. `git add` and `git commit` fail on a
  * pathspec that matches nothing, so each is narrowed to what git has something under: in the
@@ -176,18 +202,20 @@ const misread = (repo: LibraryRepo, name: string): boolean => name.includes('\uf
  * New files are given to `update-index` one by one: it takes a name as it is, whatever the
  * ignore file says, and passes over one that has gone since it was listed. No name at all
  * means nothing to commit: excludes alone would take the whole repository. A library that is
- * the whole repository is named as it is. Of the others nothing beyond a link is staged: Git for
+ * the whole repository is named as it is, unless an old ignore line hides snapshots in it.
+ * Of the others nothing beyond a link is staged: Git for
  * Windows takes a junction for the folder it leads to, and would read the files there.
  */
 export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[], log?: GitLog): Promise<CommitSpecs> {
   const asked = paths?.map((p) => literalSpec(repo, p)) ?? wholeSpecs(repo);
   if (!asked.length) return { all: [], add: [], excludes: [], linked: [] };
-  if (!isPart(repo) && !paths) return { all: asked, add: [{ args: ['add', '-A', '--', ...excludes, ...asked] }], excludes: [...excludes], linked: [] };
+  const hidden = await hiddenSnapshots(git, repo, excludes, asked);
+  if (!isPart(repo) && !paths && !hidden.length) return { all: asked, add: [{ args: ['add', '-A', '--', ...excludes, ...asked] }], excludes: [...excludes], linked: [] };
   const under = async (...command: string[]) => {
     const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...excludes, ...asked]);
     return stdout.split('\0').filter(Boolean);
   };
-  const listed = await under('ls-files', '--full-name', '--others', '--exclude-standard');
+  const listed = [...await under('ls-files', '--full-name', '--others', '--exclude-standard'), ...hidden];
   const { near: others, links: beside } = apart(repo, listed);
   const { near: modified, links: above } = apart(repo, await under('ls-files', '--full-name', '--modified'));
   const links = [...new Set([...beside, ...above])];

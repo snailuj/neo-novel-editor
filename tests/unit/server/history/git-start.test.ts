@@ -26,7 +26,7 @@ test('the first run makes the repository, its ignore and attribute files, and on
   assert.deepEqual(await log(git, library, '%(trailers:key=Neo-Checkpoint,valueonly)'), ['start']);
   const { stdout } = await git.run(library, ['ls-files']);
   assert.deepEqual(stdout.split('\n').filter(Boolean).sort(), [
-    '.gitattributes', '.gitignore', 'book-fox-1/book.json', 'book-fox-1/chapters/c1.html', 'library.json',
+    '.gitattributes', '.gitignore', 'book-fox-1/book.json', 'book-fox-1/chapters/c1.html', 'book-fox-1/snapshots/20261015T101010Z-k-1-2-ab/snapshot.json', 'library.json',
   ]);
 });
 

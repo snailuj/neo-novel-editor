@@ -857,7 +857,9 @@ async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
   const kinds = { ...(book.chapterKinds || {}) };
   const texts = {};
   for (const c of order) texts[c] = htmlOf(c);
-  const snaps = await loadSnaps(bookId);
+  // read afresh: measured against a list another browser has added to since, a chapter left out as
+  // unchanged would show that browser's words
+  const snaps = await loadSnaps(bookId, true);
   const wallTime = Date.now();
   if (ifNoneToday && snaps.some((s) => new Date(s.at).toDateString() === new Date(wallTime).toDateString())) return null;
   const last = snaps[snaps.length - 1] || null;
