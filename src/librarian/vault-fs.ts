@@ -126,7 +126,7 @@ export function appendVault(root: string, rel: string, text: string): void {
 
 // Every file below root, as posix relpaths. Like rglob, a symlink to a folder is not
 // followed and is not a file; a symlink to a file is one.
-function walk(root: string, rel = ''): string[] {
+export function walk(root: string, rel = ''): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(path.join(root, rel), { withFileTypes: true })) {
     const child = rel ? `${rel}/${entry.name}` : entry.name;

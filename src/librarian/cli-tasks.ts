@@ -30,6 +30,9 @@ export function setTaskDeps(next: Partial<Deps>): Deps {
   return before;
 }
 
+/** The clock and the writer as they are now, for a command that changes tasks from a file of its own. */
+export const taskDeps = (): Deps => deps;
+
 const DEFAULTS: Record<Which, [option: string, rel: string]> = {
   tasks: ['--tasks', 'projects/Task Backlog.html'],
   done: ['--tasks-done', 'projects/Tasks Done.html'],
@@ -53,7 +56,7 @@ function load(root: string, given: string): [rel: string, text: string] {
   return [rel, text];
 }
 
-interface Loaded { draft: Draft; rel: Record<Which, string> }
+export interface Loaded { draft: Draft; rel: Record<Which, string> }
 
 function open({ args, root }: Context): Loaded {
   const one = (which: Which) => load(root, args.values.get(DEFAULTS[which][0]) ?? DEFAULTS[which][1]);
@@ -63,7 +66,7 @@ function open({ args, root }: Context): Loaded {
   return { draft: new Draft(notes), rel: { tasks: tasks[0], done: done[0] } };
 }
 
-function save({ root }: Context, { rel }: Loaded, writes: readonly Write[]): void {
+export function save({ root }: Context, { rel }: Loaded, writes: readonly Write[]): void {
   for (const { note, text } of writes) deps.write(root, rel[note], text);
 }
 
@@ -76,7 +79,7 @@ function noteUnread({ draft, rel }: Loaded): void {
 
 // ---- the values given -----------------------------------------------------------------------
 
-function today({ args }: Context): string {
+export function today({ args }: Context): string {
   const zone = args.values.get('--zone') ?? 'Pacific/Auckland';
   try {
     return todayIn(zone, deps.now());
@@ -136,7 +139,7 @@ function refuse(context: Context, err: Refusal): number {
 // ---- running one ----------------------------------------------------------------------------
 
 /** Reads the two notes and finishes any move a run before this one was cut short in. */
-function ready(context: Context): Loaded {
+export function ready(context: Context): Loaded {
   const loaded = open(context);
   noteUnread(loaded);
   finishMoves(loaded.draft);
@@ -302,7 +305,7 @@ function listTasks(context: Context): number {
 /** What every task command takes. */
 const SHARED = { values: ['--tasks', '--tasks-done', '--zone'], flags: ['--json'] };
 
-function command(spec: Spec, work: (context: Context) => number): Command {
+export function command(spec: Spec, work: (context: Context) => number): Command {
   return {
     spec: { ...spec, values: [...SHARED.values, ...(spec.values ?? [])], flags: [...SHARED.flags, ...(spec.flags ?? [])] },
     run: (context) => {
