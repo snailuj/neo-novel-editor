@@ -5,6 +5,10 @@
 :root { --net: 0px; --note-foot: 0px; }
 #bookshelf-view, #notes-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
+/* The book and the column beside it end where the bar at the foot begins. The bar is Pocket's, 52px and
+   lifted by the keyboard's height, and both lengths are drawn at the interface size. */
+#paper-scroll, #split-column { bottom: calc((52px + var(--kb)) * var(--ui-zoom)); }
+
 /* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
 #shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
 
@@ -25,12 +29,17 @@
 
 /* A finger's sizes; with a mouse they are the app's. Safari zooms the page in on a field with letters under 16px,
    and does not zoom it out. A section over the list has a phone's letters, and the system's own scrollbar, which
-   lies over the page: NEO's takes room, so the fields would get narrower as results arrive. The section is the one
-   beside a book, so its colours are the pane's. */
+   lies over the page on a phone and takes room on some tablets. So the section is as wide as the panel (cqi) and
+   not as what the scrollbar leaves: the bar comes over the 16px at its end, and no field gets narrower as results
+   arrive. A browser may make the panel a layer of its own for that, so it has the height that its edge has
+   (styles.css), or the note would lie over the edge. The section is the one beside a book, so its colours are the
+   pane's. */
 @media (pointer: coarse) {
   #notes-view { --notes-letters: 14px; --notes-out: 16px; }
   #notes-view :is(input, textarea, select) { font-size: 16px; }
-  #notes-section { scrollbar-gutter: auto; scrollbar-width: thin; }
+  #notes-left { container-type: inline-size; z-index: 5; }
+  #notes-section { overflow-x: hidden; scrollbar-gutter: auto; scrollbar-width: thin; }
+  #notes-section .plugin-side { inline-size: 100cqi; }
 }
 
 /* The bar at the foot of the list's side (styles.css) is a thumb's, the width shared out equally as far as the

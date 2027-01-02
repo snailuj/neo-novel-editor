@@ -11,6 +11,9 @@
 //   begin a name the notes use, or a later part of one, that name is a hint (hintsFor), which
 //   the field shows beside itself and not in its list.
 //
+// The names stand alphabetically, in one order on every machine. The values stand the most used
+// first. A hint is one of the few names most used, and those hinted stand alphabetically too.
+//
 // What an offer puts in place:
 // - a name with its colon, before whatever value stands there, in brackets where it has a space;
 // - a value as plainly as it can be: `key:value` where that finds this value and no other, and
@@ -75,20 +78,25 @@ export interface Known {
   properties: Property[];
   /** The names that notes have. */
   used: ReadonlySet<string>;
-  /** Every name offered, the most use first. */
-  names: { key: string; name: string; uses: number; rank: number }[];
+  /** Every name offered, alphabetically. */
+  names: { key: string; name: string; uses: number }[];
 }
 
 /** The fewest letters that make a hint of a name. */
 const HINT_LETTERS = 3;
 const HINTS = 3;
-/** The most rows a list has: more letters narrow the rest. */
+/**
+ * The most rows a list of values has: more letters narrow the rest. Names are all listed, for one
+ * late in the alphabet may be much used.
+ */
 export const ROWS = 50;
 /** The names that pages.properties gives no values of (OWN in names/note-index.ts), so nothing is said of their use. */
 const UNCOUNTED = /^(?:created|modified|aliases|title|provenance)(?:\.|$)/;
-/** What the librarian keeps of a note, which is seldom looked for. */
+/** What the librarian keeps of a note, which is seldom looked for, so it is the last to be hinted. */
 const KEPT = /^(?:type|created|modified|provenance)(?:\.|$)/;
 const NO_NOTES = 'no notes yet';
+/** English whatever the machine's locale, and case aside. */
+const alphabetical = new Intl.Collator('en', { sensitivity: 'accent' }).compare;
 
 // ---- what the notes hold -------------------------------------------------------------
 
@@ -118,12 +126,6 @@ function heldIn(lists: readonly [string, readonly { value: string; count: number
   return [...by.values()].sort((a, b) => b.count - a.count);
 }
 
-/** Where a name stands among those offered: what the writer files by, then what is kept for them, then what no note has. */
-function rankOf(name: string, uses: number): number {
-  if (!uses && !UNCOUNTED.test(name)) return 3;
-  return KEPT.test(name) ? 2 : uses ? 0 : 1;
-}
-
 /** The names a note may carry, by the library's scheme. */
 const namesIn = (answer: KnownProperties): string[] => [
   ...addable([], null, answer).map(({ key }) => key),
@@ -143,13 +145,12 @@ export function knownFrom(answer: KnownProperties): Known {
   });
   const uses = new Map(properties.map((property) => [property.name, property]));
   const names = [...Map.groupBy([...properties.map(({ key }) => key), ...namesIn(answer)], keyOf)].map(([name, [key]]) => {
-    const n = uses.get(name)?.uses ?? 0;
-    return { key: key!, name, uses: n, rank: rankOf(name, n) };
+    return { key: key!, name, uses: uses.get(name)?.uses ?? 0 };
   });
   return {
     properties,
     used: new Set(properties.filter((property) => property.uses).map(({ name }) => name)),
-    names: names.sort((a, b) => a.rank - b.rank || b.uses - a.uses),
+    names: names.sort((a, b) => alphabetical(a.key, b.key)),
   };
 }
 
@@ -210,28 +211,35 @@ function beginsAt(name: string, typed: string): number {
   return -1;
 }
 
-function nameOffer(piece: Piece, { key, name, rank }: Known['names'][number], from: number, typed: string): Offer {
+function nameOffer(piece: Piece, { key, name, uses }: Known['names'][number], from: number, typed: string): Offer {
   const own = needsBrackets(key) && !piece.bracket;
   const lead = `${piece.not ? '-' : ''}${piece.bracket || own ? '[' : ''}${key}:`;
   const value = piece.tail.replace(/^:/, '');
   return {
-    text: key, detail: rank === 3 ? NO_NOTES : '', count: 0, sure: true,
+    text: key, detail: uses || UNCOUNTED.test(name) ? '' : NO_NOTES, count: 0, sure: true,
     letters: typed && name.length === key.length ? [from, from + typed.length] : null,
     words: `${lead}${value}${own && value ? ']' : ''}`, caret: lead.length,
   };
 }
 
-function namesOffered(piece: Piece, names: Known['names']): Offer[] {
+/** The names that the typed letters begin, those begun at their start first, and else as they stand. */
+function namesBegun(piece: Piece, names: Known['names']) {
   const typed = keyOf(piece.name.trim());
-  return names.map((one) => ({ one, at: beginsAt(one.name, typed) })).filter(({ at }) => at !== -1)
-    .sort((a, b) => a.one.rank - b.one.rank || Math.sign(a.at) - Math.sign(b.at))
-    .map(({ one, at }) => nameOffer(piece, one, at, typed));
+  return names.map((one) => ({ one, at: beginsAt(one.name, typed), typed })).filter(({ at }) => at !== -1)
+    .sort((a, b) => Math.sign(a.at) - Math.sign(b.at));
 }
+
+const namesOffered = (piece: Piece, found: ReturnType<typeof namesBegun>): Offer[] =>
+  found.map(({ one, at, typed }) => nameOffer(piece, one, at, typed));
 
 /** The names that plain letters may be the start of, a few of those that notes have. */
 export function hintsFor(piece: Piece, known: Known): Offer[] {
   if (asksFor(piece) || piece.name.length < HINT_LETTERS) return [];
-  return namesOffered(piece, known.names.filter(({ uses }) => uses)).slice(0, HINTS);
+  const found = namesBegun(piece, known.names.filter(({ uses }) => uses));
+  // which few: by use, so that the alphabet leaves no much-used name out
+  const few = new Set(found.toSorted((a, b) =>
+    Number(KEPT.test(a.one.name)) - Number(KEPT.test(b.one.name)) || Math.sign(a.at) - Math.sign(b.at) || b.one.uses - a.one.uses).slice(0, HINTS));
+  return namesOffered(piece, found.filter((one) => few.has(one)));
 }
 
 // ---- values --------------------------------------------------------------------------
@@ -330,9 +338,12 @@ function valuesOffered(piece: Piece, known: Known): Offer[] {
 /** What can stand in a piece, one more than ROWS where there is more than a list shows. */
 export function offersFor(piece: Piece, known: Known): Offer[] {
   if (piece.value !== null) return valuesOffered(piece, known);
-  const offers = namesOffered(piece, known.names);
+  const offers = namesOffered(piece, namesBegun(piece, known.names));
   return offers.length === 1 && offers[0]!.words === piece.text ? [] : offers;
 }
+
+/** The most of the offers that a list shows, for the piece they are offered for. */
+export const rowsFor = (piece: Piece | null): number => (piece?.value === null ? Infinity : ROWS);
 
 /** Whether a value of a property is to be typed, none of it being there yet. */
 export const wantsValue = (piece: Piece, known: Known): boolean =>

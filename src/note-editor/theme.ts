@@ -194,8 +194,6 @@ export const theme = EditorView.baseTheme({
   // a line that cannot wrap, in a box that scrolls sideways, makes the rest of the note no wider
   ".cm-content": { caretColor: text, minInlineSize: "0" },
   ".cm-cursor": { borderLeftColor: text },
-  // to CodeMirror a cell is a box in the note's text, where the browser's selection shows over the one it draws
-  "&.hne-cell .cm-content:focus .cm-line::selection, &.hne-cell .cm-content:focus .cm-line ::selection": { backgroundColor: "transparent !important" },
   // CodeMirror's own is a light one, whatever the page is
   "&light.cm-editor .cm-selectionBackground, &light.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "var(--hne-selection, #d7d4f0)" },
   // two classes each, to come before CodeMirror's own whichever of the two a page loads last
