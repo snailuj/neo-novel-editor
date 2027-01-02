@@ -171,7 +171,9 @@ test('a note line that quotes a tail still owed its card is left as it is', (t) 
 test('the task notes are never swept, also when the command keeps its tasks elsewhere', (t) => {
   const asks = (id: string, word: string) => li(`buy ${word} #todo`, id);
   const v = sweepVault(t, {
-    'projects/Other Open.html': backlog(), 'projects/Other Done.html': doneNote(), 'projects/c.html': page('<p>#todo string</p>'),
+    'projects/Other Open.html': backlog({ New: [asks('n6n6n', 'glue')] }),
+    'projects/Other Done.html': doneNote({ Done: [asks('p7p7p', 'tape')] }),
+    'projects/c.html': page('<p>#todo string</p>'),
   }, backlog({ New: [asks('k4k4k', 'twine')] }), doneNote({ Done: [asks('m5m5m', 'wax')] }));
   const got = v.sweep('--tasks', 'projects/Other Open.html', '--tasks-done', 'projects/Other Done.html', '--dry-run');
   assert.deepEqual([got.code, got.out], [0, '----- string [projects/c.html]\n']);
