@@ -24,7 +24,7 @@ export interface Found { groups: Group[]; /** tags with no words and no list */ 
 
 const TAG = /(?<![^\s("'“‘])#todo(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/gu;
 /** A paragraph longer than this gives the one sentence that holds its tag. */
-const LONG = 160;
+const LONG = 120;
 
 // ---- the note's lines -----------------------------------------------------------------------
 

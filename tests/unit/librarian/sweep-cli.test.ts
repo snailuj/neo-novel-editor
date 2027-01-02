@@ -229,7 +229,7 @@ test('a note the writer changed while the sweep ran keeps their words, and gets 
 });
 
 test('a Markdown note\'s code, comments, properties and ticked tasks ask for nothing', (t) => {
-  const markdown = ['---', 'topic: "#todo props"', '---', '`#todo inline`', '```', '#todo fenced', '```', '<!-- #todo hidden -->', '- [x] #todo ticked', '- [ ] water the fern #todo', ''].join('\n');
+  const markdown = ['---', 'topic: "#todo props"', '---', '`type #todo inline`', '```', '#todo fenced', '```', '<!-- #todo hidden -->', '- [x] #todo ticked', '- [ ] water the fern #todo', ''].join('\n');
   const v = sweepVault(t, { 'projects/Fern.md': markdown });
   assert.match(v.sweep().out, /^\S+ water the fern \[projects\/Fern\.md; tag left: not a web page\]\n$/);
 });

@@ -56,6 +56,19 @@ A task typed with no ID gets one from the first command that changes anything; a
 
 A `<code>` word of five letters or digits at the end of a line reads as a tail. Write such a word elsewhere in the line.
 
+### Sweeping `#todo` tags
+
+Type a bare `#todo` in a note or a book while you write. `tasks sweep` makes a task of each, under New, dated today and marked `from:` the note's or the book's name. `--dry-run` writes nothing. `--only PATH` takes one file or folder. `--json`, `--zone`, `--tasks` and `--tasks-done` work as above.
+
+- A tag in a line with other words gives those words. In a paragraph of more than 120 letters it gives the sentence that holds the tag.
+- A tag that ends a heading or a paragraph standing straight before a list, or stands alone there, gives each unticked item of the list, with sub-items as sub-tasks.
+- A ticked item is not swept. Nor is a tag in code, a comment, an attribute, an address, a page's head or a suggestion still waiting. `#todo/x` and `#todos` are other words.
+- It reads the notes in inbox, lore, projects, sources, writing and `INDEX.html`, and the chapters, notes and outline of every `book-*` folder. It passes by the two task notes, `Conflicts`, `Unsaved`, `templates`, `Backups`, `Exports` and names that start with `_` or a dot.
+
+Each swept tag then gets a card that takes it out: a typed suggestion in a web-page note, a comment card in a chapter. Accept it to remove the tag, or decline it to keep the tag. A tag that fills its paragraph takes the paragraph with it. A Markdown note, a book's notes and outline, and a tag that a card would cut out of formatting or a link get no card: the task is made and the line says why.
+
+Run it as often as you like. A task is known by its `from:` and its words, so the same tag is not added again, done or retired. Change the words and it is a new task. A task says `card:owed` between its writing and its card's; a run that stopped there is finished by the next one.
+
 ## Checks
 
 `lint`, `dangling`, `quotes`, `verify`, `duplicates` and `check` only report.
