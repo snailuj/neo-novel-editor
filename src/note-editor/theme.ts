@@ -217,6 +217,8 @@ export const theme = EditorView.baseTheme({
   ".hne-task:disabled": { cursor: "default" },
   // room for a finger round a box, which takes none in the line: it ends where the words begin
   "@media (pointer: coarse)": {
+    // the key is the table's too, and the later of two alike replaces the earlier
+    ...table["@media (pointer: coarse)"],
     ".hne-task": { position: "relative" },
     ".hne-task:enabled::before, .hne-task:enabled::after": { content: '""', position: "absolute", top: "50%", insetInlineEnd: "-0.45em", width: "44px", transform: "translateY(-50%)" },
     // on its own line a box comes before any neighbour's room
