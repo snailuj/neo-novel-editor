@@ -228,6 +228,8 @@ test('Each-Change-Has-Its-Own-Check: an answer counts once, and only for the pur
   assert.equal((await post()).status, 200, 'the twin');
   rmSync(code);
   await none('the same answer again', await post());
+  // the counter refuses a replay by itself; a fresh signature is refused by the ceremony alone
+  await none('a fresh signature for a used ceremony', await answer(one.b, 'code', twice, one.key));
 });
 
 /** Each way an answer can be wrong. */
@@ -421,6 +423,8 @@ test('Each-Change-Has-Its-Own-Check: no other ceremony removes, and a removal\'s
   const post = () => one.b.post(`${DEVICES_URL}/remove`, { ceremony: held.ceremony, response });
   assert.equal((await post()).status, 200, 'the twin');
   assert.deepEqual(outcome(await post()), [403, 'check_failed'], 'the same answer again');
+  // the counter refuses a replay by itself; a fresh signature is refused by the ceremony alone
+  assert.deepEqual(outcome(await answer(one.b, 'remove', held, one.key)), [403, 'check_failed']);
   assert.equal(count(), 2);
 });
 
